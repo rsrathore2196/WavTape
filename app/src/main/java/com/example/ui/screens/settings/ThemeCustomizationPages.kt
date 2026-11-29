@@ -20,7 +20,6 @@ import androidx.compose.material.icons.filled.FormatPaint
 import androidx.compose.material.icons.filled.ColorLens
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Save
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -237,8 +236,6 @@ fun CustomThemingPage(state: CustomThemeState, onUpdate: (CustomThemeState) -> U
                     onUpdate(updated)
                     savedNotice = true
                 }) {
-                SettingsOptionIcon(Icons.Default.Save, size = 26.dp, accent = readableContent(accent), tint = readableContent(accent))
-                Spacer(Modifier.width(6.dp))
                 Text("Save", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             }
         }

@@ -29,10 +29,54 @@ internal fun youTubeSignInPage(url: String?): YouTubeSignInPage {
         "consent.google.com", "consent.youtube.com" -> YouTubeSignInPage.Consent
         "accounts.youtube.com" -> YouTubeSignInPage.CookieExchange
         "myaccount.google.com" -> YouTubeSignInPage.Landing
-        "music.youtube.com" -> if (uri.path in setOf("", "/")) YouTubeSignInPage.MusicHome else YouTubeSignInPage.Landing
+        "music.youtube.com" -> if (uri.path in setOf("", "/", "/home")) YouTubeSignInPage.MusicHome else YouTubeSignInPage.Landing
         else -> if (host == "youtube.com" || host.endsWith(".youtube.com")) YouTubeSignInPage.Landing
             else YouTubeSignInPage.Blocked
     }
+}
+
+/** Only Google sign-in and consent screens are ever shown interactively; YouTube Music itself stays covered. */
+internal fun shouldShowYouTubeWebView(
+    pageUrl: String?,
+    pageRevealed: Boolean,
+    saving: Boolean,
+    completed: Boolean,
+    loadFailed: Boolean
+): Boolean = pageRevealed && !saving && !completed && !loadFailed && youTubeSignInPage(pageUrl).interactive
+
+/** Once redirected to YouTube Music home, block browsing/playback routes while keeping auth handoffs working. */
+internal fun shouldBlockYouTubeMainFrameNavigation(
+    targetUrl: String,
+    currentPageUrl: String?,
+    completed: Boolean
+): Boolean {
+    if (completed) return true
+    val targetPage = youTubeSignInPage(targetUrl)
+    if (targetPage == YouTubeSignInPage.Blocked) return true
+    if (youTubeSignInPage(currentPageUrl) == YouTubeSignInPage.MusicHome &&
+        isYouTubeMusicPage(targetUrl) && targetPage != YouTubeSignInPage.MusicHome) {
+        return true
+    }
+    return false
+}
+
+internal fun youTubeAuthUserFromUrl(url: String?): Int? = url?.let {
+    runCatching {
+        val uri = URI(it)
+        val fromQuery = uri.rawQuery?.split('&')?.firstOrNull { param -> param.startsWith("authuser=") }
+            ?.substringAfter('=')?.toIntOrNull()?.takeIf { index -> index >= 0 }
+        fromQuery ?: uri.path.substringAfter("/u/", "").substringBefore('/')
+            .toIntOrNull()?.takeIf { index -> index >= 0 }
+    }.getOrNull()
+}
+
+/** Allow YouTube Music SPA history normalization (e.g. dropping ?authuser=0) without crossing profiles. */
+internal fun isSameYouTubeMusicSessionUrl(sessionUrl: String, currentUrl: String?): Boolean {
+    if (currentUrl == null || !isYouTubeMusicPage(sessionUrl) || !isYouTubeMusicPage(currentUrl)) return false
+    if (sessionUrl == currentUrl) return true
+    val sessionUser = youTubeAuthUserFromUrl(sessionUrl)
+    val currentUser = youTubeAuthUserFromUrl(currentUrl)
+    return currentUser == null || sessionUser == null || sessionUser == currentUser
 }
 
 /** Return to Music in the same browser, including when a first-party landing fails. */
@@ -81,10 +125,7 @@ internal class YouTubeSignInHandoff(
     }
 
     private fun musicHomeFor(url: String): String {
-        val uri = URI(url)
-        val user = uri.rawQuery?.split('&')?.firstOrNull { it.startsWith("authuser=") }
-            ?.substringAfter('=')?.toIntOrNull()
-            ?: uri.path.substringAfter("/u/", "").substringBefore('/').toIntOrNull()
+        val user = youTubeAuthUserFromUrl(url)
         return if (user != null && user >= 0) "$YOUTUBE_MUSIC_HOME?authuser=$user" else YOUTUBE_MUSIC_HOME
     }
 

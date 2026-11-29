@@ -334,7 +334,7 @@ fun LibraryScreen(
                             Box(
                                 modifier = Modifier
                                     .size(40.dp)
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .clip(CircleShape)
                                     .background(
                                         appColors.primaryAccent.copy(alpha = if (isDark) 0.20f else 0.14f)
                                     ),

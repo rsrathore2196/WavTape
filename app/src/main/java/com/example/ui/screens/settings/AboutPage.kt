@@ -336,7 +336,12 @@ fun AboutPage(
                             }
                         } else if (isReadyToInstall) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                SettingsOptionIcon(Icons.Default.SystemUpdateAlt, size = 24.dp, accent = appColors.onPrimaryAccent, tint = appColors.onPrimaryAccent)
+                                Icon(
+                                    imageVector = Icons.Default.SystemUpdateAlt,
+                                    contentDescription = null,
+                                    tint = appColors.onPrimaryAccent,
+                                    modifier = Modifier.size(18.dp)
+                                )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
                                     text = "Install Update",
@@ -347,7 +352,12 @@ fun AboutPage(
                             }
                         } else if (isAvailable && availableInfo != null) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                SettingsOptionIcon(Icons.Default.Download, size = 24.dp, accent = appColors.onPrimaryAccent, tint = appColors.onPrimaryAccent)
+                                Icon(
+                                    imageVector = Icons.Default.Download,
+                                    contentDescription = null,
+                                    tint = appColors.onPrimaryAccent,
+                                    modifier = Modifier.size(18.dp)
+                                )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
                                     text = "Update Available v${availableInfo.versionName}",
@@ -358,7 +368,12 @@ fun AboutPage(
                             }
                         } else {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                SettingsOptionIcon(Icons.Default.Refresh, size = 24.dp)
+                                Icon(
+                                    imageVector = Icons.Default.Refresh,
+                                    contentDescription = null,
+                                    tint = LiquidGlass.lightContentColor(appColors, accentColor),
+                                    modifier = Modifier.size(18.dp)
+                                )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
                                     text = (updateStatus as? com.example.updater.UpdateStatus.Error)
@@ -871,14 +886,12 @@ fun AboutSocialCommunityButtonsRow(
                         horizontalArrangement = Arrangement.Center,
                         modifier = Modifier.padding(horizontal = 3.dp)
                     ) {
-                        SettingsIconFrame(size = 20.dp, accent = buttonContent) {
-                            Icon(
-                                painter = painterResource(id = R.drawable.ic_github_logo),
-                                contentDescription = "GitHub logo",
-                                tint = buttonContent,
-                                modifier = Modifier.size(14.dp)
-                            )
-                        }
+                        Icon(
+                            painter = painterResource(id = R.drawable.ic_github_logo),
+                            contentDescription = "GitHub logo",
+                            tint = buttonContent,
+                            modifier = Modifier.size(15.dp)
+                        )
                         Spacer(modifier = Modifier.width(3.5.dp))
                         Text(
                             text = "GitHub",
@@ -907,14 +920,12 @@ fun AboutSocialCommunityButtonsRow(
                         horizontalArrangement = Arrangement.Center,
                         modifier = Modifier.padding(horizontal = 2.dp)
                     ) {
-                        SettingsIconFrame(size = 20.dp, accent = buttonContent) {
-                            Icon(
-                                painter = painterResource(id = R.drawable.ic_telegram_logo),
-                                contentDescription = "Telegram logo",
-                                tint = buttonContent,
-                                modifier = Modifier.size(13.5.dp)
-                            )
-                        }
+                        Icon(
+                            painter = painterResource(id = R.drawable.ic_telegram_logo),
+                            contentDescription = "Telegram logo",
+                            tint = buttonContent,
+                            modifier = Modifier.size(14.5.dp)
+                        )
                         Spacer(modifier = Modifier.width(2.5.dp))
                         Text(
                             text = "|",
@@ -950,8 +961,12 @@ fun AboutSocialCommunityButtonsRow(
                         horizontalArrangement = Arrangement.Center,
                         modifier = Modifier.padding(horizontal = 2.dp)
                     ) {
-                        SettingsOptionIcon(Icons.Default.ChatBubble, size = 20.dp, glyphSize = 13.5.dp,
-                            accent = buttonContent, tint = buttonContent)
+                        Icon(
+                            imageVector = Icons.Default.ChatBubble,
+                            contentDescription = "Telegram Discussion",
+                            tint = buttonContent,
+                            modifier = Modifier.size(14.5.dp)
+                        )
                         Spacer(modifier = Modifier.width(2.5.dp))
                         Text(
                             text = "|",

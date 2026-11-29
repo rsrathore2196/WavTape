@@ -1,8 +1,11 @@
 package com.example.ui.components
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,48 +15,55 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import com.example.playback.AudioEffectsState
-import com.example.playback.BandState
-import com.example.ui.theme.LocalAppColors
+import com.example.playback.EQ_BAND_FREQS_HZ
+import com.example.playback.EQ_MAX_GAIN_DB
+import com.example.playback.EqualizerPresets
+import com.example.playback.MAX_USER_EQ_PRESETS
 import com.example.ui.theme.LiquidGlass
 import com.example.ui.theme.bouncyClickable
-import com.example.ui.theme.liquidGlass
-import com.example.ui.theme.TextMuted
-import com.example.ui.theme.TextPrimary
-import com.example.ui.theme.TextSecondary
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun EqualizerDialog(
     effectsState: AudioEffectsState,
@@ -63,158 +73,344 @@ fun EqualizerDialog(
     onBassBoostChanged: (Int) -> Unit,
     onVirtualizerChanged: (Int) -> Unit,
     onReset: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onBandPreview: (Int, Float) -> Unit = { idx, db ->
+        onBandLevelChanged(idx.toShort(), EqualizerPresets.gainDbToMb(db))
+    },
+    onBandCommit: (Int, Float) -> Unit = { idx, db ->
+        onBandLevelChanged(idx.toShort(), EqualizerPresets.gainDbToMb(db))
+    },
+    onSavePreset: (String) -> Unit = {},
+    onRenamePreset: (String, String) -> Unit = { _, _ -> },
+    onDeletePreset: (String) -> Unit = {}
 ) {
-    val scrollState = rememberScrollState()
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val appColors = rememberPlayerPopupColors()
-    val isDark = appColors.isDark
+    val haptic = LocalHapticFeedback.current
 
-    Dialog(onDismissRequest = onDismiss) {
-        PlayerPopupTheme(appColors) {
+    var nameDialogFor by remember { mutableStateOf<String?>(null) }
+    var deleteConfirmFor by remember { mutableStateOf<String?>(null) }
+
+    var gains by remember(effectsState.bands) {
+        mutableStateOf(
+            FloatArray(EQ_BAND_FREQS_HZ.size) { index ->
+                effectsState.bands.getOrNull(index)?.gainDb
+                    ?.takeIf { it.isFinite() }
+                    ?.coerceIn(-EQ_MAX_GAIN_DB, EQ_MAX_GAIN_DB)
+                    ?: 0f
+            }
+        )
+    }
+
+    val faderAlpha by animateFloatAsState(
+        targetValue = if (effectsState.isEnabled) 1f else 0.42f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "eqFaderAlpha"
+    )
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = appColors.cardBackground,
+        dragHandle = {
             Surface(
-                shape = RoundedCornerShape(24.dp),
-                color = appColors.cardBackground,
+                shape = RoundedCornerShape(50),
+                color = appColors.textMuted.copy(alpha = 0.4f),
+                modifier = Modifier
+                    .padding(top = 12.dp, bottom = 6.dp)
+                    .size(width = 38.dp, height = 4.dp)
+            ) {}
+        }
+    ) {
+        PlayerPopupTheme(appColors) {
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 12.dp)
-                    .shadow(
-                        elevation = 22.dp,
-                        shape = RoundedCornerShape(24.dp),
-                        spotColor = Color.Black.copy(alpha = if (isDark) 0.55f else 0.12f)
-                    )
-                    .testTag("equalizer_dialog")
+                    .widthIn(max = 640.dp)
+                    .align(Alignment.CenterHorizontally)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 18.dp)
+                    .navigationBarsPadding()
+                    .testTag("equalizer_dialog"),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(scrollState)
-                        .padding(20.dp)
+                // HEADER
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    // HEADER WITH MASTER SWITCH
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (effectsState.isEnabled) appColors.primaryAccent.copy(alpha = 0.2f)
+                                    else appColors.cardBackgroundElevated
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.GraphicEq,
+                                contentDescription = null,
+                                tint = if (effectsState.isEnabled) appColors.primaryAccent else appColors.textMuted,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column {
+                            Text(
+                                text = "15-Band Equalizer",
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    color = appColors.textPrimary
+                                )
+                            )
+                            Text(
+                                text = if (effectsState.isEnabled) "ISO 2/3-octave real-time DSP" else "Original audio passes through",
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    color = if (effectsState.isEnabled) appColors.primaryAccent else appColors.textMuted,
+                                    fontSize = 11.5.sp
+                                )
+                            )
+                        }
+                    }
+
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onReset()
+                            },
+                            enabled = effectsState.isEnabled,
+                            modifier = Modifier.testTag("equalizer_reset_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.RestartAlt,
+                                contentDescription = "Reset to Default",
+                                tint = if (effectsState.isEnabled) appColors.textSecondary else appColors.textMuted.copy(alpha = 0.4f),
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = "Reset",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (effectsState.isEnabled) appColors.textSecondary else appColors.textMuted.copy(alpha = 0.4f)
+                            )
+                        }
+                        com.example.ui.theme.AccentSwitch(
+                            checked = effectsState.isEnabled,
+                            onCheckedChange = { enabled ->
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onEnableChanged(enabled)
+                            },
+                            colors = playerPopupSwitchColors(appColors),
+                            modifier = Modifier.testTag("equalizer_master_switch")
+                        )
+                    }
+                }
+
+                // LIVE DYNAMIC FREQUENCY RESPONSE CURVE
+                EqualizerCurveGraph(
+                    gains = gains,
+                    enabled = effectsState.isEnabled
+                )
+
+                // 15-BAND HARDWARE ACOUSTIC FADER BOARD
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = appColors.cardBackgroundElevated,
+                    border = BorderStroke(1.dp, appColors.cardBorder),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 14.dp)
+                            .alpha(faderAlpha)
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        if (effectsState.isEnabled) appColors.primaryAccent.copy(alpha = 0.2f)
-                                        else appColors.cardBackgroundElevated
-                                    ),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.GraphicEq,
-                                    contentDescription = null,
-                                    tint = if (effectsState.isEnabled) appColors.primaryAccent else appColors.textMuted,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column {
-                                Text(
-                                    text = "Audio Equalizer & FX",
-                                    style = MaterialTheme.typography.titleMedium.copy(
-                                        fontWeight = FontWeight.Bold,
-                                        color = appColors.textPrimary
-                                    )
-                                )
-                                Text(
-                                    text = if (effectsState.isEnabled) "Real-time DSP Active" else "Effects Bypassed",
-                                    style = MaterialTheme.typography.bodySmall.copy(
-                                        color = if (effectsState.isEnabled) appColors.primaryAccent else appColors.textMuted,
-                                        fontSize = 11.sp
-                                    )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "+8 dB (Boost)",
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = appColors.primaryAccent
+                            )
+                            Text(
+                                text = "Swipe across 15 bands",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = appColors.textMuted
+                            )
+                            Text(
+                                text = "-8 dB (Cut)",
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = appColors.secondaryAccent
+                            )
+                        }
+
+                        Spacer(Modifier.height(10.dp))
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 14.dp)
+                                .testTag("equalizer_fader_board"),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            EQ_BAND_FREQS_HZ.forEachIndexed { index, hz ->
+                                EqHardwareFader(
+                                    gainDb = gains[index],
+                                    hz = hz,
+                                    enabled = effectsState.isEnabled,
+                                    onGainChange = { value ->
+                                        gains = gains.copyOf().also { it[index] = value }
+                                        onBandPreview(index, value)
+                                    },
+                                    onChangeFinished = {
+                                        onBandCommit(index, gains[index])
+                                    }
                                 )
                             }
                         }
-
-                    com.example.ui.theme.AccentSwitch(
-                        checked = effectsState.isEnabled,
-                        onCheckedChange = onEnableChanged,
-                        colors = playerPopupSwitchColors(appColors),
-                        modifier = Modifier.testTag("equalizer_master_switch")
-                    )
+                    }
                 }
 
-                Spacer(modifier = Modifier.height(16.dp))
+                // CURATED 15-BAND PRESETS
+                Text(
+                    text = "PRESETS",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        color = appColors.textMuted,
+                        letterSpacing = 1.2.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                )
 
-                // PRESETS FLOW ROW
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    effectsState.availablePresets.forEach { preset ->
+                        val isSelected = effectsState.selectedPreset.equals(preset, ignoreCase = true)
+                        EqPresetChip(
+                            label = preset,
+                            selected = isSelected,
+                            eqEnabled = effectsState.isEnabled,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                if (!effectsState.isEnabled) onEnableChanged(true)
+                                onPresetSelected(preset)
+                            }
+                        )
+                    }
+                    if (effectsState.selectedPreset.equals(EqualizerPresets.CUSTOM_NAME, ignoreCase = true)) {
+                        EqPresetChip(
+                            label = EqualizerPresets.CUSTOM_NAME,
+                            selected = true,
+                            eqEnabled = effectsState.isEnabled,
+                            onClick = {}
+                        )
+                    }
+                }
+
+                // SAVED USER PRESETS
+                val canSaveMore = effectsState.userPresets.size < MAX_USER_EQ_PRESETS
+                val activeIsUserPreset = effectsState.isUserPreset(effectsState.selectedPreset)
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "PRESETS",
+                        text = "MY PRESETS  ${effectsState.userPresets.size}/$MAX_USER_EQ_PRESETS",
                         style = MaterialTheme.typography.labelSmall.copy(
                             color = appColors.textMuted,
                             letterSpacing = 1.2.sp,
                             fontWeight = FontWeight.Bold
                         )
                     )
-
-                    IconButton(
-                        onClick = onReset,
-                        enabled = effectsState.isEnabled,
-                        modifier = Modifier.size(28.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.RestartAlt,
-                            contentDescription = "Reset to Flat",
-                            tint = if (effectsState.isEnabled) appColors.textSecondary else appColors.textMuted.copy(alpha = 0.4f),
-                            modifier = Modifier.size(18.dp)
-                        )
+                    if (activeIsUserPreset) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            TextButton(onClick = { nameDialogFor = effectsState.selectedPreset }) {
+                                Text("Rename", fontSize = 11.5.sp, color = appColors.primaryAccent, fontWeight = FontWeight.SemiBold)
+                            }
+                            TextButton(onClick = { deleteConfirmFor = effectsState.selectedPreset }) {
+                                Text("Delete", fontSize = 11.5.sp, color = Color(0xFFEF4444), fontWeight = FontWeight.SemiBold)
+                            }
+                        }
                     }
                 }
 
-                Spacer(modifier = Modifier.height(8.dp))
-
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    effectsState.availablePresets.forEach { preset ->
-                        val isSelected = effectsState.selectedPreset.equals(preset, ignoreCase = true)
-                        Surface(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(16.dp))
-                                .bouncyClickable {
-                                    if (!effectsState.isEnabled) {
-                                        onEnableChanged(true)
-                                    }
-                                    onPresetSelected(preset)
-                                },
-                            color = if (isSelected && effectsState.isEnabled) appColors.primaryAccent
-                                    else if (isSelected) appColors.primaryAccent.copy(alpha = 0.2f)
-                                    else appColors.cardBackgroundElevated.copy(alpha = 0.85f),
-                            border = if (isSelected && effectsState.isEnabled) BorderStroke(1.dp, appColors.primaryAccent)
-                                     else LiquidGlass.border(appColors, 1.dp, 0.35f),
-                            shape = RoundedCornerShape(16.dp)
+                    effectsState.userPresets.forEach { preset ->
+                        val isSelected = effectsState.selectedPreset.equals(preset.name, ignoreCase = true)
+                        EqPresetChip(
+                            label = preset.name,
+                            selected = isSelected,
+                            eqEnabled = effectsState.isEnabled,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                if (!effectsState.isEnabled) onEnableChanged(true)
+                                onPresetSelected(preset.name)
+                            }
+                        )
+                    }
+                    Surface(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(16.dp))
+                            .bouncyClickable {
+                                if (canSaveMore) nameDialogFor = ""
+                            }
+                            .testTag("equalizer_save_preset_chip"),
+                        color = appColors.cardBackgroundElevated.copy(alpha = if (canSaveMore) 0.9f else 0.45f),
+                        border = BorderStroke(1.dp, appColors.primaryAccent.copy(alpha = if (canSaveMore) 0.5f else 0.2f)),
+                        shape = RoundedCornerShape(16.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                         ) {
+                            Icon(
+                                imageVector = Icons.Default.Add,
+                                contentDescription = null,
+                                tint = if (canSaveMore) appColors.primaryAccent else appColors.textMuted,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
                             Text(
-                                text = preset,
-                                color = if (isSelected && effectsState.isEnabled) appColors.onPrimaryAccent else appColors.textSecondary,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                fontSize = 12.sp,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                text = "Save Current",
+                                color = if (canSaveMore) appColors.primaryAccent else appColors.textMuted,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.sp
                             )
                         }
                     }
                 }
 
-                Spacer(modifier = Modifier.height(18.dp))
-
-                // BASS BOOST & 3D VIRTUALIZER CONTROLS
+                // ACOUSTIC ENHANCERS (BASS BOOST & 3D VIRTUALIZER)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    // Bass Boost Card
                     Card(
                         shape = RoundedCornerShape(14.dp),
                         colors = CardDefaults.cardColors(containerColor = appColors.cardBackgroundElevated),
@@ -234,14 +430,14 @@ fun EqualizerDialog(
                                     fontWeight = FontWeight.SemiBold
                                 )
                                 Text(
-                                    text = "${(effectsState.bassBoostStrength / 10)}%",
+                                    text = "${effectsState.bassBoostStrength / 10}%",
                                     color = appColors.primaryAccent,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold
                                 )
                             }
                             AppSlider(
-                                value = (effectsState.bassBoostStrength / 1000f),
+                                value = effectsState.bassBoostStrength / 1000f,
                                 onValueChange = { onBassBoostChanged((it * 1000).toInt()) },
                                 enabled = effectsState.isEnabled,
                                 accent = appColors.primaryAccent,
@@ -250,7 +446,6 @@ fun EqualizerDialog(
                         }
                     }
 
-                    // Virtualizer Card
                     Card(
                         shape = RoundedCornerShape(14.dp),
                         colors = CardDefaults.cardColors(containerColor = appColors.cardBackgroundElevated),
@@ -270,14 +465,14 @@ fun EqualizerDialog(
                                     fontWeight = FontWeight.SemiBold
                                 )
                                 Text(
-                                    text = "${(effectsState.virtualizerStrength / 10)}%",
+                                    text = "${effectsState.virtualizerStrength / 10}%",
                                     color = appColors.secondaryAccent,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold
                                 )
                             }
                             AppSlider(
-                                value = (effectsState.virtualizerStrength / 1000f),
+                                value = effectsState.virtualizerStrength / 1000f,
                                 onValueChange = { onVirtualizerChanged((it * 1000).toInt()) },
                                 enabled = effectsState.isEnabled,
                                 accent = appColors.secondaryAccent,
@@ -287,36 +482,18 @@ fun EqualizerDialog(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(18.dp))
-
-                // ADJUSTABLE FREQUENCY BANDS
                 Text(
-                    text = "FREQUENCY BANDS (REAL-TIME)",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        color = appColors.textMuted,
-                        letterSpacing = 1.2.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                )
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    text = when {
+                        !effectsState.isEnabled -> "Turn on the equalizer to shape playback live"
+                        effectsState.selectedPreset.equals(EqualizerPresets.CUSTOM_NAME, ignoreCase = true) ->
+                            "Custom profile • drag any band up or down"
+                        else -> "${effectsState.selectedPreset} active • drag any band to fine-tune"
+                    },
+                    fontSize = 11.5.sp,
+                    color = appColors.textMuted,
+                    textAlign = TextAlign.Center,
                     modifier = Modifier.fillMaxWidth()
-                ) {
-                    effectsState.bands.forEach { band ->
-                        BandSliderRow(
-                            band = band,
-                            isEnabled = effectsState.isEnabled,
-                            onLevelChange = { newLevel ->
-                                onBandLevelChanged(band.index, newLevel)
-                            }
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(16.dp))
+                )
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -331,58 +508,63 @@ fun EqualizerDialog(
                     }
                 }
             }
-        }
+
+            nameDialogFor?.let { renaming ->
+                EqPresetNameDialog(
+                    userPresets = effectsState.userPresets,
+                    renaming = renaming.ifEmpty { null },
+                    onDismiss = { nameDialogFor = null },
+                    onConfirm = { newName ->
+                        if (renaming.isEmpty()) onSavePreset(newName) else onRenamePreset(renaming, newName)
+                        nameDialogFor = null
+                    }
+                )
+            }
+
+            deleteConfirmFor?.let { name ->
+                EqDeletePresetDialog(
+                    presetName = name,
+                    onDismiss = { deleteConfirmFor = null },
+                    onConfirm = {
+                        onDeletePreset(name)
+                        deleteConfirmFor = null
+                    }
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun BandSliderRow(
-    band: BandState,
-    isEnabled: Boolean,
-    onLevelChange: (Short) -> Unit
+private fun EqPresetChip(
+    label: String,
+    selected: Boolean,
+    eqEnabled: Boolean,
+    onClick: () -> Unit
 ) {
-    val appColors = LocalAppColors.current
-    val rangeSpan = (band.maxLevelMb - band.minLevelMb).toFloat().coerceAtLeast(1f)
-    val sliderValue = ((band.levelMb - band.minLevelMb) / rangeSpan).coerceIn(0f, 1f)
-
-    Row(
+    val appColors = com.example.ui.theme.LocalAppColors.current
+    Surface(
         modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .background(appColors.inputBackground)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .clip(RoundedCornerShape(16.dp))
+            .bouncyClickable(onClick = onClick),
+        color = when {
+            selected && eqEnabled -> appColors.primaryAccent
+            selected -> appColors.primaryAccent.copy(alpha = 0.22f)
+            else -> appColors.cardBackgroundElevated.copy(alpha = 0.88f)
+        },
+        border = if (selected && eqEnabled) {
+            BorderStroke(1.dp, appColors.primaryAccent)
+        } else {
+            LiquidGlass.border(appColors, 1.dp, 0.35f)
+        },
+        shape = RoundedCornerShape(16.dp)
     ) {
-        // Frequency Label
         Text(
-            text = band.displayFrequency,
+            text = label,
+            color = if (selected && eqEnabled) appColors.onPrimaryAccent else appColors.textSecondary,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
             fontSize = 12.sp,
-            fontWeight = FontWeight.Bold,
-            color = if (isEnabled) appColors.textPrimary else appColors.textMuted,
-            modifier = Modifier.width(48.dp)
-        )
-
-        // Frequency Slider
-        AppSlider(
-            value = sliderValue,
-            onValueChange = { fraction ->
-                val newMb = (band.minLevelMb + (fraction * rangeSpan)).toInt().toShort()
-                onLevelChange(newMb)
-            },
-            enabled = isEnabled,
-            accent = appColors.primaryAccent,
-            modifier = Modifier.weight(1f)
-        )
-
-        // Level dB Label
-        Text(
-            text = band.displayLevelDb,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = if (isEnabled) appColors.primaryAccent else appColors.textMuted,
-            textAlign = TextAlign.End,
-            modifier = Modifier.width(54.dp)
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
         )
     }
 }

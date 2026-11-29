@@ -30,15 +30,12 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Monitor
 import androidx.compose.material.icons.filled.Tag
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Dns
-import androidx.compose.material.icons.filled.DataUsage
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.Speed
-import androidx.compose.material.icons.filled.AutoDelete
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.DeleteSweep
@@ -267,11 +264,8 @@ fun OtherSettingsPage(
                 }
                 if (performanceSettings.highPerformanceEnabled) {
                     HorizontalDivider(Modifier.padding(vertical = 12.dp), color = dividerColor)
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        SettingsOptionIcon(Icons.Default.Monitor, size = 30.dp)
-                        Text(stringResource(R.string.settings_preferred_rate), fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold, color = appColors.textPrimary)
-                    }
+                    Text(stringResource(R.string.settings_preferred_rate), fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold, color = appColors.textPrimary)
                     Text(
                         "Uses the nearest supported rate at your current resolution. Turn off to let Android choose automatically.",
                         fontSize = 11.sp, color = appColors.textMuted,
@@ -449,8 +443,6 @@ fun OtherSettingsPage(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                     ) {
-                        SettingsOptionIcon(Icons.Default.AutoDelete, size = 36.dp)
-                        Spacer(Modifier.width(10.dp))
                         Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                             Text(
                                 text = "Smart Auto-Trim",
@@ -478,17 +470,13 @@ fun OtherSettingsPage(
 
                 Spacer(modifier = Modifier.height(8.dp))
 
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    SettingsOptionIcon(Icons.Default.DataUsage, size = 30.dp)
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = "Max Cache Limit",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = appColors.textPrimary,
-                        modifier = Modifier.padding(top = 4.dp, bottom = 6.dp)
-                    )
-                }
+                Text(
+                    text = "Max Cache Limit",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = appColors.textPrimary,
+                    modifier = Modifier.padding(top = 4.dp, bottom = 6.dp)
+                )
                 CacheQuotaSlider(cacheStats.maxQuotaBytes, SmartCacheManager::setQuota)
 
                 Spacer(modifier = Modifier.height(14.dp))
@@ -531,7 +519,12 @@ fun OtherSettingsPage(
                                 color = accentColor
                             )
                         } else {
-                            SettingsOptionIcon(Icons.Default.AutoAwesome, size = 24.dp)
+                            Icon(
+                                imageVector = Icons.Default.AutoAwesome,
+                                contentDescription = null,
+                                tint = accentColor,
+                                modifier = Modifier.size(16.dp)
+                            )
                         }
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
@@ -551,7 +544,12 @@ fun OtherSettingsPage(
                         ),
                         modifier = Modifier.weight(1f).height(44.dp).testTag("button_clear_cache")
                     ) {
-                        SettingsOptionIcon(Icons.Default.DeleteSweep, size = 24.dp, accent = Color(0xFFEF4444))
+                        Icon(
+                            imageVector = Icons.Default.DeleteSweep,
+                            contentDescription = null,
+                            tint = Color(0xFFEF4444),
+                            modifier = Modifier.size(16.dp)
+                        )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = stringResource(R.string.settings_clear_cache),

@@ -11,13 +11,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.SwitchAccount
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.PersonRemove
-import androidx.compose.material.icons.filled.ManageAccounts
-import androidx.compose.material.icons.filled.Login
-import androidx.compose.material.icons.filled.LinkOff
-import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.SyncAlt
 import androidx.compose.material.icons.filled.Straighten
@@ -107,7 +100,7 @@ fun AccountsConnectionsPage(modifier: Modifier = Modifier) {
                         { action { store.change { it.copy(selectedYouTube = account.id) } } },
                         colors = RadioButtonDefaults.colors(selectedColor = ConnectionService.YouTube.accent))
                     Text(account.name, color = colors.textPrimary, modifier = Modifier.weight(1f).padding(end = 8.dp))
-                    ConnectionActionButton("Remove", icon = Icons.Default.PersonRemove, enabled = !clearingYouTube, onClick = {
+                    ConnectionActionButton("Remove", enabled = !clearingYouTube, onClick = {
                         clearingYouTube = true
                         action {
                             try {
@@ -122,11 +115,10 @@ fun AccountsConnectionsPage(modifier: Modifier = Modifier) {
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (state.youtube.isEmpty()) ConnectionActionButton("Connect", { signIn("youtube") },
-                    Modifier.testTag("connect_youtube"), enabled = ready && !clearingYouTube, primary = true, icon = Icons.Default.Login)
+                    Modifier.testTag("connect_youtube"), enabled = ready && !clearingYouTube, primary = true)
                 if (state.activeYouTube != null) {
-                    ConnectionActionButton("Choose profile", { signIn("youtube", manage = true) }, enabled = !clearingYouTube,
-                        icon = Icons.Default.SwitchAccount)
-                    ConnectionActionButton("Library", { library = "youtube" }, icon = Icons.Default.FolderOpen)
+                    ConnectionActionButton("Choose profile", { signIn("youtube", manage = true) }, enabled = !clearingYouTube)
+                    ConnectionActionButton("Library", { library = "youtube" })
                 }
             }
             state.activeYouTube?.let { account ->
@@ -148,11 +140,10 @@ fun AccountsConnectionsPage(modifier: Modifier = Modifier) {
                 color = colors.textSecondary)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 ConnectionActionButton(if (fm.session.isBlank()) "Connect" else "Account settings", { lastFmDialog = true },
-                    Modifier.testTag("connect_lastfm"), enabled = ready, primary = true,
-                    icon = if (fm.session.isBlank()) Icons.Default.Login else Icons.Default.ManageAccounts)
+                    Modifier.testTag("connect_lastfm"), enabled = ready, primary = true)
                 if (fm.session.isNotBlank() || fm.username.isNotBlank()) ConnectionActionButton("Disconnect", { action {
                     store.change { it.copy(lastFm = LastFmConnection()) }; ScrobbleOutbox.get(context).clear()
-                } }, icon = Icons.Default.LinkOff)
+                } })
             }
             if (fm.session.isNotBlank()) {
                 ConnectionToggle(Icons.Default.SyncAlt, "Scrobbling", "Send qualified plays to your Last.fm profile", fm.enabled) { value ->
@@ -175,11 +166,10 @@ fun AccountsConnectionsPage(modifier: Modifier = Modifier) {
             Text(if (state.spotify == null) "Not connected" else "Connected", color = colors.textSecondary)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 ConnectionActionButton(if (state.spotify == null) "Connect" else "Reconnect", { signIn("spotify") },
-                    Modifier.testTag("connect_spotify"), enabled = ready && !clearingSpotify, primary = true,
-                    icon = if (state.spotify == null) Icons.Default.Login else Icons.Default.Refresh)
+                    Modifier.testTag("connect_spotify"), enabled = ready && !clearingSpotify, primary = true)
                 if (state.spotify != null) {
-                    ConnectionActionButton("Library", { library = "spotify" }, icon = Icons.Default.FolderOpen)
-                    ConnectionActionButton("Disconnect", enabled = !clearingSpotify, icon = Icons.Default.LinkOff, onClick = {
+                    ConnectionActionButton("Library", { library = "spotify" })
+                    ConnectionActionButton("Disconnect", enabled = !clearingSpotify, onClick = {
                         clearingSpotify = true
                         action {
                             try {

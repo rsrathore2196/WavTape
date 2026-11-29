@@ -70,6 +70,36 @@ class AudioPipelineRegressionTest {
         }
         assertTrue("Authentic high-shelf response", rms(16000) > rms(1000) * 1.05)
     }
+    @Test fun fifteenBandPeakingEqualizerShapesTargetFrequencies() {
+        fun rmsForCurve(frequency: Int, bands: List<BandState>): Double {
+            PsychoacousticAudioProcessor.settings.set(AudioEffectsState(isEnabled = true, bands = bands))
+            val processor = processor(C.ENCODING_PCM_FLOAT)
+            val input = ByteBuffer.allocateDirect(48000 * 8).order(ByteOrder.LITTLE_ENDIAN)
+            repeat(48000) {
+                val value = (sin(2 * PI * frequency * it / 48000) * 0.1).toFloat()
+                input.putFloat(value).putFloat(value)
+            }
+            input.flip(); processor.queueInput(input)
+            val result = processor.output.order(ByteOrder.LITTLE_ENDIAN)
+            var sum = 0.0
+            repeat(48000) { frame ->
+                val value = result.float; result.float
+                if (frame > 24000) sum += value.toDouble() * value
+            }
+            return sqrt(sum / 23999)
+        }
+        val boosted40Hz = AudioEffectsState().bands.map { band ->
+            when (band.centerFreqHz) {
+                40 -> band.copy(levelMb = 600)
+                2500 -> band.copy(levelMb = -600)
+                else -> band
+            }
+        }
+        assertTrue(
+            "15-band biquad filter bank must boost 40 Hz relative to cut 2.5 kHz",
+            rmsForCurve(40, boosted40Hz) > rmsForCurve(2500, boosted40Hz) * 2.5
+        )
+    }
     @Test fun liveToggleDoesNotNeedFlushOrLoseFrames() {
         val processor = processor(C.ENCODING_PCM_16BIT)
         val original = ByteArray(4096) { (it * 5).toByte() }

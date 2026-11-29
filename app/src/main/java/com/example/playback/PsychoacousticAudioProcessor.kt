@@ -6,79 +6,398 @@ import androidx.media3.common.audio.BaseAudioProcessor
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicReference
-import kotlin.math.*
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.log10
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.sqrt
+import kotlin.math.tanh
 
-/** Float biquad arithmetic for every PCM path, including DefaultAudioSink's float path.
- * Lives BEFORE the sink: Media3 1.5 skips its custom processor chain for float output.
- * Disabled/bypassed audio is copied byte-for-byte; settings change without a sink flush.
+/**
+ * 15-band ISO 2/3-octave float biquad equalizer + 8-stage Studio Master Clarity
+ * acoustic contouring engine for every PCM path (8/16/24/32-bit int & Float32).
+ *
+ * Lives BEFORE DefaultAudioSink so Media3's float path never skips DSP.
+ * Disabled/bypassed audio is copied byte-for-byte; live slider & preset changes
+ * apply smoothly at control rate without a sink flush.
  */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class PsychoacousticAudioProcessor : BaseAudioProcessor() {
     companion object {
         internal val settings = AtomicReference(AudioEffectsState())
         @Volatile internal var spatialEnabled = false
+
+        // Optimal Q = sqrt(2) eliminates resonant ripple between 2/3-octave ISO bands.
+        private const val EQ_Q = 1.4142135623730951
+        private const val EQ_COEFF_INTERVAL_FRAMES = 128
+        private const val EQ_HEADROOM_INTERVAL_FRAMES = 1024
+
+        // -0.5 dBFS ceiling protects against true-peak clipping while preserving dynamic punch.
+        private const val OUTPUT_CEILING = 0.944060876f
+        // -1.5 dBFS soft-knee threshold: perfectly linear below this.
+        private const val SOFT_KNEE_THRESHOLD = 0.841395141f
+        private const val LIMITER_ENGAGE_THRESHOLD = 1.25f
+        private const val EQ_PRE_LIMITER_BOOST_DB = 1.0f
+
+        // 8-stage Crystal Clear / Studio Master Clarity design constants
+        private const val CLARITY_BASS_GAIN_DB = 3.2
+        private const val CLARITY_LOW_MID_GAIN_DB = -3.0
+        private const val CLARITY_BOXINESS_GAIN_DB = -1.4
+        private const val CLARITY_PRESENCE_GAIN_DB = 3.8
+        private const val CLARITY_AIR_GAIN_DB = 4.8
+        private const val CLARITY_AIR_EXCITER_AMOUNT = 0.18f
+        private const val CLARITY_STEREO_WIDTH = 1.22f
+        private const val CLARITY_MAKEUP_GAIN = 1.04f
     }
-    private var last: AudioEffectsState? = null
-    private var filters = emptyArray<Biquad>()
-    private var gain = 1f
-    private var targetGain = 1f
-    private var width = 1f
-    private var targetWidth = 1f
-    private var equalizing = false
+
+    private var lastState: AudioEffectsState? = null
     private var lastSpatialEnabled = false
-    private var rampFrames = 512
-    private var settlingFrames = 0
-    private var attack = 1f / 48
-    private var release = 1f / 512
-    private var response = emptyArray<DoubleArray>()
+    private var equalizing = false
+
+    // 15-band (or dynamic band count) EQ biquads + smooth control-rate targets
+    private var eqFilters = emptyArray<Biquad>()
+    private var eqFreqsHz = DoubleArray(0)
+    private var currentEqGainsDb = FloatArray(0)
+    private var targetEqGainsDb = FloatArray(0)
+    private var activeBandMask = 0
+    private var eqUpdateCountdown = 0
+    private var eqHeadroomCountdown = 0
+    private var eqMaxBoostDb = 0f
+
+    // Independent Bass Boost stage (when user raises Bass Boost slider)
+    private var bassBoostFilter = Biquad(2)
+    private var currentBassBoostDb = 0f
+    private var targetBassBoostDb = 0f
+
+    // 8-stage Crystal Clear / Studio Master Clarity chain
+    private var subBassHighPass = Biquad(2)
+    private var bassFoundation = Biquad(2)
+    private var lowMidSeparation = Biquad(2)
+    private var boxinessControl = Biquad(2)
+    private var presenceDetail = Biquad(2)
+    private var airDetail = Biquad(2)
+    private var monoBassSideFilter = Biquad(1)
+    private var airExciterFilter = Biquad(2)
+    private var currentClarityWet = 0f
+    private var targetClarityWet = 0f
+    private var clarityChainActive = false
+
+    // Preamp headroom, stereo width, DC blocker, envelope limiter
+    private var currentPreampDb = 0f
+    private var currentPreampGain = 1f
+    private var targetLoudnessDb = 0f
+    private var currentWidth = 1f
+    private var targetWidth = 1f
+    private var limiterGain = 1f
+    private var dcBlockerR = 0.999
+    private var dcXPrev = DoubleArray(2)
+    private var dcYPrev = DoubleArray(2)
+
+    // Sample-rate derived smoothing constants
+    private var rampPerFrame = 1f / 2400f
+    private var eqGainSmoothing = 0.15f
+    private var limiterRelease = 0.001f
+
     private val spatial = StereoSpatializer()
-    // The sink may skip queueInput entirely during bypass. Clear EQ history here
-    // as well, so re-enabling the same preset cannot resurrect old samples.
+
+    // The sink may skip queueInput during bypass. Synchronize & clear history here
+    // so re-enabling cannot resurrect stale samples.
     internal val isProcessing: Boolean get() = synchronize(settings.get())
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
-        if (inputAudioFormat.encoding !in intArrayOf(C.ENCODING_PCM_8BIT, C.ENCODING_PCM_16BIT,
+        if (inputAudioFormat.encoding !in intArrayOf(
+                C.ENCODING_PCM_8BIT, C.ENCODING_PCM_16BIT,
                 C.ENCODING_PCM_24BIT, C.ENCODING_PCM_32BIT, C.ENCODING_PCM_FLOAT,
-                C.ENCODING_PCM_16BIT_BIG_ENDIAN, C.ENCODING_PCM_24BIT_BIG_ENDIAN, C.ENCODING_PCM_32BIT_BIG_ENDIAN))
+                C.ENCODING_PCM_16BIT_BIG_ENDIAN, C.ENCODING_PCM_24BIT_BIG_ENDIAN, C.ENCODING_PCM_32BIT_BIG_ENDIAN
+            )
+        ) {
             throw AudioProcessor.UnhandledAudioFormatException(inputAudioFormat)
+        }
         return inputAudioFormat
     }
 
     override fun onFlush() {
-        filters = Array(7) { Biquad(inputAudioFormat.channelCount.coerceAtLeast(1)) }
-        last = null; equalizing = false; gain = 1f; width = 1f; settlingFrames = 0
-        rampFrames = (inputAudioFormat.sampleRate * .010).roundToInt().coerceAtLeast(1)
-        attack = (1.0 - exp(-1.0 / (inputAudioFormat.sampleRate * .001))).toFloat()
-        release = (1.0 - exp(-1.0 / (inputAudioFormat.sampleRate * .020))).toFloat()
-        // Trigonometry is shared by all response checks and never repeated per sample.
-        response = Array(258) { i ->
-            val omega = when (i) {
-                0 -> 0.0
-                257 -> PI
-                else -> 2.0 * PI * 10.0 * (inputAudioFormat.sampleRate * .05).pow((i - 1) / 255.0) / inputAudioFormat.sampleRate
-            }
-            doubleArrayOf(cos(omega), sin(omega), cos(2 * omega), sin(2 * omega))
+        val channels = inputAudioFormat.channelCount.coerceAtLeast(1)
+        val rate = inputAudioFormat.sampleRate.coerceAtLeast(8000).toDouble()
+
+        allocateEqBands(EQ_BAND_FREQS_HZ.size, channels)
+        bassBoostFilter = Biquad(channels)
+        currentBassBoostDb = 0f
+        targetBassBoostDb = 0f
+
+        subBassHighPass = Biquad(channels).apply { setHighPass(rate, 24.0, 0.7071067811865476) }
+        bassFoundation = Biquad(channels).apply { setPeaking(rate, 72.0, 0.80, CLARITY_BASS_GAIN_DB) }
+        lowMidSeparation = Biquad(channels).apply { setPeaking(rate, 280.0, 0.90, CLARITY_LOW_MID_GAIN_DB) }
+        boxinessControl = Biquad(channels).apply { setPeaking(rate, 750.0, 0.85, CLARITY_BOXINESS_GAIN_DB) }
+        presenceDetail = Biquad(channels).apply { setPeaking(rate, 3400.0, 0.85, CLARITY_PRESENCE_GAIN_DB) }
+        airDetail = Biquad(channels).apply { setHighShelf(rate, 10500.0, 0.85, CLARITY_AIR_GAIN_DB) }
+        monoBassSideFilter = Biquad(1).apply { setHighPass(rate, 130.0, 0.7071067811865476) }
+        airExciterFilter = Biquad(channels).apply { setHighPass(rate, 6000.0, 0.7071067811865476) }
+
+        rampPerFrame = (1.0 / (rate * 0.050)).toFloat().coerceAtLeast(1e-5f)
+        eqGainSmoothing = (1.0 - exp(-EQ_COEFF_INTERVAL_FRAMES.toDouble() / (rate * 0.010))).toFloat()
+        limiterRelease = (1.0 - exp(-1.0 / (rate * 0.150))).toFloat()
+        dcBlockerR = exp(-2.0 * PI * 10.0 / rate)
+        dcXPrev = DoubleArray(channels)
+        dcYPrev = DoubleArray(channels)
+
+        resetDspState()
+        lastState = null
+        lastSpatialEnabled = false
+        equalizing = false
+        spatial.configure(inputAudioFormat.sampleRate, channels)
+    }
+
+    private fun allocateEqBands(count: Int, channels: Int) {
+        val safeCount = count.coerceAtLeast(1)
+        eqFilters = Array(safeCount) { Biquad(channels) }
+        eqFreqsHz = DoubleArray(safeCount) { i ->
+            EQ_BAND_FREQS_HZ.getOrElse(i) { 1000 }.toDouble()
         }
-        spatial.configure(inputAudioFormat.sampleRate, inputAudioFormat.channelCount)
+        currentEqGainsDb = FloatArray(safeCount)
+        targetEqGainsDb = FloatArray(safeCount)
+        activeBandMask = 0
+        eqMaxBoostDb = 0f
+    }
+
+    private fun resetDspState() {
+        eqFilters.forEach { it.clear(); it.setIdentity() }
+        currentEqGainsDb.fill(0f)
+        targetEqGainsDb.fill(0f)
+        activeBandMask = 0
+        eqUpdateCountdown = 0
+        eqHeadroomCountdown = 0
+        eqMaxBoostDb = 0f
+
+        bassBoostFilter.clear()
+        bassBoostFilter.setIdentity()
+        currentBassBoostDb = 0f
+        targetBassBoostDb = 0f
+
+        subBassHighPass.clear()
+        bassFoundation.clear()
+        lowMidSeparation.clear()
+        boxinessControl.clear()
+        presenceDetail.clear()
+        airDetail.clear()
+        monoBassSideFilter.clear()
+        airExciterFilter.clear()
+        currentClarityWet = 0f
+        targetClarityWet = 0f
+        clarityChainActive = false
+
+        currentPreampDb = 0f
+        currentPreampGain = 1f
+        targetLoudnessDb = 0f
+        currentWidth = 1f
+        targetWidth = 1f
+        limiterGain = 1f
+        dcXPrev.fill(0.0)
+        dcYPrev.fill(0.0)
     }
 
     private fun synchronize(state: AudioEffectsState): Boolean {
         val spatialRequested = spatialEnabled
         spatial.setEnabled(spatialRequested)
-        val active = state.isEnabled && (state.bands.any { it.levelMb.toInt() != 0 &&
-            it.centerFreqHz > 0 && it.centerFreqHz < inputAudioFormat.sampleRate * .5 } ||
-            state.crystalClarityEnabled || state.bassBoostStrength > 0 || state.loudnessGainMb > 0 ||
-            state.virtualizerStrength > 0 && !spatialRequested && inputAudioFormat.channelCount == 2)
+        val rate = inputAudioFormat.sampleRate.coerceAtLeast(8000)
+        val nyquistLimit = rate * 0.45
+        val active = state.isEnabled && (
+            state.bands.any { it.levelMb.toInt() != 0 && it.centerFreqHz > 0 && it.centerFreqHz < nyquistLimit } ||
+                state.crystalClarityEnabled ||
+                state.bassBoostStrength > 0 ||
+                state.loudnessGainMb > 0 ||
+                (state.virtualizerStrength > 0 && !spatialRequested && inputAudioFormat.channelCount == 2)
+            )
         if (!active) {
             if (equalizing) {
-                filters.forEach { it.reset() }
-                gain = 1f; targetGain = 1f; width = 1f; targetWidth = 1f; settlingFrames = 0
+                resetDspState()
             }
-        } else if (!equalizing || last != state || lastSpatialEnabled != spatialRequested) prepare(state, spatialRequested)
+        } else if (!equalizing || lastState != state || lastSpatialEnabled != spatialRequested) {
+            prepareTargets(state, spatialRequested, snapImmediately = !equalizing)
+        }
         equalizing = active
-        last = state
+        lastState = state
         lastSpatialEnabled = spatialRequested
         return active || spatial.active
+    }
+
+    private fun prepareTargets(state: AudioEffectsState, spatialRequested: Boolean, snapImmediately: Boolean) {
+        val channels = inputAudioFormat.channelCount.coerceAtLeast(1)
+        val rate = inputAudioFormat.sampleRate.coerceAtLeast(8000).toDouble()
+        val nyquistLimit = rate * 0.45
+
+        val bandCount = state.bands.size.coerceAtLeast(1)
+        if (eqFilters.size != bandCount) {
+            allocateEqBands(bandCount, channels)
+        }
+
+        for (i in 0 until bandCount) {
+            val band = state.bands.getOrNull(i)
+            val freq = band?.centerFreqHz?.toDouble() ?: EQ_BAND_FREQS_HZ.getOrElse(i) { 1000 }.toDouble()
+            val freqChanged = abs(eqFreqsHz[i] - freq) > 0.5
+            eqFreqsHz[i] = freq
+            val rawDb = if (state.isEnabled && freq > 0.0 && freq < nyquistLimit) {
+                (band?.levelMb ?: 0) / 100f
+            } else 0f
+            targetEqGainsDb[i] = rawDb.coerceIn(-15f, 15f)
+            if (snapImmediately || freqChanged) {
+                currentEqGainsDb[i] = targetEqGainsDb[i]
+                if (abs(currentEqGainsDb[i]) >= 0.0005f) {
+                    eqFilters[i].setPeaking(rate, freq, EQ_Q, currentEqGainsDb[i].toDouble())
+                } else {
+                    eqFilters[i].setIdentity()
+                    eqFilters[i].clear()
+                }
+            }
+        }
+
+        targetBassBoostDb = if (state.isEnabled) (state.bassBoostStrength.coerceIn(0, 1000) / 1000f) * 4.5f else 0f
+        if (snapImmediately) {
+            currentBassBoostDb = targetBassBoostDb
+            if (currentBassBoostDb >= 0.005f) {
+                bassBoostFilter.setPeaking(rate, 60.0, 0.85, currentBassBoostDb.toDouble())
+            } else {
+                bassBoostFilter.setIdentity()
+                bassBoostFilter.clear()
+            }
+        }
+
+        targetClarityWet = if (state.isEnabled && state.crystalClarityEnabled) 1f else 0f
+        if (targetClarityWet > 0f) clarityChainActive = true
+        if (snapImmediately) {
+            currentClarityWet = targetClarityWet
+        }
+
+        targetLoudnessDb = if (state.isEnabled) state.loudnessGainMb.coerceIn(0, 800) / 100f else 0f
+
+        targetWidth = 1f + if (!spatialRequested && channels == 2) {
+            (state.virtualizerStrength.coerceIn(0, 1000) / 1000f) * 0.30f
+        } else 0f
+        if (snapImmediately) currentWidth = targetWidth
+
+        eqUpdateCountdown = 0
+        eqHeadroomCountdown = 0
+        if (snapImmediately) {
+            recomputeActiveMaskAndHeadroom(rate, snapPreamp = true)
+        }
+    }
+
+    private fun updateControlRate(rate: Double) {
+        var coeffChanged = false
+        var nextMask = 0
+        for (i in eqFilters.indices) {
+            val target = targetEqGainsDb[i]
+            val prev = currentEqGainsDb[i]
+            var cur = prev + (target - prev) * eqGainSmoothing
+            if (abs(target - cur) < 0.0005f) cur = target
+            currentEqGainsDb[i] = cur
+            if (abs(cur - prev) > 1e-6f) {
+                coeffChanged = true
+                if (abs(cur) >= 0.0005f) {
+                    eqFilters[i].setPeaking(rate, eqFreqsHz[i], EQ_Q, cur.toDouble())
+                } else {
+                    eqFilters[i].setIdentity()
+                }
+            }
+            if (abs(cur) >= 0.0005f || abs(target) >= 0.0005f) {
+                nextMask = nextMask or (1 shl i)
+            }
+        }
+
+        // Clear state on bands that just became inactive
+        val deactivated = activeBandMask and nextMask.inv()
+        if (deactivated != 0) {
+            for (i in eqFilters.indices) {
+                if ((deactivated and (1 shl i)) != 0) {
+                    eqFilters[i].clear()
+                }
+            }
+        }
+        activeBandMask = nextMask
+
+        // Smooth Bass Boost coefficient
+        val prevBass = currentBassBoostDb
+        var curBass = prevBass + (targetBassBoostDb - prevBass) * eqGainSmoothing
+        if (abs(targetBassBoostDb - curBass) < 0.001f) curBass = targetBassBoostDb
+        currentBassBoostDb = curBass
+        if (abs(curBass - prevBass) > 1e-5f) {
+            coeffChanged = true
+            if (curBass >= 0.005f) {
+                bassBoostFilter.setPeaking(rate, 60.0, 0.85, curBass.toDouble())
+            } else {
+                bassBoostFilter.setIdentity()
+                bassBoostFilter.clear()
+            }
+        }
+
+        if (activeBandMask == 0 && currentBassBoostDb < 0.005f) {
+            eqMaxBoostDb = 0f
+            eqHeadroomCountdown = 0
+        } else if (coeffChanged && eqHeadroomCountdown <= 0) {
+            eqMaxBoostDb = measurePeakBoostDb(rate)
+            eqHeadroomCountdown = EQ_HEADROOM_INTERVAL_FRAMES
+        } else {
+            eqHeadroomCountdown -= EQ_COEFF_INTERVAL_FRAMES
+        }
+
+        val eqHeadroomDb = if (activeBandMask != 0 || currentBassBoostDb >= 0.005f) {
+            -max(0f, eqMaxBoostDb - EQ_PRE_LIMITER_BOOST_DB)
+        } else 0f
+        val targetPreampDb = eqHeadroomDb + targetLoudnessDb
+        val delta = targetPreampDb - currentPreampDb
+        currentPreampDb = if (abs(delta) < 0.01f) targetPreampDb else currentPreampDb + delta * eqGainSmoothing
+        currentPreampGain = 10.0.pow(currentPreampDb / 20.0).toFloat()
+
+        eqUpdateCountdown = EQ_COEFF_INTERVAL_FRAMES - 1
+    }
+
+    private fun recomputeActiveMaskAndHeadroom(rate: Double, snapPreamp: Boolean) {
+        var mask = 0
+        for (i in eqFilters.indices) {
+            if (abs(currentEqGainsDb[i]) >= 0.0005f || abs(targetEqGainsDb[i]) >= 0.0005f) {
+                mask = mask or (1 shl i)
+            }
+        }
+        activeBandMask = mask
+        eqMaxBoostDb = if (mask != 0 || currentBassBoostDb >= 0.005f) measurePeakBoostDb(rate) else 0f
+        if (snapPreamp) {
+            val eqHeadroomDb = if (mask != 0 || currentBassBoostDb >= 0.005f) {
+                -max(0f, eqMaxBoostDb - EQ_PRE_LIMITER_BOOST_DB)
+            } else 0f
+            currentPreampDb = eqHeadroomDb + targetLoudnessDb
+            currentPreampGain = 10.0.pow(currentPreampDb / 20.0).toFloat()
+        }
+    }
+
+    /** Evaluates combined EQ + bass boost magnitude at all band centers and geometric midpoints. */
+    private fun measurePeakBoostDb(rate: Double): Float {
+        val n = eqFreqsHz.size
+        if (n == 0) return 0f
+        var maxBoostDb = 0f
+        val pointCount = n * 2 - 1
+        for (p in 0 until pointCount) {
+            val freq = if (p % 2 == 0) eqFreqsHz[p / 2]
+            else sqrt(eqFreqsHz[p / 2] * eqFreqsHz[p / 2 + 1])
+            if (freq <= 0.0 || freq >= rate * 0.49) continue
+            var mag = 1.0
+            for (i in eqFilters.indices) {
+                if ((activeBandMask and (1 shl i)) != 0) {
+                    mag *= eqFilters[i].magnitude(rate, freq)
+                }
+            }
+            if (currentBassBoostDb >= 0.005f) {
+                mag *= bassBoostFilter.magnitude(rate, freq)
+            }
+            val db = (20.0 * log10(mag.coerceAtLeast(1e-12))).toFloat()
+            if (db > maxBoostDb) maxBoostDb = db
+        }
+        return maxBoostDb
     }
 
     override fun queueInput(inputBuffer: ByteBuffer) {
@@ -88,8 +407,11 @@ class PsychoacousticAudioProcessor : BaseAudioProcessor() {
         val frames = inputBuffer.remaining() / frameBytes
         if (frames == 0) return
         val bytes = frames * frameBytes
-        val bigEndian = inputAudioFormat.encoding in intArrayOf(C.ENCODING_PCM_16BIT_BIG_ENDIAN,
-            C.ENCODING_PCM_24BIT_BIG_ENDIAN, C.ENCODING_PCM_32BIT_BIG_ENDIAN)
+        val bigEndian = inputAudioFormat.encoding in intArrayOf(
+            C.ENCODING_PCM_16BIT_BIG_ENDIAN,
+            C.ENCODING_PCM_24BIT_BIG_ENDIAN,
+            C.ENCODING_PCM_32BIT_BIG_ENDIAN
+        )
         val order = if (bigEndian) ByteOrder.BIG_ENDIAN else ByteOrder.LITTLE_ENDIAN
         val output = replaceOutputBuffer(bytes).order(order)
         if (!processing) {
@@ -100,79 +422,196 @@ class PsychoacousticAudioProcessor : BaseAudioProcessor() {
             output.flip()
             return
         }
+
         inputBuffer.order(order)
         val channels = inputAudioFormat.channelCount
+        val rate = inputAudioFormat.sampleRate.coerceAtLeast(8000).toDouble()
+
         repeat(frames) {
-            if (gain > targetGain) gain += (targetGain - gain) * attack
-            else if (settlingFrames == 0) gain += (targetGain - gain) * release
-            if (settlingFrames > 0) settlingFrames--
-            width += (targetWidth - width) / rampFrames
-            var left = 0f
-            var right = 0f
+            if (equalizing) {
+                if (currentClarityWet < targetClarityWet) {
+                    currentClarityWet = min(targetClarityWet, currentClarityWet + rampPerFrame)
+                } else if (currentClarityWet > targetClarityWet) {
+                    currentClarityWet = max(targetClarityWet, currentClarityWet - rampPerFrame)
+                }
+                if (currentWidth != targetWidth) {
+                    val step = (targetWidth - currentWidth) * rampPerFrame * 2f
+                    currentWidth = if (abs(targetWidth - currentWidth) < 1e-4f) targetWidth else currentWidth + step
+                }
+                if (eqUpdateCountdown-- <= 0) {
+                    updateControlRate(rate)
+                }
+            }
+
             if (channels == 2) {
                 spatial.process(read(inputBuffer), read(inputBuffer))
-                left = spatial.left; right = spatial.right
-            }
-            for (channel in 0 until channels) {
-                var sample = if (channels == 2) { if (channel == 0) left else right } else read(inputBuffer)
+                var left = spatial.left
+                var right = spatial.right
                 if (equalizing) {
-                    sample *= gain
-                    for (filter in filters) sample = filter.process(sample, channel)
+                    // 1. One-pole 10 Hz DC blocker
+                    val dcL = left.toDouble() - dcXPrev[0] + dcBlockerR * dcYPrev[0]
+                    dcXPrev[0] = left.toDouble()
+                    dcYPrev[0] = dcL
+                    val dcR = right.toDouble() - dcXPrev[1] + dcBlockerR * dcYPrev[1]
+                    dcXPrev[1] = right.toDouble()
+                    dcYPrev[1] = dcR
+
+                    // 2. Preamp headroom + 15-band ISO peaking EQ + optional Bass Boost
+                    left = dcL.toFloat() * currentPreampGain
+                    right = dcR.toFloat() * currentPreampGain
+                    val mask = activeBandMask
+                    if (mask != 0) {
+                        for (i in eqFilters.indices) {
+                            if ((mask and (1 shl i)) == 0) continue
+                            val filter = eqFilters[i]
+                            left = filter.tick(left, 0)
+                            right = filter.tick(right, 1)
+                        }
+                    }
+                    if (currentBassBoostDb >= 0.005f) {
+                        left = bassBoostFilter.tick(left, 0)
+                        right = bassBoostFilter.tick(right, 1)
+                    }
+
+                    // 3. 8-Stage Crystal Clear / Studio Master Clarity Chain
+                    if (clarityChainActive && currentClarityWet > 0f) {
+                        val dryL = left
+                        val dryR = right
+                        var wetL = subBassHighPass.tick(dryL, 0)
+                        var wetR = subBassHighPass.tick(dryR, 1)
+                        wetL = bassFoundation.tick(wetL, 0)
+                        wetR = bassFoundation.tick(wetR, 1)
+                        wetL = lowMidSeparation.tick(wetL, 0)
+                        wetR = lowMidSeparation.tick(wetR, 1)
+                        wetL = boxinessControl.tick(wetL, 0)
+                        wetR = boxinessControl.tick(wetR, 1)
+                        wetL = presenceDetail.tick(wetL, 0)
+                        wetR = presenceDetail.tick(wetR, 1)
+                        wetL = airDetail.tick(wetL, 0)
+                        wetR = airDetail.tick(wetR, 1)
+
+                        // Harmonic Air Exciter (> 6 kHz)
+                        val exL = airExciterFilter.tick(dryL, 0)
+                        val exR = airExciterFilter.tick(dryR, 1)
+                        wetL += (exL - exL * exL * exL * 0.25f) * CLARITY_AIR_EXCITER_AMOUNT
+                        wetR += (exR - exR * exR * exR * 0.25f) * CLARITY_AIR_EXCITER_AMOUNT
+
+                        // Mono-Bass anti-blur (< 130 Hz locked center) + wide upper stereo field
+                        val mid = (wetL + wetR) * 0.5f
+                        val side = monoBassSideFilter.tick((wetL - wetR) * 0.5f, 0) * CLARITY_STEREO_WIDTH
+                        wetL = (mid + side) * CLARITY_MAKEUP_GAIN
+                        wetR = (mid - side) * CLARITY_MAKEUP_GAIN
+
+                        left = dryL + (wetL - dryL) * currentClarityWet
+                        right = dryR + (wetR - dryR) * currentClarityWet
+                    }
+
+                    // 4. Optional 3D Virtualizer M/S width
+                    if (currentWidth > 1.0001f) {
+                        val mid = (left + right) * 0.5f
+                        val side = (left - right) * 0.5f * currentWidth
+                        left = mid + side
+                        right = mid - side
+                    }
+
+                    // 5. Linked envelope limiter + analog soft-knee saturator
+                    val peak = max(abs(left), abs(right))
+                    val requiredGain = if (peak > LIMITER_ENGAGE_THRESHOLD) LIMITER_ENGAGE_THRESHOLD / peak else 1f
+                    limiterGain = if (requiredGain < limiterGain) requiredGain
+                    else (limiterGain + (1f - limiterGain) * limiterRelease).let {
+                        if (1f - it < 1e-5f) 1f else it
+                    }
+                    left = softSaturate(left * limiterGain)
+                    right = softSaturate(right * limiterGain)
+                } else {
+                    left = softSaturate(left)
+                    right = softSaturate(right)
                 }
-                if (channels == 2) {
-                    if (channel == 0) left = sample else right = sample
-                } else write(output, limit(sample))
-            }
-            if (channels == 2) {
-                val mid = (left + right) * 0.5f
-                val side = (left - right) * 0.5f * if (equalizing) width else 1f
-                write(output, limit(mid + side)); write(output, limit(mid - side))
+                write(output, left)
+                write(output, right)
+            } else {
+                var peak = 0f
+                for (ch in 0 until channels) {
+                    var sample = read(inputBuffer)
+                    if (equalizing) {
+                        val dc = sample.toDouble() - dcXPrev[ch] + dcBlockerR * dcYPrev[ch]
+                        dcXPrev[ch] = sample.toDouble()
+                        dcYPrev[ch] = dc
+                        sample = dc.toFloat() * currentPreampGain
+                        val mask = activeBandMask
+                        if (mask != 0) {
+                            for (i in eqFilters.indices) {
+                                if ((mask and (1 shl i)) == 0) continue
+                                sample = eqFilters[i].tick(sample, ch)
+                            }
+                        }
+                        if (currentBassBoostDb >= 0.005f) {
+                            sample = bassBoostFilter.tick(sample, ch)
+                        }
+                        if (clarityChainActive && currentClarityWet > 0f) {
+                            val dry = sample
+                            var wet = subBassHighPass.tick(dry, ch)
+                            wet = bassFoundation.tick(wet, ch)
+                            wet = lowMidSeparation.tick(wet, ch)
+                            wet = boxinessControl.tick(wet, ch)
+                            wet = presenceDetail.tick(wet, ch)
+                            wet = airDetail.tick(wet, ch)
+                            val ex = airExciterFilter.tick(dry, ch)
+                            wet += (ex - ex * ex * ex * 0.25f) * CLARITY_AIR_EXCITER_AMOUNT
+                            wet *= CLARITY_MAKEUP_GAIN
+                            sample = dry + (wet - dry) * currentClarityWet
+                        }
+                        val a = abs(sample)
+                        if (a > peak) peak = a
+                        val req = if (peak > LIMITER_ENGAGE_THRESHOLD) LIMITER_ENGAGE_THRESHOLD / peak else 1f
+                        limiterGain = if (req < limiterGain) req else limiterGain + (1f - limiterGain) * limiterRelease
+                        sample = softSaturate(sample * limiterGain)
+                    } else {
+                        sample = softSaturate(sample)
+                    }
+                    write(output, sample)
+                }
             }
         }
+
+        if (equalizing) {
+            for (filter in eqFilters) filter.settle()
+            bassBoostFilter.settle()
+            if (clarityChainActive) {
+                subBassHighPass.settle()
+                bassFoundation.settle()
+                lowMidSeparation.settle()
+                boxinessControl.settle()
+                presenceDetail.settle()
+                airDetail.settle()
+                monoBassSideFilter.settle()
+                airExciterFilter.settle()
+                if (targetClarityWet == 0f && currentClarityWet == 0f) {
+                    subBassHighPass.clear()
+                    bassFoundation.clear()
+                    lowMidSeparation.clear()
+                    boxinessControl.clear()
+                    presenceDetail.clear()
+                    airDetail.clear()
+                    monoBassSideFilter.clear()
+                    airExciterFilter.clear()
+                    clarityChainActive = false
+                }
+            }
+        }
+
         output.flip()
     }
 
-    private fun prepare(state: AudioEffectsState, spatialRequested: Boolean) {
-        val rate = inputAudioFormat.sampleRate.toDouble()
-        val targets = Array(7) { doubleArrayOf(1.0, 0.0, 0.0, 0.0, 0.0) }
-        for (i in 0 until 5) {
-            val band = state.bands.getOrNull(i)
-            val db = if (state.isEnabled) (band?.levelMb ?: 0) / 100.0 else 0.0
-            targets[i] = coefficients(rate, band?.centerFreqHz?.toDouble() ?: 1000.0, db, false)
-        }
-        val enhance = state.crystalClarityEnabled
-        val bass = (if (state.isEnabled) state.bassBoostStrength / 1000.0 * 4.0 else 0.0) + if (enhance) 0.8 else 0.0
-        val air = if (enhance) 1.5 else 0.0
-        targets[5] = coefficients(rate, 60.0, bass, false)
-        targets[6] = coefficients(rate, 14000.0, air, true)
-        targets.forEachIndexed { i, values -> filters[i].target(values, rampFrames) }
-        // Independent spatial audio already supplies widening. Preserve multichannel
-        // PCM channel order and avoid widening stereo twice when it is selected.
-        targetWidth = 1f + if (!spatialRequested && inputAudioFormat.channelCount == 2)
-            state.virtualizerStrength.coerceIn(0, 1000) / 1000f * .30f else 0f
-        val peakDb = peakGainDb(targets)
-        val headroomDb = max(0.0, peakDb) + 20.0 * log10(targetWidth.toDouble()) + if (peakDb > .001) .25 else 0.0
-        targetGain = 10.0.pow((state.loudnessGainMb / 100.0 - headroomDb) / 20.0).toFloat()
-        // A 1 ms attack precedes the slower filter morph without a hard volume step;
-        // the safety limiter catches transients. Release waits for filters to settle.
-        settlingFrames = rampFrames
-    }
-
-    private fun peakGainDb(targets: Array<DoubleArray>): Double {
-        var peak = 1.0
-        for (point in response) {
-            var power = 1.0
-            for (c in targets) {
-                val real = c[0] + c[1] * point[0] + c[2] * point[2]
-                val imaginary = c[1] * point[1] + c[2] * point[3]
-                val denominatorReal = 1.0 + c[3] * point[0] + c[4] * point[2]
-                val denominatorImaginary = c[3] * point[1] + c[4] * point[3]
-                power *= (real * real + imaginary * imaginary) /
-                    (denominatorReal * denominatorReal + denominatorImaginary * denominatorImaginary).coerceAtLeast(1e-30)
-            }
-            peak = max(peak, power)
-        }
-        return 10.0 * log10(peak)
+    /** Analog soft-knee saturation: transparent below -1.5 dBFS, smooth tanh ceiling at -0.5 dBFS. */
+    private fun softSaturate(x: Float): Float {
+        if (!x.isFinite()) return 0f
+        val absX = abs(x)
+        if (absX <= SOFT_KNEE_THRESHOLD) return x
+        val range = OUTPUT_CEILING - SOFT_KNEE_THRESHOLD
+        val saturated = (SOFT_KNEE_THRESHOLD + range * tanh(((absX - SOFT_KNEE_THRESHOLD) / range).toDouble()).toFloat())
+            .coerceAtMost(OUTPUT_CEILING)
+        return if (x >= 0f) saturated else -saturated
     }
 
     private fun read(buffer: ByteBuffer): Float = when (inputAudioFormat.encoding) {
@@ -180,77 +619,149 @@ class PsychoacousticAudioProcessor : BaseAudioProcessor() {
         C.ENCODING_PCM_8BIT -> ((buffer.get().toInt() and 255) - 128) / 128f
         C.ENCODING_PCM_16BIT, C.ENCODING_PCM_16BIT_BIG_ENDIAN -> buffer.short / 32768f
         C.ENCODING_PCM_24BIT_BIG_ENDIAN -> {
-            val a = buffer.get().toInt(); val b = buffer.get().toInt() and 255; val c = buffer.get().toInt() and 255
+            val a = buffer.get().toInt()
+            val b = buffer.get().toInt() and 255
+            val c = buffer.get().toInt() and 255
             ((a shl 16) or (b shl 8) or c) / 8388608f
         }
         C.ENCODING_PCM_24BIT -> {
-            val a = buffer.get().toInt() and 255; val b = buffer.get().toInt() and 255
+            val a = buffer.get().toInt() and 255
+            val b = buffer.get().toInt() and 255
             val c = buffer.get().toInt()
             (a or (b shl 8) or (c shl 16)) / 8388608f
         }
         else -> (buffer.int / 2147483648.0).toFloat()
     }
+
     private fun write(buffer: ByteBuffer, sample: Float) {
+        val safe = if (sample.isFinite()) sample.coerceIn(-1f, 1f) else 0f
         when (inputAudioFormat.encoding) {
-            C.ENCODING_PCM_FLOAT -> buffer.putFloat(sample)
-            C.ENCODING_PCM_8BIT -> buffer.put((sample * 127f + 128f).roundToInt().coerceIn(0, 255).toByte())
-            C.ENCODING_PCM_16BIT, C.ENCODING_PCM_16BIT_BIG_ENDIAN -> buffer.putShort((sample * 32767f).roundToInt().coerceIn(-32768, 32767).toShort())
+            C.ENCODING_PCM_FLOAT -> buffer.putFloat(safe)
+            C.ENCODING_PCM_8BIT -> buffer.put((safe * 127f + 128f).roundToInt().coerceIn(0, 255).toByte())
+            C.ENCODING_PCM_16BIT, C.ENCODING_PCM_16BIT_BIG_ENDIAN ->
+                buffer.putShort((safe * 32767f).roundToInt().coerceIn(-32768, 32767).toShort())
             C.ENCODING_PCM_24BIT_BIG_ENDIAN -> {
-                val value = (sample * 8388607f).roundToInt().coerceIn(-8388608, 8388607)
-                buffer.put((value shr 16).toByte()); buffer.put((value shr 8).toByte()); buffer.put(value.toByte())
+                val value = (safe * 8388607f).roundToInt().coerceIn(-8388608, 8388607)
+                buffer.put((value shr 16).toByte())
+                buffer.put((value shr 8).toByte())
+                buffer.put(value.toByte())
             }
             C.ENCODING_PCM_24BIT -> {
-                val value = (sample * 8388607f).roundToInt().coerceIn(-8388608, 8388607)
-                buffer.put(value.toByte()); buffer.put((value shr 8).toByte()); buffer.put((value shr 16).toByte())
+                val value = (safe * 8388607f).roundToInt().coerceIn(-8388608, 8388607)
+                buffer.put(value.toByte())
+                buffer.put((value shr 8).toByte())
+                buffer.put((value shr 16).toByte())
             }
-            else -> buffer.putInt((sample.toDouble() * 2147483647.0).toLong().coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong()).toInt())
+            else -> buffer.putInt(
+                (safe.toDouble() * 2147483647.0).toLong().coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong()).toInt()
+            )
         }
-    }
-    private fun limit(sample: Float): Float {
-        if (!sample.isFinite()) return 0f
-        val a = abs(sample)
-        return if (a <= 0.95f) sample else sign(sample) * (0.95f + 0.05f * tanh((a - 0.95f) / 0.05f))
     }
 
+    /** Double-precision Direct Form II Transposed Biquad with denormal settling. */
     private class Biquad(channels: Int) {
+        private var b0 = 1.0
+        private var b1 = 0.0
+        private var b2 = 0.0
+        private var a1 = 0.0
+        private var a2 = 0.0
         private val z1 = DoubleArray(channels)
         private val z2 = DoubleArray(channels)
-        private val current = doubleArrayOf(1.0, 0.0, 0.0, 0.0, 0.0)
-        private var next = current.copyOf()
-        private var ramp = 0
-        fun target(value: DoubleArray, frames: Int) { next = value; ramp = frames }
-        fun reset() {
-            z1.fill(0.0); z2.fill(0.0)
-            current.fill(0.0); current[0] = 1.0; next = current.copyOf(); ramp = 0
+
+        fun setIdentity() {
+            b0 = 1.0; b1 = 0.0; b2 = 0.0; a1 = 0.0; a2 = 0.0
         }
-        fun process(input: Float, channel: Int): Float {
-            if (channel == 0 && ramp > 0) {
-                for (i in current.indices) current[i] += (next[i] - current[i]) / ramp
-                ramp--
+
+        fun clear() {
+            z1.fill(0.0)
+            z2.fill(0.0)
+        }
+
+        fun setHighPass(sampleRate: Double, frequency: Double, q: Double) {
+            val safeFreq = frequency.coerceIn(1.0, sampleRate * 0.45)
+            val omega = 2.0 * PI * safeFreq / sampleRate
+            val cosine = cos(omega)
+            val alpha = sin(omega) / (2.0 * q.coerceAtLeast(0.01))
+            val a0 = 1.0 + alpha
+            b0 = ((1.0 + cosine) * 0.5) / a0
+            b1 = -(1.0 + cosine) / a0
+            b2 = b0
+            a1 = (-2.0 * cosine) / a0
+            a2 = (1.0 - alpha) / a0
+        }
+
+        fun setPeaking(sampleRate: Double, frequency: Double, q: Double, gainDb: Double) {
+            if (abs(gainDb) < 0.0005 || frequency >= sampleRate * 0.49) {
+                setIdentity()
+                return
             }
-            val out = current[0] * input + z1[channel]
-            z1[channel] = current[1] * input - current[3] * out + z2[channel]
-            z2[channel] = current[2] * input - current[4] * out
-            if (!out.isFinite()) { z1[channel] = 0.0; z2[channel] = 0.0; return 0f }
+            val safeFreq = frequency.coerceIn(1.0, sampleRate * 0.45)
+            val omega = 2.0 * PI * safeFreq / sampleRate
+            val cosine = cos(omega)
+            val alpha = sin(omega) / (2.0 * q.coerceAtLeast(0.01))
+            val amplitude = 10.0.pow(gainDb / 40.0)
+            val a0 = 1.0 + alpha / amplitude
+            b0 = (1.0 + alpha * amplitude) / a0
+            b1 = (-2.0 * cosine) / a0
+            b2 = (1.0 - alpha * amplitude) / a0
+            a1 = b1
+            a2 = (1.0 - alpha / amplitude) / a0
+        }
+
+        fun setHighShelf(sampleRate: Double, frequency: Double, slope: Double, gainDb: Double) {
+            if (abs(gainDb) < 0.0005 || frequency >= sampleRate * 0.49) {
+                setIdentity()
+                return
+            }
+            val safeFreq = frequency.coerceIn(1.0, sampleRate * 0.45)
+            val omega = 2.0 * PI * safeFreq / sampleRate
+            val cosine = cos(omega)
+            val sine = sin(omega)
+            val amplitude = 10.0.pow(gainDb / 40.0)
+            val safeSlope = slope.coerceIn(0.1, 1.0)
+            val alpha = (sine * 0.5) * sqrt((amplitude + 1.0 / amplitude) * (1.0 / safeSlope - 1.0) + 2.0)
+            val beta = 2.0 * sqrt(amplitude) * alpha
+            val a0 = (amplitude + 1.0) - (amplitude - 1.0) * cosine + beta
+            b0 = amplitude * ((amplitude + 1.0) + (amplitude - 1.0) * cosine + beta) / a0
+            b1 = -2.0 * amplitude * ((amplitude - 1.0) + (amplitude + 1.0) * cosine) / a0
+            b2 = amplitude * ((amplitude + 1.0) + (amplitude - 1.0) * cosine - beta) / a0
+            a1 = 2.0 * ((amplitude - 1.0) - (amplitude + 1.0) * cosine) / a0
+            a2 = ((amplitude + 1.0) - (amplitude - 1.0) * cosine - beta) / a0
+        }
+
+        fun tick(input: Float, channel: Int): Float {
+            val value = input.toDouble()
+            val out = b0 * value + z1[channel]
+            z1[channel] = b1 * value - a1 * out + z2[channel]
+            z2[channel] = b2 * value - a2 * out
             return out.toFloat()
         }
-    }
-    private fun coefficients(rate: Double, frequency: Double, db: Double, shelf: Boolean): DoubleArray {
-        // A band above Nyquist cannot be rendered; don't shift it into the audible mids.
-        if (abs(db) < 0.001 || frequency >= rate * .5) return doubleArrayOf(1.0, 0.0, 0.0, 0.0, 0.0)
-        val omega = 2.0 * PI * frequency.coerceIn(10.0, rate * 0.49) / rate
-        val a = 10.0.pow(db / 40.0); val c = cos(omega); val s = sin(omega)
-        val alpha = s / (2.0 * 0.8)
-        val b0: Double; val b1: Double; val b2: Double; val a0: Double; val a1: Double; val a2: Double
-        if (shelf) {
-            val k = 2.0 * sqrt(a) * s / sqrt(2.0)
-            b0 = a * ((a + 1) + (a - 1) * c + k); b1 = -2 * a * ((a - 1) + (a + 1) * c)
-            b2 = a * ((a + 1) + (a - 1) * c - k); a0 = (a + 1) - (a - 1) * c + k
-            a1 = 2 * ((a - 1) - (a + 1) * c); a2 = (a + 1) - (a - 1) * c - k
-        } else {
-            b0 = 1 + alpha * a; b1 = -2 * c; b2 = 1 - alpha * a
-            a0 = 1 + alpha / a; a1 = -2 * c; a2 = 1 - alpha / a
+
+        fun settle() {
+            for (ch in z1.indices) {
+                if (!z1[ch].isFinite() || !z2[ch].isFinite()) {
+                    z1[ch] = 0.0
+                    z2[ch] = 0.0
+                }
+                if (abs(z1[ch]) < 1e-20) z1[ch] = 0.0
+                if (abs(z2[ch]) < 1e-20) z2[ch] = 0.0
+            }
         }
-        return doubleArrayOf(b0/a0, b1/a0, b2/a0, a1/a0, a2/a0)
+
+        fun magnitude(sampleRate: Double, frequency: Double): Double {
+            val safeFreq = frequency.coerceIn(1.0, sampleRate * 0.45)
+            val omega = 2.0 * PI * safeFreq / sampleRate
+            val c = cos(omega)
+            val s = sin(omega)
+            val c2 = cos(2.0 * omega)
+            val s2 = sin(2.0 * omega)
+            val numRe = b0 + b1 * c + b2 * c2
+            val numIm = -b1 * s - b2 * s2
+            val denRe = 1.0 + a1 * c + a2 * c2
+            val denIm = -a1 * s - a2 * s2
+            val numPow = numRe * numRe + numIm * numIm
+            val denPow = (denRe * denRe + denIm * denIm).coerceAtLeast(1e-24)
+            return sqrt(numPow / denPow)
+        }
     }
 }

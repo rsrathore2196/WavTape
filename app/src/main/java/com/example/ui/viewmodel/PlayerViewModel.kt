@@ -1514,6 +1514,26 @@ class PlayerViewModel(
         com.example.playback.AudioEffectsManager.setBandLevel(bandIndex, levelMb)
     }
 
+    fun previewBandGainDb(bandIndex: Int, gainDb: Float) {
+        com.example.playback.AudioEffectsManager.previewBandGainDb(bandIndex, gainDb)
+    }
+
+    fun commitBandGainDb(bandIndex: Int, gainDb: Float) {
+        com.example.playback.AudioEffectsManager.setBandGainDb(bandIndex, gainDb)
+    }
+
+    fun saveUserEqualizerPreset(name: String) {
+        com.example.playback.AudioEffectsManager.saveUserPreset(name)
+    }
+
+    fun renameUserEqualizerPreset(oldName: String, newName: String) {
+        com.example.playback.AudioEffectsManager.renameUserPreset(oldName, newName)
+    }
+
+    fun deleteUserEqualizerPreset(name: String) {
+        com.example.playback.AudioEffectsManager.deleteUserPreset(name)
+    }
+
     fun setBassBoost(strength: Int) {
         com.example.playback.AudioEffectsManager.setBassBoost(strength)
     }

@@ -22,14 +22,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.WorkspacePremium
-import androidx.compose.material.icons.filled.PlayCircleFilled
-import androidx.compose.material.icons.filled.PhonelinkLock
 import androidx.compose.material.icons.filled.NetworkCheck
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.SignalCellularAlt
 import androidx.compose.material.icons.filled.Wifi
-import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -85,11 +82,6 @@ internal fun NetworkStreamingQualitySection() {
             border = BorderStroke(1.dp, colors.cardBorder)) {
             Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                SettingsOptionIcon(when (active.connectionType) {
-                    NetworkConnectionType.UNMETERED_WIFI_OR_ETHERNET, NetworkConnectionType.METERED_WIFI -> Icons.Default.Wifi
-                    NetworkConnectionType.CELLULAR -> Icons.Default.SignalCellularAlt
-                    NetworkConnectionType.OFFLINE -> Icons.Default.WifiOff
-                }, size = 36.dp)
                 Column(Modifier.weight(1f)) {
                     val profile = when (active.connectionType) {
                         NetworkConnectionType.UNMETERED_WIFI_OR_ETHERNET -> "Wi-Fi / Ethernet (Unmetered)"
@@ -104,15 +96,14 @@ internal fun NetworkStreamingQualitySection() {
             }
         }
         Spacer(Modifier.height(10.dp))
-        NetworkQualityRow(Icons.Default.Wifi, "Wi-Fi Streaming Quality", prefs.wifiQualityCeiling.label) { editingWifi = true }
+        NetworkQualityRow("Wi-Fi Streaming Quality", prefs.wifiQualityCeiling.label) { editingWifi = true }
         HorizontalDivider(color = colors.dividerColor)
-        NetworkQualityRow(Icons.Default.SignalCellularAlt, "Mobile Data Streaming Quality", prefs.cellularQualityCeiling.label) { editingWifi = false }
+        NetworkQualityRow("Mobile Data Streaming Quality", prefs.cellularQualityCeiling.label) { editingWifi = false }
         HorizontalDivider(color = colors.dividerColor)
         PlaybackModeSetting()
         HorizontalDivider(color = colors.dividerColor)
         Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            SettingsOptionIcon(Icons.Default.PhonelinkLock, size = 36.dp)
             Column(Modifier.weight(1f)) {
                 Text("Protect Mobile Hotspots", color = colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 Text("Apply Mobile Data quality limit when connected to metered Wi-Fi",
@@ -178,7 +169,7 @@ internal fun PlaybackModeSetting() {
     val initialMode = remember(context) { AudioQualityPreferences.playbackMode(context) }
     val selected by modes.collectAsStateWithLifecycle(initialValue = initialMode)
     var open by remember { mutableStateOf(false) }
-    NetworkQualityRow(Icons.Default.PlayCircleFilled, "Playback Mode", selected.title) { open = true }
+    NetworkQualityRow("Playback Mode", selected.title) { open = true }
     if (open) AlertDialog(
         onDismissRequest = { open = false },
         containerColor = colors.bottomSheetBackground,
@@ -215,12 +206,10 @@ internal fun PlaybackModeSetting() {
 }
 
 @Composable
-private fun NetworkQualityRow(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, value: String, onClick: () -> Unit) {
+private fun NetworkQualityRow(title: String, value: String, onClick: () -> Unit) {
     val colors = LocalAppColors.current
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        SettingsOptionIcon(icon, size = 36.dp)
-        Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Text(title, color = colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             Text(value, color = colors.textMuted, fontSize = 11.5.sp)

@@ -21,16 +21,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.SettingsSuggest
-import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.SurroundSound
-import androidx.compose.material.icons.filled.SpatialAudio
-import androidx.compose.material.icons.filled.CompareArrows
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -87,7 +82,9 @@ fun MusicPlaybackPage(
     val playerExperience by playerExperienceFlow.collectAsStateWithLifecycle(
         initialValue = com.example.data.local.OtherSettingsPreferences.playerExperienceSettings(settingsContext))
 
-    val presets = listOf("Flat", "Bass Boost", "Studio Master", "Vocal Enhance", "Electronic", "Rock", "Acoustic")
+    val presets = remember(effectsState.availablePresets, effectsState.userPresets) {
+        effectsState.availablePresets + effectsState.userPresets.map { it.name }
+    }
     val network = remember(settingsContext) { com.example.playback.NetworkQualityMonitor.getInstance(settingsContext) }
     val activeQuality by network.activeQualityCeiling.collectAsStateWithLifecycle()
     var dolbySupported by remember { mutableStateOf<Boolean?>(null) }
@@ -138,7 +135,7 @@ fun MusicPlaybackPage(
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = "5-Band parametric filter & soundstage",
+                            text = "15-Band ISO graphic equalizer & soundstage",
                             fontSize = 11.5.sp,
                             color = textMuted,
                             lineHeight = 15.sp
@@ -179,7 +176,10 @@ fun MusicPlaybackPage(
                                     isActive = isSelected,
                                     elevation = if (isSelected) 4.dp else 2.dp
                                 )
-                                .bouncyClickable { onSelectPreset(preset) }
+                                .bouncyClickable {
+                                    if (!effectsState.isEnabled) onToggleEqualizer(true)
+                                    onSelectPreset(preset)
+                                }
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -217,16 +217,12 @@ fun MusicPlaybackPage(
                         .testTag("button_open_full_equalizer"),
                     contentAlignment = Alignment.Center
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        SettingsOptionIcon(Icons.Default.Tune, size = 28.dp)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Open 5-Band Hardware Equalizer",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = accentColor
-                        )
-                    }
+                    Text(
+                        text = "Open 15-Band Hardware Equalizer",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = accentColor
+                    )
                 }
 
                 HorizontalDivider(color = dividerColor, thickness = 1.dp, modifier = Modifier.padding(vertical = 14.dp))
@@ -251,7 +247,7 @@ fun MusicPlaybackPage(
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = "Nyquist sharpening for crisp vocals & percussion",
+                            text = "8-stage acoustic contouring, harmonic air & mono-bass",
                             fontSize = 11.sp,
                             color = textMuted,
                             lineHeight = 15.sp
@@ -297,7 +293,6 @@ fun MusicPlaybackPage(
                 Spacer(modifier = Modifier.height(14.dp))
 
                 PlaybackProcessingSettingRow(
-                    icon = Icons.Default.VerifiedUser,
                     title = "Bit-Perfect Mode (Direct Passthrough)",
                     description = "Bypass all DSP, EQ & audio processing for bit-exact reproduction",
                     checked = playerExperience.bitPerfect,
@@ -311,8 +306,6 @@ fun MusicPlaybackPage(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    SettingsOptionIcon(Icons.Default.CompareArrows, size = 36.dp)
-                    Spacer(Modifier.width(10.dp))
                     Column(
                         modifier = Modifier
                             .weight(1f)
@@ -340,7 +333,6 @@ fun MusicPlaybackPage(
 
                 HorizontalDivider(color = dividerColor, thickness = 1.dp, modifier = Modifier.padding(vertical = 12.dp))
                 PlaybackProcessingSettingRow(
-                    icon = Icons.Default.SpatialAudio,
                     title = "Spatial Audio",
                     description = "Stereo widening & crossfeed — best with headphones",
                     checked = playerExperience.spatialAudio,
@@ -349,7 +341,6 @@ fun MusicPlaybackPage(
                 )
                 HorizontalDivider(color = dividerColor, thickness = 1.dp, modifier = Modifier.padding(vertical = 12.dp))
                 PlaybackProcessingSettingRow(
-                    icon = Icons.Default.VolumeOff,
                     title = "Skip Silence",
                     description = "Shorten silent passages over 1 second (uses 16-bit PCM)",
                     checked = playerExperience.skipSilence,
@@ -372,13 +363,11 @@ fun MusicPlaybackPage(
 }
 
 @Composable
-private fun PlaybackProcessingSettingRow(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, description: String, checked: Boolean,
+private fun PlaybackProcessingSettingRow(title: String, description: String, checked: Boolean,
     onCheckedChange: (Boolean) -> Unit, tag: String) {
     val colors = LocalAppColors.current
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween) {
-        SettingsOptionIcon(icon, size = 36.dp)
-        Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f).padding(end = 12.dp)) {
             Text(title, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = colors.textPrimary)
             Text(description, fontSize = 11.sp, color = colors.textMuted)

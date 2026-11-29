@@ -25,14 +25,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.material.icons.filled.InvertColors
-import androidx.compose.material.icons.filled.Flare
-import androidx.compose.material.icons.filled.DisplaySettings
-import androidx.compose.material.icons.filled.Contrast
-import androidx.compose.material.icons.filled.BlurOn
 import androidx.compose.material.icons.filled.AutoFixHigh
-import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.filled.BrightnessAuto
 import androidx.compose.material.icons.filled.DarkMode
@@ -429,8 +423,6 @@ private fun ThemesAppUiOverview(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    SettingsOptionIcon(Icons.Default.AspectRatio, size = 36.dp)
-                    Spacer(Modifier.width(10.dp))
                     Column(
                         modifier = Modifier
                             .weight(1f)
@@ -463,8 +455,6 @@ private fun ThemesAppUiOverview(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    SettingsOptionIcon(Icons.Default.Flare, size = 36.dp)
-                    Spacer(Modifier.width(10.dp))
                     Column(
                         modifier = Modifier
                             .weight(1f)
@@ -505,8 +495,6 @@ private fun ThemesAppUiOverview(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    SettingsOptionIcon(Icons.Default.Contrast, size = 36.dp)
-                    Spacer(Modifier.width(10.dp))
                     Column(
                         modifier = Modifier
                             .weight(1f)
@@ -539,8 +527,6 @@ private fun ThemesAppUiOverview(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    SettingsOptionIcon(Icons.Default.BlurOn, size = 36.dp)
-                    Spacer(Modifier.width(10.dp))
                     Column(
                         modifier = Modifier
                             .weight(1f)
@@ -572,15 +558,11 @@ private fun ThemesAppUiOverview(
                 }
 
                 Spacer(modifier = Modifier.height(14.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    SettingsOptionIcon(Icons.Default.DisplaySettings, size = 36.dp)
-                    Spacer(Modifier.width(10.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text("Rendering Profile", fontSize = 12.5.sp,
-                            fontWeight = FontWeight.SemiBold, color = appColors.textPrimary)
-                        Text("Premium uses deeper blur and richer glass. Balanced uses lighter blur. Fast uses static surfaces.",
-                            fontSize = 11.sp, color = appColors.textMuted)
-                    }
+                Column(Modifier.fillMaxWidth()) {
+                    Text("Rendering Profile", fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold, color = appColors.textPrimary)
+                    Text("Premium uses deeper blur and richer glass. Balanced uses lighter blur. Fast uses static surfaces.",
+                        fontSize = 11.sp, color = appColors.textMuted)
                 }
                 Spacer(modifier = Modifier.height(8.dp))
                 Row(
@@ -631,15 +613,11 @@ private fun ThemesAppUiOverview(
 @Composable
 private fun PlayerEffectSetting(selected: PlayerEffect, isActive: Boolean, onSelect: (PlayerEffect) -> Unit) {
     val colors = LocalAppColors.current
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        SettingsOptionIcon(Icons.Default.Wallpaper, size = 36.dp)
-        Spacer(Modifier.width(10.dp))
-        Column(Modifier.weight(1f)) {
-            Text("Player Effect", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = colors.textPrimary)
-            Text(if (isActive) "Default mirrors the artwork and Legacy blends its top and bottom colors."
-                else "Applies when Dynamic Blur & Liquid Glass and Dynamic Ambient Album Glow are both active.",
-                fontSize = 11.sp, color = colors.textMuted)
-        }
+    Column(Modifier.fillMaxWidth()) {
+        Text("Player Effect", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = colors.textPrimary)
+        Text(if (isActive) "Default mirrors the artwork and Legacy blends its top and bottom colors."
+            else "Applies when Dynamic Blur & Liquid Glass and Dynamic Ambient Album Glow are both active.",
+            fontSize = 11.sp, color = colors.textMuted)
     }
     Row(Modifier.padding(top = 10.dp).fillMaxWidth()
         .clip(RoundedCornerShape(16.dp)).background(colors.textPrimary.copy(alpha = .07f))

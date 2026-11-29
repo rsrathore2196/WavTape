@@ -20,24 +20,46 @@ class ExampleUnitTest {
     fun testAudioEffectsPresets() {
         AudioEffectsManager.applyPreset("Bass Boost")
         var state = AudioEffectsManager.effectsState.value
-        assertEquals("Bass Boost", state.selectedPreset)
-        assertTrue(state.bands.first().levelMb > state.bands[2].levelMb)
-        assertEquals(0, state.bassBoostStrength) // The curve supplies bass without a second boost stage.
+        assertEquals(15, state.bands.size)
+        assertEquals("Deep Bass Clean", state.selectedPreset)
+        assertTrue(state.bands.first().levelMb > state.bands[6].levelMb)
+        assertEquals(0, state.bassBoostStrength)
         assertEquals(0, state.loudnessGainMb)
+
+        AudioEffectsManager.applyPreset("Studio Master")
+        state = AudioEffectsManager.effectsState.value
+        assertEquals("Studio Master", state.selectedPreset)
+        assertTrue(state.bands.last().levelMb > state.bands[5].levelMb)
 
         AudioEffectsManager.applyPreset("Flat")
         state = AudioEffectsManager.effectsState.value
-        assertEquals("Flat", state.selectedPreset)
+        assertEquals("Default", state.selectedPreset)
         assertEquals(0, state.bassBoostStrength)
         assertTrue(state.bands.all { it.levelMb == 0.toShort() })
     }
 
     @Test
     fun testAudioEffectsBandAdjustment() {
+        AudioEffectsManager.applyPreset("Default")
         AudioEffectsManager.setBandLevel(0.toShort(), 600.toShort())
-        val state = AudioEffectsManager.effectsState.value
+        var state = AudioEffectsManager.effectsState.value
         assertEquals("Custom", state.selectedPreset)
         assertEquals(600.toShort(), state.bands[0].levelMb)
+
+        assertTrue(AudioEffectsManager.saveUserPreset("My Night Mix"))
+        state = AudioEffectsManager.effectsState.value
+        assertEquals("My Night Mix", state.selectedPreset)
+        assertTrue(state.isUserPreset("My Night Mix"))
+
+        assertTrue(AudioEffectsManager.renameUserPreset("My Night Mix", "Late Night"))
+        state = AudioEffectsManager.effectsState.value
+        assertEquals("Late Night", state.selectedPreset)
+        assertTrue(state.isUserPreset("Late Night"))
+
+        AudioEffectsManager.deleteUserPreset("Late Night")
+        state = AudioEffectsManager.effectsState.value
+        assertFalse(state.isUserPreset("Late Night"))
+        assertEquals("Custom", state.selectedPreset)
     }
 
     @Test

@@ -217,4 +217,82 @@ class YouTubeWebSignInTest {
             })
         assertNull(session)
     }
+
+    @Test fun youtubeMusicHomeAndSubpathsAreNeverShownInteractively() {
+        assertEquals(YouTubeSignInPage.MusicHome, youTubeSignInPage(music))
+        assertEquals(YouTubeSignInPage.MusicHome, youTubeSignInPage("${music}home"))
+        assertFalse(youTubeSignInPage("${music}home").interactive)
+        assertTrue(shouldShowYouTubeWebView("https://accounts.google.com/v3/signin/identifier", pageRevealed = true, saving = false, completed = false, loadFailed = false))
+        assertTrue(shouldShowYouTubeWebView("https://consent.youtube.com/m", pageRevealed = true, saving = false, completed = false, loadFailed = false))
+        assertFalse(shouldShowYouTubeWebView("https://accounts.google.com/v3/signin/identifier", pageRevealed = false, saving = false, completed = false, loadFailed = false))
+        assertFalse(shouldShowYouTubeWebView("https://accounts.google.com/v3/signin/identifier", pageRevealed = true, saving = true, completed = false, loadFailed = false))
+        assertFalse(shouldShowYouTubeWebView("https://accounts.google.com/v3/signin/identifier", pageRevealed = true, saving = false, completed = true, loadFailed = false))
+        assertFalse(shouldShowYouTubeWebView("https://accounts.google.com/v3/signin/identifier", pageRevealed = true, saving = false, completed = false, loadFailed = true))
+        for (nonInteractive in listOf(
+            music,
+            "${music}home",
+            "${music}watch?v=dQw4w9WgXcQ",
+            "${music}explore",
+            "https://accounts.youtube.com/accounts/SetSID",
+            "https://myaccount.google.com/",
+            "https://www.youtube.com/"
+        )) {
+            assertFalse(nonInteractive, shouldShowYouTubeWebView(nonInteractive, pageRevealed = true, saving = false, completed = false, loadFailed = false))
+        }
+    }
+
+    @Test fun browsingRoutesOnYouTubeMusicAreBlockedWhileAuthRedirectsRemainAllowed() {
+        for (browseUrl in listOf(
+            "${music}watch?v=dQw4w9WgXcQ",
+            "${music}playlist?list=LM",
+            "${music}explore",
+            "${music}library",
+            "${music}search?q=test",
+            "${music}channel/UC123"
+        )) {
+            assertTrue(browseUrl, shouldBlockYouTubeMainFrameNavigation(browseUrl, currentPageUrl = music, completed = false))
+        }
+        assertFalse(shouldBlockYouTubeMainFrameNavigation("${music}?authuser=1", currentPageUrl = music, completed = false))
+        assertFalse(shouldBlockYouTubeMainFrameNavigation("${music}home", currentPageUrl = music, completed = false))
+        assertFalse(shouldBlockYouTubeMainFrameNavigation("https://accounts.google.com/ServiceLogin?passive=true", currentPageUrl = music, completed = false))
+        assertFalse(shouldBlockYouTubeMainFrameNavigation("https://accounts.youtube.com/accounts/SetSID", currentPageUrl = music, completed = false))
+        assertFalse(shouldBlockYouTubeMainFrameNavigation("https://consent.youtube.com/m", currentPageUrl = music, completed = false))
+        assertTrue(shouldBlockYouTubeMainFrameNavigation(music, currentPageUrl = music, completed = true))
+        assertTrue(shouldBlockYouTubeMainFrameNavigation("https://accounts.google.com/ServiceLogin", currentPageUrl = music, completed = true))
+    }
+
+    @Test fun sameSessionUrlAllowsMusicSpaNormalizationWithoutCrossingProfiles() {
+        assertTrue(isSameYouTubeMusicSessionUrl("${music}?authuser=0", music))
+        assertTrue(isSameYouTubeMusicSessionUrl("${music}?authuser=2", "${music}home"))
+        assertTrue(isSameYouTubeMusicSessionUrl(music, "${music}?authuser=1"))
+        assertTrue(isSameYouTubeMusicSessionUrl("${music}?authuser=2", "${music}?authuser=2&hl=en"))
+        assertFalse(isSameYouTubeMusicSessionUrl("${music}?authuser=1", "${music}?authuser=2"))
+        assertFalse(isSameYouTubeMusicSessionUrl(music, "https://accounts.google.com/ServiceLogin"))
+        assertFalse(isSameYouTubeMusicSessionUrl(music, null))
+    }
+
+    @Test fun postLoginRedirectToMusicHomeConfirmsSavesAndReturnsAutomaticallyWithoutExposure() = runTest {
+        var now = 1_000L
+        val handoff = YouTubeSignInHandoff("", "", nowMs = { now })
+        val postSignInLanding = "https://myaccount.google.com/u/1/"
+        assertFalse(shouldShowYouTubeWebView(postSignInLanding, pageRevealed = true, saving = false, completed = false, loadFailed = false))
+        val redirectedHome = requireNotNull(handoff.redirect(postSignInLanding, "", ""))
+        assertEquals("${music}?authuser=1", redirectedHome)
+        assertFalse(shouldShowYouTubeWebView(redirectedHome, pageRevealed = true, saving = false, completed = false, loadFailed = false))
+
+        var currentUrl = redirectedHome
+        val session = awaitYouTubeWebSession(
+            currentUrl = { currentUrl },
+            readIdentity = { """{"loggedIn":true,"name":"Listener","sync":"channel||account","user":"1"}""" },
+            readCookie = { "SAPISID=fixture; SID=fixture" },
+            currentNavigation = { 3 }
+        )
+        assertNotNull(session)
+        // Simulate YouTube Music SPA stripping ?authuser=1 right after session verification.
+        currentUrl = music
+        assertTrue(isSameYouTubeMusicSessionUrl(session!!.pageUrl, currentUrl))
+        assertEquals("Listener", session.name)
+        assertEquals("1", session.user)
+        assertTrue(shouldBlockYouTubeMainFrameNavigation("${music}watch?v=abc", currentUrl, completed = true))
+    }
 }

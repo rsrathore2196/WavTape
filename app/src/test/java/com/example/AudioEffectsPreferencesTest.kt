@@ -4,10 +4,13 @@ import android.app.Application
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.AudioEffectsPreferences
 import com.example.playback.AudioEffectsState
-import com.example.playback.BandState
+import com.example.playback.EQ_BAND_FREQS_HZ
+import com.example.playback.EqPreset
+import com.example.playback.EqualizerPresets
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -18,24 +21,52 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
 class AudioEffectsPreferencesTest {
-    private val base = AudioEffectsState(bands = listOf(BandState(0, 60, 0), BandState(1, 230, 0)))
+    private val base = AudioEffectsState()
 
     @Test fun olderFactoryPresetsUpgradeButCustomCurvesAndPowerChoicesArePreserved() {
-        val old = base.copy(isEnabled = false, selectedPreset = "Bass Booster",
-            bands = base.bands.map { it.copy(levelMb = 1000) })
-        val raw = JSONObject(AudioEffectsPreferences.encode(old)).apply { remove("presetVersion") }.toString()
-        val upgraded = AudioEffectsPreferences.decode(raw, base)
+        val legacyRaw = JSONObject().apply {
+            put("enabled", false)
+            put("clarity", true)
+            put("bass", 0)
+            put("virtualizer", 0)
+            put("loudness", 0)
+            put("preset", "Bass Booster")
+            put("bands", JSONArray(listOf(1000, 500, 0, -200, 400)))
+        }.toString()
+
+        val upgraded = AudioEffectsPreferences.decode(legacyRaw, base)
         assertFalse(upgraded.isEnabled)
-        assertEquals(listOf<Short>(400, 150), upgraded.bands.map { it.levelMb })
-        val custom = JSONObject(raw).put("preset", "Custom").toString()
-        assertEquals(listOf<Short>(1000, 1000), AudioEffectsPreferences.decode(custom, base).bands.map { it.levelMb })
-        assertEquals(old, AudioEffectsPreferences.decode(AudioEffectsPreferences.encode(old), base))
+        assertTrue(upgraded.crystalClarityEnabled)
+        assertEquals(EqualizerPresets.DEEP_BASS_CLEAN.name, upgraded.selectedPreset)
+        assertEquals(EQ_BAND_FREQS_HZ.size, upgraded.bands.size)
+        assertEquals(
+            EqualizerPresets.DEEP_BASS_CLEAN.gainsDb.map { EqualizerPresets.gainDbToMb(it) },
+            upgraded.bands.map { it.levelMb }
+        )
+
+        val legacyCustom = JSONObject(legacyRaw).put("preset", "Custom").toString()
+        val migratedCustom = AudioEffectsPreferences.decode(legacyCustom, base)
+        assertEquals("Custom", migratedCustom.selectedPreset)
+        assertEquals(EQ_BAND_FREQS_HZ.size, migratedCustom.bands.size)
+        assertEquals(800.toShort(), migratedCustom.bands.first().levelMb)
+        assertEquals(400.toShort(), migratedCustom.bands.last().levelMb)
+
+        assertEquals(upgraded, AudioEffectsPreferences.decode(AudioEffectsPreferences.encode(upgraded), base))
     }
 
     @Test fun portableConfigurationRoundTripsWithoutRestoringTheOldAudioSession() {
-        val selected = base.copy(isEnabled = true, crystalClarityEnabled = true, bassBoostStrength = 600,
-            virtualizerStrength = 300, loudnessGainMb = 150, selectedPreset = "Custom", audioSessionId = 123,
-            bands = base.bands.map { it.copy(levelMb = 500) })
+        val customPreset = EqPreset("Studio Warm", List(EQ_BAND_FREQS_HZ.size) { idx -> if (idx < 4) 3.5f else -0.5f })
+        val selected = base.copy(
+            isEnabled = true,
+            crystalClarityEnabled = true,
+            bassBoostStrength = 600,
+            virtualizerStrength = 300,
+            loudnessGainMb = 150,
+            selectedPreset = customPreset.name,
+            audioSessionId = 123,
+            bands = base.bands.mapIndexed { idx, band -> band.copy(levelMb = EqualizerPresets.gainDbToMb(customPreset.gainsDb[idx])) },
+            userPresets = listOf(customPreset)
+        )
         val raw = AudioEffectsPreferences.encode(selected)
         assertFalse(raw.contains("audioSession"))
         assertEquals(selected.copy(audioSessionId = 456), AudioEffectsPreferences.decode(raw, base.copy(audioSessionId = 456)))

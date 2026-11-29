@@ -284,7 +284,12 @@ fun BackupRestorePage(
                             color = btnContentColor
                         )
                     } else {
-                        SettingsOptionIcon(Icons.Default.Save, size = 26.dp, accent = btnContentColor, tint = btnContentColor)
+                        Icon(
+                            imageVector = Icons.Default.Save,
+                            contentDescription = null,
+                            tint = btnContentColor,
+                            modifier = Modifier.size(18.dp)
+                        )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = "Create Backup Now",
@@ -452,7 +457,12 @@ fun BackupRestorePage(
                                 backupFolderPicker.launch(autoBackupLocation.takeIf { it.startsWith("content://") }?.let(android.net.Uri::parse))
                             }
                         ) {
-                            SettingsOptionIcon(Icons.Default.DriveFileMove, size = 24.dp)
+                            Icon(
+                                imageVector = Icons.Default.DriveFileMove,
+                                contentDescription = null,
+                                tint = accentColor,
+                                modifier = Modifier.size(16.dp)
+                            )
                             Spacer(Modifier.width(6.dp))
                             Text(
                                 text = "CHANGE",
@@ -536,7 +546,12 @@ fun BackupRestorePage(
                             color = btnContentColor
                         )
                     } else {
-                        SettingsOptionIcon(Icons.Default.UploadFile, size = 26.dp, accent = btnContentColor, tint = btnContentColor)
+                        Icon(
+                            imageVector = Icons.Default.UploadFile,
+                            contentDescription = null,
+                            tint = btnContentColor,
+                            modifier = Modifier.size(18.dp)
+                        )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = "Restore Backup Now",
