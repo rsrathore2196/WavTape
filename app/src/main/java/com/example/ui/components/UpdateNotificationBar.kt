@@ -160,7 +160,8 @@ internal fun formatReleaseDate(isoTimestamp: String?): String {
  */
 @Composable
 fun UpdateNotificationBar(
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    suppressDisplay: Boolean = false
 ) {
     val context = LocalContext.current
     val appColors = LocalAppColors.current
@@ -168,7 +169,7 @@ fun UpdateNotificationBar(
     val isDismissed by AppUpdateManager.isDismissedForSession.collectAsStateWithLifecycle()
     val downloadProgress by AppUpdateManager.downloadProgress.collectAsStateWithLifecycle()
 
-    val shouldShow = !isDismissed && (
+    val shouldShow = !suppressDisplay && !isDismissed && (
         updateStatus is UpdateStatus.UpdateAvailable ||
             updateStatus is UpdateStatus.Downloading ||
             updateStatus is UpdateStatus.ReadyToInstall ||
@@ -177,16 +178,12 @@ fun UpdateNotificationBar(
 
     var renderedStatus by remember { mutableStateOf<UpdateStatus?>(null) }
     var isClosing by remember { mutableStateOf(false) }
-
-    if (shouldShow) {
-        renderedStatus = updateStatus
-    }
-
     val visibilityState = remember { MutableTransitionState(false) }
 
-    LaunchedEffect(shouldShow) {
+    LaunchedEffect(shouldShow, updateStatus) {
         if (shouldShow) {
             isClosing = false
+            renderedStatus = updateStatus
         }
     }
 
@@ -197,10 +194,10 @@ fun UpdateNotificationBar(
     LaunchedEffect(visibilityState.currentState, visibilityState.targetState, visibilityState.isIdle, isClosing, shouldShow) {
         if (visibilityState.isIdle && !visibilityState.currentState && !visibilityState.targetState) {
             if (isClosing) {
-                AppUpdateManager.dismissForSession()
-            }
-            if (!shouldShow) {
                 isClosing = false
+                renderedStatus = null
+                AppUpdateManager.dismissForSession()
+            } else if (!shouldShow) {
                 renderedStatus = null
             }
         }
@@ -209,13 +206,14 @@ fun UpdateNotificationBar(
     DisposableEffect(Unit) {
         onDispose {
             if (isClosing) {
+                isClosing = false
                 AppUpdateManager.dismissForSession()
             }
         }
     }
 
-    val activeStatus = renderedStatus
-    val isMounted = activeStatus != null && (shouldShow || !visibilityState.isIdle || visibilityState.currentState)
+    val activeStatus = if (shouldShow && !isClosing) updateStatus else renderedStatus
+    val isMounted = activeStatus != null && ((shouldShow && !isClosing) || !visibilityState.isIdle || visibilityState.currentState)
     if (!isMounted || activeStatus == null) return
 
     val requestDismiss: () -> Unit = {

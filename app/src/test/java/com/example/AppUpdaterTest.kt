@@ -413,4 +413,20 @@ class AppUpdaterTest {
         assertEquals("", info.releaseNotes)
         assertNull(info.sha256)
     }
+
+    @Test fun webFallbackSelectsTrustedCompatibleApkFromExpandedAssetsHtml() {
+        val html = """
+            <ul>
+              <li><a href="https://evil.example.com/rsrathore2196/WavTape/releases/download/WavTape2.4/Evil.apk">Evil</a></li>
+              <li><a href="/rsrathore2196/WavTape/releases/download/WavTape2.4/WavTape-2.4-x86_64.apk">x86_64</a></li>
+              <li><a href="/rsrathore2196/WavTape/releases/download/WavTape2.4/WavTape-2.4-arm64-v8a.apk">arm64</a></li>
+            </ul>
+        """.trimIndent()
+        val selected = AppUpdateManager.selectApkFromExpandedAssetsHtml(html, supportedAbis = arrayOf("arm64-v8a"))
+        assertEquals(
+            "WavTape-2.4-arm64-v8a.apk" to "https://github.com/rsrathore2196/WavTape/releases/download/WavTape2.4/WavTape-2.4-arm64-v8a.apk",
+            selected
+        )
+        assertNull(AppUpdateManager.selectApkFromExpandedAssetsHtml(html, supportedAbis = arrayOf("armeabi-v7a")))
+    }
 }

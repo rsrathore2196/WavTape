@@ -44,7 +44,7 @@ class AboutCommunityThemeTest {
         } }
         compose.onNodeWithTag("about_app_wordmark").assertIsDisplayed().assertContentDescriptionEquals("WavTape")
         compose.onNodeWithText("WavTape").assertDoesNotExist()
-        compose.onNodeWithText("VERSION 2.2").assertIsDisplayed()
+        compose.onNodeWithText("VERSION 2.3").assertIsDisplayed()
         compose.onNodeWithText("Build Verification").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("STABLE").assertIsDisplayed()
         compose.onNodeWithText("Audio Architecture").assertDoesNotExist()

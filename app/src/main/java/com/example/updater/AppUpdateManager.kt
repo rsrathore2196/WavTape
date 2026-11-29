@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.provider.Settings
 import android.widget.Toast
 import androidx.core.content.FileProvider
@@ -87,13 +88,22 @@ internal class UpdateDownloadRequest {
 object AppUpdateManager {
     private const val LATEST = "https://api.github.com/repos/rsrathore2196/WavTape/releases/latest"
     private const val LEGACY_LATEST = "https://api.github.com/repos/rsrathore2196/Xtreme-Player/releases/latest"
+    private const val WEB_LATEST = "https://github.com/rsrathore2196/WavTape/releases/latest"
+    private const val LEGACY_WEB_LATEST = "https://github.com/rsrathore2196/Xtreme-Player/releases/latest"
     private val assetPaths = listOf(
         "/rsrathore2196/WavTape/releases/download/",
         "/rsrathore2196/Xtreme-Player/releases/download/"
     )
+    private val releaseTagPaths = listOf(
+        "/rsrathore2196/WavTape/releases/tag/",
+        "/rsrathore2196/Xtreme-Player/releases/tag/"
+    )
     private val abiInAssetName = Regex("(?<![a-z0-9])(arm64-v8a|armeabi-v7a|x86_64|x86)(?![a-z0-9])", RegexOption.IGNORE_CASE)
     private const val MAX_AGE = 24 * 60 * 60 * 1000L
+    private const val AUTO_RECHECK_INTERVAL_MS = 30 * 60 * 1000L
     private const val MAX_REDIRECTS = 6
+
+    private class RateLimitedException(message: String) : IOException(message)
 
     private val client by lazy {
         OkHttpClient.Builder()
@@ -129,6 +139,8 @@ object AppUpdateManager {
     private var checking: Job? = null
     private var foregroundLaunch: String? = null
     private var checkedLaunch: String? = null
+    private var lastCheckCompletedAtMs: Long = 0L
+    private var lastNotifiedVersion: String? = null
     private var checkListeners = UpdateCheckListeners()
     @Volatile private var manualCheckRequested = false
     private var installing = false
@@ -258,16 +270,29 @@ object AppUpdateManager {
         }
     }
 
+    private fun shouldAutoCheck(launchId: String): Boolean {
+        if (checkedLaunch != launchId) return true
+        val elapsed = runCatching { SystemClock.elapsedRealtime() - lastCheckCompletedAtMs }.getOrDefault(0L)
+        return lastCheckCompletedAtMs > 0L &&
+            elapsed >= AUTO_RECHECK_INTERVAL_MS &&
+            _updateStatus.value !is UpdateStatus.Downloading &&
+            _updateStatus.value !is UpdateStatus.ReadyToInstall
+    }
+
     internal fun onForeground(context: Context, launchId: String, releaseLookup: () -> UpdateStatus = ::latestRelease) {
         foreground = true
         foregroundLaunch = launchId
         val app = context.applicationContext
         scope.launch {
+            val isFreshLaunch = checkedLaunch != launchId
             operations.withLock {
                 try {
                     restore(app)
                     if (session != null) {
                         val verificationMessage = inspectReadySession(app)
+                        if (isFreshLaunch && _updateStatus.value is UpdateStatus.ReadyToInstall) {
+                            _isDismissedForSession.value = false
+                        }
                         resumeInstall(app, fromResume = true, verificationMessage = verificationMessage)
                     }
                 } catch (e: CancellationException) {
@@ -276,8 +301,14 @@ object AppUpdateManager {
                     fail(app, e.message ?: "Could not recover the update.")
                 }
             }
-            if (foreground && foregroundLaunch == launchId && checkedLaunch != launchId && checking?.isActive != true) {
-                startCheck(app, isManual = false, onResult = null, releaseLookup = releaseLookup)
+            if (foreground && foregroundLaunch == launchId && shouldAutoCheck(launchId) && checking?.isActive != true) {
+                startCheck(
+                    context = app,
+                    isManual = false,
+                    onResult = null,
+                    releaseLookup = releaseLookup,
+                    showPopupIfAvailable = isFreshLaunch
+                )
             }
         }
     }
@@ -287,11 +318,16 @@ object AppUpdateManager {
     }
 
     fun checkForUpdate(context: Context, isManual: Boolean = false, onResult: ((UpdateStatus) -> Unit)? = null) {
-        startCheck(context, isManual, onResult, ::latestRelease)
+        startCheck(context, isManual, onResult, ::latestRelease, showPopupIfAvailable = isManual)
     }
 
-    private fun startCheck(context: Context, isManual: Boolean, onResult: ((UpdateStatus) -> Unit)?,
-        releaseLookup: () -> UpdateStatus) {
+    private fun startCheck(
+        context: Context,
+        isManual: Boolean,
+        onResult: ((UpdateStatus) -> Unit)?,
+        releaseLookup: () -> UpdateStatus,
+        showPopupIfAvailable: Boolean = isManual
+    ) {
         if (checking?.isActive == true) {
             if (isManual) {
                 manualCheckRequested = true
@@ -311,7 +347,7 @@ object AppUpdateManager {
                     if (currentSession != null) {
                         if (downloadJob?.isActive == true) {
                             checkedLaunch = foregroundLaunch
-                            if (manualCheckRequested) _isDismissedForSession.value = false
+                            if (manualCheckRequested || showPopupIfAvailable) _isDismissedForSession.value = false
                             listeners.complete(_updateStatus.value)
                             true
                         } else if (currentSession.ready) {
@@ -327,7 +363,7 @@ object AppUpdateManager {
                             }
                             if (session != null) {
                                 checkedLaunch = foregroundLaunch
-                                if (manualCheckRequested) _isDismissedForSession.value = false
+                                if (manualCheckRequested || showPopupIfAvailable) _isDismissedForSession.value = false
                                 listeners.complete(_updateStatus.value)
                                 true
                             } else {
@@ -351,17 +387,24 @@ object AppUpdateManager {
                 }
                 operations.withLock {
                     if (downloadJob?.isActive == true || session?.ready == true) {
-                        if (manualCheckRequested) _isDismissedForSession.value = false
+                        if (manualCheckRequested || showPopupIfAvailable) _isDismissedForSession.value = false
                         listeners.complete(_updateStatus.value)
                         return@withLock
                     }
                     _updateStatus.value = UpdateStatus.Checking
                     val result = withContext(Dispatchers.IO) { releaseLookup() }
-                    if (result is UpdateStatus.UpdateAvailable || result is UpdateStatus.UpToDate) checkedLaunch = foregroundLaunch
-                    _updateStatus.value = result
-                    if (manualCheckRequested && result is UpdateStatus.UpdateAvailable) {
-                        _isDismissedForSession.value = false
+                    if (result is UpdateStatus.UpdateAvailable || result is UpdateStatus.UpToDate) {
+                        checkedLaunch = foregroundLaunch
+                        lastCheckCompletedAtMs = runCatching { SystemClock.elapsedRealtime() }.getOrDefault(0L)
                     }
+                    if (result is UpdateStatus.UpdateAvailable) {
+                        val isNewVersion = lastNotifiedVersion != result.updateInfo.versionName
+                        lastNotifiedVersion = result.updateInfo.versionName
+                        if (manualCheckRequested || showPopupIfAvailable || isNewVersion) {
+                            _isDismissedForSession.value = false
+                        }
+                    }
+                    _updateStatus.value = result
                     listeners.complete(result)
                 }
             } catch (e: CancellationException) {
@@ -399,12 +442,10 @@ object AppUpdateManager {
         ).execute().use { response ->
             if (allowNotFound && response.code == 404) return null
             if (!response.isSuccessful) {
-                throw IOException(
-                    when (response.code) {
-                        403, 429 -> "Update server rate limit reached. Please try again later."
-                        else -> "Update server returned HTTP ${response.code}."
-                    }
-                )
+                throw when (response.code) {
+                    403, 429 -> RateLimitedException("Update server rate limit reached. Please try again later.")
+                    else -> IOException("Update server returned HTTP ${response.code}.")
+                }
             }
             val body = response.body ?: throw IOException("Empty update response.")
             val buffer = okio.Buffer()
@@ -434,9 +475,12 @@ object AppUpdateManager {
     }
 
     private fun latestRelease(): UpdateStatus {
-        val raw = get(LATEST, allowNotFound = true)
-            ?: get(LEGACY_LATEST, allowNotFound = true)
-            ?: return UpdateStatus.UpToDate(BuildConfig.VERSION_NAME)
+        val raw = try {
+            get(LATEST, allowNotFound = true)
+                ?: get(LEGACY_LATEST, allowNotFound = true)
+        } catch (rateLimited: RateLimitedException) {
+            return latestReleaseFromWebFallback() ?: throw rateLimited
+        } ?: return UpdateStatus.UpToDate(BuildConfig.VERSION_NAME)
         return parseReleaseJson(
             rawJson = raw,
             currentVersion = BuildConfig.VERSION_NAME,
@@ -446,6 +490,145 @@ object AppUpdateManager {
                 fetchValidatedText(url, maxBytes = 128_000)
             }
         )
+    }
+
+    private fun latestReleaseFromWebFallback(
+        currentVersion: String = BuildConfig.VERSION_NAME,
+        supportedAbis: Array<String> = Build.SUPPORTED_ABIS
+    ): UpdateStatus? {
+        val resolvedTagUrl = resolveLatestReleaseTagUrl(WEB_LATEST)
+            ?: resolveLatestReleaseTagUrl(LEGACY_WEB_LATEST)
+            ?: return null
+        val uri = Uri.parse(resolvedTagUrl)
+        val path = uri.path.orEmpty()
+        val matchingPrefix = releaseTagPaths.firstOrNull { path.startsWith(it, ignoreCase = true) } ?: return null
+        val encodedTag = path.substring(matchingPrefix.length).trim('/').takeIf { it.isNotEmpty() && !it.contains('/') }
+            ?: return null
+        val decodedTag = Uri.decode(encodedTag)
+        val version = extractVersion(decodedTag) ?: return UpdateStatus.UpToDate(currentVersion)
+        if (!isNewerVersion(version, currentVersion)) {
+            return UpdateStatus.UpToDate(currentVersion)
+        }
+        val repoPrefix = matchingPrefix.removeSuffix("tag/")
+        val expandedAssetsUrl = "https://github.com${repoPrefix}expanded_assets/$encodedTag"
+        val html = fetchWebText(expandedAssetsUrl, maxBytes = 1_000_000) ?: return null
+        val selected = selectApkFromExpandedAssetsHtml(html, supportedAbis) ?: return null
+        val sizeBytes = fetchValidatedContentLength(selected.second)
+        if (sizeBytes <= 0L) return null
+        return UpdateStatus.UpdateAvailable(
+            UpdateInfo(
+                versionName = version,
+                releaseTitle = "WavTape $version",
+                releaseNotes = "",
+                apkDownloadUrl = selected.second,
+                apkFileName = selected.first,
+                apkSizeBytes = sizeBytes,
+                publishedAt = "",
+                htmlUrl = resolvedTagUrl,
+                sha256 = null
+            )
+        )
+    }
+
+    private fun resolveLatestReleaseTagUrl(latestWebUrl: String): String? {
+        downloadClient.newCall(
+            Request.Builder()
+                .url(latestWebUrl)
+                .header("User-Agent", "WavTape-Android/${BuildConfig.VERSION_NAME}")
+                .header("Accept", "text/html")
+                .build()
+        ).execute().use { response ->
+            if (response.code !in listOf(301, 302, 303, 307, 308)) return null
+            val location = response.header("Location") ?: return null
+            val resolved = response.request.url.resolve(location)?.toString() ?: return null
+            val uri = Uri.parse(resolved)
+            val path = uri.path.orEmpty()
+            return if (uri.scheme.equals("https", ignoreCase = true) &&
+                uri.host.equals("github.com", ignoreCase = true) &&
+                uri.port == -1 &&
+                uri.userInfo == null &&
+                releaseTagPaths.any { path.startsWith(it, ignoreCase = true) }
+            ) resolved else null
+        }
+    }
+
+    private fun fetchWebText(url: String, maxBytes: Long): String? =
+        client.newCall(
+            Request.Builder()
+                .url(url)
+                .header("User-Agent", "WavTape-Android/${BuildConfig.VERSION_NAME}")
+                .header("Accept", "text/html")
+                .build()
+        ).execute().use { response ->
+            if (!response.isSuccessful) return null
+            val body = response.body ?: return null
+            val buffer = okio.Buffer()
+            var total = 0L
+            while (total <= maxBytes) {
+                val count = body.source().read(buffer, minOf(8192L, maxBytes + 1 - total))
+                if (count < 0) break
+                total += count
+            }
+            if (total > maxBytes) return null
+            buffer.readUtf8()
+        }
+
+    internal fun selectApkFromExpandedAssetsHtml(
+        html: String,
+        supportedAbis: Array<String> = Build.SUPPORTED_ABIS
+    ): Pair<String, String>? {
+        val hrefRegex = Regex("""href=["']([^"']+\.apk)["']""", RegexOption.IGNORE_CASE)
+        val candidates = hrefRegex.findAll(html).mapNotNull { match ->
+            val rawHref = match.groupValues[1].trim()
+            val fullUrl = when {
+                rawHref.startsWith("/") -> "https://github.com$rawHref"
+                rawHref.startsWith("https://", ignoreCase = true) -> rawHref
+                else -> return@mapNotNull null
+            }
+            if (!validAsset(fullUrl)) return@mapNotNull null
+            val fileName = Uri.parse(fullUrl).lastPathSegment?.takeIf { it.endsWith(".apk", ignoreCase = true) }
+                ?: return@mapNotNull null
+            fileName to fullUrl
+        }.distinctBy { it.second }.toList()
+        if (candidates.isEmpty()) return null
+        val byAbi = candidates.groupBy { abiInAssetName.find(it.first)?.value?.lowercase(Locale.ROOT) }
+        val generic = byAbi[null].orEmpty()
+        return generic.firstOrNull { it.first.contains("universal", ignoreCase = true) }
+            ?: generic.singleOrNull()?.takeIf { candidates.size == 1 }
+            ?: supportedAbis.firstNotNullOfOrNull { abi ->
+                val matches = byAbi[abi.lowercase(Locale.ROOT)].orEmpty()
+                matches.singleOrNull() ?: matches.singleOrNull { !it.first.contains("debug", ignoreCase = true) }
+            }
+            ?: generic.singleOrNull { !it.first.contains("debug", ignoreCase = true) }
+            ?: generic.firstOrNull { !it.first.contains("debug", ignoreCase = true) && it.first.contains("release", ignoreCase = true) }
+            ?: generic.firstOrNull { !it.first.contains("debug", ignoreCase = true) }
+    }
+
+    private fun fetchValidatedContentLength(initialUrl: String): Long {
+        var currentUrl = initialUrl
+        if (!validAsset(currentUrl)) return -1L
+        repeat(MAX_REDIRECTS + 1) {
+            downloadClient.newCall(
+                Request.Builder()
+                    .url(currentUrl)
+                    .head()
+                    .header("User-Agent", "WavTape-Android/${BuildConfig.VERSION_NAME}")
+                    .header("Accept", "application/octet-stream")
+                    .header("Accept-Encoding", "identity")
+                    .build()
+            ).execute().use { response ->
+                if (response.code in listOf(301, 302, 303, 307, 308)) {
+                    val location = response.header("Location") ?: return -1L
+                    val resolved = response.request.url.resolve(location)?.toString() ?: return -1L
+                    if (!isTrustedDownloadRedirect(resolved)) return -1L
+                    currentUrl = resolved
+                } else {
+                    if (!response.isSuccessful) return -1L
+                    return response.header("Content-Length")?.toLongOrNull() ?: -1L
+                }
+            }
+        }
+        return -1L
     }
 
     internal fun parseReleaseJson(
@@ -497,6 +680,11 @@ object AppUpdateManager {
                 matches.singleOrNull() ?: matches.singleOrNull { !it.optCleanString("name").contains("debug", ignoreCase = true) }
             }
             ?: generic.singleOrNull { !it.optCleanString("name").contains("debug", ignoreCase = true) }
+            ?: generic.firstOrNull {
+                val n = it.optCleanString("name")
+                !n.contains("debug", ignoreCase = true) && n.contains("release", ignoreCase = true)
+            }
+            ?: generic.firstOrNull { !it.optCleanString("name").contains("debug", ignoreCase = true) }
             ?: throw IOException("This release has no compatible APK asset.")
 
         val name = apk.optCleanString("name")

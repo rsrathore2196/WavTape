@@ -650,9 +650,7 @@ fun MainNavigationScaffold(
                 )
 
                 // Floating 3D Liquid Glass Auto-Update Pop-up Dialog
-                if (!isPlayerExpanded) {
-                    UpdateNotificationBar()
-                }
+                UpdateNotificationBar(suppressDisplay = isPlayerExpanded)
             }
         }
 

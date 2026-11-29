@@ -55,11 +55,15 @@ class AutomaticAppUpdateCheckTest {
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(750))
         assertEquals("A successful check is reused on resume", 1, checks.get())
 
+        compose.runOnUiThread { AppUpdateManager.dismissForSession() }
+        compose.onNodeWithTag("auto_update_popup_dialog").assertDoesNotExist()
+
         compose.runOnUiThread {
             AppUpdateManager.onBackground()
             AppUpdateManager.onForeground(context, "reopened-test", lookup)
         }
         waitFor { checks.get() == 2 && AppUpdateManager.updateStatus.value == update }
+        compose.onNodeWithTag("auto_update_popup_dialog").assertIsDisplayed()
     }
 
     @Test fun failedAutomaticCheckCanRetryWhenTheAppReturnsToForeground() {
