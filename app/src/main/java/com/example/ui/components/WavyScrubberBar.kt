@@ -1,10 +1,10 @@
 package com.example.ui.components
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.spring
@@ -29,6 +29,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -37,62 +38,72 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import com.example.ui.theme.LocalAppColors
 import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.sin
 import kotlin.math.cos
 
-/** Draw-phase scratch storage. Geometry changes with progress; phase changes reuse all allocations. */
-private class WaveformDrawCache(private val colors: List<Color>) {
+/** Cache the stationary wave samples. Only phase and the end taper change as the track advances. */
+private class WaveformDrawCache {
     private val path = Path()
-    private var width = Float.NaN
     private var wavelength = Float.NaN
     private var startFade = Float.NaN
-    private var endFade = Float.NaN
-    private var count = 0
+    private var samples = 0
     private var sine = DoubleArray(0)
     private var cosine = DoubleArray(0)
     private var damping = FloatArray(0)
-    private var brushWidth = Float.NaN
-    private var brush: Brush? = null
-
-    fun brush(activeWidth: Float): Brush {
-        if (brush == null || brushWidth != activeWidth) {
-            brushWidth = activeWidth
-            brush = Brush.horizontalGradient(colors, startX = 0f, endX = activeWidth.coerceAtLeast(1f))
-        }
-        return brush!!
-    }
-
-    fun path(activeWidth: Float, phase: Float, centerY: Float, amplitude: Float,
+    fun path(activeWidth: Float, phase: Float, amplitude: Float,
         waveLength: Float, startDistance: Float, endDistance: Float): Path {
-        if (width != activeWidth || wavelength != waveLength || startFade != startDistance || endFade != endDistance) {
-            width = activeWidth; wavelength = waveLength; startFade = startDistance; endFade = endDistance
-            count = (activeWidth / 3f).toInt() + 1
-            if (sine.size < count) {
-                val capacity = maxOf(count, sine.size * 2)
-                sine = DoubleArray(capacity); cosine = DoubleArray(capacity); damping = FloatArray(capacity)
-            }
-            for (index in 0 until count) {
-                val x = index * 3f
-                val angle = (x / waveLength) * 2 * PI
-                sine[index] = sin(angle); cosine[index] = cos(angle)
-                damping[index] = (x / startDistance).coerceIn(0f, 1f) *
-                    ((activeWidth - x) / endDistance).coerceIn(0f, 1f)
-            }
+        if (wavelength != waveLength || startFade != startDistance) {
+            wavelength = waveLength
+            startFade = startDistance
+            samples = 0
         }
+        val count = (activeWidth / 3f).toInt() + 1
+        if (sine.size < count) {
+            val capacity = maxOf(count, sine.size * 2)
+            sine = sine.copyOf(capacity)
+            cosine = cosine.copyOf(capacity)
+            damping = damping.copyOf(capacity)
+        }
+        for (index in samples until count) {
+            val x = index * 3f
+            val angle = (x / waveLength) * 2 * PI
+            sine[index] = sin(angle)
+            cosine[index] = cos(angle)
+            damping[index] = (x / startDistance).coerceAtMost(1f)
+        }
+        samples = maxOf(samples, count)
         val phaseSine = sin(phase.toDouble())
         val phaseCosine = cos(phase.toDouble())
         path.reset()
-        path.moveTo(0f, centerY)
-        for (index in 0 until count) {
+        path.moveTo(-activeWidth, 0f)
+        for (index in 1 until count) {
+            val x = index * 3f - activeWidth
             val value = (sine[index] * phaseCosine + cosine[index] * phaseSine).toFloat()
-            path.lineTo(index * 3f, centerY + value * amplitude * damping[index])
+            path.lineTo(x, value * amplitude * damping[index] * (-x / endDistance).coerceAtMost(1f))
         }
-        path.lineTo(activeWidth, centerY)
+        path.lineTo(0f, 0f)
         return path
     }
+}
+
+private class ScrubberGlow(tint: Color, neutral: Color, highlightWidth: Float, haloRadius: Float) {
+    val fill = Brush.horizontalGradient(
+        0f to lerp(tint, neutral, .48f),
+        .64f to lerp(tint, neutral, .58f),
+        1f to lerp(tint, neutral, .9f),
+        startX = -highlightWidth, endX = 0f
+    )
+    val bloom = Brush.horizontalGradient(
+        0f to tint.copy(alpha = .09f),
+        1f to lerp(tint, neutral, .29f).copy(alpha = .33f),
+        startX = -highlightWidth, endX = 0f
+    )
+    val halo = Brush.radialGradient(
+        listOf(lerp(tint, neutral, .33f).copy(alpha = .60f), tint.copy(alpha = 0f)),
+        center = Offset.Zero, radius = haloRadius
+    )
 }
 
 private enum class ScrubberGesture { Press, Drag }
@@ -106,7 +117,7 @@ private enum class ScrubberGesture { Press, Drag }
  */
 @Composable
 fun WavyScrubberBar(
-    progress: Float, // 0.0f .. 1.0f
+    progress: () -> Float, // Read during draw, 0.0f .. 1.0f.
     isPlaying: Boolean,
     onSeekStarted: () -> Unit,
     onSeekProgress: (Float) -> Unit,
@@ -116,7 +127,8 @@ fun WavyScrubberBar(
     barColor: Color? = null,
     inactiveBarColor: Color? = null,
     gestureKey: Any? = null,
-    onSeekCancelled: () -> Unit = {}
+    onSeekCancelled: () -> Unit = {},
+    artworkColor: Color? = null
 ) {
     val haptic = LocalHapticFeedback.current
     val glassEnabled = LocalDynamicGlassEnabled.current
@@ -128,18 +140,16 @@ fun WavyScrubberBar(
     val seekCancelled by rememberUpdatedState(onSeekCancelled)
 
     var gesture by remember(gestureKey) { mutableStateOf<ScrubberGesture?>(null) }
-    var dragFraction by remember(gestureKey) { mutableFloatStateOf(progress) }
+    var dragFraction by remember(gestureKey) { mutableFloatStateOf(0f) }
     val isDragging = gesture != null
     val pressRipple = remember(gestureKey) { Animatable(1f) }
     val rippleScope = rememberCoroutineScope()
-
-    val currentFraction = if (isDragging) dragFraction else progress.coerceIn(0f, 1f)
 
     // Wave amplitude: Flattens gracefully to 0 when paused or scrubbing
     val targetWaveAmplitude = if (isPlaying && !isDragging) 4.2f else 0f
     val animatedAmplitude by animateFloatAsState(
         targetValue = targetWaveAmplitude,
-        animationSpec = spring(dampingRatio = 0.70f, stiffness = 380f),
+        animationSpec = tween(260, easing = FastOutSlowInEasing),
         label = "wave_amplitude"
     )
 
@@ -148,17 +158,17 @@ fun WavyScrubberBar(
         initialValue = 0f,
         targetValue = (2 * PI).toFloat(),
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1400, easing = LinearEasing),
+            animation = tween(durationMillis = 1800, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
         label = "wave_phase",
-        active = isPlaying || animatedAmplitude != 0f
+        active = isPlaying && !isDragging
     )
 
     // Thumb bounce & expansion on touch/scrub
     val thumbScale by animateFloatAsState(
         targetValue = if (isDragging) 1.35f else 1.0f,
-        animationSpec = spring(dampingRatio = 0.55f, stiffness = 450f),
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 450f),
         label = "thumb_scale"
     )
 
@@ -169,7 +179,7 @@ fun WavyScrubberBar(
         Color.Black.copy(alpha = 0.16f)
     }
 
-    val drawCache = remember(resolvedActiveColor) { WaveformDrawCache(listOf(resolvedActiveColor, resolvedActiveColor)) }
+    val drawCache = remember { WaveformDrawCache() }
     val density = LocalDensity.current
     // Reserve room for the expanded thumb, its rim and ambient ring at both endpoints.
     val edgeInset = with(density) { 16.dp.toPx() }
@@ -178,6 +188,13 @@ fun WavyScrubberBar(
     val startFadePx = with(density) { 24.dp.toPx() }
     val endFadePx = with(density) { 20.dp.toPx() }
     val waveStroke = remember(trackStrokeWidth) { Stroke(width = trackStrokeWidth, cap = StrokeCap.Round) }
+    val haloRadius = with(density) { 14.dp.toPx() }
+    val highlightWidth = with(density) { 72.dp.toPx() }
+    val bloomWidth = trackStrokeWidth + with(density) { 4.dp.toPx() }
+    val bloomStroke = remember(bloomWidth) { Stroke(width = bloomWidth, cap = StrokeCap.Round) }
+    val albumGlow = remember(artworkColor, resolvedActiveColor, highlightWidth, haloRadius) {
+        artworkColor?.let { ScrubberGlow(it, resolvedActiveColor, highlightWidth, haloRadius) }
+    }
     val rimWidth = with(density) { 1.5.dp.toPx() }
     val rimStroke = remember(rimWidth) { Stroke(width = rimWidth) }
 
@@ -246,6 +263,9 @@ fun WavyScrubberBar(
             val thumbRadius = 7.dp.toPx() * thumbScale
             val trackStart = edgeInset.coerceAtMost(width / 2f)
             val trackWidth = (width - 2f * trackStart).coerceAtLeast(0f)
+            // The existing wave frame redraws the clock and thumb together.
+            val phase = wavePhase
+            val currentFraction = if (isDragging) dragFraction else progress().coerceIn(0f, 1f)
             val activeWidth = trackWidth * currentFraction
             val thumbX = trackStart + activeWidth
 
@@ -253,7 +273,8 @@ fun WavyScrubberBar(
 
             // 1. Draw inactive / remaining track (flat background line)
             if (activeWidth < trackWidth) {
-                val inactiveStart = (thumbX + (if (animatedAmplitude > 0.5f) 0f else thumbRadius)).coerceAtMost(trackStart + trackWidth)
+                val thumbGap = thumbRadius * (1f - (animatedAmplitude / .5f).coerceIn(0f, 1f))
+                val inactiveStart = (thumbX + thumbGap).coerceAtMost(trackStart + trackWidth)
                 drawLine(
                     color = resolvedInactiveColor,
                     start = Offset(inactiveStart, centerY),
@@ -264,27 +285,23 @@ fun WavyScrubberBar(
             }
 
             // 2. Draw active track (Animated Wavy Path or Smooth Line)
-            if (activeWidth > 0f) {
-                val activeBrush = drawCache.brush(activeWidth)
-
-                if (waveAmplitudePx > 0.8f && activeWidth > 12f) {
-                    val wavePath = drawCache.path(activeWidth, wavePhase, centerY, waveAmplitudePx,
-                        waveLengthPx, startFadePx, endFadePx)
-
-                    translate(left = trackStart) { drawPath(
-                        path = wavePath,
-                        brush = activeBrush,
-                        style = waveStroke
-                    ) }
+            if (activeWidth > 0f) translate(left = thumbX, top = centerY) {
+                val start = Offset(-activeWidth, 0f)
+                val wave = if (waveAmplitudePx > 0f) drawCache.path(activeWidth, phase, waveAmplitudePx,
+                    waveLengthPx, startFadePx, endFadePx) else null
+                if (albumGlow != null) {
+                    drawCircle(albumGlow.halo, radius = haloRadius, center = Offset.Zero)
+                    if (wave != null) {
+                        drawPath(wave, albumGlow.bloom, style = bloomStroke)
+                        drawPath(wave, albumGlow.fill, style = waveStroke)
+                    } else {
+                        drawLine(albumGlow.bloom, start, Offset.Zero, bloomWidth, StrokeCap.Round)
+                        drawLine(albumGlow.fill, start, Offset.Zero, trackStrokeWidth, StrokeCap.Round)
+                    }
+                } else if (wave != null) {
+                    drawPath(wave, resolvedActiveColor, style = waveStroke)
                 } else {
-                    // Draw smooth flat line
-                    drawLine(
-                        brush = activeBrush,
-                        start = Offset(trackStart, centerY),
-                        end = Offset(thumbX, centerY),
-                        strokeWidth = trackStrokeWidth,
-                        cap = StrokeCap.Round
-                    )
+                    drawLine(resolvedActiveColor, start, Offset.Zero, trackStrokeWidth, StrokeCap.Round)
                 }
             }
 

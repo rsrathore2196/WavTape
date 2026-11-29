@@ -7,6 +7,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PlayerArtworkPixelColorsTest {
+    @Test fun paletteOnlyExtractionUsesTheSameArtworkAccentWithoutPreparingABackdrop() {
+        val pixels = IntArray(24 * 24) { 0xffa531a0.toInt() }
+        val full = extractPlayerArtworkColors(pixels, 24, 24)!!
+        val simple = extractPlayerArtworkColors(pixels, 24, 24, includeBackdrop = false)!!
+        assertEquals(full.accentColor, simple.accentColor)
+        assertFalse(simple.hasBackdrop)
+        assertNull(simple.popupSample)
+    }
+
     private val size = 120
     private val blue = 0xff1838bc.toInt()
     private fun sample(fill: Int, draw: (IntArray) -> Unit = {}) =

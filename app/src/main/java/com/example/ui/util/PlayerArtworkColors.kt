@@ -8,7 +8,7 @@ import kotlin.math.roundToInt
 
 /** Pure pixel analysis shared by prefetch and the visible player. */
 internal fun extractPlayerArtworkColors(pixels: IntArray, w: Int, h: Int,
-    effect: PlayerEffect = PlayerEffect.DEFAULT): ExtractedTrackColors? {
+    effect: PlayerEffect = PlayerEffect.DEFAULT, includeBackdrop: Boolean = true): ExtractedTrackColors? {
     if (w <= 0 || h <= 0 || w.toLong() * h > pixels.size) return null
     // Spatial Multi-Region Analysis:
     // Partition into a 3x3 grid (9 zones):
@@ -192,6 +192,7 @@ internal fun extractPlayerArtworkColors(pixels: IntArray, w: Int, h: Int,
         val scale = minOf(factor, 1f / maxOf(dominant.red, dominant.green, dominant.blue).coerceAtLeast(0.001f))
         return Color(dominant.red * scale, dominant.green * scale, dominant.blue * scale)
     }
+    if (!includeBackdrop) return ExtractedTrackColors(dominant, scaled(1.12f), scaled(0.90f))
     val popupSample = samplePlayerArtwork(pixels, w, h)
     return ExtractedTrackColors(dominant, scaled(1.12f), scaled(0.90f),
         edgeColor(pixels, w, h, bottom = false, fallback = dominant),

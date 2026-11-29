@@ -143,7 +143,7 @@ class PlaybackScrubberSeekUiTest {
         var progress by mutableFloatStateOf(0f)
         val seeks = mutableListOf<Float>()
         compose.setContent { MaterialTheme {
-            WavyScrubberBar(progress, false, {}, {}, seeks::add, isDark = true,
+            WavyScrubberBar({ progress }, false, {}, {}, seeks::add, isDark = true,
                 modifier = Modifier.width(300.dp).background(Color.Black))
         } }
         val scrubber = compose.onNodeWithTag("wavy_scrubber_bar")
@@ -189,7 +189,7 @@ class PlaybackScrubberSeekUiTest {
         compose.setContent { MaterialTheme {
             val loadedDuration = duration
             val currentTrack = track
-            WavyScrubberBar(0f, false, onSeekStarted = { started.add(currentTrack) },
+            WavyScrubberBar({ 0f }, false, onSeekStarted = { started.add(currentTrack) },
                 onSeekProgress = { moved.add(currentTrack) }, onSeekFinished = { fraction -> seeks.add(currentTrack to (fraction * loadedDuration).toLong()) },
                 isDark = true, modifier = Modifier.width(300.dp))
         } }
@@ -216,7 +216,7 @@ class PlaybackScrubberSeekUiTest {
         var cancelled = 0
         val seeks = mutableListOf<Float>()
         compose.setContent { MaterialTheme {
-            WavyScrubberBar(0f, false, {}, {}, seeks::add, isDark = true,
+            WavyScrubberBar({ 0f }, false, {}, {}, seeks::add, isDark = true,
                 modifier = Modifier.width(300.dp), onSeekCancelled = { cancelled++ })
         } }
         val scrubber = compose.onNodeWithTag("wavy_scrubber_bar")
@@ -238,7 +238,7 @@ class PlaybackScrubberSeekUiTest {
         val seeks = mutableListOf<String>()
         compose.setContent { MaterialTheme {
             val currentTrack = track
-            WavyScrubberBar(0f, false, {}, {}, { seeks += currentTrack }, isDark = true,
+            WavyScrubberBar({ 0f }, false, {}, {}, { seeks += currentTrack }, isDark = true,
                 modifier = Modifier.width(300.dp), gestureKey = currentTrack)
         } }
         val scrubber = compose.onNodeWithTag("wavy_scrubber_bar")
@@ -250,5 +250,62 @@ class PlaybackScrubberSeekUiTest {
 
         scrubber.performTouchInput { click(center) }
         compose.runOnIdle { assertEquals(listOf("second"), seeks) }
+    }
+
+    @Test fun waveFramesMoveTheThumbBetweenPositionPublications() {
+        val position = java.util.concurrent.atomic.AtomicReference(.25f)
+        compose.mainClock.autoAdvance = false
+        compose.setContent { MaterialTheme {
+            WavyScrubberBar(position::get, true, {}, {}, {}, isDark = true,
+                modifier = Modifier.width(300.dp).background(Color.Black))
+        } }
+        compose.mainClock.advanceTimeBy(300)
+        val before = captureScrubber()
+        position.set(.65f)
+        compose.mainClock.advanceTimeByFrame()
+        val after = captureScrubber()
+        fun thumbEdge(image: java.awt.image.BufferedImage): Int {
+            val y = image.height / 2
+            return (image.width - 1 downTo 0).first { (image.getRGB(it, y) and 0xff) >= 240 }
+        }
+        assertTrue("A wave frame should repaint the thumb without a new Compose position value",
+            thumbEdge(after) - thumbEdge(before) > before.width * .30f)
+        val waveTops = (before.width / 8..before.width / 5).map { x ->
+            (0 until before.height).first { y -> (before.getRGB(x, y) and 0xff) >= 240 }
+        }
+        assertTrue("The active stroke should still follow a wave during playback", waveTops.distinct().size > 1)
+    }
+
+    @Test fun albumColorTintsThePlayedStrokeAndAddsAGlowNearItsTip() {
+        var coverColor by mutableStateOf(Color(0xffbc2830))
+        compose.setContent { MaterialTheme {
+            WavyScrubberBar({ .65f }, false, {}, {}, {}, isDark = true, artworkColor = coverColor,
+                modifier = Modifier.width(300.dp).background(Color.Black))
+        } }
+        val redImage = captureScrubber()
+        compose.runOnIdle { coverColor = Color(0xff9e38b6) }
+        val purpleImage = captureScrubber()
+        val center = (redImage.height / 2f - with(compose.density) { 3.5375.dp.toPx() }).toInt()
+        fun blue(image: java.awt.image.BufferedImage, x: Int, y: Int) = image.getRGB(x, y) and 0xff
+        fun red(image: java.awt.image.BufferedImage, x: Int, y: Int) = (image.getRGB(x, y) ushr 16) and 0xff
+        val x = redImage.width / 4
+        assertTrue(red(redImage, x, center) > blue(redImage, x, center) + 35)
+        assertTrue(blue(purpleImage, x, center) > blue(redImage, x, center) + 20)
+        val inset = with(compose.density) { 16.dp.toPx() }
+        val tip = (inset + (redImage.width - 2 * inset) * .65f).toInt()
+        val glowRow = center - with(compose.density) { 8.dp.toPx() }.toInt()
+        assertTrue("The glow should be visible beyond the solid stroke", red(redImage, tip, glowRow) > 15)
+        val unplayed = redImage.width * 4 / 5
+        assertEquals("The glow should not tint the unplayed portion", red(redImage, unplayed, center), blue(redImage, unplayed, center))
+    }
+
+    @OptIn(ExperimentalRoborazziApi::class)
+    private fun captureScrubber(): java.awt.image.BufferedImage {
+        val file = java.io.File.createTempFile("player-scrubber-", ".png")
+        try {
+            compose.onNodeWithTag("wavy_scrubber_bar").captureRoboImage(file.absolutePath,
+                roborazziOptions = RoborazziOptions(taskType = RoborazziTaskType.Record))
+            return javax.imageio.ImageIO.read(file)
+        } finally { file.delete() }
     }
 }

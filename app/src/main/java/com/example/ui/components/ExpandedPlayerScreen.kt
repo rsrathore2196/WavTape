@@ -617,18 +617,27 @@ fun ExpandedPlayerScreen(
     val artworkBlendBounds = remember(track.id) { mutableStateOf<Rect?>(null) }
 
     val prepareArtworkBackdrop = LocalDynamicGlassEnabled.current
+    var scrubberCoverColor by remember(renderedPaletteKey) { mutableStateOf<Color?>(null) }
     LaunchedEffect(loadedCover, isScreenVisible, prepareArtworkBackdrop, morphAnimating, playerEffect) {
-        if (!isScreenVisible || !prepareArtworkBackdrop || morphAnimating) return@LaunchedEffect
+        if (!isScreenVisible || morphAnimating) return@LaunchedEffect
         // Reflect the exact URL that rendered, including any same-track fallback.
         val bitmap = (loadedCover?.drawable as? BitmapDrawable)?.bitmap ?: return@LaunchedEffect
         val resolvedKey = renderedPaletteKey ?: return@LaunchedEffect
         try {
-            com.example.ui.util.prepareDecodedPlayerArtworkColors(playerEffectPaletteKey(resolvedKey, playerEffect),
-                bitmap, urgent = { isScreenVisible }, effect = playerEffect)
+            if (prepareArtworkBackdrop) {
+                com.example.ui.util.prepareDecodedPlayerArtworkColors(playerEffectPaletteKey(resolvedKey, playerEffect),
+                    bitmap, urgent = { isScreenVisible }, effect = playerEffect)
+            } else {
+                // A palette-only sample gives the scrubber its tint even on the lightest rendering profile.
+                scrubberCoverColor = com.example.ui.util.prepareDecodedPlayerArtworkColors("scrubber:$resolvedKey",
+                    bitmap, urgent = { isScreenVisible }, includeBackdrop = false)?.accentColor
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) { /* A failed backdrop sample leaves the foreground cover intact. */ }
     }
+    val scrubberArtworkColor = if (prepareArtworkBackdrop) cachedColors?.accentColor
+        else scrubberCoverColor ?: cachedColors?.accentColor
 
     val animatedDominantColor = animateColorAsState(
         targetValue = cachedColors?.dominantColor ?: appColors.cardBackgroundElevated,
@@ -1231,7 +1240,8 @@ fun ExpandedPlayerScreen(
                                 isDark = isDark,
                                 isPlaying = uiState.isPlaying && !expandedLyricsVisible,
                                 active = !expandedLyricsVisible,
-                                dominantColor = animatedDominantColor
+                                dominantColor = animatedDominantColor,
+                                artworkColor = scrubberArtworkColor
                             )
 
                         }
@@ -2131,7 +2141,8 @@ fun ExpandedPlayerScreen(
                 onSeekTo = onSeekTo,
                 isDark = isDark,
                 isPlaying = uiState.isPlaying && !expandedLyricsVisible,
-                dominantColor = animatedDominantColor
+                dominantColor = animatedDominantColor,
+                artworkColor = scrubberArtworkColor
             )
             }
 
@@ -3209,6 +3220,7 @@ private fun PlayerTimelineSection(
     isDark: Boolean,
     isPlaying: Boolean = false,
     dominantColor: State<Color>,
+    artworkColor: Color?,
     modifier: Modifier = Modifier,
     showQuality: Boolean = true,
     active: Boolean = true,
@@ -3242,12 +3254,7 @@ private fun PlayerTimelineSection(
     }
 
     val trackDuration = trackDurationProvider().coerceAtLeast(1L)
-    val currentPosition = if (isUserScrubbing) {
-        (scrubPosition * trackDuration).toLong()
-    } else {
-        livePosition
-    }
-    val sliderValue = if (isUserScrubbing) scrubPosition else (currentPosition.toFloat() / trackDuration.toFloat()).coerceIn(0f, 1f)
+    val animateProgress = isPlaying && active && LocalVisualEffectsActive.current
 
     // Contrast calculation according to theme and effective background
     val isEffectivelyDark by remember(isDark, appColors.isDark, appColors.isAmoled, appColors.dynamicAlbumGlow, dominantColor, appColors.scaffoldBackground) { derivedStateOf {
@@ -3290,14 +3297,21 @@ private fun PlayerTimelineSection(
             livePosition = latestPositionProvider()
         }
     }
-    val currentSeconds = currentPosition / 1000L
-    val formattedCurrentTime = remember(currentSeconds) { formatTime(currentPosition) }
+    val currentSeconds by remember(selection, trackDuration) { derivedStateOf {
+        (if (isUserScrubbing) (scrubPosition * trackDuration).toLong() else livePosition) / 1000L
+    } }
+    val formattedCurrentTime = remember(currentSeconds) { formatTime(currentSeconds * 1000L) }
     val formattedDuration = remember(trackDuration) { formatTime(trackDuration) }
 
     Column(modifier = modifier.fillMaxWidth().graphicsLayer().testTag("player_timeline_section")) {
         WavyScrubberBar(
-            progress = sliderValue,
-            isPlaying = isPlaying,
+            progress = {
+                // Keep the sampled tick for reduced motion and paused playback.
+                val sampledPosition = livePosition
+                val position = if (animateProgress) latestPositionProvider() else sampledPosition
+                position.toFloat() / trackDuration
+            },
+            isPlaying = animateProgress,
             onSeekStarted = seekStarted,
             onSeekProgress = seekProgress,
             onSeekFinished = seekFinished,
@@ -3306,6 +3320,7 @@ private fun PlayerTimelineSection(
             isDark = isEffectivelyDark,
             barColor = liveProgressColor,
             inactiveBarColor = inactiveProgressColor,
+            artworkColor = artworkColor,
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("player_scrub_slider")

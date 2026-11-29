@@ -258,9 +258,10 @@ private val playerPaletteLocks = Array(8) { Mutex() }
 internal suspend fun preparePlayerArtworkColors(
     key: String,
     urgent: () -> Boolean = { false },
+    requireBackdrop: Boolean = true,
     prepare: suspend () -> ExtractedTrackColors?
 ): ExtractedTrackColors? {
-    fun prepared() = TrackPaletteCache.get(key)?.takeIf { it.hasBackdrop }
+    fun prepared() = TrackPaletteCache.get(key)?.takeIf { !requireBackdrop || it.hasBackdrop }
     prepared()?.let { return it }
     BackgroundWorkCoordinator.awaitNavigationIdle(requireForeground = true, bypass = urgent)
     return playerPaletteLocks[(key.hashCode() and Int.MAX_VALUE) % playerPaletteLocks.size].withLock {
@@ -273,7 +274,8 @@ internal suspend fun preparePlayerArtworkColors(
 
 /** Analyze a bounded sample of the decoded cover without another Coil request. */
 internal suspend fun prepareDecodedPlayerArtworkColors(key: String, bitmap: Bitmap,
-    urgent: () -> Boolean = { false }, effect: PlayerEffect = PlayerEffect.DEFAULT): ExtractedTrackColors? = preparePlayerArtworkColors(key, urgent) {
+    urgent: () -> Boolean = { false }, effect: PlayerEffect = PlayerEffect.DEFAULT,
+    includeBackdrop: Boolean = true): ExtractedTrackColors? = preparePlayerArtworkColors(key, urgent, includeBackdrop) {
     withContext(AppDispatchers.CpuBounded) {
         val width = bitmap.width
         val height = bitmap.height
@@ -286,7 +288,7 @@ internal suspend fun prepareDecodedPlayerArtworkColors(key: String, bitmap: Bitm
             // getPixels needs readable software pixels even when Coil drew a hardware bitmap.
             val sample = if (android.os.Build.VERSION.SDK_INT >= 26 && scaled.config == Bitmap.Config.HARDWARE)
                 scaled.copy(Bitmap.Config.ARGB_8888, false) ?: return@withContext null else scaled
-            try { extractPlayerArtworkColors(sample, true, effect) }
+            try { extractPlayerArtworkColors(sample, true, effect, includeBackdrop) }
             finally { if (sample !== scaled) sample.recycle() }
         } finally { if (scaled !== bitmap) scaled.recycle() }
     }
@@ -388,11 +390,11 @@ private fun playerArtworkDerivative(artwork: ImageRequest, targetPixels: Int,
 /** Called on CpuBounded with the small software sample, never a full-size hardware bitmap. */
 @Suppress("UNUSED_PARAMETER")
 internal fun extractPlayerArtworkColors(bitmap: Bitmap, dark: Boolean,
-    effect: PlayerEffect = PlayerEffect.DEFAULT): ExtractedTrackColors? {
+    effect: PlayerEffect = PlayerEffect.DEFAULT, includeBackdrop: Boolean = true): ExtractedTrackColors? {
     val w = bitmap.width
     val h = bitmap.height
     if (w <= 0 || h <= 0) return null
     val pixels = IntArray(w * h)
     bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
-    return extractPlayerArtworkColors(pixels, w, h, effect)
+    return extractPlayerArtworkColors(pixels, w, h, effect, includeBackdrop)
 }
