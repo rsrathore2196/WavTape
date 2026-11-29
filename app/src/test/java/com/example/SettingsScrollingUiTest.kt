@@ -15,6 +15,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.AppThemeMode
@@ -122,6 +123,18 @@ class SettingsScrollingUiTest {
             .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(subtitleLayouts) }
         assertEquals(27.5.sp, titleLayouts.single().layoutInput.style.fontSize)
         assertEquals(14.375.sp, subtitleLayouts.single().layoutInput.style.fontSize)
+    }
+
+    @Test fun settingsOverviewKeepsItsIconSizeAndAppearanceUsesCompactGlyphs() {
+        showSettings()
+        val appearance = compose.onNodeWithTag("settings_cat_themes")
+        appearance.performScrollTo()
+        compose.onNodeWithTag("settings_cat_themes_icon_surface", useUnmergedTree = true)
+            .assertWidthIsEqualTo(44.dp)
+        appearance.performClick()
+        val presetGlyph = compose.onNodeWithContentDescription("Theme Presets", useUnmergedTree = true)
+            .performScrollTo().getUnclippedBoundsInRoot()
+        assertTrue(presetGlyph.right - presetGlyph.left < 18.dp)
     }
 
     private fun assertLastRowClearsDock() {

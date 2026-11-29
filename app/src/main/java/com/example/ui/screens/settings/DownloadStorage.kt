@@ -85,7 +85,7 @@ internal fun DownloadStorageCard(
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Box(Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(audioColor.copy(alpha = .12f)),
                 contentAlignment = Alignment.Center) {
-                SettingsOptionIcon(Icons.Default.SdStorage, size = 36.dp, accent = audioColor)
+                SettingsOptionIcon(Icons.Default.SdStorage, accent = audioColor)
             }
             Column(Modifier.weight(1f)) {
                 Text("Device storage", color = colors.textPrimary, fontWeight = FontWeight.SemiBold)

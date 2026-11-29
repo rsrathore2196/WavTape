@@ -15,6 +15,9 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -23,6 +26,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -54,6 +58,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -74,14 +79,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import com.example.ui.theme.contrastingContentColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.rememberCoroutineScope
@@ -481,83 +491,27 @@ fun OtherSettingsPage(
 
                 Spacer(modifier = Modifier.height(14.dp))
 
-                // Action Buttons: Smart Optimize & Clear Cache
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    // Smart Optimize Button
-                    OutlinedButton(
-                        onClick = {
-                            com.example.util.AppHaptics.performTap(context)
-                            isOptimizingCache = true
-                            cacheClearedMessage = false
-                            coroutineScope.launch {
-                                try {
-                                    val (_, message) = SmartCacheManager.smartOptimize(context)
-                                    cacheFeedbackText = message
-                                    cacheClearedMessage = true
-                                    com.example.util.AppHaptics.performTap(context)
-                                    android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
-                                } finally {
-                                    isOptimizingCache = false
-                                }
+                CacheActionButtons(
+                    isOptimizing = isOptimizingCache,
+                    accentColor = accentColor,
+                    onOptimize = {
+                        com.example.util.AppHaptics.performTap(context)
+                        isOptimizingCache = true
+                        cacheClearedMessage = false
+                        coroutineScope.launch {
+                            try {
+                                val (_, message) = SmartCacheManager.smartOptimize(context)
+                                cacheFeedbackText = message
+                                cacheClearedMessage = true
+                                com.example.util.AppHaptics.performTap(context)
+                                android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
+                            } finally {
+                                isOptimizingCache = false
                             }
-                        },
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.6f)),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            contentColor = accentColor
-                        ),
-                        enabled = !isOptimizingCache,
-                        modifier = Modifier.weight(1f).height(44.dp).testTag("button_smart_optimize")
-                    ) {
-                        if (isOptimizingCache) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(15.dp),
-                                strokeWidth = 2.dp,
-                                color = accentColor
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Default.AutoAwesome,
-                                contentDescription = null,
-                                tint = accentColor,
-                                modifier = Modifier.size(16.dp)
-                            )
                         }
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = if (isOptimizingCache) "Optimizing..." else "Smart Optimize",
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-
-                    // Clear All Cache Button
-                    OutlinedButton(
-                        onClick = { showClearCacheDialog = true },
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, Color(0xFFEF4444).copy(alpha = 0.6f)),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            contentColor = Color(0xFFEF4444)
-                        ),
-                        modifier = Modifier.weight(1f).height(44.dp).testTag("button_clear_cache")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.DeleteSweep,
-                            contentDescription = null,
-                            tint = Color(0xFFEF4444),
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = stringResource(R.string.settings_clear_cache),
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
+                    },
+                    onClear = { showClearCacheDialog = true }
+                )
 
                 if (cacheClearedMessage) {
                     Spacer(modifier = Modifier.height(10.dp))
@@ -602,7 +556,7 @@ fun OtherSettingsPage(
                 }
                 HorizontalDivider(Modifier.padding(vertical = 12.dp), color = dividerColor)
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    SettingsOptionIcon(Icons.Default.FormatSize, size = 42.dp)
+                    SettingsOptionIcon(Icons.Default.FormatSize)
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(stringResource(R.string.settings_lyric_size), fontSize = 15.sp, fontWeight = FontWeight.Bold, color = appColors.textPrimary)
@@ -1033,6 +987,92 @@ private fun ProxySettingsCard(
                     color = if (isError) androidx.compose.material3.MaterialTheme.colorScheme.error else appColors.textSecondary)
             }
         }
+    }
+}
+
+private val CacheActionIconSize = 16.dp
+private val CacheActionIconSpacing = 6.dp
+private val CacheActionHorizontalPadding = 6.dp
+private val CacheActionVerticalPadding = 4.dp
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CacheActionButtons(
+    isOptimizing: Boolean,
+    accentColor: Color,
+    onOptimize: () -> Unit,
+    onClear: () -> Unit
+) {
+    val optimizeLabel = "Smart Optimize"
+    val optimizingLabel = "Optimizing..."
+    val clearLabel = stringResource(R.string.settings_clear_cache)
+    val labelStyle = MaterialTheme.typography.labelLarge.copy(fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+    val textMeasurer = rememberTextMeasurer()
+    val labels = listOf(optimizeLabel, optimizingLabel, clearLabel).map {
+        textMeasurer.measure(it, style = labelStyle, maxLines = 1).size
+    }
+    val density = LocalDensity.current
+    val minWidth = with(density) {
+        (labels.maxOf { it.width } + CacheActionIconSize.roundToPx() + CacheActionIconSpacing.roundToPx() +
+            2 * CacheActionHorizontalPadding.roundToPx()).toDp()
+    }
+    val height = with(density) {
+        maxOf(44.dp, (labels.maxOf { it.height } + 2 * CacheActionVerticalPadding.roundToPx()).toDp())
+    }
+
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        maxItemsInEachRow = 2
+    ) {
+        val buttonModifier = Modifier.weight(1f).widthIn(min = minWidth).height(height)
+        CacheActionButton(
+            label = if (isOptimizing) optimizingLabel else optimizeLabel,
+            icon = Icons.Default.AutoAwesome,
+            color = accentColor,
+            isBusy = isOptimizing,
+            onClick = onOptimize,
+            modifier = buttonModifier.testTag("button_smart_optimize"),
+            labelStyle = labelStyle
+        )
+        CacheActionButton(
+            label = clearLabel,
+            icon = Icons.Default.DeleteSweep,
+            color = Color(0xFFEF4444),
+            onClick = onClear,
+            modifier = buttonModifier.testTag("button_clear_cache"),
+            labelStyle = labelStyle
+        )
+    }
+}
+
+@Composable
+private fun CacheActionButton(
+    label: String,
+    icon: ImageVector,
+    color: Color,
+    onClick: () -> Unit,
+    modifier: Modifier,
+    labelStyle: TextStyle,
+    isBusy: Boolean = false
+) {
+    OutlinedButton(
+        onClick = onClick,
+        enabled = !isBusy,
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(1.dp, color.copy(alpha = 0.6f)),
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = color),
+        contentPadding = PaddingValues(horizontal = CacheActionHorizontalPadding, vertical = CacheActionVerticalPadding),
+        modifier = modifier
+    ) {
+        if (isBusy) {
+            CircularProgressIndicator(Modifier.size(CacheActionIconSize), strokeWidth = 2.dp, color = color)
+        } else {
+            Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(CacheActionIconSize))
+        }
+        Spacer(Modifier.width(CacheActionIconSpacing))
+        Text(label, style = labelStyle, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
     }
 }
 

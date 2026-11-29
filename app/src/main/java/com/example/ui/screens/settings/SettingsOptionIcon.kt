@@ -20,10 +20,13 @@ import androidx.compose.ui.unit.sp
 import com.example.ui.theme.LiquidGlass
 import com.example.ui.theme.LocalAppColors
 
+internal val SettingsOptionIconSize = 32.dp
+internal val SettingsPickerIconSize = 28.dp
+
 @Composable
 internal fun SettingsIconFrame(
     modifier: Modifier = Modifier,
-    size: Dp = 42.dp,
+    size: Dp = SettingsOptionIconSize,
     accent: Color = LocalAppColors.current.primaryAccent,
     fill: Color = accent.copy(alpha = .15f),
     content: @Composable () -> Unit
@@ -38,7 +41,7 @@ internal fun SettingsIconFrame(
 internal fun SettingsOptionIcon(
     icon: ImageVector,
     modifier: Modifier = Modifier,
-    size: Dp = 42.dp,
+    size: Dp = SettingsOptionIconSize,
     glyphSize: Dp = size * .52f,
     accent: Color = LocalAppColors.current.primaryAccent,
     tint: Color = LiquidGlass.lightContentColor(LocalAppColors.current, accent),
@@ -52,7 +55,7 @@ internal fun SettingsOptionIcon(
 @Composable
 internal fun SettingsOptionCode(code: String) {
     val colors = LocalAppColors.current
-    SettingsIconFrame(modifier = Modifier.clearAndSetSemantics { }, size = 34.dp) {
+    SettingsIconFrame(modifier = Modifier.clearAndSetSemantics { }, size = SettingsPickerIconSize) {
         Text(code, color = LiquidGlass.lightContentColor(colors, colors.primaryAccent),
             fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
     }

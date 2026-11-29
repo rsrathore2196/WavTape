@@ -232,7 +232,7 @@ fun MusicPlaybackPage(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    SettingsOptionIcon(Icons.Default.GraphicEq, size = 36.dp)
+                    SettingsOptionIcon(Icons.Default.GraphicEq)
                     Spacer(modifier = Modifier.width(10.dp))
                     Column(
                         modifier = Modifier

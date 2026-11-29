@@ -577,7 +577,7 @@ fun ThemeCustomizationSection(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.weight(1f)
                 ) {
-                    SettingsOptionIcon(Icons.Default.Palette, glyphSize = 22.dp, contentDescription = "Theme Presets")
+                    SettingsOptionIcon(Icons.Default.Palette, contentDescription = "Theme Presets")
 
                     Spacer(modifier = Modifier.width(14.dp))
 

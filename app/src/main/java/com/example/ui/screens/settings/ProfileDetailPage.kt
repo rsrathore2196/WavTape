@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.local.UserProfile
 import com.example.data.model.CountryData
+import com.example.ui.components.ProfileAvatar
 import com.example.ui.theme.onAccentGradient
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.LiquidGlass
@@ -109,7 +110,7 @@ fun ProfileDetailPage(
     ) {
         Spacer(modifier = Modifier.height(10.dp))
 
-        com.example.ui.components.ProfileAvatar(userProfile, Modifier.size(80.dp).testTag("profile_avatar"))
+        ProfileAvatar(userProfile, Modifier.size(80.dp).testTag("profile_avatar"), showBackgroundHighlight = false)
 
         Spacer(modifier = Modifier.height(12.dp))
 
@@ -312,8 +313,8 @@ fun ProfileDetailPage(
             contentAlignment = Alignment.Center
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                SettingsOptionIcon(Icons.Default.Edit, size = 28.dp,
-                    accent = editButtonContentColor, tint = editButtonContentColor)
+                Icon(Icons.Default.Edit, contentDescription = null, tint = editButtonContentColor,
+                    modifier = Modifier.size(15.dp))
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = "Edit Details",

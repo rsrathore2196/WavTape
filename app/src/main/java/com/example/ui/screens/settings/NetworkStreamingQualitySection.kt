@@ -192,7 +192,8 @@ internal fun PlaybackModeSetting() {
                         RadioButton(selected = checked, onClick = null,
                             colors = RadioButtonDefaults.colors(selectedColor = colors.primaryAccent,
                                 unselectedColor = colors.textMuted))
-                        SettingsOptionIcon(if (mode == PlaybackMode.FAST_START) Icons.Default.Bolt else Icons.Default.WorkspacePremium, size = 32.dp)
+                        SettingsOptionIcon(if (mode == PlaybackMode.FAST_START) Icons.Default.Bolt else Icons.Default.WorkspacePremium,
+                            size = SettingsPickerIconSize)
                         Column(Modifier.weight(1f)) {
                             Text(mode.title, color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                             Text(mode.description, color = colors.textSecondary, fontSize = 12.sp, lineHeight = 17.sp)

@@ -347,7 +347,7 @@ private fun ThemesAppUiOverview(
                     Text(
                         text = "Aa",
                         fontFamily = appFontStyle.fontFamily,
-                        fontSize = 15.sp,
+                        fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
                         color = accentColor,
                         maxLines = 1
@@ -724,7 +724,7 @@ private fun ThemeModeOptionCard(
 
             Box(
                 modifier = Modifier
-                    .size(40.dp)
+                    .size(SettingsOptionIconSize)
                     .clip(CircleShape)
                     .background(circleBg)
                     .border(BorderStroke(if (isSelected) 1.2.dp else 1.dp, circleBorder), CircleShape),
@@ -734,7 +734,7 @@ private fun ThemeModeOptionCard(
                     imageVector = icon,
                     contentDescription = title,
                     tint = iconTint,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(16.dp)
                 )
             }
 

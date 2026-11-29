@@ -245,7 +245,7 @@ fun CustomThemingPage(state: CustomThemeState, onUpdate: (CustomThemeState) -> U
             Column(Modifier.fillMaxWidth().liquidGlassCard(colors, shape = RoundedCornerShape(24.dp)).padding(18.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically) {
-                    SettingsOptionIcon(Icons.Default.ColorLens, size = 36.dp)
+                    SettingsOptionIcon(Icons.Default.ColorLens)
                     Spacer(Modifier.width(10.dp))
                     Text("Accent color", Modifier.weight(1f), color = colors.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
                     Text(accentHex, color = colors.textSecondary, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
@@ -315,7 +315,7 @@ private fun PaletteOptions(icon: androidx.compose.ui.graphics.vector.ImageVector
     Column(Modifier.fillMaxWidth().liquidGlassCard(colors, shape = RoundedCornerShape(24.dp)).padding(18.dp)) {
         Row(Modifier.padding(bottom = 14.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            SettingsOptionIcon(icon, size = 36.dp)
+            SettingsOptionIcon(icon)
             Column {
                 Text(title, color = colors.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
                 Text("$selectedName · $selectedHex", color = colors.textMuted, fontSize = 11.sp)

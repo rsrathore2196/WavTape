@@ -25,7 +25,7 @@ internal enum class ConnectionService(val title: String, val accent: Color, val 
 internal val LocalConnectionService = staticCompositionLocalOf { ConnectionService.YouTube }
 
 @Composable
-internal fun ConnectionServiceIcon(service: ConnectionService, modifier: Modifier = Modifier, size: Dp = 42.dp) {
+internal fun ConnectionServiceIcon(service: ConnectionService, modifier: Modifier = Modifier, size: Dp = SettingsOptionIconSize) {
     val spotify = service == ConnectionService.Spotify
     SettingsIconFrame(modifier, size, accent = service.accent, fill = if (spotify) Color.Black else service.accent) {
         Icon(painterResource(service.icon), null, Modifier.size(size * .58f),

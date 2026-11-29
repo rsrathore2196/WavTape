@@ -240,7 +240,7 @@ internal fun RecommendationProviderDialog(selected: RecommendationProvider, spot
                             RadioButton(selected == provider, onClick = null, enabled = enabled,
                                 colors = RadioButtonDefaults.colors(selectedColor = service.button))
                             Spacer(Modifier.width(8.dp))
-                            ConnectionServiceIcon(service, size = 32.dp)
+                            ConnectionServiceIcon(service, size = SettingsPickerIconSize)
                             Spacer(Modifier.width(10.dp))
                             Column {
                                 Text(stringResource(provider.labelRes()), color = colors.textPrimary)
@@ -262,7 +262,7 @@ private fun ConnectionCard(service: ConnectionService, subtitle: String, content
             modifier = Modifier.fillMaxWidth().testTag("connection_card_${service.name.lowercase()}")) {
             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    ConnectionServiceIcon(service, size = 48.dp)
+                    ConnectionServiceIcon(service)
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(service.title, color = colors.textPrimary, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         Text(subtitle, color = colors.textSecondary, style = MaterialTheme.typography.bodySmall)
@@ -280,7 +280,7 @@ private fun ConnectionToggle(icon: androidx.compose.ui.graphics.vector.ImageVect
     val colors = LocalAppColors.current
     val service = LocalConnectionService.current
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        SettingsOptionIcon(icon, size = 36.dp, accent = service.accent)
+        SettingsOptionIcon(icon, accent = service.accent)
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f).padding(end = 12.dp)) {
             Text(title, color = colors.textPrimary)
@@ -296,7 +296,7 @@ private fun ChoiceSetting(icon: androidx.compose.ui.graphics.vector.ImageVector,
     val service = LocalConnectionService.current
     Column {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            SettingsOptionIcon(icon, size = 36.dp, accent = service.accent)
+            SettingsOptionIcon(icon, accent = service.accent)
             Text(title, color = LocalAppColors.current.textPrimary, style = MaterialTheme.typography.bodySmall)
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {

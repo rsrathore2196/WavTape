@@ -276,12 +276,12 @@ fun FontStylePickerDialog(
                                 .testTag("font_option_${option.id}"),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            SettingsIconFrame(size = 34.dp,
+                            SettingsIconFrame(size = SettingsPickerIconSize,
                                 fill = if (isSelected) accentColor else previewSurface) {
                                 Text(
                                     text = "Aa",
                                     fontFamily = option.fontFamily,
-                                    fontSize = (13.5f * relativeOptical).sp,
+                                    fontSize = (12f * relativeOptical).sp,
                                     fontWeight = FontWeight.Bold,
                                     color = if (isSelected) appColors.onPrimaryAccent else appColors.textPrimary,
                                     maxLines = 1

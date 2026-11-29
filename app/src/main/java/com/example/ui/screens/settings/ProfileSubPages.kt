@@ -406,7 +406,7 @@ fun EditCountrySubPage(
                             .padding(horizontal = 16.dp, vertical = 13.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            SettingsIconFrame(size = 36.dp) { Text(text = country.flag, fontSize = 20.sp) }
+                            SettingsIconFrame(size = SettingsPickerIconSize) { Text(text = country.flag, fontSize = 16.sp) }
                             Spacer(modifier = Modifier.width(14.dp))
                             Column {
                                 Text(

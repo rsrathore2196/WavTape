@@ -56,7 +56,7 @@ fun DownloadsPage(modifier: Modifier = Modifier, store: OfflineDownloads = Offli
                 border = BorderStroke(1.dp, colors.cardBorder), modifier = Modifier.testTag("downloads_options_frame")) {
                 Column(Modifier.padding(16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        SettingsOptionIcon(Icons.Default.WifiLock, size = 36.dp)
+                        SettingsOptionIcon(Icons.Default.WifiLock)
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
                             Text("Wi-Fi only", color = colors.textPrimary, fontWeight = FontWeight.SemiBold)
@@ -69,7 +69,7 @@ fun DownloadsPage(modifier: Modifier = Modifier, store: OfflineDownloads = Offli
                     Box {
                         Row(Modifier.fillMaxWidth().clickable { qualityMenu = true }.padding(vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically) {
-                            SettingsOptionIcon(Icons.Default.HighQuality, size = 36.dp)
+                            SettingsOptionIcon(Icons.Default.HighQuality)
                             Spacer(Modifier.width(10.dp))
                             Column(Modifier.weight(1f)) {
                                 Text("Download quality", color = colors.textPrimary, fontWeight = FontWeight.SemiBold)

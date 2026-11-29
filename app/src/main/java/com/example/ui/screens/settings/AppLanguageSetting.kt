@@ -159,7 +159,7 @@ private fun LanguageRow(tag: String, label: String, subtitle: String?, selected:
         .padding(14.dp).testTag("app_language_${tag.ifEmpty { "system" }}"),
         verticalAlignment = Alignment.CenterVertically) {
         if (tag.isEmpty()) {
-            SettingsOptionIcon(Icons.Default.SettingsSuggest, size = 34.dp)
+            SettingsOptionIcon(Icons.Default.SettingsSuggest, size = SettingsPickerIconSize)
         } else {
             SettingsOptionCode(tag.substringBefore('-').uppercase(java.util.Locale.ROOT))
         }

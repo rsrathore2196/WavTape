@@ -51,7 +51,11 @@ internal val DefaultProfileAvatars = listOf(
 
 /** Theme-colored illustrations also serve as the fallback for an unavailable personal image. */
 @Composable
-internal fun ProfileAvatar(profile: UserProfile?, modifier: Modifier = Modifier) {
+internal fun ProfileAvatar(
+    profile: UserProfile?,
+    modifier: Modifier = Modifier,
+    showBackgroundHighlight: Boolean = true
+) {
     val colors = LocalAppColors.current
     val avatar = DefaultProfileAvatars.firstOrNull { it.id == profile?.avatarId } ?: DefaultProfileAvatars.first()
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -67,8 +71,10 @@ internal fun ProfileAvatar(profile: UserProfile?, modifier: Modifier = Modifier)
         val rim = Color.White.copy(alpha = .25f)
         onDrawBehind {
             drawCircle(rim, radius = size.minDimension * .44f, style = Stroke(1.dp.toPx()))
-            drawCircle(Color.White.copy(alpha = .10f), radius = size.minDimension * .40f,
-                center = Offset(size.width * .12f, size.height * .12f))
+            if (showBackgroundHighlight) {
+                drawCircle(Color.White.copy(alpha = .10f), radius = size.minDimension * .40f,
+                    center = Offset(size.width * .12f, size.height * .12f))
+            }
         }
     }, contentAlignment = Alignment.Center) {
         Image(illustration, if (image == null || failed) avatar.label + " avatar" else null, modifier = Modifier.fillMaxSize())

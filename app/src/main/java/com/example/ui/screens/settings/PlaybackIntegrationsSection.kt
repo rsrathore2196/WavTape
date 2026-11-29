@@ -61,7 +61,7 @@ internal fun PlaybackIntegrationsSection(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth()
         ) {
-            SettingsOptionIcon(Icons.Default.StayCurrentPortrait, size = 42.dp)
+            SettingsOptionIcon(Icons.Default.StayCurrentPortrait)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f).padding(end = 12.dp)) {
                 Text(
@@ -95,7 +95,7 @@ internal fun PlaybackIntegrationsSection(
                 .padding(vertical = 4.dp)
                 .testTag("row_streaming_addons")
         ) {
-            SettingsOptionIcon(Icons.Default.Extension, size = 42.dp)
+            SettingsOptionIcon(Icons.Default.Extension)
             Spacer(Modifier.width(12.dp))
             Column(
                 modifier = Modifier
