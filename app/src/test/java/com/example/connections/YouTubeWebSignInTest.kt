@@ -17,38 +17,88 @@ class YouTubeWebSignInTest {
     private val music = "https://music.youtube.com/"
     private val identity = """{"loggedIn":true,"name":"Music profile","sync":"profile||account","user":"2"}"""
 
-    @Test fun googleFlowReturnsThroughYouTubeThenDirectlyToMusic() {
+    @Test fun googleFlowReturnsDirectlyToMusicForSignInAndProfileSelection() {
         for (manage in listOf(false, true)) {
             val start = android.net.Uri.parse(youTubeSignInStart(manage))
             assertEquals("accounts.google.com", start.host)
             assertEquals(if (manage) "/AccountChooser" else "/ServiceLogin", start.path)
-            val service = android.net.Uri.parse(start.getQueryParameter("continue"))
-            assertEquals("www.youtube.com", service.host)
-            assertEquals(music, service.getQueryParameter("next"))
+            assertEquals(music, start.getQueryParameter("continue"))
         }
     }
 
     @Test fun secondFactorWaitsForNewAuthenticationAndFinishesInTheSameBrowser() {
         val oldCookie = "SAPISID=old; SID=old"
-        val handoff = YouTubeSignInHandoff(oldCookie, oldCookie)
+        var now = 1_000L
+        val handoff = YouTubeSignInHandoff(oldCookie, oldCookie) { now }
         val challenge = "https://accounts.google.com/v3/signin/challenge/dp?authuser=2"
         assertNull(handoff.redirect(challenge, oldCookie, oldCookie))
         assertNull(handoff.redirect(challenge, "SAPISID=partial", oldCookie))
-        assertEquals(youTubeSignInBridge("${music}?authuser=2"),
-            handoff.redirect(challenge, oldCookie, "SAPISID=google; SID=google"))
-        assertEquals("${music}?authuser=2", handoff.redirect(challenge, "__Secure-3PAPISID=music; __Secure-3PSID=music"))
-        assertNull(handoff.redirect(challenge, "__Secure-3PAPISID=music; __Secure-3PSID=music"))
+        val newGoogleCookie = "SAPISID=google; SID=google"
+        val newMusicCookie = "__Secure-3PAPISID=music; __Secure-3PSID=music"
+        assertNull(handoff.redirect(challenge, oldCookie, newGoogleCookie))
+        now += 2_000
+        assertEquals("${music}?authuser=2", handoff.redirect(challenge, oldCookie, newGoogleCookie))
+        assertNull(handoff.redirect(challenge, oldCookie, newGoogleCookie))
+        assertEquals("${music}?authuser=2", handoff.redirect(challenge, newMusicCookie, newGoogleCookie))
+        assertNull(handoff.redirect(challenge, newMusicCookie, newGoogleCookie))
     }
 
     @Test fun googleDashboardCanResumeButUntrustedPagesCannotTriggerAHandoff() {
         val handoff = YouTubeSignInHandoff("")
         val cookie = "SAPISID=new; SID=new"
-        assertNull(handoff.redirect("https://accounts.google.com.evil.test/", cookie))
-        assertNull(handoff.redirect("https://lh3.googleusercontent.com/", cookie))
+        assertNull(handoff.redirect("https://accounts.google.com.evil.test/", cookie, ""))
+        assertNull(handoff.redirect("https://lh3.googleusercontent.com/", cookie, ""))
         val dashboard = "https://myaccount.google.com/u/1/"
-        assertEquals(youTubeSignInBridge("${music}?authuser=1"), handoff.redirect(dashboard, ""))
-        assertNull(handoff.redirect(dashboard, ""))
-        assertNull(handoff.redirect(music, cookie))
+        assertEquals("${music}?authuser=1", handoff.redirect(dashboard, "", ""))
+        assertNull(handoff.redirect(dashboard, "", ""))
+        assertNull(handoff.redirect(music, cookie, ""))
+    }
+
+    @Test fun onlySignInAndConsentPagesCanBeUsedInteractively() {
+        assertTrue(youTubeSignInPage("https://accounts.google.com/v3/signin/challenge/dp").interactive)
+        assertTrue(youTubeSignInPage("https://consent.youtube.com/m").interactive)
+        val exchange = "https://accounts.youtube.com/accounts/SetSID"
+        assertEquals(YouTubeSignInPage.CookieExchange, youTubeSignInPage(exchange))
+        assertNull(YouTubeSignInHandoff("").redirect(exchange, "", ""))
+        for (url in listOf(music, "${music}watch?v=somevideo", "https://m.youtube.com/oops",
+            "https://www.youtube.com/signin", exchange, "https://myaccount.google.com/")) {
+            assertFalse(youTubeSignInPage(url).interactive)
+        }
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test fun unsuccessfulRegularYouTubeReturnAndGuestMusicPageRecoverInTheSameAttempt() = runTest {
+        val handoff = YouTubeSignInHandoff("", nowMs = { testScheduler.currentTime })
+        val failedReturn = "https://www.youtube.com/error?authuser=2&next=https://untrusted.test/"
+        var url = requireNotNull(handoff.redirect(failedReturn, "", ""))
+        assertEquals("${music}?authuser=2", url)
+        assertNull(handoff.redirect(failedReturn, "", ""))
+        var navigation = 1
+        val session = awaitYouTubeWebSession({ url },
+            readIdentity = { if (navigation == 1) """{"loggedIn":false}""" else identity },
+            readCookie = {
+                assertEquals("Cookies on a guest page cannot complete the connection", 2, navigation)
+                "SAPISID=fixture"
+            },
+            currentNavigation = { navigation },
+            onSignedOut = { guestUrl ->
+                handoff.retryMusicHome(guestUrl)?.let { retry ->
+                    url = retry
+                    navigation++
+                }
+            })
+        assertEquals(2, navigation)
+        assertEquals("Music profile", session?.name)
+        assertEquals("2", session?.user)
+        assertNull(handoff.retryMusicHome(url, failed = true))
+    }
+
+    @Test fun aMusicLoadFailureCanRetryOnlyOnceAndKeepsTheChosenProfile() {
+        val handoff = YouTubeSignInHandoff("")
+        assertNull(handoff.retryMusicHome("https://www.youtube.com/oops", failed = true))
+        val selected = "${music}?authuser=4"
+        assertEquals(selected, handoff.retryMusicHome("$selected&other=ignored", failed = true))
+        assertNull(handoff.retryMusicHome(selected, failed = true))
     }
 
     @Test fun firstConnectionWaitsForThePageAndCookiesWithoutReopening() = runTest {

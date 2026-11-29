@@ -6,50 +6,86 @@ import org.json.JSONException
 import org.json.JSONObject
 import java.net.URI
 import java.net.URLEncoder
+import java.util.Locale
 
 internal const val YOUTUBE_MUSIC_HOME = "https://music.youtube.com/"
-private fun encode(value: String) = URLEncoder.encode(value, "UTF-8")
-
-/** Let YouTube establish the service session before Music loads its account configuration. */
-internal fun youTubeSignInBridge(musicUrl: String = YOUTUBE_MUSIC_HOME): String =
-    "https://www.youtube.com/signin?action_handle_signin=true&app=desktop&next=${encode(musicUrl)}"
+internal const val GOOGLE_ACCOUNTS = "https://accounts.google.com/"
 
 internal fun youTubeSignInStart(manage: Boolean): String {
     val flow = if (manage) "AccountChooser" else "ServiceLogin"
-    return "https://accounts.google.com/$flow?service=youtube&continue=${encode(youTubeSignInBridge())}"
+    return "$GOOGLE_ACCOUNTS$flow?service=youtube&continue=${URLEncoder.encode(YOUTUBE_MUSIC_HOME, "UTF-8")}"
 }
 
-internal class YouTubeSignInHandoff(initialMusicCookie: String, initialGoogleCookie: String = "") {
+internal enum class YouTubeSignInPage(val interactive: Boolean = false) {
+    GoogleSignIn(true), Consent(true), CookieExchange, Landing, MusicHome, Blocked
+}
+
+internal fun youTubeSignInPage(url: String?): YouTubeSignInPage {
+    if (url == null || !ConnectionHosts.allowed(url, "youtube")) return YouTubeSignInPage.Blocked
+    val uri = URI(url)
+    return when (val host = uri.host.lowercase(Locale.ROOT)) {
+        "accounts.google.com" -> if (uri.path in setOf("", "/", "/ManageAccount")) YouTubeSignInPage.Landing
+            else YouTubeSignInPage.GoogleSignIn
+        "consent.google.com", "consent.youtube.com" -> YouTubeSignInPage.Consent
+        "accounts.youtube.com" -> YouTubeSignInPage.CookieExchange
+        "myaccount.google.com" -> YouTubeSignInPage.Landing
+        "music.youtube.com" -> if (uri.path in setOf("", "/")) YouTubeSignInPage.MusicHome else YouTubeSignInPage.Landing
+        else -> if (host == "youtube.com" || host.endsWith(".youtube.com")) YouTubeSignInPage.Landing
+            else YouTubeSignInPage.Blocked
+    }
+}
+
+/** Return to Music in the same browser, including when a first-party landing fails. */
+internal class YouTubeSignInHandoff(
+    initialMusicCookie: String,
+    initialGoogleCookie: String = "",
+    private val nowMs: () -> Long = android.os.SystemClock::elapsedRealtime
+) {
     private val initialMusic = signInToken(initialMusicCookie)
     private val initialGoogle = signInToken(initialGoogleCookie)
-    private var triedBridge = false
-    private var triedMusic = false
+    private var forcedHome = false
+    private var forcedWithMusicSession = false
+    private var retriedHome = false
+    private var googleReadyAt: Long? = null
+    private var guestHomeAt: Long? = null
 
-    // Google may complete authentication in place, or land on its account dashboard
-    // without following the service continuation. Never interrupt an unfinished challenge.
-    fun redirect(url: String?, musicCookie: String, googleCookie: String = ""): String? {
-        if (url == null || !ConnectionHosts.allowed(url, "youtube") || isYouTubeMusicPage(url)) return null
+    fun redirect(url: String, musicCookie: String, googleCookie: String): String? {
+        val page = youTubeSignInPage(url)
+        if (page in setOf(YouTubeSignInPage.MusicHome, YouTubeSignInPage.Consent, YouTubeSignInPage.Blocked)) return null
+        val freshMusic = signInToken(musicCookie)?.let { it != initialMusic } == true
+        if (forcedHome && (!freshMusic || forcedWithMusicSession)) return null
+        val freshGoogle = signInToken(googleCookie)?.let { it != initialGoogle } == true
+        // A push challenge can finish in place. Give Google's own navigation a
+        // chance to commit the YouTube cookies before taking over the redirect.
+        val stalledAfterGoogleSignIn = if (freshGoogle) {
+            val since = googleReadyAt ?: nowMs().also { googleReadyAt = it }
+            nowMs() - since >= 2_000L
+        } else {
+            googleReadyAt = null
+            false
+        }
+        if (page != YouTubeSignInPage.Landing && !freshMusic && !stalledAfterGoogleSignIn) return null
+        forcedHome = true
+        forcedWithMusicSession = freshMusic
+        guestHomeAt = null
+        return musicHomeFor(url)
+    }
+
+    /** An early Music page can hydrate as a guest before WebView commits the session. */
+    fun retryMusicHome(url: String, failed: Boolean = false): String? {
+        if (retriedHome || youTubeSignInPage(url) != YouTubeSignInPage.MusicHome) return null
+        val since = guestHomeAt ?: nowMs().also { guestHomeAt = it }
+        if (!failed && nowMs() - since < 1_500L) return null
+        retriedHome = true
+        return musicHomeFor(url)
+    }
+
+    private fun musicHomeFor(url: String): String {
         val uri = URI(url)
-        val host = uri.host.lowercase(java.util.Locale.ROOT)
-        if (host !in setOf("accounts.google.com", "myaccount.google.com", "www.youtube.com", "youtube.com")) return null
-        val user = uri.path.substringAfter("/u/", "").substringBefore('/').toIntOrNull()
-            ?: uri.rawQuery?.split('&')?.firstOrNull { it.startsWith("authuser=") }?.substringAfter('=')?.toIntOrNull()
-        val music = if (user != null && user >= 0) "${YOUTUBE_MUSIC_HOME}?authuser=$user" else YOUTUBE_MUSIC_HOME
-        val signIn = signInToken(musicCookie)
-        if (!triedMusic && signIn != null && signIn != initialMusic) {
-            triedMusic = true
-            return music
-        }
-        val accountLanding = host == "myaccount.google.com" ||
-            host == "accounts.google.com" && uri.path in setOf("", "/", "/ManageAccount") ||
-            host in setOf("www.youtube.com", "youtube.com") && uri.path in setOf("", "/")
-        val googleSignIn = signInToken(googleCookie)
-        val googleFinished = host == "accounts.google.com" && googleSignIn != null && googleSignIn != initialGoogle
-        if (!triedBridge && (accountLanding || googleFinished)) {
-            triedBridge = true
-            return youTubeSignInBridge(music)
-        }
-        return null
+        val user = uri.rawQuery?.split('&')?.firstOrNull { it.startsWith("authuser=") }
+            ?.substringAfter('=')?.toIntOrNull()
+            ?: uri.path.substringAfter("/u/", "").substringBefore('/').toIntOrNull()
+        return if (user != null && user >= 0) "$YOUTUBE_MUSIC_HOME?authuser=$user" else YOUTUBE_MUSIC_HOME
     }
 
     private fun signInToken(cookie: String): String? = ConnectionStore.youTubeSignInCookie(cookie)
@@ -74,7 +110,8 @@ internal data class YouTubeWebSession(
 internal suspend fun awaitYouTubeWebSession(
     currentUrl: () -> String?, readIdentity: suspend () -> String?, readCookie: () -> String,
     timeoutMs: Long = 30_000L, currentNavigation: () -> Int = { 0 },
-    verifiedProfileName: suspend (YouTubeWebSession) -> String? = { null }
+    verifiedProfileName: suspend (YouTubeWebSession) -> String? = { null },
+    onSignedOut: (String) -> Unit = {}
 ): YouTubeWebSession? = withTimeoutOrNull(timeoutMs) {
     var session: YouTubeWebSession? = null
     while (session == null) {
@@ -85,8 +122,12 @@ internal suspend fun awaitYouTubeWebSession(
             val identity = withTimeoutOrNull(2_000L) { readIdentity() }?.let {
                 try { JSONObject(it) } catch (_: JSONException) { null }
             }
-            if (identity != null && identity.opt("loggedIn") != false &&
-                pageUrl == currentUrl() && navigation == currentNavigation()) {
+            if (identity != null && pageUrl == currentUrl() && navigation == currentNavigation()) {
+                if (identity.opt("loggedIn") == false) {
+                    onSignedOut(pageUrl)
+                    delay(350L)
+                    continue
+                }
                 val cookie = readCookie()
                 if (ConnectionStore.youTubeSignInCookie(cookie).isNotBlank() &&
                     pageUrl == currentUrl() && navigation == currentNavigation()) {

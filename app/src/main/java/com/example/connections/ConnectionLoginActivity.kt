@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.View
 import android.view.WindowManager
 import android.webkit.WebResourceError
@@ -76,26 +77,78 @@ class ConnectionLoginActivity : ComponentActivity() {
                 var youtubeAttempt by remember { mutableIntStateOf(0) }
                 var youtubeNavigation by remember { mutableIntStateOf(0) }
                 var youtubeLoadFailed by remember { mutableStateOf(false) }
-                var youtubeCommittedUrl by remember { mutableStateOf<String?>(null) }
+                var youtubeSettledUrl by remember { mutableStateOf<String?>(null) }
                 var youtubeHandoff by remember { mutableStateOf<YouTubeSignInHandoff?>(null) }
                 var browserStopped by remember { mutableStateOf(false) }
-                val onYouTubeMusic = provider == "youtube" && isYouTubeMusicPage(pageUrl)
+                val onYouTubeMusic = provider == "youtube" && youTubeSignInPage(pageUrl) == YouTubeSignInPage.MusicHome
+
+                fun showYouTubePage(browser: WebView, url: String?) {
+                    pageUrl = url.orEmpty()
+                    val interactive = youTubeSignInPage(url).interactive
+                    if (!interactive) browser.visibility = View.INVISIBLE
+                    if (!youtubeLoadFailed) status = if (interactive) "Sign in on the service’s secure website."
+                        else "Connecting YouTube Music…"
+                }
+                fun revealSignInPage(browser: WebView, url: String) {
+                    if (view === browser && url == pageUrl && url == browser.url && !isFinishing &&
+                        !youtubeLoadFailed && youTubeSignInPage(url).interactive) {
+                        browser.visibility = View.VISIBLE
+                    }
+                }
+                fun openMusicHome(browser: WebView, url: String) {
+                    youtubeSettledUrl = null
+                    browser.visibility = View.INVISIBLE
+                    status = "Connecting YouTube Music…"
+                    browser.loadUrl(url)
+                }
+                fun handleYouTubeLoadError(browser: WebView, url: String) {
+                    if (url != pageUrl) return
+                    browser.visibility = View.INVISIBLE
+                    val page = youTubeSignInPage(url)
+                    youtubeSettledUrl = url.takeUnless { page == YouTubeSignInPage.MusicHome }
+                    when (page) {
+                        // Even an HTTP error on the first-party return can follow
+                        // a successful authentication. Let the handoff recover it.
+                        YouTubeSignInPage.Landing, YouTubeSignInPage.CookieExchange -> return
+                        YouTubeSignInPage.MusicHome -> {
+                            val retry = youtubeHandoff?.retryMusicHome(url, failed = true)
+                            if (retry != null) {
+                                val failedNavigation = youtubeNavigation
+                                browser.post {
+                                    if (view === browser && !isFinishing && failedNavigation == youtubeNavigation)
+                                        openMusicHome(browser, retry)
+                                }
+                                return
+                            }
+                        }
+                        else -> Unit
+                    }
+                    youtubeLoadFailed = true
+                    status = "YouTube Music couldn’t load. Tap Retry to try again."
+                }
                 LaunchedEffect(view, youtubeHandoff) {
                     val browser = view ?: return@LaunchedEffect
                     val handoff = youtubeHandoff ?: return@LaunchedEffect
+                    var waitingPage: String? = null
+                    var waitingSince = 0L
                     while (isActive && view === browser && !isFinishing) {
-                        val committed = youtubeCommittedUrl
-                        if (!youtubeLoadFailed && committed != null && committed == browser.url &&
-                            !isYouTubeMusicPage(committed)) {
-                            val cookies = ConnectionBrowserProfile.cookies()
-                            handoff.redirect(committed, cookies.getCookie(YOUTUBE_MUSIC_HOME).orEmpty(),
-                                cookies.getCookie(GOOGLE_ACCOUNTS).orEmpty())
-                                ?.let {
-                                    youtubeCommittedUrl = null
-                                    browser.loadUrl(it)
-                                }
+                        val settled = youtubeSettledUrl?.takeIf { it == pageUrl }
+                        if (settled != waitingPage) {
+                            waitingPage = settled
+                            waitingSince = SystemClock.elapsedRealtime()
                         }
-                        delay(750)
+                        val page = youTubeSignInPage(settled)
+                        if (settled != null && page != YouTubeSignInPage.MusicHome) {
+                            val cookies = ConnectionBrowserProfile.cookies()
+                            val destination = handoff.redirect(settled, cookies.getCookie(YOUTUBE_MUSIC_HOME).orEmpty(),
+                                cookies.getCookie(GOOGLE_ACCOUNTS).orEmpty())
+                            if (destination != null) openMusicHome(browser, destination)
+                            else if (!page.interactive && SystemClock.elapsedRealtime() - waitingSince >= 15_000L) {
+                                youtubeLoadFailed = true
+                                status = "The YouTube Music sign-in could not be confirmed. Tap Retry to try again."
+                            }
+                        }
+                        delay(500)
                     }
                 }
                 LaunchedEffect(view, onYouTubeMusic, youtubeNavigation, youtubeAttempt, youtubeLoadFailed) {
@@ -105,14 +158,18 @@ class ConnectionLoginActivity : ComponentActivity() {
                     status = "Connecting YouTube Music…"
                     try {
                         val session = awaitYouTubeWebSession(
-                            currentUrl = { browser.url },
+                            currentUrl = { browser.url?.takeIf { it == youtubeSettledUrl &&
+                                youTubeSignInPage(it) == YouTubeSignInPage.MusicHome } },
                             readIdentity = { browser.readYouTubeIdentity() },
                             readCookie = {
                                 browser.url?.takeIf(::isYouTubeMusicPage)
                                     ?.let { ConnectionBrowserProfile.cookies().getCookie(it) }.orEmpty()
                             },
                             currentNavigation = { youtubeNavigation },
-                            verifiedProfileName = ::verifyYouTubeSession
+                            verifiedProfileName = ::verifyYouTubeSession,
+                            onSignedOut = { url ->
+                                youtubeHandoff?.retryMusicHome(url)?.let { openMusicHome(browser, it) }
+                            }
                         )
                         if (session == null) {
                             status = "The YouTube Music sign-in could not be confirmed. Tap Retry to sign in again."
@@ -155,7 +212,7 @@ class ConnectionLoginActivity : ComponentActivity() {
                                 enabled = view != null && !saving && (onYouTubeMusic || youtubeLoadFailed),
                                 onClick = {
                                     if (youtubeLoadFailed) {
-                                        youtubeCommittedUrl = null
+                                        youtubeSettledUrl = null
                                         youtubeHandoff = currentYouTubeHandoff()
                                         view?.loadUrl(startUrl)
                                     } else youtubeAttempt++
@@ -166,36 +223,50 @@ class ConnectionLoginActivity : ComponentActivity() {
                         if (!browserStopped) AndroidView(modifier = Modifier.weight(1f).fillMaxWidth(), factory = { context ->
                             sessionWebView(context).apply {
                                 webViewClient = object : SpotifySessionClient({ session -> runOnUiThread { saveSpotify(session) } }) {
-                                    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = !ConnectionHosts.allowed(request.url.toString(), provider)
+                                    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                                        val url = request.url.toString()
+                                        if (!ConnectionHosts.allowed(url, provider)) return true
+                                        if (provider != "youtube" || !request.isForMainFrame) return false
+                                        val page = youTubeSignInPage(url)
+                                        if (page == YouTubeSignInPage.Blocked) return true
+                                        if (!page.interactive) view.visibility = View.INVISIBLE
+                                        return false
+                                    }
                                     override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
                                         super.onPageStarted(view, url, favicon)
                                         if (provider == "youtube") {
                                             youtubeNavigation++
-                                            youtubeCommittedUrl = null
+                                            youtubeSettledUrl = null
                                             youtubeLoadFailed = false
-                                            pageUrl = url.orEmpty()
-                                            view.visibility = if (isYouTubeMusicPage(url)) View.INVISIBLE else View.VISIBLE
-                                            if (!isYouTubeMusicPage(url)) {
-                                                youtubeAttempt = 0
-                                                status = "Sign in on the service’s secure website."
-                                            }
+                                            youtubeAttempt = 0
+                                            showYouTubePage(view, url)
                                         }
                                     }
                                     override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
-                                        if (provider == "youtube") {
-                                            pageUrl = (url ?: view.url).orEmpty()
-                                            if (youtubeCommittedUrl != null) youtubeCommittedUrl = pageUrl
-                                            view.visibility = if (isYouTubeMusicPage(pageUrl)) View.INVISIBLE else View.VISIBLE
+                                        if (provider == "youtube" && url != null && url == view.url &&
+                                            youTubeSignInPage(url) != YouTubeSignInPage.Blocked) {
+                                            showYouTubePage(view, url)
+                                            if (youtubeSettledUrl != null) youtubeSettledUrl = url
                                         }
                                     }
                                     override fun onPageCommitVisible(view: WebView, url: String?) {
-                                        if (provider == "youtube" && url == view.url) youtubeCommittedUrl = url
+                                        if (provider == "youtube" && url != null && url == pageUrl && url == view.url) {
+                                            youtubeSettledUrl = url
+                                            revealSignInPage(view, url)
+                                        }
                                     }
                                     override fun onPageFinished(view: WebView, url: String?) {
-                                        if (provider == "youtube") {
-                                            if (url == view.url) youtubeCommittedUrl = url
-                                            pageUrl = (view.url ?: url).orEmpty()
-                                            view.visibility = if (isYouTubeMusicPage(pageUrl)) View.INVISIBLE else View.VISIBLE
+                                        if (provider == "youtube" && url != null && url == pageUrl && url == view.url) {
+                                            youtubeSettledUrl = url
+                                            if (view.visibility != View.VISIBLE && youTubeSignInPage(url).interactive && !youtubeLoadFailed) {
+                                                // A finished load may still be drawing the previous document.
+                                                // Reveal only after the new sign-in page is ready to paint.
+                                                view.postVisualStateCallback(youtubeNavigation.toLong(), object : WebView.VisualStateCallback() {
+                                                    override fun onComplete(requestId: Long) {
+                                                        if (requestId == youtubeNavigation.toLong()) revealSignInPage(view, url)
+                                                    }
+                                                })
+                                            }
                                         }
                                         if (provider == "spotify" && Uri.parse(url).host == "open.spotify.com") {
                                             status = "Completing your Spotify connection…"
@@ -203,16 +274,10 @@ class ConnectionLoginActivity : ComponentActivity() {
                                         }
                                     }
                                     override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                                        if (provider == "youtube" && request.isForMainFrame && request.url.toString() == pageUrl) {
-                                            youtubeLoadFailed = true
-                                            status = "YouTube Music couldn’t load. Tap Retry to try again."
-                                        }
+                                        if (provider == "youtube" && request.isForMainFrame) handleYouTubeLoadError(view, request.url.toString())
                                     }
                                     override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, error: WebResourceResponse) {
-                                        if (provider == "youtube" && request.isForMainFrame && request.url.toString() == pageUrl) {
-                                            youtubeLoadFailed = true
-                                            status = "YouTube Music couldn’t load. Tap Retry to try again."
-                                        }
+                                        if (provider == "youtube" && request.isForMainFrame) handleYouTubeLoadError(view, request.url.toString())
                                     }
                                     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
                                         if (provider == "spotify") super.shouldInterceptRequest(view, request) else null
@@ -224,7 +289,10 @@ class ConnectionLoginActivity : ComponentActivity() {
                                     }
                                 }
                                 view = this
-                                if (provider == "youtube") youtubeHandoff = currentYouTubeHandoff()
+                                if (provider == "youtube") {
+                                    visibility = View.INVISIBLE
+                                    youtubeHandoff = currentYouTubeHandoff()
+                                }
                                 loadUrl(startUrl)
                             }
                         }, onRelease = {
@@ -234,7 +302,10 @@ class ConnectionLoginActivity : ComponentActivity() {
                         })
                     }
                 }
-                BackHandler { if (!onYouTubeMusic && view?.canGoBack() == true) view?.goBack() else finish() }
+                BackHandler {
+                    if ((provider == "spotify" || youTubeSignInPage(pageUrl).interactive && !youtubeLoadFailed) &&
+                        view?.canGoBack() == true) view?.goBack() else finish()
+                }
             }
         }
     }
@@ -408,8 +479,6 @@ private suspend fun clearConnectionBrowserData(provider: String) = withContext(D
 private suspend fun WebView.readYouTubeIdentity(): String? = suspendCancellableCoroutine { continuation ->
     evaluateJavascript(YOUTUBE_IDENTITY) { if (continuation.isActive) continuation.resume(it) }
 }
-
-private const val GOOGLE_ACCOUNTS = "https://accounts.google.com/"
 
 private fun currentYouTubeHandoff(): YouTubeSignInHandoff = ConnectionBrowserProfile.cookies().let { cookies ->
     YouTubeSignInHandoff(cookies.getCookie(YOUTUBE_MUSIC_HOME).orEmpty(), cookies.getCookie(GOOGLE_ACCOUNTS).orEmpty())
