@@ -94,7 +94,7 @@ import com.example.ui.theme.XtremeLightBlue
 import com.example.util.AppHaptics
 
 @Composable
-fun SettingsScreen(
+internal fun SettingsScreen(
     effectsState: AudioEffectsState,
     isDarkMode: Boolean,
     themeMode: AppThemeMode,
@@ -119,7 +119,9 @@ fun SettingsScreen(
     onSelectAppFontStyle: (com.example.ui.theme.AppFontStyle) -> Unit = {},
     onSubpageStateChanged: (Boolean) -> Unit = {},
     onNavigateBackToHome: () -> Unit = {},
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    assistantRequest: com.example.assistant.AssistantDestination.Settings? = null,
+    onAssistantRequestHandled: () -> Unit = {}
 ) {
     var selectedCategory by remember { mutableStateOf<SettingsCategory?>(null) }
     var isViewingProfileDetail by remember { mutableStateOf(false) }
@@ -133,6 +135,14 @@ fun SettingsScreen(
     val pageState = rememberSaveableStateHolder()
 
     var showEditProfileSheet by remember { mutableStateOf(false) }
+
+    LaunchedEffect(assistantRequest) {
+        if (assistantRequest != null) {
+            selectedCategory = assistantRequest.category
+            isViewingProfileDetail = assistantRequest.profile
+            onAssistantRequestHandled()
+        }
+    }
 
     // Reset subpage state and notify parent when category or profile detail changes
     LaunchedEffect(selectedCategory, isViewingProfileDetail) {

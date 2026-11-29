@@ -2672,6 +2672,42 @@ class PlaybackManager(
         }
     }
 
+    internal suspend fun enqueueAssistantTracks(tracks: List<MusicTrack>, stillCurrent: () -> Boolean): List<MusicTrack> {
+        val generation = queueGeneration
+        val player = try {
+            awaitController()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return emptyList()
+        }
+        currentCoroutineContext().ensureActive()
+        if (generation != queueGeneration || !stillCurrent() || pendingSelectionId != null ||
+            player.mediaItemCount != activeQueue.size || !player.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS)) return emptyList()
+
+        val station = artistRadio
+        val queued = tracks.filter { (station == null || station.includes(it)) && it.hasQueueSource() }.map { track ->
+            if (track.audioUrl.isNotBlank()) track else track.copy(
+                audioUrl = YouTubeAudioStreamService.playbackUri(track.id, ""))
+        }
+        if (queued.isEmpty()) return emptyList()
+        val metadata = queueMetadata()
+        val items = queued.map { it.toMediaItem(metadata = metadata) }
+        val insertion = if (player.mediaItemCount == 0) 0 else player.currentMediaItemIndex + 1
+        activeQueue.addAll(insertion, queued)
+        queueRevision++
+        try {
+            player.addMediaItems(insertion, items)
+        } catch (error: Exception) {
+            repeat(queued.size) { activeQueue.removeAt(insertion) }
+            queueRevision++
+            Log.w(TAG, "Unable to enqueue assistant tracks", error)
+            return emptyList()
+        }
+        publishQueueState()
+        return queued
+    }
+
     fun setEqualizerPreset(preset: String) {
         try {
             _uiState.update { it.copy(equalizerPreset = preset) }

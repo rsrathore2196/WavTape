@@ -139,7 +139,7 @@ import com.example.ui.theme.XtremePurple
 import com.example.ui.theme.XtremeRose
 
 @Composable
-fun LibraryScreen(
+internal fun LibraryScreen(
     favoriteTracks: List<MusicTrack>,
     playlists: List<PlaylistEntity>,
     playerUiState: PlayerUiState? = null,
@@ -163,7 +163,9 @@ fun LibraryScreen(
         track != null
     },
     downloadStore: OfflineDownloads = OfflineDownloads.get(LocalContext.current),
-    onPrepareDownloads: (suspend (OfflineDownloads) -> Boolean)? = null
+    onPrepareDownloads: (suspend (OfflineDownloads) -> Boolean)? = null,
+    assistantRequest: com.example.assistant.AssistantDestination.Library? = null,
+    onAssistantRequestHandled: () -> Unit = {}
 ) {
     var selectedTab by androidx.compose.runtime.saveable.rememberSaveable { mutableIntStateOf(0) }
     val tabs = listOf("Playlists", "Listening Stats")
@@ -176,6 +178,15 @@ fun LibraryScreen(
     val playScope = rememberCoroutineScope()
     val context = LocalContext.current
     var preparingDownloads by remember { mutableStateOf(false) }
+    LaunchedEffect(assistantRequest) {
+        if (assistantRequest != null) {
+            likedOpen = assistantRequest.page == com.example.assistant.AssistantLibraryPage.LIKED
+            downloadsOpen = assistantRequest.page == com.example.assistant.AssistantLibraryPage.DOWNLOADS
+            selectedTab = if (assistantRequest.page == com.example.assistant.AssistantLibraryPage.STATS) 1 else 0
+            assistantRequest.period?.let { period = it }
+            onAssistantRequestHandled()
+        }
+    }
     if (downloadsOpen) {
         androidx.activity.compose.BackHandler { downloadsOpen = false }
         val openedFavorites = favoriteTracksState?.collectAsStateWithLifecycle()?.value ?: favoriteTracks

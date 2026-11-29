@@ -5,6 +5,7 @@ import com.example.data.remote.YouTubeMusicApiService
 import com.example.data.remote.hasYouTubeAlbumCredits
 import com.example.data.repository.CatalogNames
 import com.example.recommendation.HomeRecommendationPolicy
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -19,6 +20,11 @@ internal fun trackQuery(track: MusicTrack) = CatalogueQuery(track.fullTitle.take
 
 internal fun matchesQuery(a: CatalogueQuery, b: CatalogueQuery): Boolean =
     CatalogNames.same(a.title, b.title) && CatalogNames.same(a.artist, b.artist)
+
+internal fun authorizesAssistantQueue(offered: List<CatalogueQuery>, selected: List<CatalogueQuery>): Boolean =
+    offered.isNotEmpty() && offered.size == selected.size &&
+        offered.all { expected -> selected.count { matchesQuery(it, expected) } == 1 } &&
+        selected.all { approved -> offered.count { matchesQuery(it, approved) } == 1 }
 
 internal fun publicAssistantRecording(track: MusicTrack) =
     HomeRecommendationPolicy.verified(track) && hasYouTubeAlbumCredits(track)
@@ -47,15 +53,22 @@ internal fun decodeMoodSearches(rows: JSONArray?): List<String> =
 
 internal object AssistantCatalogue {
     private val network = Semaphore(3)
+    private val recommendationSearches = Semaphore(2)
 
     suspend fun search(query: String, region: String, language: String): List<MusicTrack> =
-        withTimeoutOrNull(4_500L) {
-            network.withPermit {
-                val page = YouTubeMusicApiService.searchSongsPage(query, useInnerTubeX = true,
-                    countryCode = region, languageCode = language, transportTimeoutMs = 3_500L)
-                page.tracks.filter { it.id in page.catalogueSongIds }
-            }
-        }.orEmpty()
+        network.withPermit {
+            withTimeoutOrNull(4_500L) {
+                try {
+                    val page = YouTubeMusicApiService.searchSongsPage(query, useInnerTubeX = true,
+                        countryCode = region, languageCode = language, transportTimeoutMs = 3_500L)
+                    page.tracks.filter { it.id in page.catalogueSongIds }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    emptyList()
+                }
+            }.orEmpty()
+        }
 
     suspend fun match(song: AssistantCommand.Song, region: String, language: String): List<MusicTrack> {
         val title = assistantSearchTerm(song.title, 130) ?: return emptyList()
@@ -63,13 +76,17 @@ internal object AssistantCatalogue {
         return matchingAssistantSongs(song, search(listOfNotNull(title, artist).joinToString(" "), region, language))
     }
 
-    suspend fun resolveRequests(songs: List<AssistantCommand.Song>, region: String, language: String): List<MusicTrack> =
-        coroutineScope { songs.take(12).map { song -> async { match(song, region, language).singleOrNull() } }
-            .awaitAll().filterNotNull().distinctBy(MusicTrack::id) }
+    suspend fun resolveRequests(songs: List<AssistantCommand.Song>, region: String, language: String, background: Boolean = false): List<MusicTrack> =
+        coroutineScope {
+            songs.take(12).map { song -> async {
+                if (background) recommendationSearches.withPermit { match(song, region, language).singleOrNull() }
+                else match(song, region, language).singleOrNull()
+            } }.awaitAll().filterNotNull().distinctBy(MusicTrack::id)
+        }
 
     suspend fun recommendations(queries: List<CatalogueQuery>, region: String, language: String): List<MusicTrack> =
         HomeRecommendationPolicy.originals(resolveRequests(queries.map { AssistantCommand.Song(it.title, it.artist, false) },
-            region, language)).filter(HomeRecommendationPolicy::verified)
+            region, language, background = true)).filter(HomeRecommendationPolicy::verified)
 
     suspend fun mood(queries: List<String>, region: String, language: String): List<MusicTrack> {
         val results = coroutineScope { queries.take(4).map { query -> async { search(query, region, language) } }.awaitAll() }

@@ -15,6 +15,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.XtremeMusicApp
 import com.example.BuildConfig
+import com.example.assistant.AssistantDestination
 import com.example.assistant.WavTapeAiDialog
 import com.example.connections.ConnectionStore
 import com.example.data.model.MusicTrack
@@ -53,7 +54,8 @@ internal fun HomeFeedRoute(
     isStartingRadio: Boolean,
     onOpenCatalog: (com.example.data.repository.CatalogDestination) -> Unit = {},
     prepareCoreTabs: suspend () -> Unit = {},
-    assistantPlayer: PlayerViewModel? = null
+    assistantPlayer: PlayerViewModel? = null,
+    onAssistantNavigate: (AssistantDestination) -> Unit = {}
 ) {
     val feed = retainedHomeFeed(prepareCoreTabs)
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -74,7 +76,7 @@ internal fun HomeFeedRoute(
         }
         if (state.assistant.available) {
             openAssistant = { requested = true }
-            if (isVisible && requested) WavTapeAiDialog(store, state.assistant, assistantPlayer) { requested = false }
+            if (isVisible && requested) WavTapeAiDialog(store, state.assistant, assistantPlayer, onAssistantNavigate) { requested = false }
         }
     }
     HomeScreen(

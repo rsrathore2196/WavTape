@@ -25,6 +25,7 @@
     <string name="assistant_thinking">Finding the right music…</string>
     <string name="assistant_speaking">Speaking…</string>
     <string name="assistant_idle">Tap the mic or ask about music below.</string>
+    <string name="assistant_greeting">Hi, %1$s. What would you like to listen to?</string>
     <string name="assistant_no_mic">Microphone unavailable. You can type your request.</string>
     <string name="assistant_mic_required">Allow microphone access to speak, or type your request.</string>
     <string name="assistant_offline_pack_required">Offline recognition for this language needs the speech packs. You can type in the meantime.</string>

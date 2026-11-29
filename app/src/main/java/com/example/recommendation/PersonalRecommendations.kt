@@ -84,12 +84,14 @@ internal class PersonalRecommendations private constructor(context: Context) {
         val region = HomeCacheIdentity.region(profile)
         val language = AppLanguage.catalogTag
         if (isAiIdentity(key)) {
+            val preferences = com.example.assistant.AssistantMusicPreferences.from(profile, language)
+            val skips = ai.skipIds()
             val seed = liveTrack?.takeIf { hasYouTubeAlbumCredits(it) && HomeRecommendationPolicy.verified(it) }
             val rankedNative = verifiedAiCandidates(rankFamiliarSongs(native, listOfNotNull(seed) + recent, favorites, emptyList()),
-                native.mapTo(hashSetOf(), MusicTrack::id))
+                native.mapTo(hashSetOf(), MusicTrack::id)).filterNot { it.id in skips }
             val familiar = assemblePersonalHome(rankedNative, emptyList(), rankedNative)
             onFamiliar(familiar)
-            val shelves = ai.home(region, language, seed)
+            val shelves = ai.home(preferences, seed)
             if (identity() != key || AppLanguage.catalogTag != language) return@withContext PersonalHomePicks(emptyList(), emptyList())
             val ranked = HomeRecommendationPolicy.originals(shelves.flatMap(AiShelf::tracks))
             if (ranked.isEmpty()) return@withContext familiar
@@ -155,7 +157,7 @@ internal class PersonalRecommendations private constructor(context: Context) {
                 async {
                     // Optional enrichment cannot delay publishing the native or cached rows.
                     withTimeoutOrNull(14_000L) {
-                        related(seed, emptySet(), 20, region, allowSpotify = spotifyReady) {
+                        related(seed, emptySet(), 20, profile, allowSpotify = spotifyReady) {
                             val video = videoIdFromVerifiedRecommendation(seed, region, language)
                                 ?: return@related emptyList()
                             DiscoveryRequestCoordinator.network {
@@ -173,9 +175,10 @@ internal class PersonalRecommendations private constructor(context: Context) {
         }
     }
 
-    suspend fun related(seed: MusicTrack, excluded: Set<String>, limit: Int, region: String, allowSpotify: Boolean = true,
+    suspend fun related(seed: MusicTrack, excluded: Set<String>, limit: Int, profile: UserProfile, allowSpotify: Boolean = true,
         youtube: suspend () -> List<MusicTrack>): List<MusicTrack> {
         if (limit <= 0) return emptyList()
+        val region = HomeCacheIdentity.region(profile)
         val before = store.state.value
         val identity = recommendationIdentity(before)
         val connection = before.spotify.takeIf { allowSpotify && before.recommendationProvider == RecommendationProvider.SPOTIFY }
@@ -183,8 +186,10 @@ internal class PersonalRecommendations private constructor(context: Context) {
         fun eligible(track: MusicTrack) = track.id !in excluded && track.id != seed.id && !seedIdentity.contains(track)
         if (isAiIdentity(identity)) {
             return coroutineScope {
-                val native = async { recoverMetadata(youtube).orEmpty().filter(::eligible) }
-                val recommended = ai.radio(seed, excluded, limit, region, AppLanguage.catalogTag).filter(::eligible)
+                val skips = ai.skipIds()
+                val native = async { recoverMetadata(youtube).orEmpty().filter { eligible(it) && it.id !in skips } }
+                val preferences = com.example.assistant.AssistantMusicPreferences.from(profile, AppLanguage.catalogTag)
+                val recommended = ai.radio(seed, excluded, limit, preferences).filter(::eligible)
                 if (identity != identity()) {
                     native.cancel()
                     return@coroutineScope emptyList()

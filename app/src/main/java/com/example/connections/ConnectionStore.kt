@@ -49,7 +49,8 @@ internal data class LastFmConnection(val apiKey: String = "", val secret: String
     val username: String = "", val enabled: Boolean = true, val nowPlaying: Boolean = true,
     val primaryArtistOnly: Boolean = true, val minDurationSeconds: Int = 30,
     val thresholdPercent: Int = 50, val thresholdSeconds: Int = 240, val pendingToken: String = "") {
-    override fun toString() = "LastFmConnection(connected=${session.isNotBlank()})"
+    val connected get() = session.isNotBlank()
+    override fun toString() = "LastFmConnection(connected=$connected)"
 }
 internal data class ConnectionState(val youtube: List<YouTubeConnection> = emptyList(), val selectedYouTube: String = "",
     val spotify: SpotifyConnection? = null, val lastFm: LastFmConnection = LastFmConnection(),

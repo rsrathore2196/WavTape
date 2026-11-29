@@ -52,6 +52,13 @@ internal data class AiShelf(val title: String, val tracks: List<MusicTrack>)
 internal data class AiShelfPlan(val title: String, val queries: List<CatalogueQuery>)
 
 internal const val AI_HOME_TTL_MS = 5 * 60 * 60_000L
+internal const val AI_RADIO_RETRY_MS = 20_000L
+internal const val AI_RADIO_TTL_MS = 10 * 60_000L
+
+internal data class AiRadioResult(val at: Long, val tracks: List<MusicTrack>) {
+    fun shouldRefresh(now: Long, eligibleCount: Int, requested: Int) =
+        now - at >= AI_RADIO_TTL_MS || (eligibleCount < requested && now - at >= AI_RADIO_RETRY_MS)
+}
 
 internal fun decodeAiShelfPlans(rows: JSONArray?): List<AiShelfPlan> =
     if (rows == null) emptyList() else (0 until minOf(rows.length(), 2)).mapNotNull { index ->
@@ -139,10 +146,12 @@ internal class AiRecommendationAdapter(context: Context, private val store: Conn
     private val radioSlot = Mutex()
     private val recentSlot = Mutex()
     private var taste: Pair<Long, AiListeningTaste>? = null
-    private var lastHomeAttempt: Pair<String, Long>? = null
-    @Volatile private var quotaUntil = 0L
-    private data class RadioResult(val at: Long, val tracks: List<MusicTrack>)
-    private val radioCache = LruCache<String, RadioResult>(24)
+    @Volatile private var lastHomeAttempt: Pair<String, Long>? = null
+    @Volatile private var quotaBackoff: Pair<String, Long>? = null
+    private val radioCache = LruCache<String, AiRadioResult>(24)
+
+    private fun isRateLimited(connection: AssistantConnection, now: Long) =
+        quotaBackoff?.let { it.first == connection.revision && now < it.second } == true
 
     private fun isCurrent(snapshot: AssistantConnection): Boolean = store.state.value.let {
         it.assistant.available && it.assistant.revision == snapshot.revision &&
@@ -152,37 +161,44 @@ internal class AiRecommendationAdapter(context: Context, private val store: Conn
     private suspend fun readTaste(): AiListeningTaste = recentSlot.withLock {
         val now = SystemClock.elapsedRealtime()
         taste?.takeIf { now - it.first < 15_000 }?.let { return@withLock it.second }
-        val events = withContext(AppDispatchers.Database) { MusicDatabase.getDatabase(app).listeningEventDao().getActualPlays(48) }
+        val events = try {
+            withContext(AppDispatchers.Database) { MusicDatabase.getDatabase(app).listeningEventDao().getActualPlays(48) }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return@withLock AiListeningTaste(emptyList(), emptyList(), emptySet())
+        }
         aiListeningTaste(events).also { taste = now to it }
     }
 
+    suspend fun skipIds(): Set<String> = readTaste().skipIds
+
     private fun nowPlaying(track: MusicTrack?) = track?.takeIf(::publicAssistantRecording)?.let(::publicRecording)
 
-    private fun recommendationInput(taste: AiListeningTaste, seed: MusicTrack?, region: String, language: String): JSONObject {
-        val mood = AssistantMood.current()
-        return JSONObject().put("region", region).put("language", language)
+    private fun recommendationInput(taste: AiListeningTaste, seed: MusicTrack?, preferences: AssistantMusicPreferences,
+        mood: AssistantMood.Selection?): JSONObject = JSONObject()
             .put("mood", mood?.mood?.prompt ?: MusicMood.DISCOVER.prompt)
             .apply {
+                preferences.putHints(this)
                 mood?.genre?.let { put("requested_genre", it) }
                 nowPlaying(seed)?.let { put("reference_recording", it) }
                 taste.putHints(this)
             }
-    }
 
-    suspend fun home(region: String, language: String, seed: MusicTrack?): List<AiShelf> {
+    suspend fun home(preferences: AssistantMusicPreferences, seed: MusicTrack?): List<AiShelf> {
         val connection = store.state.value.assistant
         if (!isCurrent(connection)) return emptyList()
         return recover(connection) {
             val taste = readTaste()
             val mood = AssistantMood.current()
-            val key = ConnectionStore.digest("v2|${connection.revision}|$region|$language|${mood?.mood}|${mood?.genre}")
+            val key = ConnectionStore.digest("v3|${connection.revision}|${preferences.cacheKey}|${mood?.mood}|${mood?.genre}")
             fun withoutSkips(shelves: List<AiShelf>) = shelves.mapNotNull { shelf ->
                 val tracks = shelf.tracks.filterNot { it.id in taste.skipIds }
                 shelf.copy(tracks = tracks).takeIf { tracks.size >= 2 }
             }
             val cached = withoutSkips(homeCache.read(key))
-            if (cached.isNotEmpty()) return@recover cached
-            if (SystemClock.elapsedRealtime() < quotaUntil) return@recover emptyList()
+            if (cached.isNotEmpty() && isCurrent(connection)) return@recover cached
+            if (isRateLimited(connection, SystemClock.elapsedRealtime())) return@recover emptyList()
             if (!homeSlot.tryLock()) return@recover emptyList()
             try {
                 val now = SystemClock.elapsedRealtime()
@@ -191,14 +207,14 @@ internal class AiRecommendationAdapter(context: Context, private val store: Conn
                 currentRequest(connection, 15_000L) {
                     val result = GeminiAssistant.structured(connection,
                         "Design two distinct themed music shelves, each with its own short title and up to eight exact " +
-                            "song and performing artist pairs. Include only real public recordings appropriate to this context.",
-                        recommendationInput(taste, seed, region, language),
+                            "song and performing artist pairs. Include real public recordings that reflect the preferred music languages when provided.",
+                        recommendationInput(taste, seed, preferences, mood),
                         jsonObject("shelves" to jsonArray(jsonObject("title" to jsonString(),
                             "tracks" to jsonArray(catalogueQuerySchema(), 8)), 2)), 1024)
                     val plans = decodeAiShelfPlans(result.optJSONArray("shelves"))
                     val shelves = coroutineScope {
                         plans.map { plan -> async {
-                            AiShelf(plan.title, AssistantCatalogue.recommendations(plan.queries, region, language))
+                            AiShelf(plan.title, AssistantCatalogue.recommendations(plan.queries, preferences.region, preferences.catalogueLanguage))
                         } }.awaitAll()
                     }
                     val usable = withoutSkips(shelves)
@@ -209,7 +225,7 @@ internal class AiRecommendationAdapter(context: Context, private val store: Conn
         }
     }
 
-    suspend fun radio(seed: MusicTrack, excluded: Set<String>, limit: Int, region: String, language: String): List<MusicTrack> {
+    suspend fun radio(seed: MusicTrack, excluded: Set<String>, limit: Int, preferences: AssistantMusicPreferences): List<MusicTrack> {
         val connection = store.state.value.assistant
         if (!isCurrent(connection)) return emptyList()
         return recover(connection) {
@@ -218,29 +234,37 @@ internal class AiRecommendationAdapter(context: Context, private val store: Conn
             val seen = HomeRecommendationPolicy.Recordings().apply { add(seed) }
             fun eligible(found: List<MusicTrack>) = found.filterNot { it.id in avoid || seen.contains(it) }.take(limit)
             val mood = AssistantMood.current()
-            val key = "${connection.revision}|$region|$language|${seed.id}|${mood?.mood}|${mood?.genre}"
+            val key = "${connection.revision}|${preferences.cacheKey}|${seed.id}|${mood?.mood}|${mood?.genre}"
             val now = SystemClock.elapsedRealtime()
-            radioCache.get(key)?.takeIf { now - it.at < 10 * 60_000L }
-                ?.let { return@recover eligible(it.tracks) }
-            if (now < quotaUntil) return@recover emptyList()
-            if (!radioSlot.tryLock()) return@recover emptyList()
+            val previous = radioCache.get(key)?.takeIf { now - it.at < AI_RADIO_TTL_MS }
+            val available = eligible(previous?.tracks.orEmpty())
+            if (previous?.shouldRefresh(now, available.size, limit) == false || isRateLimited(connection, now)) return@recover available
+            if (!radioSlot.tryLock()) return@recover available
             try {
-                currentRequest(connection, 8_500L) {
-                    val count = (limit + 3).coerceIn(4, 12)
-                    val response = GeminiAssistant.structured(connection,
-                        "Recommend up to $count distinct real public tracks in next-play order. Return exact titles " +
-                            "and their performing artists. Keep a related mix and omit the reference recording.",
-                        recommendationInput(taste, seed, region, language),
-                        jsonObject("tracks" to jsonArray(catalogueQuerySchema(), count)), 768)
-                    val next = AssistantCatalogue.recommendations(decodeCatalogueQueries(response.optJSONArray("tracks"), count), region, language)
-                    if (isCurrent(connection)) radioCache.put(key, RadioResult(SystemClock.elapsedRealtime(), next))
-                    eligible(next)
-                }.orEmpty()
+                radioCache.put(key, AiRadioResult(now, available))
+                val fresh = recover(connection) {
+                    currentRequest(connection, 8_500L) {
+                        val count = (limit + 3).coerceIn(4, 12)
+                        val response = GeminiAssistant.structured(connection,
+                            "Recommend up to $count distinct real public tracks in next-play order. Return exact titles " +
+                                "and their performing artists. Reflect the preferred music languages when provided and omit the reference recording.",
+                            recommendationInput(taste, seed, preferences, mood),
+                            jsonObject("tracks" to jsonArray(catalogueQuerySchema(), count)), 768)
+                        AssistantCatalogue.recommendations(decodeCatalogueQueries(response.optJSONArray("tracks"), count),
+                            preferences.region, preferences.catalogueLanguage)
+                    }.orEmpty()
+                }
+                if (!isCurrent(connection)) return@recover emptyList()
+                val merged = HomeRecommendationPolicy.originals(available + fresh)
+                radioCache.put(key, AiRadioResult(SystemClock.elapsedRealtime(), merged))
+                eligible(merged)
             } finally { radioSlot.unlock() }
         }
     }
 
     suspend fun clear() {
+        quotaBackoff = null
+        lastHomeAttempt = null
         radioCache.evictAll()
         homeCache.clear()
         recentSlot.withLock { taste = null }
@@ -269,7 +293,7 @@ internal class AiRecommendationAdapter(context: Context, private val store: Conn
     } catch (cancelled: CancellationException) { throw cancelled }
     catch (failure: AssistantApiException) {
         store.noteAssistantFailure(connection, failure)
-        if (failure.reason == AiFailure.QUOTA) quotaUntil = SystemClock.elapsedRealtime() + 60_000L
+        if (failure.reason == AiFailure.QUOTA) quotaBackoff = connection.revision to (SystemClock.elapsedRealtime() + 60_000L)
         emptyList()
     } catch (_: Exception) { emptyList() }
 

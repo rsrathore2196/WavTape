@@ -108,6 +108,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.MusicTrack
+import com.example.assistant.AssistantDestination
+import com.example.assistant.AssistantLibraryPage
 import com.example.ui.screens.HomeFeedRoute
 import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.PlaylistDetailScreen
@@ -210,6 +212,31 @@ fun MainNavigationScaffold(
     // position/velocity and keep their prepared content across navigation.
     val tabTransition = updateTransition(if (selectedTabIndex == 3) 3 else 0, label = "settings_navigation_transition")
     var isPlayerExpanded by rememberSaveable { mutableStateOf(false) }
+    var assistantLibraryRequest by remember { mutableStateOf<AssistantDestination.Library?>(null) }
+    var assistantSettingsRequest by remember { mutableStateOf<AssistantDestination.Settings?>(null) }
+    val onAssistantNavigate: (AssistantDestination) -> Unit = remember(viewModel, selectTab) {
+        { destination ->
+            when (destination) {
+                AssistantDestination.Home -> selectTab(0)
+                AssistantDestination.Search -> selectTab(1)
+                is AssistantDestination.Settings -> {
+                    assistantSettingsRequest = destination
+                    selectTab(3)
+                }
+                AssistantDestination.Player -> isPlayerExpanded = true
+                is AssistantDestination.Library -> {
+                    assistantLibraryRequest = destination
+                    selectTab(2)
+                }
+                is AssistantDestination.SavedPlaylist -> {
+                    assistantLibraryRequest = AssistantDestination.Library(AssistantLibraryPage.PLAYLISTS)
+                    selectTab(2)
+                    viewModel.openPlaylist(destination.id)
+                }
+                is AssistantDestination.Catalog -> viewModel.catalogBrowser.open(destination.destination)
+            }
+        }
+    }
     LaunchedEffect(viewModel, selectedTabIndex, catalogDetail != null, isPlayerExpanded) {
         viewModel.prepareCatalogUi(searchVisible = selectedTabIndex == 1 && !isPlayerExpanded && catalogDetail == null,
             detailVisible = catalogDetail != null && !isPlayerExpanded,
@@ -390,7 +417,8 @@ fun MainNavigationScaffold(
                                 isStartingRadio = viewModel.startingHomeRadio.collectAsStateWithLifecycle().value,
                                 onAddToQueue = onHomeAddToQueue,
                                 prepareCoreTabs = viewModel::prepareStartupTabs,
-                                assistantPlayer = viewModel
+                                assistantPlayer = viewModel,
+                                onAssistantNavigate = onAssistantNavigate
                             )
                             1 -> {
                                 val searchState by viewModel.searchState.collectAsStateWithLifecycle()
@@ -442,7 +470,9 @@ fun MainNavigationScaffold(
                                     onOpenPlaylist = { id -> viewModel.openPlaylist(id) },
                                     onCreatePlaylistClick = { isCreatePlaylistOpen = true },
                                     onOpenArtist = { viewModel.catalogBrowser.open(com.example.data.repository.CatalogDestination.Artist(it)) },
-                                    onImportPlaylistClick = { viewModel.openImportDialog() }
+                                    onImportPlaylistClick = { viewModel.openImportDialog() },
+                                    assistantRequest = assistantLibraryRequest,
+                                    onAssistantRequestHandled = { assistantLibraryRequest = null }
                                 )
                             }
                             3 -> {
@@ -474,7 +504,9 @@ fun MainNavigationScaffold(
                                     onUpdateCustomThemeState = { updatedState -> viewModel.updateCustomThemeState(updatedState) },
                                     onApplyPreset = { preset -> viewModel.applyThemePreset(preset) },
                                     onTextScaleChanged = { index -> viewModel.setTextScaleIndex(index) },
-                                    onUiScaleChanged = { index -> viewModel.setUiScaleIndex(index) }
+                                    onUiScaleChanged = { index -> viewModel.setUiScaleIndex(index) },
+                                    assistantRequest = assistantSettingsRequest,
+                                    onAssistantRequestHandled = { assistantSettingsRequest = null }
                                 )
                             }
                         }

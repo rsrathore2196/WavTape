@@ -958,6 +958,12 @@ class PlayerViewModel(
     }
 
     internal val assistantPlaybackRevision: Long get() = playbackManager.currentSelectionRevision
+    internal val assistantCatalog get() = repository.catalogBrowser
+
+    internal suspend fun assistantSavedPlaylists(): List<PlaylistEntity> = repository.getAllPlaylists().first()
+
+    internal suspend fun enqueueAssistantTracks(tracks: List<MusicTrack>, stillCurrent: () -> Boolean): List<MusicTrack> =
+        playbackManager.enqueueAssistantTracks(tracks, stillCurrent)
 
     internal fun startAssistantMusic(revision: Long, track: MusicTrack, queue: List<MusicTrack>, artist: String?): Boolean {
         if (revision != assistantPlaybackRevision) return false

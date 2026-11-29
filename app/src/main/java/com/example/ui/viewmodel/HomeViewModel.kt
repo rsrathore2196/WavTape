@@ -13,6 +13,8 @@ import com.example.recommendation.HomeRecommendationPolicy
 import com.example.recommendation.HomeUserMode
 import com.example.recommendation.PersonalHomePicks
 import com.example.recommendation.PersonalRecommendations
+import com.example.assistant.AssistantMusicPreferences
+import com.example.data.local.AppLanguage
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import java.util.Calendar
@@ -234,23 +236,28 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
                     var lastRefresh = personalRefresh.value
                     service.homeChanges.collectLatest { (identity, _) ->
                         if (personalPicks.value?.first != identity) personalPicks.value = null
-                        val liveTracks = if (com.example.recommendation.isAiIdentity(identity))
+                        val aiSelected = com.example.recommendation.isAiIdentity(identity)
+                        val liveTracks = if (aiSelected)
                             playbackManager.uiState.map { it.currentTrack }.distinctUntilChanged() else flowOf(null)
                         val liveAndNative = combine(native, liveTracks, ::Pair)
                         combine(liveAndNative, personalRecent, favorites, personalRefresh, _userProfile) { (tracks, live), recent, liked, refresh, profile ->
+                            val preferences = if (aiSelected) AssistantMusicPreferences.from(profile, AppLanguage.catalogTag) else null
+                            fun current() = service.identity() == identity && (preferences == null ||
+                                preferences == AssistantMusicPreferences.from(_userProfile.value, AppLanguage.catalogTag))
                             suspend {
-                                if (identity != "|" || recent.isNotEmpty() || liked.isNotEmpty()) {
+                                if (!current()) Unit
+                                else if (identity != "|" || recent.isNotEmpty() || liked.isNotEmpty()) {
                                     val force = refresh != lastRefresh
                                     lastRefresh = refresh
                                     val picks = com.example.recommendation.DiscoveryRequestCoordinator.withPriority(
                                         MutableStateFlow(false), awaitFrameQuiet = false
                                     ) {
                                         service.home(profile, tracks, recent, liked, force, liveTrack = live) { familiar ->
-                                            if (service.identity() == identity && personalPicks.value == null)
+                                            if (current() && personalPicks.value == null)
                                                 personalPicks.value = identity to familiar
                                         }
                                     }
-                                    if (service.identity() == identity) personalPicks.value = identity to picks
+                                    if (current()) personalPicks.value = identity to picks
                                 } else personalPicks.value = null
                             }
                         }.debounce(1_500L).collectLatest { update ->

@@ -322,10 +322,11 @@ class MusicRepository private constructor(
 
     internal suspend fun recommendationCandidates(seed: MusicTrack, excluded: Set<String>, limit: Int): List<MusicTrack> {
         val app = context?.applicationContext as? com.example.XtremeMusicApp ?: return fetchYouTubeRadio(seed, excluded, limit)
-        val region = com.example.data.cache.HomeCacheIdentity.region(homeProfile())
+        val profile = homeProfile()
+        val region = com.example.data.cache.HomeCacheIdentity.region(profile)
         val personal = com.example.recommendation.PersonalRecommendations.get(app)
         val ai = com.example.recommendation.isAiIdentity(personal.identity())
-        return personal.related(seed, excluded, limit, region) {
+        return personal.related(seed, excluded, limit, profile) {
             fetchYouTubeRadio(seed, excluded, if (ai) 24 else limit, region, catalogueOnly = ai)
         }
     }

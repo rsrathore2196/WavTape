@@ -72,6 +72,7 @@ internal class AssistantSpeech(private val context: Context, private val locale:
                 val pack = AssistantSpeechPacks.installed(context, SpeechPack.RECOGNITION)
                     ?: return@withContext SpeechInput.PackRequired
                 val samples = capture(onLevel) ?: return@withContext SpeechInput.Silence
+                focus?.release()
                 onLevel(0f)
                 val words = withContext(AppDispatchers.CpuBounded) { transcribe(pack, samples) }
                 if (words.isEmpty()) SpeechInput.Silence else SpeechInput.Words(words)
@@ -182,8 +183,11 @@ internal class AssistantSpeech(private val context: Context, private val locale:
             }
             return output.copyOf(count).takeIf { it.size >= RATE / 3 }
         } finally {
-            if (recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) recorder.stop()
-            recorder.release()
+            try {
+                if (recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) recorder.stop()
+            } finally {
+                recorder.release()
+            }
         }
     }
 

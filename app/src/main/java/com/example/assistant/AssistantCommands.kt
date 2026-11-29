@@ -1,8 +1,8 @@
 package com.example.assistant
 
+import android.os.SystemClock
 import com.example.connections.AssistantConnection
 import com.example.connections.ConnectionStore
-import com.example.data.cache.HomeCacheIdentity
 import com.example.data.local.AppLanguage
 import com.example.data.model.MusicTrack
 import com.example.data.model.queueIdentity
@@ -18,12 +18,16 @@ import java.util.Locale
 
 internal sealed interface AssistantCommand {
     data class Song(val title: String, val artist: String?, val queue: Boolean) : AssistantCommand
-    data class Artist(val name: String) : AssistantCommand
+    data class Artist(val name: String, val queue: Boolean = false) : AssistantCommand
     data class Mood(val mood: MusicMood, val genre: String? = null) : AssistantCommand
     data class Queue(val songs: List<Song>) : AssistantCommand
     data class Chat(val topic: ChatTopic) : AssistantCommand
     data class PublicQuestion(val question: String) : AssistantCommand
     data class Pick(val index: Int) : AssistantCommand
+    data class Profile(val field: AssistantProfileField) : AssistantCommand
+    data class Setting(val request: AssistantSettingRequest) : AssistantCommand
+    data class Navigate(val request: AssistantNavigationRequest) : AssistantCommand
+    data object SettingsHelp : AssistantCommand
     data class Control(val action: Action) : AssistantCommand
     data object Unknown : AssistantCommand
 
@@ -48,8 +52,11 @@ private val moods = listOf(
 
 internal fun parseAssistantCommand(speech: String): AssistantCommand {
     val text = speech.trim().trimEnd('.', '?', '!').replace(Regex("\\s+"), " ").take(420)
+    parseAssistantSetting(text)?.let { return AssistantCommand.Setting(it) }
     val lower = text.lowercase(Locale.ROOT).replace('’', '\'')
     val withoutPlease = lower.removePrefix("please ").removeSuffix(" please")
+    if (withoutPlease in setOf("what settings can you change", "how do i change settings", "help with settings", "settings help"))
+        return AssistantCommand.SettingsHelp
     val action = when (withoutPlease) {
         "pause", "stop", "pause the music", "pause music", "stop the music", "रुको", "ਰੋਕੋ" -> AssistantCommand.Action.PAUSE
         "continue", "resume", "resume playback", "keep playing", "play", "unpause" -> AssistantCommand.Action.RESUME
@@ -60,6 +67,14 @@ internal fun parseAssistantCommand(speech: String): AssistantCommand {
         else -> null
     }
     if (action != null) return AssistantCommand.Control(action)
+    val profileField = when (withoutPlease) {
+        "what's my name", "what is my name", "do you know my name", "what is my display name" -> AssistantProfileField.NAME
+        "what is my region", "what's my region", "what is my country", "what country is in my profile" -> AssistantProfileField.REGION
+        "what are my music languages", "what are my preferred languages", "what are my recommendation languages",
+        "which languages did i select for music" -> AssistantProfileField.MUSIC_LANGUAGES
+        else -> null
+    }
+    if (profileField != null) return AssistantCommand.Profile(profileField)
     selection.matchEntire(withoutPlease)?.groupValues?.get(1)?.let {
         return AssistantCommand.Pick(when (it) {
             "one", "first" -> 0
@@ -70,6 +85,7 @@ internal fun parseAssistantCommand(speech: String): AssistantCommand {
         })
     }
     if (privateQuery.containsMatchIn(text)) return AssistantCommand.Unknown
+    parseAssistantNavigation(text)?.let { return AssistantCommand.Navigate(it) }
     val add = queue.matchEntire(text)
     val playMatch = play.matchEntire(text)
     val target = (add ?: playMatch)?.groupValues?.get(1)?.trim()?.removeSuffix(" for me")?.removeSuffix(" please")
@@ -83,9 +99,11 @@ internal fun parseAssistantCommand(speech: String): AssistantCommand {
         })
     }
     if (target != null && target.length <= 150) {
-        artistRequest.matchEntire(target)?.let { return AssistantCommand.Artist(it.groupValues[1]) }
+        artistRequest.matchEntire(target)?.let { return AssistantCommand.Artist(it.groupValues[1], add != null) }
         credits.matchEntire(target)?.let { return AssistantCommand.Song(it.groupValues[1], it.groupValues[2], add != null) }
     }
+    if (add != null) return target?.takeIf { it.length in 1..150 }?.let { AssistantCommand.Song(it, null, true) }
+        ?: AssistantCommand.Unknown
     if (playMatch != null && target != null) {
         publicGenres.firstOrNull { lowerTarget -> CatalogNames.normalize(target).removeSuffix(" music")
             .removeSuffix(" songs").removeSuffix(" tracks").removePrefix("some ") == lowerTarget }
@@ -101,7 +119,7 @@ internal fun parseAssistantCommand(speech: String): AssistantCommand {
     if (target != null && target.length <= 150) {
         if (target.lowercase(Locale.ROOT) in setOf("something", "anything", "music", "something nice", "something new"))
             return AssistantCommand.Mood(MusicMood.DISCOVER)
-        return AssistantCommand.Song(target, null, add != null)
+        return AssistantCommand.Song(target, null, false)
     }
     publicQuestion(withoutPlease)?.let { return AssistantCommand.PublicQuestion(it) }
     val topic = when {
@@ -152,53 +170,67 @@ internal fun publicQuestion(text: String): String? {
     return "${match.groupValues[1]} $subject"
 }
 
-internal data class SpokenAssistantReply(val text: String, val english: String = text, val translate: Boolean = false)
+internal data class SpokenAssistantReply(val text: String, val english: String = text, val translate: Boolean = false,
+    val destination: AssistantDestination? = null)
+
+internal data class AssistantSelection(val revision: Long, val index: Int, val track: String?)
+
+internal data class AssistantSongChoices(val selection: AssistantSelection, val music: AssistantMusicPreferences,
+    val tracks: List<MusicTrack>, val queue: Boolean, val expiresAt: Long) {
+    fun isCurrent(current: AssistantSelection, preferences: AssistantMusicPreferences, now: Long) =
+        selection == current && music == preferences && now < expiresAt
+}
 
 internal class AssistantCommands(
     private val player: PlayerViewModel,
     private val store: ConnectionStore,
     private val connection: AssistantConnection,
-    private val locale: Locale
+    private val locale: Locale,
+    private val settings: AssistantSettings,
+    private val navigation: AssistantNavigation
 ) {
     private val history = ArrayDeque<PublicChatTurn>()
-    private var pending = emptyList<MusicTrack>()
-    private var pendingQueue = false
+    private var pending: AssistantSongChoices? = null
 
     suspend fun respond(words: String): SpokenAssistantReply {
         val command = parseAssistantCommand(words)
-        val revision = player.assistantPlaybackRevision
         val previous = player.playerUiState.value
+        val selection = AssistantSelection(player.assistantPlaybackRevision, previous.currentIndex, previous.currentTrack?.queueIdentity)
         fun connected() = store.state.value.assistant.let { it.available && it.revision == connection.revision }
         if (!connected()) return SpokenAssistantReply("WavTape Ai is disconnected.")
-        fun current() = connected() && player.assistantPlaybackRevision == revision && player.playerUiState.value.let {
-            it.currentIndex == previous.currentIndex && it.currentTrack?.queueIdentity == previous.currentTrack?.queueIdentity
+        fun current() = connected() && player.assistantPlaybackRevision == selection.revision && player.playerUiState.value.let {
+            it.currentIndex == selection.index && it.currentTrack?.queueIdentity == selection.track
         }
-        val profile = player.userProfile.value
-        val region = HomeCacheIdentity.region(profile)
-        val language = AppLanguage.catalogTag
-        val name = profile.name.trim().split(Regex("\\s+")).firstOrNull().orEmpty().filterNot(Char::isISOControl).take(32)
-        // Profile metadata stays local. Only a proven public recording may contextualize a request.
+        val profile = AssistantProfile(player.userProfile.value, AppLanguage.catalogTag)
+        val music = profile.music
+        val region = music.region
+        val language = music.catalogueLanguage
+        val name = profile.firstName
         val playing = previous.currentTrack?.takeIf(::publicAssistantRecording)?.let { CatalogueQuery(it.fullTitle, it.artist) }
 
-        suspend fun authorizeQueue(tracks: List<MusicTrack>): SpokenAssistantReply {
+        suspend fun authorizeQueue(tracks: List<MusicTrack>, requestedCount: Int = tracks.size): SpokenAssistantReply {
             val queries = tracks.map(::trackQuery)
             val args = GeminiAssistant.tool(connection, GeminiTool.QUEUE,
                 JSONObject().put("song_queries", JSONArray(queries.map(CatalogueQuery::json))), playing)
             val selected = decodeCatalogueQueries(args.optJSONArray("song_queries"), 6)
-            val ordered = selected.mapNotNull { requested -> tracks.singleOrNull { matchesQuery(requested, trackQuery(it)) } }
-            if (ordered.size != tracks.size || ordered.map(MusicTrack::id).toSet().size != tracks.size)
+            if (!authorizesAssistantQueue(queries, selected))
                 throw AssistantApiException(AiFailure.RESPONSE)
             currentCoroutineContext().ensureActive()
             if (!current()) return changedPlayback()
-            ordered.forEach(player::addToQueue)
-            return SpokenAssistantReply(if (ordered.size == 1) "Added ${ordered[0].title} by ${ordered[0].artist} to the queue."
-                else "Added ${ordered.size} tracks to the queue.")
+            val added = player.enqueueAssistantTracks(tracks, ::current)
+            return when {
+                added.isEmpty() && !current() -> changedPlayback()
+                added.isEmpty() -> SpokenAssistantReply("I couldn't add those tracks to the current queue.")
+                added.size < requestedCount -> SpokenAssistantReply("Added ${added.size} of $requestedCount tracks to the queue.")
+                added.size == 1 -> SpokenAssistantReply("Added ${added[0].title} by ${added[0].artist} to the queue.")
+                else -> SpokenAssistantReply("Added ${added.size} tracks to the queue.")
+            }
         }
 
         suspend fun start(track: MusicTrack, mix: List<MusicTrack> = listOf(track), artist: String? = null): SpokenAssistantReply {
             currentCoroutineContext().ensureActive()
             if (!current()) return changedPlayback()
-            if (!player.startAssistantMusic(revision, track, mix, artist)) return SpokenAssistantReply("I couldn't start that recording.")
+            if (!player.startAssistantMusic(selection.revision, track, mix, artist)) return SpokenAssistantReply("I couldn't start that recording.")
             val greeting = if (name.isBlank()) "Got it." else "Got it, $name."
             return SpokenAssistantReply("$greeting Playing ${track.title} by ${track.artist} for you.")
         }
@@ -211,25 +243,34 @@ internal class AssistantCommands(
             return start(track)
         }
 
-        suspend fun talk(question: String): SpokenAssistantReply {
+        suspend fun talk(question: String, greeting: Boolean = false): SpokenAssistantReply {
             val result = GeminiAssistant.chat(connection, question, history.toList(), locale.toLanguageTag(), playing)
             history.addLast(PublicChatTurn(question, result.text))
             while (history.size > 4) history.removeFirst()
-            fun personalize(text: String) = text.replace("{listener}", name.ifBlank { "friend" })
+            fun personalize(text: String): String = when {
+                "{listener}" in text -> text.replace("{listener}", name.ifBlank { "friend" })
+                greeting && name.isNotBlank() -> "$name, $text"
+                else -> text
+            }
             return result.copy(text = personalize(result.text), english = personalize(result.english))
         }
 
-        if (command !is AssistantCommand.Pick) pending = emptyList()
+        if (command !is AssistantCommand.Pick) pending = null
         return try {
             when (command) {
+                is AssistantCommand.Setting -> settings.change(command.request)
+                is AssistantCommand.Navigate -> navigation.respond(command.request)
+                AssistantCommand.SettingsHelp -> SpokenAssistantReply("Try saying, turn on crossfade, set Playback Mode to Fast Start, or set lyrics text size to 34.")
+                is AssistantCommand.Profile -> profile.answer(command.field, locale)
                 is AssistantCommand.Song -> {
                     val matches = AssistantCatalogue.match(command, region, language)
                     when {
                         matches.isEmpty() -> SpokenAssistantReply("I couldn't verify that recording. Try saying the song title and artist.")
                         matches.size == 1 -> deliver(matches.single(), command.queue)
                         else -> {
-                            pending = matches
-                            pendingQueue = command.queue
+                            if (!current()) return changedPlayback()
+                            pending = AssistantSongChoices(selection, music, matches, command.queue,
+                                SystemClock.elapsedRealtime() + 60_000L)
                             val choices = matches.mapIndexed { index, item ->
                                 "${index + 1}, ${item.title} by ${item.artist} from ${item.album}"
                             }
@@ -240,22 +281,30 @@ internal class AssistantCommands(
                 is AssistantCommand.Queue -> {
                     val found = AssistantCatalogue.resolveRequests(command.songs, region, language)
                     if (found.isEmpty()) SpokenAssistantReply("I couldn't verify a recording for the queue. Try titles with artist names.")
-                    else authorizeQueue(found)
+                    else authorizeQueue(found, command.songs.size)
                 }
                 is AssistantCommand.Pick -> {
-                    val track = pending.getOrNull(command.index)
-                    if (track == null) SpokenAssistantReply("I don't have a match for that option. Ask for a song first.")
+                    val choices = pending
+                    if (choices == null || !choices.isCurrent(selection, music, SystemClock.elapsedRealtime())) {
+                        pending = null
+                        return SpokenAssistantReply("I don't have a match for that option. Ask for a song first.")
+                    }
+                    val track = choices.tracks.getOrNull(command.index)
+                    if (track == null) SpokenAssistantReply("That isn't one of the choices. Try another option number.")
                     else {
-                        pending = emptyList()
-                        deliver(track, pendingQueue)
+                        pending = null
+                        deliver(track, choices.queue)
                     }
                 }
                 is AssistantCommand.Artist -> {
-                    val songs = AssistantCatalogue.search(command.name, region, language).filter {
+                    val artist = assistantSearchTerm(command.name, 110)
+                        ?: return SpokenAssistantReply("Try saying the artist's name again.")
+                    val songs = AssistantCatalogue.search(artist, region, language).filter {
                         HomeRecommendationPolicy.mainArtists(it).any { name -> CatalogNames.same(name, command.name) }
                     }
                     val tracks = HomeRecommendationPolicy.originals(songs).take(10)
                     val first = tracks.firstOrNull() ?: return SpokenAssistantReply("I couldn't find songs credited to that artist.")
+                    if (command.queue) return authorizeQueue(tracks.take(6))
                     val query = trackQuery(first)
                     val args = GeminiAssistant.tool(connection, GeminiTool.PLAY, query.json(), playing)
                     if (decodeCatalogueQuery(args)?.let { matchesQuery(it, query) } != true) throw AssistantApiException(AiFailure.RESPONSE)
@@ -263,12 +312,14 @@ internal class AssistantCommands(
                 }
                 is AssistantCommand.Mood -> {
                     val intent = JSONObject().put("mood", command.mood.prompt)
+                    music.putHints(intent)
                     command.genre?.let { intent.put("genre", it) }
                     val args = GeminiAssistant.tool(connection, GeminiTool.MOOD, intent, playing)
                     val searches = decodeMoodSearches(args.optJSONArray("search_queries"))
-                    val fallback = "${command.genre ?: command.mood.prompt} songs"
-                    val songs = AssistantCatalogue.mood(searches.ifEmpty { listOf(fallback) }, region, language)
-                        .ifEmpty { if (searches.isEmpty()) emptyList() else AssistantCatalogue.mood(listOf(fallback), region, language) }
+                    val subject = command.genre ?: command.mood.prompt
+                    val fallback = music.musicLanguages.take(3).map { "$it $subject songs" } + "$subject songs"
+                    val songs = AssistantCatalogue.mood(searches.ifEmpty { fallback }, region, language)
+                        .ifEmpty { if (searches.isEmpty()) emptyList() else AssistantCatalogue.mood(fallback, region, language) }
                     if (current()) AssistantMood.choose(command.mood, command.genre)
                     val first = songs.firstOrNull() ?: return SpokenAssistantReply("I couldn't find verified songs for that mood right now.")
                     start(first, songs)
@@ -283,7 +334,7 @@ internal class AssistantCommands(
                     currentCoroutineContext().ensureActive()
                     if (!current()) changedPlayback() else SpokenAssistantReply(player.applyAssistantControl(command.action))
                 }
-                is AssistantCommand.Chat -> talk(command.topic.prompt)
+                is AssistantCommand.Chat -> talk(command.topic.prompt, greeting = command.topic == ChatTopic.GREETING)
                 is AssistantCommand.PublicQuestion -> talk(command.question)
                 AssistantCommand.Unknown -> SpokenAssistantReply("Ask me to play music, or try a public topic like music history, science, or sports.")
             }

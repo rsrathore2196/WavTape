@@ -64,15 +64,20 @@ private enum class AssistantPhase(val label: Int) {
 
 @Composable
 internal fun WavTapeAiDialog(store: ConnectionStore, connection: AssistantConnection, player: PlayerViewModel,
-    onDismiss: () -> Unit) {
+    onNavigate: (AssistantDestination) -> Unit, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val scope = rememberCoroutineScope()
     val locale = remember { Locale.forLanguageTag(AppLanguage.catalogTag) }
     val speech = remember(context, locale) { AssistantSpeech(context.applicationContext, locale) }
-    val commands = remember(connection.revision, locale, player) { AssistantCommands(player, store, connection, locale) }
-    val latestConnection by rememberUpdatedState(connection)
+    val commands = remember(connection.revision, locale, player, context) {
+        AssistantCommands(player, store, connection, locale, AssistantSettings(context, player, store),
+            AssistantNavigation(context, player, locale))
+    }
     val latestDismiss by rememberUpdatedState(onDismiss)
+    val latestNavigate by rememberUpdatedState(onNavigate)
+    val profile by player.userProfile.collectAsStateWithLifecycle()
+    val firstName = remember(profile.name) { AssistantProfile(profile, AppLanguage.catalogTag).firstName }
     val level = remember { MutableStateFlow(0f) }
     var phase by remember { mutableStateOf(AssistantPhase.IDLE) }
     var caption by remember { mutableStateOf("") }
@@ -117,10 +122,15 @@ internal fun WavTapeAiDialog(store: ConnectionStore, connection: AssistantConnec
                     val answer = commands.respond(words)
                     ensureActive()
                     if (!active()) break
+                    if (answer.destination != null) {
+                        latestNavigate(answer.destination)
+                        latestDismiss()
+                        break
+                    }
                     caption = answer.text
                     if (!AudioSignalPath.state.value.bitPerfectRequested || !player.playerUiState.value.isPlaying) {
                         phase = AssistantPhase.SPEAKING
-                        speech.speak(answer.text, answer.english, latestConnection.voice, if (answer.translate) locale else Locale.US) {
+                        speech.speak(answer.text, answer.english, store.state.value.assistant.voice, if (answer.translate) locale else Locale.US) {
                             level.value = it
                         }
                     }
@@ -186,7 +196,9 @@ internal fun WavTapeAiDialog(store: ConnectionStore, connection: AssistantConnec
                 AssistantOrb(level, phase)
                 Text(stringResource(phase.label), color = colors.textSecondary, style = MaterialTheme.typography.labelLarge,
                     textAlign = TextAlign.Center)
-                val message = notice?.let { stringResource(it) } ?: caption
+                val message = notice?.let { stringResource(it) } ?: caption.ifBlank {
+                    if (firstName.isBlank()) "" else stringResource(R.string.assistant_greeting, firstName)
+                }
                 if (message.isNotBlank()) Text(message, color = colors.textPrimary, style = MaterialTheme.typography.bodyMedium,
                     textAlign = TextAlign.Center, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
                         .testTag("assistant_caption"))

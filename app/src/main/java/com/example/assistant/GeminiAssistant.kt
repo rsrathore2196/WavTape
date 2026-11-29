@@ -176,7 +176,7 @@ internal fun geminiToolPayload(tool: GeminiTool, request: JSONObject, playing: C
     val context = JSONObject().put("intent", request)
     playing?.let { context.put("public_recording", it.json()) }
     return geminiPayload("Call ${tool.wireName} for the given request. Preserve verified song or artist names and the requested action. " +
-        "For a mood or genre, suggest up to four short public catalogue searches.", context, 384)
+        "For a mood or genre, suggest up to four short public catalogue searches that reflect the preferred music languages when provided.", context, 384)
         .put("tools", JSONArray().put(JSONObject().put("functionDeclarations", JSONArray()
             .put(JSONObject().put("name", tool.wireName).put("description", tool.description).put("parametersJsonSchema", parameters)))))
         .put("toolConfig", JSONObject().put("functionCallingConfig", JSONObject().put("mode", "ANY")

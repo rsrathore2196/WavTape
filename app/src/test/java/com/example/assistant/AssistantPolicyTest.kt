@@ -1,15 +1,28 @@
 package com.example.assistant
 
 import android.app.Application
+import androidx.test.core.app.ApplicationProvider
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
 import com.example.connections.AssistantConnection
 import com.example.connections.ConnectionState
+import com.example.connections.ConnectionStore
 import com.example.connections.RecommendationProvider
 import com.example.data.local.ListeningEventEntity
+import com.example.data.local.ListeningPeriod
+import com.example.data.local.AudioQualityPreferences
+import com.example.data.local.OtherSettingsPreferences
+import com.example.data.local.UserProfile
 import com.example.data.model.MusicTrack
 import com.example.data.model.ServerHomeItem
 import com.example.data.model.ServerHomeShelf
+import com.example.data.repository.MusicRepository
+import com.example.data.repository.ListeningSummary
+import com.example.playback.PlaybackManager
+import com.example.playback.PlaybackMode
 import com.example.recommendation.recommendationIdentity
 import com.example.ui.viewmodel.HomeShelfPresentation
+import com.example.ui.viewmodel.PlayerViewModel
 import com.example.ui.viewmodel.applyAiShelfOrder
 import com.example.ui.viewmodel.insertAiShelves
 import org.json.JSONArray
@@ -19,6 +32,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import kotlinx.coroutines.runBlocking
+import java.util.Locale
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
@@ -32,6 +47,8 @@ class AssistantPolicyTest {
             parseAssistantCommand("Play Happy by Pharrell Williams"))
         assertEquals(AssistantCommand.Mood(MusicMood.SAD), parseAssistantCommand("I'm feeling sad play something nice"))
         assertEquals(AssistantCommand.Artist("Karan Aujla"), parseAssistantCommand("Play songs by Karan Aujla"))
+        assertEquals(AssistantCommand.Artist("Karan Aujla", queue = true), parseAssistantCommand("Queue songs by Karan Aujla"))
+        assertEquals(AssistantCommand.Song("Sad Songs", null, queue = true), parseAssistantCommand("Queue Sad Songs"))
         assertEquals(AssistantCommand.Pick(1), parseAssistantCommand("Option two"))
         assertEquals(AssistantCommand.Control(AssistantCommand.Action.PAUSE), parseAssistantCommand("Pause the music"))
         assertEquals(AssistantCommand.Control(AssistantCommand.Action.SHUFFLE), parseAssistantCommand("Shuffle the queue"))
@@ -39,6 +56,100 @@ class AssistantPolicyTest {
         assertEquals(AssistantCommand.Queue(listOf(AssistantCommand.Song("One", "Singer A", true),
             AssistantCommand.Song("Two", "Singer B", true))),
             parseAssistantCommand("Queue One by Singer A, then Two by Singer B"))
+    }
+
+    @Test fun profileDetailsAreReadLocallyAndOnlyMusicPreferencesReachGemini() {
+        val profile = UserProfile(name = "  Ravinder Singh  ", languages = listOf("pa", " Hindi ", "Punjabi", "private-value"),
+            country = "India", countryCode = "in", avatarUri = "content://private/avatar")
+        val assistant = AssistantProfile(profile, "en")
+        assertEquals(AssistantCommand.Profile(AssistantProfileField.NAME), parseAssistantCommand("What's my name?"))
+        assertEquals(AssistantCommand.Profile(AssistantProfileField.MUSIC_LANGUAGES), parseAssistantCommand("What are my recommendation languages?"))
+        assertEquals("Ravinder", assistant.firstName)
+        assertTrue(assistant.answer(AssistantProfileField.NAME, Locale.ENGLISH).text.contains("Ravinder Singh"))
+        assertTrue(assistant.answer(AssistantProfileField.REGION, Locale.ENGLISH).text.contains("India"))
+        val hints = JSONObject().also(assistant.music::putHints)
+        assertEquals("IN", hints.getString("region"))
+        assertEquals("en", hints.getString("language"))
+        assertEquals("[\"Punjabi\",\"Hindi\"]", hints.getJSONArray("preferred_music_languages").toString())
+        val payload = geminiToolPayload(GeminiTool.MOOD, hints, null).toString()
+        assertFalse(payload.contains("Ravinder"))
+        assertFalse(payload.contains("avatar"))
+        assertFalse(payload.contains("private-value"))
+        assertEquals(assistant.music.cacheKey, AssistantProfile(profile.copy(name = "New Name"), "en").music.cacheKey)
+        assertNotEquals(assistant.music.cacheKey, AssistantProfile(profile.copy(languages = listOf("English")), "en").music.cacheKey)
+    }
+
+    @Test fun settingsPhrasesStayLocalAndWriteThroughTheAppPreferences() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val repository = MusicRepository(app)
+        val playback = PlaybackManager(app, repository)
+        val models = ViewModelStore()
+        val player = ViewModelProvider.create(models, object : ViewModelProvider.Factory {
+            override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T =
+                modelClass.cast(PlayerViewModel(repository, playback, app))!!
+        })[PlayerViewModel::class]
+        val settings = AssistantSettings(app, player, ConnectionStore.get(app))
+        try {
+            suspend fun change(input: String) = settings.change((parseAssistantCommand(input) as AssistantCommand.Setting).request).text
+            assertEquals("Crossfade is now on.", change("Please turn on crossfade"))
+            assertTrue(OtherSettingsPreferences.playerExperienceSettings(app).crossfade)
+            assertEquals("Crossfade is now off.", change("Turn crossfade off"))
+            assertFalse(OtherSettingsPreferences.playerExperienceSettings(app).crossfade)
+            assertEquals("Playback mode is now Fast Start.", change("Change Playback Mode to Fast Start"))
+            assertEquals(PlaybackMode.FAST_START, AudioQualityPreferences.playbackMode(app))
+            assertTrue(change("Set Playback Mode to Invalid").contains("isn't an available value"))
+            assertEquals(PlaybackMode.FAST_START, AudioQualityPreferences.playbackMode(app))
+            val secret = "user-private-value"
+            val command = parseAssistantCommand("Set connection password to $secret")
+            assertTrue(command is AssistantCommand.Setting)
+            assertFalse(command.toString().contains(secret))
+            assertEquals("Change that setting directly in Settings.", change("Set connection password to $secret"))
+        } finally {
+            models.clear()
+            playback.release()
+        }
+    }
+
+    @Test fun queueAuthorizationAndChoicesRejectUnexpectedOrStaleInputs() {
+        val a = CatalogueQuery("One", "Singer A")
+        val b = CatalogueQuery("Two", "Singer B")
+        assertTrue(authorizesAssistantQueue(listOf(a, b), listOf(b, a)))
+        assertFalse(authorizesAssistantQueue(listOf(a, b), listOf(a, a)))
+        assertFalse(authorizesAssistantQueue(listOf(a, b), listOf(a, CatalogueQuery("Three", "Singer B"))))
+        val profile = AssistantMusicPreferences.from(UserProfile(), "en")
+        val selection = AssistantSelection(1, 2, "track")
+        val choices = AssistantSongChoices(selection, profile, emptyList(), queue = true, expiresAt = 100L)
+        assertTrue(choices.isCurrent(selection, profile, 99L))
+        assertFalse(choices.isCurrent(selection.copy(index = 3), profile, 99L))
+        assertFalse(choices.isCurrent(selection, profile, 100L))
+    }
+
+    @Test fun exhaustedRadioRefillsAfterShortCooldownWithoutReplacingUsableCache() {
+        val cached = AiRadioResult(100L, emptyList())
+        assertFalse(cached.shouldRefresh(100L + AI_RADIO_RETRY_MS - 1, eligibleCount = 0, requested = 3))
+        assertTrue(cached.shouldRefresh(100L + AI_RADIO_RETRY_MS, eligibleCount = 0, requested = 3))
+        assertFalse(cached.shouldRefresh(100L + AI_RADIO_RETRY_MS, eligibleCount = 3, requested = 3))
+        assertTrue(cached.shouldRefresh(100L + AI_RADIO_TTL_MS, eligibleCount = 3, requested = 3))
+    }
+
+    @Test fun voiceNavigationSeparatesOpeningStatsFromReadingThemAndKeepsNamedDestinations() {
+        val openStats = AssistantNavigationRequest.Open(AssistantDestination.Library(AssistantLibraryPage.STATS, ListeningPeriod.WEEKLY))
+        assertEquals(AssistantCommand.Navigate(openStats), parseAssistantCommand("Open listening stats"))
+        assertEquals(AssistantCommand.Navigate(AssistantNavigationRequest.Stats(ListeningPeriod.MONTHLY)),
+            parseAssistantCommand("What are my listening stats this month?"))
+        assertEquals(AssistantNavigationRequest.Named(AssistantNavigationRequest.Kind.PLAYLIST, "Road Trip"),
+            parseAssistantNavigation("Open my playlist called Road Trip"))
+        assertEquals(AssistantNavigationRequest.Named(AssistantNavigationRequest.Kind.ARTIST, "Karan Aujla"),
+            parseAssistantNavigation("Open the artist page for Karan Aujla"))
+        assertEquals(AssistantNavigationRequest.Named(AssistantNavigationRequest.Kind.ALBUM, "Making Memories", "Karan Aujla"),
+            parseAssistantNavigation("Open album Making Memories by Karan Aujla"))
+        assertNull(parseAssistantNavigation("Play Top Songs"))
+        assertEquals(AssistantCommand.Song("Listening Stats", "Example", false),
+            parseAssistantCommand("Play Listening Stats by Example"))
+        assertEquals("Over the last 7 days, you listened for 1 hour and 5 minutes, with 11 plays across 4 songs.",
+            spokenListeningSummary(ListeningPeriod.WEEKLY, ListeningSummary(3_900_000L, 11L, emptyList(), emptyList(), 4), Locale.US))
+        assertTrue(spokenListeningSummary(ListeningPeriod.LIFETIME, ListeningSummary(0, 0, emptyList(), emptyList()), Locale.US)
+            .contains("haven't recorded any listening"))
     }
 
     @Test fun rawTextWithPrivateDetailsDoesNotBecomeAGeminiTopicOrLookup() {

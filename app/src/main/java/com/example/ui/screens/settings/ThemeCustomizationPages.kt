@@ -134,7 +134,7 @@ fun ThemePresetsPage(state: CustomThemeState, onApplyPreset: (AppThemePreset) ->
     }
 }
 
-private fun CustomThemeState.editable(colors: AppThemeColors): CustomThemeState = copy(
+internal fun CustomThemeState.editable(colors: AppThemeColors): CustomThemeState = copy(
     presetId = "", currentThemeName = "Custom", isPresetDark = colors.isDark,
     isAmoled = colors.isAmoled, canvasColorHex = colors.scaffoldBackground.hex(), cardColorHex = colors.cardBackground.hex(),
     cardBorderHex = colors.cardBorder.hex(), textPrimaryHex = colors.textPrimary.hex(),
@@ -158,6 +158,32 @@ internal fun tonalSecondaryAccent(primary: Color, isDark: Boolean): Color {
     // Near the contrast boundary, use the other tonal direction; white/black still get a visible stop.
     return if (preferred != primary && contrast >= 4.5f) preferred else
         lerp(primary, if (target == Color.White) Color.Black else Color.White, .20f)
+}
+
+internal fun CustomThemeState.withCustomColors(accent: Color? = null, accentDepth: Float? = null,
+    canvas: Pair<String, String>? = null, card: Pair<String, String>? = null): CustomThemeState {
+    var updated = copy(isAmoled = (canvas?.second ?: canvasColorHex) == "#000000" &&
+        (card?.second ?: cardColorHex) == "#000000")
+    if (accent != null) {
+        val depth = accentDepth ?: (1f - maxOf(accent.red, accent.green, accent.blue))
+        updated = updated.copy(accentName = "Custom Accent", accentShade = (100 + depth * 800).roundToInt().toString(),
+            accentColorHex = accent.hex(), secondaryAccentHex = tonalSecondaryAccent(accent, isPresetDark).hex())
+    }
+    if (canvas != null) {
+        val (name, hex) = canvas
+        val background = color(hex)
+        val foreground = readableContent(background)
+        updated = updated.copy(canvasColorName = name, canvasColorHex = hex,
+            bgGradientColorsHex = listOf(hex, hex), bgGradientName = name, textPrimaryHex = foreground.hex(),
+            textSecondaryHex = Color(ColorUtils.blendARGB(foreground.toArgb(), background.toArgb(), 0.22f)).hex(),
+            textMutedHex = Color(ColorUtils.blendARGB(foreground.toArgb(), background.toArgb(), 0.40f)).hex())
+    }
+    if (card != null) {
+        val (name, hex) = card
+        updated = updated.copy(cardColorName = name, cardColorHex = hex,
+            cardGradientColorsHex = listOf(hex, hex), cardGradientName = name)
+    }
+    return updated
 }
 
 @Composable
@@ -218,20 +244,8 @@ fun CustomThemingPage(state: CustomThemeState, onUpdate: (CustomThemeState) -> U
                 colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = readableContent(accent),
                     disabledContainerColor = colors.cardBackgroundElevated, disabledContentColor = colors.textMuted),
                 onClick = {
-                    var updated = initial.copy(isAmoled = canvasHex == "#000000" && cardHex == "#000000")
-                    if (accentChanged) updated = updated.copy(accentName = "Custom Accent",
-                        accentShade = (100 + (1f - brightness) * 800).roundToInt().toString(),
-                        accentColorHex = accentHex, secondaryAccentHex = secondaryHex)
-                    if (canvasChanged) {
-                        val foreground = readableContent(canvas)
-                        updated = updated.copy(canvasColorName = canvasName, canvasColorHex = canvasHex,
-                            bgGradientColorsHex = listOf(canvasHex, canvasHex), bgGradientName = canvasName,
-                            textPrimaryHex = foreground.hex(),
-                            textSecondaryHex = Color(ColorUtils.blendARGB(foreground.toArgb(), canvas.toArgb(), 0.22f)).hex(),
-                            textMutedHex = Color(ColorUtils.blendARGB(foreground.toArgb(), canvas.toArgb(), 0.40f)).hex())
-                    }
-                    if (cardChanged) updated = updated.copy(cardColorName = cardName, cardColorHex = cardHex,
-                        cardGradientColorsHex = listOf(cardHex, cardHex), cardGradientName = cardName)
+                    val updated = initial.withCustomColors(accent = accent.takeIf { accentChanged }, accentDepth = 1f - brightness,
+                        canvas = (canvasName to canvasHex).takeIf { canvasChanged }, card = (cardName to cardHex).takeIf { cardChanged })
                     submittedKey = updated.colorKey()
                     onUpdate(updated)
                     savedNotice = true

@@ -185,8 +185,37 @@ object PlaybackSourcesPreferences {
     }
 
     fun setSourceEnabled(context: Context, sourceId: String, enabled: Boolean) = mutate(context) { sources ->
-        sources.map { if (it.id == sourceId && it.kind != PlaybackSourceKind.YOUTUBE) it.copy(enabled = enabled) else it }
+        sources.withEnabled(sourceId, enabled)
     }
+    internal suspend fun saveSourceEnabled(context: Context, sourceId: String, enabled: Boolean) = update(context) { sources ->
+        sources.withEnabled(sourceId, enabled)
+    }
+
+    private fun List<PlaybackSource>.withEnabled(sourceId: String, enabled: Boolean) =
+        map { if (it.id == sourceId && it.kind != PlaybackSourceKind.YOUTUBE) it.copy(enabled = enabled) else it }
+
+    internal suspend fun setAddonEnabledAt(context: Context, index: Int, enabled: Boolean): Boolean {
+        var found = false
+        update(context) { sources ->
+            val addon = sources.filter { it.kind == PlaybackSourceKind.ADDON }.getOrNull(index) ?: return@update sources
+            found = true
+            sources.withEnabled(addon.id, enabled)
+        }
+        return found
+    }
+
+    internal suspend fun moveAddonAt(context: Context, fromIndex: Int, toIndex: Int): Boolean {
+        var moved = false
+        update(context) { sources ->
+            val addons = sources.filter { it.kind == PlaybackSourceKind.ADDON }.toMutableList()
+            if (fromIndex !in addons.indices || toIndex !in addons.indices) return@update sources
+            moved = true
+            addons.add(toIndex, addons.removeAt(fromIndex))
+            addons + sources.filterNot { it.kind == PlaybackSourceKind.ADDON }
+        }
+        return moved
+    }
+
     fun swapSources(context: Context, fromIndex: Int, toIndex: Int) = mutate(context) { sources ->
         sources.toMutableList().apply {
             if (fromIndex in indices && toIndex in indices &&
