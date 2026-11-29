@@ -25,10 +25,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.DriveFileMove
+import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Security
@@ -219,20 +220,7 @@ fun BackupRestorePage(
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(32.dp)
-                            .clip(CircleShape)
-                            .background(accentColor.copy(alpha = 0.12f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Backup,
-                            contentDescription = null,
-                            tint = LiquidGlass.lightContentColor(appColors, accentColor),
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
+                    SettingsOptionIcon(Icons.Default.Backup)
                     Spacer(modifier = Modifier.width(10.dp))
                     Column {
                         Text(
@@ -296,12 +284,7 @@ fun BackupRestorePage(
                             color = btnContentColor
                         )
                     } else {
-                        Icon(
-                            imageVector = Icons.Default.Save,
-                            contentDescription = null,
-                            tint = btnContentColor,
-                            modifier = Modifier.size(16.dp)
-                        )
+                        SettingsOptionIcon(Icons.Default.Save, size = 26.dp, accent = btnContentColor, tint = btnContentColor)
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = "Create Backup Now",
@@ -380,20 +363,7 @@ fun BackupRestorePage(
                             .weight(1f)
                             .padding(end = 12.dp)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(32.dp)
-                                .clip(CircleShape)
-                                .background(accentColor.copy(alpha = 0.12f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Sync,
-                                contentDescription = null,
-                                tint = LiquidGlass.lightContentColor(appColors, accentColor),
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
+                        SettingsOptionIcon(Icons.Default.Sync)
                         Spacer(modifier = Modifier.width(10.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
@@ -440,20 +410,7 @@ fun BackupRestorePage(
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(32.dp)
-                            .clip(CircleShape)
-                            .background(accentColor.copy(alpha = 0.12f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Folder,
-                            contentDescription = null,
-                            tint = LiquidGlass.lightContentColor(appColors, accentColor),
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
+                    SettingsOptionIcon(Icons.Default.Folder)
                     Spacer(modifier = Modifier.width(10.dp))
                     Column {
                         Text(
@@ -495,6 +452,8 @@ fun BackupRestorePage(
                                 backupFolderPicker.launch(autoBackupLocation.takeIf { it.startsWith("content://") }?.let(android.net.Uri::parse))
                             }
                         ) {
+                            SettingsOptionIcon(Icons.Default.DriveFileMove, size = 24.dp)
+                            Spacer(Modifier.width(6.dp))
                             Text(
                                 text = "CHANGE",
                                 fontSize = 11.sp,
@@ -517,20 +476,7 @@ fun BackupRestorePage(
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(32.dp)
-                            .clip(CircleShape)
-                            .background(accentColor.copy(alpha = 0.12f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Restore,
-                            contentDescription = null,
-                            tint = LiquidGlass.lightContentColor(appColors, accentColor),
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
+                    SettingsOptionIcon(Icons.Default.Restore)
                     Spacer(modifier = Modifier.width(10.dp))
                     Column {
                         Text(
@@ -590,12 +536,7 @@ fun BackupRestorePage(
                             color = btnContentColor
                         )
                     } else {
-                        Icon(
-                            imageVector = Icons.Default.Restore,
-                            contentDescription = null,
-                            tint = btnContentColor,
-                            modifier = Modifier.size(16.dp)
-                        )
+                        SettingsOptionIcon(Icons.Default.UploadFile, size = 26.dp, accent = btnContentColor, tint = btnContentColor)
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = "Restore Backup Now",

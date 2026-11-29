@@ -27,12 +27,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ChatBubble
+import androidx.compose.material.icons.filled.SystemUpdateAlt
+import androidx.compose.material.icons.filled.NewReleases
+import androidx.compose.material.icons.filled.Forum
+import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.ButtonDefaults
@@ -191,20 +192,7 @@ fun AboutPage(
                             .weight(1f)
                             .padding(end = 12.dp)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(28.dp)
-                                .clip(CircleShape)
-                                .background(accentColor.copy(alpha = 0.12f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Info,
-                                contentDescription = null,
-                                tint = LiquidGlass.lightContentColor(appColors, accentColor),
-                                modifier = Modifier.size(15.dp)
-                            )
-                        }
+                        SettingsOptionIcon(Icons.Default.NewReleases)
                         Spacer(modifier = Modifier.width(10.dp))
                         Text(
                             text = "Version",
@@ -348,12 +336,7 @@ fun AboutPage(
                             }
                         } else if (isReadyToInstall) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Default.Check,
-                                    contentDescription = null,
-                                    tint = appColors.onPrimaryAccent,
-                                    modifier = Modifier.size(16.dp)
-                                )
+                                SettingsOptionIcon(Icons.Default.SystemUpdateAlt, size = 24.dp, accent = appColors.onPrimaryAccent, tint = appColors.onPrimaryAccent)
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
                                     text = "Install Update",
@@ -364,12 +347,7 @@ fun AboutPage(
                             }
                         } else if (isAvailable && availableInfo != null) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Default.Download,
-                                    contentDescription = null,
-                                    tint = appColors.onPrimaryAccent,
-                                    modifier = Modifier.size(16.dp)
-                                )
+                                SettingsOptionIcon(Icons.Default.Download, size = 24.dp, accent = appColors.onPrimaryAccent, tint = appColors.onPrimaryAccent)
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
                                     text = "Update Available v${availableInfo.versionName}",
@@ -380,12 +358,7 @@ fun AboutPage(
                             }
                         } else {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Default.Refresh,
-                                    contentDescription = null,
-                                    tint = LiquidGlass.lightContentColor(appColors, accentColor),
-                                    modifier = Modifier.size(16.dp)
-                                )
+                                SettingsOptionIcon(Icons.Default.Refresh, size = 24.dp)
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
                                     text = (updateStatus as? com.example.updater.UpdateStatus.Error)
@@ -417,20 +390,7 @@ fun AboutPage(
                             .weight(1f)
                             .padding(end = 12.dp)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(28.dp)
-                                .clip(CircleShape)
-                                .background(accentColor.copy(alpha = 0.12f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Person,
-                                contentDescription = null,
-                                tint = LiquidGlass.lightContentColor(appColors, accentColor),
-                                modifier = Modifier.size(15.dp)
-                            )
-                        }
+                        SettingsOptionIcon(Icons.Default.Code)
                         Spacer(modifier = Modifier.width(10.dp))
                         Text(
                             text = "Developer",
@@ -463,20 +423,7 @@ fun AboutPage(
                             .weight(1f)
                             .padding(end = 12.dp)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(28.dp)
-                                .clip(CircleShape)
-                                .background(accentColor.copy(alpha = 0.12f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Verified,
-                                contentDescription = null,
-                                tint = LiquidGlass.lightContentColor(appColors, accentColor),
-                                modifier = Modifier.size(15.dp)
-                            )
-                        }
+                        SettingsOptionIcon(Icons.Default.Verified)
                         Spacer(modifier = Modifier.width(10.dp))
                         Text(
                             text = "Build Verification",
@@ -556,27 +503,7 @@ fun SupportDonationCard(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(
-                            Brush.linearGradient(
-                                listOf(
-                                    accentColor.copy(alpha = 0.85f),
-                                    appColors.secondaryAccent.copy(alpha = 0.85f)
-                                )
-                            )
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Favorite,
-                        contentDescription = "Support Development",
-                        tint = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
+                SettingsOptionIcon(Icons.Default.Favorite, contentDescription = "Support Development")
 
                 Spacer(modifier = Modifier.width(14.dp))
 
@@ -897,27 +824,7 @@ fun AboutSocialCommunityButtonsRow(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(
-                            Brush.linearGradient(
-                                listOf(
-                                    accentColor.copy(alpha = 0.85f),
-                                    appColors.secondaryAccent.copy(alpha = 0.85f)
-                                )
-                            )
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Public,
-                        contentDescription = "Community & Source",
-                        tint = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
+                SettingsOptionIcon(Icons.Default.Forum, contentDescription = "Community & Source")
 
                 Spacer(modifier = Modifier.width(12.dp))
 
@@ -964,12 +871,14 @@ fun AboutSocialCommunityButtonsRow(
                         horizontalArrangement = Arrangement.Center,
                         modifier = Modifier.padding(horizontal = 3.dp)
                     ) {
-                        Icon(
-                            painter = painterResource(id = R.drawable.ic_github_logo),
-                            contentDescription = "GitHub logo",
-                            tint = buttonContent,
-                            modifier = Modifier.size(14.dp)
-                        )
+                        SettingsIconFrame(size = 20.dp, accent = buttonContent) {
+                            Icon(
+                                painter = painterResource(id = R.drawable.ic_github_logo),
+                                contentDescription = "GitHub logo",
+                                tint = buttonContent,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
                         Spacer(modifier = Modifier.width(3.5.dp))
                         Text(
                             text = "GitHub",
@@ -998,12 +907,14 @@ fun AboutSocialCommunityButtonsRow(
                         horizontalArrangement = Arrangement.Center,
                         modifier = Modifier.padding(horizontal = 2.dp)
                     ) {
-                        Icon(
-                            painter = painterResource(id = R.drawable.ic_telegram_logo),
-                            contentDescription = "Telegram logo",
-                            tint = buttonContent,
-                            modifier = Modifier.size(13.5.dp)
-                        )
+                        SettingsIconFrame(size = 20.dp, accent = buttonContent) {
+                            Icon(
+                                painter = painterResource(id = R.drawable.ic_telegram_logo),
+                                contentDescription = "Telegram logo",
+                                tint = buttonContent,
+                                modifier = Modifier.size(13.5.dp)
+                            )
+                        }
                         Spacer(modifier = Modifier.width(2.5.dp))
                         Text(
                             text = "|",
@@ -1039,12 +950,8 @@ fun AboutSocialCommunityButtonsRow(
                         horizontalArrangement = Arrangement.Center,
                         modifier = Modifier.padding(horizontal = 2.dp)
                     ) {
-                        Icon(
-                            painter = painterResource(id = R.drawable.ic_telegram_logo),
-                            contentDescription = "Telegram logo",
-                            tint = buttonContent,
-                            modifier = Modifier.size(13.5.dp)
-                        )
+                        SettingsOptionIcon(Icons.Default.ChatBubble, size = 20.dp, glyphSize = 13.5.dp,
+                            accent = buttonContent, tint = buttonContent)
                         Spacer(modifier = Modifier.width(2.5.dp))
                         Text(
                             text = "|",

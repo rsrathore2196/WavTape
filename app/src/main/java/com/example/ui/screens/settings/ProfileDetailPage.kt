@@ -21,8 +21,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Verified
@@ -221,20 +221,7 @@ fun ProfileDetailPage(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(adaptiveAccentColor.copy(alpha = if (isDarkMode) 0.16f else 0.10f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Language,
-                            contentDescription = null,
-                            tint = adaptiveAccentColor,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
+                    SettingsOptionIcon(Icons.Default.Translate, accent = adaptiveAccentColor)
 
                     Spacer(modifier = Modifier.width(12.dp))
 
@@ -325,12 +312,8 @@ fun ProfileDetailPage(
             contentAlignment = Alignment.Center
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Default.Edit,
-                    contentDescription = null,
-                    tint = editButtonContentColor,
-                    modifier = Modifier.size(18.dp)
-                )
+                SettingsOptionIcon(Icons.Default.Edit, size = 28.dp,
+                    accent = editButtonContentColor, tint = editButtonContentColor)
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = "Edit Details",
@@ -367,20 +350,7 @@ private fun ProfileAttributeCard(
                 .fillMaxWidth()
                 .padding(16.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .background(accentColor.copy(alpha = if (appColors.isDark) 0.16f else 0.10f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = LiquidGlass.lightContentColor(appColors, accentColor),
-                    modifier = Modifier.size(18.dp)
-                )
-            }
+            SettingsOptionIcon(icon, accent = accentColor)
 
             Spacer(modifier = Modifier.width(12.dp))
 

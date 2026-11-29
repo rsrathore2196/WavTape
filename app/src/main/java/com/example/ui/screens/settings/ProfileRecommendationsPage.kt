@@ -31,7 +31,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForwardIos
-import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Translate
@@ -322,20 +321,7 @@ private fun ProfileOptionItemCard(
                 .padding(horizontal = 16.dp, vertical = 15.dp)
         ) {
             // Option Icon
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(accentColor.copy(alpha = 0.12f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = title,
-                    tint = LiquidGlass.lightContentColor(appColors, accentColor),
-                    modifier = Modifier.size(20.dp)
-                )
-            }
+            SettingsOptionIcon(icon, contentDescription = title)
 
             Spacer(modifier = Modifier.width(14.dp))
 

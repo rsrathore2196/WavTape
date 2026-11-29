@@ -30,23 +30,24 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Monitor
+import androidx.compose.material.icons.filled.Tag
+import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.DataUsage
+import androidx.compose.material.icons.filled.Translate
+import androidx.compose.material.icons.filled.Subtitles
+import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.AutoDelete
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.BarChart
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.FormatSize
-import androidx.compose.material.icons.filled.Headphones
-import androidx.compose.material.icons.filled.Language
-import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Vibration
-import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -242,12 +243,7 @@ fun OtherSettingsPage(
         ) {
             Column(Modifier.padding(16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Default.AutoAwesome,
-                        contentDescription = null,
-                        tint = LiquidGlass.lightContentColor(appColors, accentColor),
-                        modifier = Modifier.size(22.dp)
-                    )
+                    SettingsOptionIcon(Icons.Default.Speed)
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
                         Text(stringResource(R.string.settings_performance), fontSize = 15.sp,
@@ -271,8 +267,11 @@ fun OtherSettingsPage(
                 }
                 if (performanceSettings.highPerformanceEnabled) {
                     HorizontalDivider(Modifier.padding(vertical = 12.dp), color = dividerColor)
-                    Text(stringResource(R.string.settings_preferred_rate), fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold, color = appColors.textPrimary)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SettingsOptionIcon(Icons.Default.Monitor, size = 30.dp)
+                        Text(stringResource(R.string.settings_preferred_rate), fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold, color = appColors.textPrimary)
+                    }
                     Text(
                         "Uses the nearest supported rate at your current resolution. Turn off to let Android choose automatically.",
                         fontSize = 11.sp, color = appColors.textMuted,
@@ -332,20 +331,7 @@ fun OtherSettingsPage(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(32.dp)
-                                .clip(CircleShape)
-                                .background(accentColor.copy(alpha = 0.12f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Storage,
-                                contentDescription = null,
-                                tint = LiquidGlass.lightContentColor(appColors, accentColor),
-                                modifier = Modifier.size(17.dp)
-                            )
-                        }
+                        SettingsOptionIcon(Icons.Default.Storage)
                         Spacer(modifier = Modifier.width(10.dp))
                         Column {
                             Text(
@@ -463,6 +449,8 @@ fun OtherSettingsPage(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                     ) {
+                        SettingsOptionIcon(Icons.Default.AutoDelete, size = 36.dp)
+                        Spacer(Modifier.width(10.dp))
                         Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                             Text(
                                 text = "Smart Auto-Trim",
@@ -490,13 +478,17 @@ fun OtherSettingsPage(
 
                 Spacer(modifier = Modifier.height(8.dp))
 
-                Text(
-                    text = "Max Cache Limit",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = appColors.textPrimary,
-                    modifier = Modifier.padding(top = 4.dp, bottom = 6.dp)
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    SettingsOptionIcon(Icons.Default.DataUsage, size = 30.dp)
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "Max Cache Limit",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = appColors.textPrimary,
+                        modifier = Modifier.padding(top = 4.dp, bottom = 6.dp)
+                    )
+                }
                 CacheQuotaSlider(cacheStats.maxQuotaBytes, SmartCacheManager::setQuota)
 
                 Spacer(modifier = Modifier.height(14.dp))
@@ -539,11 +531,7 @@ fun OtherSettingsPage(
                                 color = accentColor
                             )
                         } else {
-                            Icon(
-                                imageVector = Icons.Default.AutoAwesome,
-                                contentDescription = null,
-                                modifier = Modifier.size(15.dp)
-                            )
+                            SettingsOptionIcon(Icons.Default.AutoAwesome, size = 24.dp)
                         }
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
@@ -563,11 +551,7 @@ fun OtherSettingsPage(
                         ),
                         modifier = Modifier.weight(1f).height(44.dp).testTag("button_clear_cache")
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.DeleteSweep,
-                            contentDescription = null,
-                            modifier = Modifier.size(15.dp)
-                        )
+                        SettingsOptionIcon(Icons.Default.DeleteSweep, size = 24.dp, accent = Color(0xFFEF4444))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = stringResource(R.string.settings_clear_cache),
@@ -596,7 +580,7 @@ fun OtherSettingsPage(
             Column(Modifier.padding(16.dp)) {
                 Row(Modifier.fillMaxWidth().clickable { showLyricsProviders = true }.padding(vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.MusicNote, contentDescription = null, tint = LiquidGlass.lightContentColor(appColors, accentColor), modifier = Modifier.size(24.dp))
+                    SettingsOptionIcon(Icons.Default.Subtitles)
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(stringResource(R.string.settings_lyrics_provider), fontSize = 15.sp, fontWeight = FontWeight.Bold, color = appColors.textPrimary)
@@ -608,7 +592,7 @@ fun OtherSettingsPage(
                 Row(Modifier.fillMaxWidth().testTag("lyrics_translate_language_setting")
                     .clickable(enabled = lyricsSettings.ready) { showLyricsLanguage = true }.padding(vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Language, contentDescription = null, tint = LiquidGlass.lightContentColor(appColors, accentColor), modifier = Modifier.size(24.dp))
+                    SettingsOptionIcon(Icons.Default.Translate)
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(stringResource(R.string.settings_lyric_language), fontSize = 15.sp, fontWeight = FontWeight.Bold, color = appColors.textPrimary)
@@ -620,6 +604,8 @@ fun OtherSettingsPage(
                 }
                 HorizontalDivider(Modifier.padding(vertical = 12.dp), color = dividerColor)
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    SettingsOptionIcon(Icons.Default.FormatSize, size = 42.dp)
+                    Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(stringResource(R.string.settings_lyric_size), fontSize = 15.sp, fontWeight = FontWeight.Bold, color = appColors.textPrimary)
                         Text(stringResource(R.string.settings_adjust_lyrics), fontSize = 11.5.sp, color = appColors.textMuted)
@@ -655,20 +641,7 @@ fun OtherSettingsPage(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.weight(1f)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(30.dp)
-                                .clip(CircleShape)
-                                .background(accentColor.copy(alpha = 0.12f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Vibration,
-                                contentDescription = null,
-                                tint = LiquidGlass.lightContentColor(appColors, accentColor),
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
+                        SettingsOptionIcon(Icons.Default.Vibration)
                         Spacer(modifier = Modifier.width(10.dp))
                         Column(modifier = Modifier.padding(end = 8.dp)) {
                             Text(
@@ -878,20 +851,7 @@ private fun ProxySettingsCard(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.weight(1f)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(30.dp)
-                            .clip(CircleShape)
-                            .background(accentColor.copy(alpha = 0.12f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Security,
-                            contentDescription = null,
-                            tint = LiquidGlass.lightContentColor(appColors, accentColor),
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
+                    SettingsOptionIcon(Icons.Default.Security)
                     Spacer(modifier = Modifier.width(10.dp))
                     Column(modifier = Modifier.padding(end = 8.dp)) {
                         Text(
@@ -923,13 +883,17 @@ private fun ProxySettingsCard(
                 Spacer(modifier = Modifier.height(14.dp))
 
                 // Proxy Protocol Selection (HTTP vs SOCKS5)
-                Text(
-                    text = "PROXY PROTOCOL",
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.8.sp,
-                    color = appColors.textMuted
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    SettingsOptionIcon(Icons.Default.SwapHoriz, size = 30.dp)
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "PROXY PROTOCOL",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.8.sp,
+                        color = appColors.textMuted
+                    )
+                }
                 Spacer(modifier = Modifier.height(8.dp))
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -965,12 +929,16 @@ private fun ProxySettingsCard(
                 Spacer(modifier = Modifier.height(14.dp))
 
                 // Proxy Host
-                Text(
-                    text = "Proxy Server Host",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = appColors.textPrimary
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    SettingsOptionIcon(Icons.Default.Dns, size = 30.dp)
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "Proxy Server Host",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = appColors.textPrimary
+                    )
+                }
                 Spacer(modifier = Modifier.height(4.dp))
                 OutlinedTextField(
                     value = proxyHost,
@@ -996,12 +964,16 @@ private fun ProxySettingsCard(
                 Spacer(modifier = Modifier.height(12.dp))
 
                 // Proxy Port
-                Text(
-                    text = "Proxy Server Port",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = appColors.textPrimary
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    SettingsOptionIcon(Icons.Default.Tag, size = 30.dp)
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "Proxy Server Port",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = appColors.textPrimary
+                    )
+                }
                 Spacer(modifier = Modifier.height(4.dp))
                 OutlinedTextField(
                     value = proxyPort,
@@ -1046,12 +1018,7 @@ private fun ProxySettingsCard(
                         .height(44.dp)
                         .testTag("btn_save_proxy")
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Save,
-                        contentDescription = null,
-                        tint = proxyBtnTextColor,
-                        modifier = Modifier.size(16.dp)
-                    )
+                    SettingsOptionIcon(Icons.Default.Save, size = 26.dp, accent = proxyBtnTextColor, tint = proxyBtnTextColor)
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = "Save Proxy Configuration",

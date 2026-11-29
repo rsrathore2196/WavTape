@@ -276,16 +276,8 @@ fun FontStylePickerDialog(
                                 .testTag("font_option_${option.id}"),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(
-                                        if (isSelected) accentColor
-                                        else previewSurface
-                                    ),
-                                contentAlignment = Alignment.Center
-                            ) {
+                            SettingsIconFrame(size = 34.dp,
+                                fill = if (isSelected) accentColor else previewSurface) {
                                 Text(
                                     text = "Aa",
                                     fontFamily = option.fontFamily,

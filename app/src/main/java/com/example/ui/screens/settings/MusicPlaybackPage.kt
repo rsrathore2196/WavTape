@@ -21,12 +21,16 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.SettingsSuggest
+import androidx.compose.material.icons.filled.VolumeOff
+import androidx.compose.material.icons.filled.SurroundSound
+import androidx.compose.material.icons.filled.SpatialAudio
+import androidx.compose.material.icons.filled.CompareArrows
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.filled.Waves
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -119,20 +123,7 @@ fun MusicPlaybackPage(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(accentColor.copy(alpha = 0.12f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Equalizer,
-                            contentDescription = null,
-                            tint = LiquidGlass.lightContentColor(appColors, accentColor),
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
+                    SettingsOptionIcon(Icons.Default.Equalizer)
                     Spacer(modifier = Modifier.width(10.dp))
                     Column(
                         modifier = Modifier
@@ -227,12 +218,7 @@ fun MusicPlaybackPage(
                     contentAlignment = Alignment.Center
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Default.Tune,
-                            contentDescription = null,
-                            tint = LiquidGlass.lightContentColor(appColors, accentColor),
-                            modifier = Modifier.size(16.dp)
-                        )
+                        SettingsOptionIcon(Icons.Default.Tune, size = 28.dp)
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = "Open 5-Band Hardware Equalizer",
@@ -250,12 +236,7 @@ fun MusicPlaybackPage(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Waves,
-                        contentDescription = null,
-                        tint = if (effectsState.crystalClarityEnabled) accentColor else textMuted,
-                        modifier = Modifier.size(20.dp)
-                    )
+                    SettingsOptionIcon(Icons.Default.GraphicEq, size = 36.dp)
                     Spacer(modifier = Modifier.width(10.dp))
                     Column(
                         modifier = Modifier
@@ -296,20 +277,7 @@ fun MusicPlaybackPage(
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(30.dp)
-                            .clip(CircleShape)
-                            .background(accentColor.copy(alpha = 0.12f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Speed,
-                            contentDescription = null,
-                            tint = LiquidGlass.lightContentColor(appColors, accentColor),
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
+                    SettingsOptionIcon(Icons.Default.SettingsSuggest)
                     Spacer(modifier = Modifier.width(10.dp))
                     Column {
                         Text(
@@ -329,6 +297,7 @@ fun MusicPlaybackPage(
                 Spacer(modifier = Modifier.height(14.dp))
 
                 PlaybackProcessingSettingRow(
+                    icon = Icons.Default.VerifiedUser,
                     title = "Bit-Perfect Mode (Direct Passthrough)",
                     description = "Bypass all DSP, EQ & audio processing for bit-exact reproduction",
                     checked = playerExperience.bitPerfect,
@@ -342,6 +311,8 @@ fun MusicPlaybackPage(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier.fillMaxWidth()
                 ) {
+                    SettingsOptionIcon(Icons.Default.CompareArrows, size = 36.dp)
+                    Spacer(Modifier.width(10.dp))
                     Column(
                         modifier = Modifier
                             .weight(1f)
@@ -369,6 +340,7 @@ fun MusicPlaybackPage(
 
                 HorizontalDivider(color = dividerColor, thickness = 1.dp, modifier = Modifier.padding(vertical = 12.dp))
                 PlaybackProcessingSettingRow(
+                    icon = Icons.Default.SpatialAudio,
                     title = "Spatial Audio",
                     description = "Stereo widening & crossfeed — best with headphones",
                     checked = playerExperience.spatialAudio,
@@ -377,6 +349,7 @@ fun MusicPlaybackPage(
                 )
                 HorizontalDivider(color = dividerColor, thickness = 1.dp, modifier = Modifier.padding(vertical = 12.dp))
                 PlaybackProcessingSettingRow(
+                    icon = Icons.Default.VolumeOff,
                     title = "Skip Silence",
                     description = "Shorten silent passages over 1 second (uses 16-bit PCM)",
                     checked = playerExperience.skipSilence,
@@ -399,11 +372,13 @@ fun MusicPlaybackPage(
 }
 
 @Composable
-private fun PlaybackProcessingSettingRow(title: String, description: String, checked: Boolean,
+private fun PlaybackProcessingSettingRow(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, description: String, checked: Boolean,
     onCheckedChange: (Boolean) -> Unit, tag: String) {
     val colors = LocalAppColors.current
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween) {
+        SettingsOptionIcon(icon, size = 36.dp)
+        Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f).padding(end = 12.dp)) {
             Text(title, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = colors.textPrimary)
             Text(description, fontSize = 11.sp, color = colors.textMuted)
@@ -424,8 +399,7 @@ internal fun DolbyAtmosSettingsCard(
     Box(Modifier.fillMaxWidth().liquidGlassCard(colors, shape = RoundedCornerShape(22.dp),
         elevation = 6.dp, translucency = 0.82f, tintAccent = true)) {
         Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Default.Waves, contentDescription = null,
-                tint = if (usable) colors.primaryAccent else colors.textMuted, modifier = Modifier.size(26.dp))
+            SettingsOptionIcon(Icons.Default.SurroundSound)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f).padding(end = 12.dp)) {
                 Text("Dolby Atmos", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)

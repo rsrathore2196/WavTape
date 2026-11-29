@@ -56,6 +56,8 @@ fun DownloadsPage(modifier: Modifier = Modifier, store: OfflineDownloads = Offli
                 border = BorderStroke(1.dp, colors.cardBorder), modifier = Modifier.testTag("downloads_options_frame")) {
                 Column(Modifier.padding(16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        SettingsOptionIcon(Icons.Default.WifiLock, size = 36.dp)
+                        Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
                             Text("Wi-Fi only", color = colors.textPrimary, fontWeight = FontWeight.SemiBold)
                             Text("Wait for an unmetered connection", color = colors.textSecondary, style = MaterialTheme.typography.bodySmall)
@@ -67,6 +69,8 @@ fun DownloadsPage(modifier: Modifier = Modifier, store: OfflineDownloads = Offli
                     Box {
                         Row(Modifier.fillMaxWidth().clickable { qualityMenu = true }.padding(vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically) {
+                            SettingsOptionIcon(Icons.Default.HighQuality, size = 36.dp)
+                            Spacer(Modifier.width(10.dp))
                             Column(Modifier.weight(1f)) {
                                 Text("Download quality", color = colors.textPrimary, fontWeight = FontWeight.SemiBold)
                                 Text(preferences.quality.label, color = colors.textSecondary, style = MaterialTheme.typography.bodySmall)
@@ -90,7 +94,11 @@ fun DownloadsPage(modifier: Modifier = Modifier, store: OfflineDownloads = Offli
         item { DownloadedSongsCard(summary) }
         error?.let { message -> item { Text(message, color = colors.primaryAccent) } }
         if (summary.hasRecords) item {
-            TextButton(onClick = { clear = true }, modifier = Modifier.testTag("clear_downloads")) { Text("Remove all downloads") }
+            TextButton(onClick = { clear = true }, modifier = Modifier.testTag("clear_downloads")) {
+                SettingsOptionIcon(Icons.Default.DeleteForever, size = 26.dp)
+                Spacer(Modifier.width(8.dp))
+                Text("Remove all downloads")
+            }
         }
     }
 }
@@ -103,9 +111,7 @@ private fun DownloadedSongsCard(summary: DownloadSummary) {
         modifier = Modifier.fillMaxWidth().testTag("downloaded_songs_summary")) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Surface(shape = RoundedCornerShape(12.dp), color = colors.primaryAccent.copy(alpha = .12f)) {
-                    Icon(Icons.Default.CloudDownload, null, Modifier.padding(9.dp).size(20.dp), tint = colors.primaryAccent)
-                }
+                SettingsOptionIcon(Icons.Default.LibraryMusic)
                 Text("Downloaded songs", Modifier.weight(1f), color = colors.textPrimary, fontWeight = FontWeight.SemiBold)
                 Text(summary.saved.toString(), Modifier.testTag("downloaded_songs_total"),
                     color = colors.textPrimary, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)

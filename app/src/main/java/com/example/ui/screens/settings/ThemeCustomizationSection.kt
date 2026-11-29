@@ -42,12 +42,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.automirrored.filled.ArrowForwardIos
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Colorize
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
@@ -579,21 +577,7 @@ fun ThemeCustomizationSection(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.weight(1f)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(42.dp)
-                            .clip(CircleShape)
-                            .background(accentColor.copy(alpha = 0.15f))
-                            .border(1.dp, accentColor.copy(alpha = 0.35f), CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Palette,
-                            contentDescription = "Theme Presets",
-                            tint = LiquidGlass.lightContentColor(appColors, accentColor),
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
+                    SettingsOptionIcon(Icons.Default.Palette, glyphSize = 22.dp, contentDescription = "Theme Presets")
 
                     Spacer(modifier = Modifier.width(14.dp))
 
@@ -637,7 +621,7 @@ fun ThemeCustomizationSection(
             elevation = 6.dp, translucency = 0.82f, tintAccent = false).bouncyClickable(onClick = onOpenCustomTheming)) {
             Row(Modifier.fillMaxWidth().padding(18.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Icon(Icons.Default.Palette, contentDescription = null, tint = LiquidGlass.lightContentColor(appColors, accentColor), modifier = Modifier.size(24.dp))
+                SettingsOptionIcon(Icons.Default.Colorize)
                 Column(Modifier.weight(1f)) {
                     Text("Custom Theme Colors", color = appColors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                     Text("Accent, canvas & card colours", color = appColors.textMuted, fontSize = 11.5.sp,

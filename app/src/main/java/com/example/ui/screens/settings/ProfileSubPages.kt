@@ -32,8 +32,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Clear
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -408,7 +406,7 @@ fun EditCountrySubPage(
                             .padding(horizontal = 16.dp, vertical = 13.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(text = country.flag, fontSize = 24.sp)
+                            SettingsIconFrame(size = 36.dp) { Text(text = country.flag, fontSize = 20.sp) }
                             Spacer(modifier = Modifier.width(14.dp))
                             Column {
                                 Text(
@@ -733,7 +731,9 @@ fun EditAppLanguageSubPage(
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 14.dp)
                     ) {
-                        Column {
+                        SettingsOptionCode(item.code.uppercase(java.util.Locale.ROOT))
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
                             Text(
                                 text = item.nativeName,
                                 fontSize = 15.sp,

@@ -8,8 +8,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Storage
-import androidx.compose.material3.Icon
+import androidx.compose.material.icons.filled.SdStorage
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -86,7 +85,7 @@ internal fun DownloadStorageCard(
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Box(Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(audioColor.copy(alpha = .12f)),
                 contentAlignment = Alignment.Center) {
-                Icon(Icons.Default.Storage, null, Modifier.size(20.dp), tint = audioColor)
+                SettingsOptionIcon(Icons.Default.SdStorage, size = 36.dp, accent = audioColor)
             }
             Column(Modifier.weight(1f)) {
                 Text("Device storage", color = colors.textPrimary, fontWeight = FontWeight.SemiBold)

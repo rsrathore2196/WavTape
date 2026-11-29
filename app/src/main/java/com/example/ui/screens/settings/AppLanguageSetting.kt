@@ -25,6 +25,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.SettingsSuggest
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Search
@@ -79,7 +80,7 @@ internal fun AppLanguageSetting() {
         elevation = 6.dp, translucency = .82f, tintAccent = true)
         .bouncyClickable { open = true }.padding(16.dp).testTag("app_language_setting"),
         verticalAlignment = Alignment.CenterVertically) {
-        Icon(Icons.Default.Language, null, tint = colors.primaryAccent, modifier = Modifier.size(22.dp))
+        SettingsOptionIcon(Icons.Default.Language)
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Text(title, color = colors.textPrimary, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
@@ -157,6 +158,12 @@ private fun LanguageRow(tag: String, label: String, subtitle: String?, selected:
         .selectable(selected = selected, role = Role.RadioButton, onClick = { onSelect(tag) })
         .padding(14.dp).testTag("app_language_${tag.ifEmpty { "system" }}"),
         verticalAlignment = Alignment.CenterVertically) {
+        if (tag.isEmpty()) {
+            SettingsOptionIcon(Icons.Default.SettingsSuggest, size = 34.dp)
+        } else {
+            SettingsOptionCode(tag.substringBefore('-').uppercase(java.util.Locale.ROOT))
+        }
+        Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Text(label, color = colors.textPrimary, fontWeight = FontWeight.SemiBold)
             if (subtitle != null) Text(subtitle, color = colors.textSecondary, style = MaterialTheme.typography.bodySmall)

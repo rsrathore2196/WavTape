@@ -25,11 +25,18 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Wallpaper
+import androidx.compose.material.icons.filled.InvertColors
+import androidx.compose.material.icons.filled.Flare
+import androidx.compose.material.icons.filled.DisplaySettings
+import androidx.compose.material.icons.filled.Contrast
+import androidx.compose.material.icons.filled.BlurOn
+import androidx.compose.material.icons.filled.AutoFixHigh
+import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.filled.BrightnessAuto
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.LightMode
-import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.ViewCarousel
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -181,20 +188,7 @@ private fun ThemesAppUiOverview(
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(30.dp)
-                            .clip(CircleShape)
-                            .background(appColors.cardBackgroundElevated),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Palette,
-                            contentDescription = null,
-                            tint = appColors.textSecondary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
+                    SettingsOptionIcon(Icons.Default.InvertColors)
                     Spacer(modifier = Modifier.width(10.dp))
                     Column {
                         Text(
@@ -287,21 +281,7 @@ private fun ThemesAppUiOverview(
                     .heightIn(min = 56.dp)
                     .padding(horizontal = 16.dp, vertical = 14.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(accentColor.copy(alpha = if (isDarkMode) 0.18f else 0.12f))
-                        .border(1.dp, accentColor.copy(alpha = 0.28f), RoundedCornerShape(12.dp)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Palette,
-                        contentDescription = null,
-                        tint = accentColor,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
+                SettingsOptionIcon(Icons.Default.AutoFixHigh)
 
                 Spacer(modifier = Modifier.width(14.dp))
 
@@ -369,14 +349,7 @@ private fun ThemesAppUiOverview(
                     .padding(horizontal = 16.dp, vertical = 14.dp)
                     .testTag("appearance_font_style_button")
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(accentColor.copy(alpha = if (isDarkMode) 0.18f else 0.12f))
-                        .border(1.dp, accentColor.copy(alpha = 0.28f), RoundedCornerShape(12.dp)),
-                    contentAlignment = Alignment.Center
-                ) {
+                SettingsIconFrame {
                     Text(
                         text = "Aa",
                         fontFamily = appFontStyle.fontFamily,
@@ -432,20 +405,7 @@ private fun ThemesAppUiOverview(
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(30.dp)
-                            .clip(CircleShape)
-                            .background(appColors.cardBackgroundElevated),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.ViewCarousel,
-                            contentDescription = null,
-                            tint = appColors.textSecondary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
+                    SettingsOptionIcon(Icons.Default.ViewCarousel)
                     Spacer(modifier = Modifier.width(10.dp))
                     Column {
                         Text(
@@ -469,6 +429,8 @@ private fun ThemesAppUiOverview(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier.fillMaxWidth()
                 ) {
+                    SettingsOptionIcon(Icons.Default.AspectRatio, size = 36.dp)
+                    Spacer(Modifier.width(10.dp))
                     Column(
                         modifier = Modifier
                             .weight(1f)
@@ -501,6 +463,8 @@ private fun ThemesAppUiOverview(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier.fillMaxWidth()
                 ) {
+                    SettingsOptionIcon(Icons.Default.Flare, size = 36.dp)
+                    Spacer(Modifier.width(10.dp))
                     Column(
                         modifier = Modifier
                             .weight(1f)
@@ -541,6 +505,8 @@ private fun ThemesAppUiOverview(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier.fillMaxWidth()
                 ) {
+                    SettingsOptionIcon(Icons.Default.Contrast, size = 36.dp)
+                    Spacer(Modifier.width(10.dp))
                     Column(
                         modifier = Modifier
                             .weight(1f)
@@ -573,6 +539,8 @@ private fun ThemesAppUiOverview(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier.fillMaxWidth()
                 ) {
+                    SettingsOptionIcon(Icons.Default.BlurOn, size = 36.dp)
+                    Spacer(Modifier.width(10.dp))
                     Column(
                         modifier = Modifier
                             .weight(1f)
@@ -604,17 +572,16 @@ private fun ThemesAppUiOverview(
                 }
 
                 Spacer(modifier = Modifier.height(14.dp))
-                Text(
-                    text = "Rendering Profile",
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = appColors.textPrimary
-                )
-                Text(
-                    text = "Premium uses deeper blur and richer glass. Balanced uses lighter blur. Fast uses static surfaces.",
-                    fontSize = 11.sp,
-                    color = appColors.textMuted
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    SettingsOptionIcon(Icons.Default.DisplaySettings, size = 36.dp)
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("Rendering Profile", fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold, color = appColors.textPrimary)
+                        Text("Premium uses deeper blur and richer glass. Balanced uses lighter blur. Fast uses static surfaces.",
+                            fontSize = 11.sp, color = appColors.textMuted)
+                    }
+                }
                 Spacer(modifier = Modifier.height(8.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -664,10 +631,16 @@ private fun ThemesAppUiOverview(
 @Composable
 private fun PlayerEffectSetting(selected: PlayerEffect, isActive: Boolean, onSelect: (PlayerEffect) -> Unit) {
     val colors = LocalAppColors.current
-    Text("Player Effect", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = colors.textPrimary)
-    Text(if (isActive) "Default mirrors the artwork and Legacy blends its top and bottom colors."
-        else "Applies when Dynamic Blur & Liquid Glass and Dynamic Ambient Album Glow are both active.",
-        fontSize = 11.sp, color = colors.textMuted)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        SettingsOptionIcon(Icons.Default.Wallpaper, size = 36.dp)
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text("Player Effect", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = colors.textPrimary)
+            Text(if (isActive) "Default mirrors the artwork and Legacy blends its top and bottom colors."
+                else "Applies when Dynamic Blur & Liquid Glass and Dynamic Ambient Album Glow are both active.",
+                fontSize = 11.sp, color = colors.textMuted)
+        }
+    }
     Row(Modifier.padding(top = 10.dp).fillMaxWidth()
         .clip(RoundedCornerShape(16.dp)).background(colors.textPrimary.copy(alpha = .07f))
         .padding(4.dp).selectableGroup()) {

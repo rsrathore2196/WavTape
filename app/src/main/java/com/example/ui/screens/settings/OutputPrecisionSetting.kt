@@ -6,8 +6,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material3.Icon
+import androidx.compose.material.icons.filled.Stairs
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -36,7 +35,7 @@ internal fun OutputPrecisionSetting(selected: OutputPrecision, skipSilence: Bool
     val summary by summaryFlow.collectAsStateWithLifecycle(initialValue = AudioSignalPath.state.value.precisionSummary())
     Column(Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Default.GraphicEq, null, tint = colors.textPrimary, modifier = Modifier.size(22.dp))
+            SettingsOptionIcon(Icons.Default.Stairs, size = 36.dp)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text("Output Precision", color = colors.textPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
@@ -44,7 +43,7 @@ internal fun OutputPrecisionSetting(selected: OutputPrecision, skipSilence: Bool
                 Text(summary, color = colors.textMuted, fontSize = 11.sp, modifier = Modifier.testTag("output_precision_status"))
             }
         }
-        Row(Modifier.padding(start = 34.dp, top = 12.dp).fillMaxWidth()
+        Row(Modifier.padding(start = 48.dp, top = 12.dp).fillMaxWidth()
             .clip(RoundedCornerShape(16.dp)).background(colors.textPrimary.copy(alpha = .07f))
             .padding(4.dp).selectableGroup()) {
             OutputPrecision.entries.forEach { precision ->
@@ -62,7 +61,7 @@ internal fun OutputPrecisionSetting(selected: OutputPrecision, skipSilence: Bool
         if (selected == OutputPrecision.FLOAT_32) {
             Text(if (skipSilence) "Skip Silence uses 16-bit PCM. Float resumes when it is off."
                 else "Float on compatible external outputs; 16-bit PCM on other routes.",
-                color = colors.textMuted, fontSize = 10.5.sp, modifier = Modifier.padding(start = 34.dp, top = 8.dp))
+                color = colors.textMuted, fontSize = 10.5.sp, modifier = Modifier.padding(start = 48.dp, top = 8.dp))
         }
     }
 }

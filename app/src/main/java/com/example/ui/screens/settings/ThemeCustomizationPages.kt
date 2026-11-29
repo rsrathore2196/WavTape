@@ -15,6 +15,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ViewAgenda
+import androidx.compose.material.icons.filled.FormatPaint
+import androidx.compose.material.icons.filled.ColorLens
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Save
@@ -234,7 +237,7 @@ fun CustomThemingPage(state: CustomThemeState, onUpdate: (CustomThemeState) -> U
                     onUpdate(updated)
                     savedNotice = true
                 }) {
-                Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(16.dp))
+                SettingsOptionIcon(Icons.Default.Save, size = 26.dp, accent = readableContent(accent), tint = readableContent(accent))
                 Spacer(Modifier.width(6.dp))
                 Text("Save", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             }
@@ -245,7 +248,9 @@ fun CustomThemingPage(state: CustomThemeState, onUpdate: (CustomThemeState) -> U
             Column(Modifier.fillMaxWidth().liquidGlassCard(colors, shape = RoundedCornerShape(24.dp)).padding(18.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically) {
-                    Text("Accent color", color = colors.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    SettingsOptionIcon(Icons.Default.ColorLens, size = 36.dp)
+                    Spacer(Modifier.width(10.dp))
+                    Text("Accent color", Modifier.weight(1f), color = colors.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
                     Text(accentHex, color = colors.textSecondary, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
                 }
                 Text("Choose any color on the spectrum", color = colors.textMuted, fontSize = 12.sp,
@@ -264,10 +269,10 @@ fun CustomThemingPage(state: CustomThemeState, onUpdate: (CustomThemeState) -> U
                 }
                 Text("A lighter or deeper shade of the same color", color = colors.textMuted, fontSize = 11.sp)
             }
-            PaletteOptions("Canvas color", canvasName, canvasHex, ThemeCustomizationPresets.canvasOptions) { option ->
+            PaletteOptions(Icons.Default.FormatPaint, "Canvas color", canvasName, canvasHex, ThemeCustomizationPresets.canvasOptions) { option ->
                 canvasName = option.name; canvasHex = option.hex; savedNotice = false
             }
-            PaletteOptions("Card color", cardName, cardHex, ThemeCustomizationPresets.cardOptions) { option ->
+            PaletteOptions(Icons.Default.ViewAgenda, "Card color", cardName, cardHex, ThemeCustomizationPresets.cardOptions) { option ->
                 cardName = option.name; cardHex = option.hex; savedNotice = false
             }
             Spacer(Modifier.height(20.dp))
@@ -306,14 +311,19 @@ private fun ThemeColorPreview(accent: Color, secondaryAccent: Color, canvas: Col
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PaletteOptions(title: String, selectedName: String, selectedHex: String, options: List<ColorOption>, onSelect: (ColorOption) -> Unit) {
+private fun PaletteOptions(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, selectedName: String, selectedHex: String, options: List<ColorOption>, onSelect: (ColorOption) -> Unit) {
     val colors = LocalAppColors.current
     var filter by rememberSaveable { mutableIntStateOf(if (colors.isDark) 1 else 2) }
     val visible = remember(options, filter) { options.filter { filter == 0 || it.isDark == (filter == 1) } }
     Column(Modifier.fillMaxWidth().liquidGlassCard(colors, shape = RoundedCornerShape(24.dp)).padding(18.dp)) {
-        Text(title, color = colors.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-        Text("$selectedName · $selectedHex", color = colors.textMuted, fontSize = 11.sp,
-            modifier = Modifier.padding(top = 4.dp, bottom = 14.dp))
+        Row(Modifier.padding(bottom = 14.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            SettingsOptionIcon(icon, size = 36.dp)
+            Column {
+                Text(title, color = colors.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                Text("$selectedName · $selectedHex", color = colors.textMuted, fontSize = 11.sp)
+            }
+        }
         PaletteFilters(filter) { filter = it }
         Spacer(Modifier.height(14.dp))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {

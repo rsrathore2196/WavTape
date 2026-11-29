@@ -5,11 +5,10 @@ import com.example.R
 import androidx.compose.ui.res.stringResource
 
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.Style
+import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material.icons.filled.Palette
-import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.ManageAccounts
@@ -35,7 +34,7 @@ enum class SettingsCategory(
     THEMES_APP_UI(
         title = "Appearance",
         rawSubtitle = "Dark Mode · Light Mode · System Theme · Player Layout",
-        icon = Icons.Default.Palette,
+        icon = Icons.Default.Style,
         tag = "settings_cat_themes"
     ),
     MUSIC_PLAYBACK(
@@ -59,7 +58,7 @@ enum class SettingsCategory(
     BACKUP_RESTORE(
         title = "Backup & Restore",
         rawSubtitle = "Create Backup · Restore · Auto Backup · Backup Location",
-        icon = Icons.Default.Restore,
+        icon = Icons.Default.CloudSync,
         tag = "settings_cat_backup"
     ),
     ABOUT(

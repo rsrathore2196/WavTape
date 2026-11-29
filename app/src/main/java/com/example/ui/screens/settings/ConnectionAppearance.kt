@@ -9,7 +9,10 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.Dp
 import com.example.R
 import com.example.ui.theme.LocalAppColors
 
@@ -22,6 +25,15 @@ internal enum class ConnectionService(val title: String, val accent: Color, val 
 internal val LocalConnectionService = staticCompositionLocalOf { ConnectionService.YouTube }
 
 @Composable
+internal fun ConnectionServiceIcon(service: ConnectionService, modifier: Modifier = Modifier, size: Dp = 42.dp) {
+    val spotify = service == ConnectionService.Spotify
+    SettingsIconFrame(modifier, size, accent = service.accent, fill = if (spotify) Color.Black else service.accent) {
+        Icon(painterResource(service.icon), null, Modifier.size(size * .58f),
+            tint = if (spotify) service.accent else service.onButton)
+    }
+}
+
+@Composable
 internal fun connectionSurface(service: ConnectionService): Color {
     val dark = LocalAppColors.current.isDark
     return service.accent.copy(alpha = if (dark) .10f else .055f)
@@ -31,7 +43,7 @@ internal fun connectionSurface(service: ConnectionService): Color {
 /** Filled and outlined actions retain their service identity in every app color mode. */
 @Composable
 internal fun ConnectionActionButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier,
-    enabled: Boolean = true, primary: Boolean = false) {
+    enabled: Boolean = true, primary: Boolean = false, icon: ImageVector? = null) {
     val service = LocalConnectionService.current
     val dark = LocalAppColors.current.isDark
     val background = if (primary) service.button else service.accent.copy(alpha = if (dark) .15f else .09f)
@@ -46,6 +58,11 @@ internal fun ConnectionActionButton(text: String, onClick: () -> Unit, modifier:
         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 9.dp),
         colors = ButtonDefaults.buttonColors(containerColor = background, contentColor = foreground,
             disabledContainerColor = background.copy(alpha = .45f), disabledContentColor = foreground.copy(alpha = .45f))) {
+        if (icon != null) {
+            val iconColor = LocalContentColor.current
+            SettingsOptionIcon(icon, size = 22.dp, glyphSize = 14.dp, accent = iconColor, tint = iconColor)
+            Spacer(Modifier.width(6.dp))
+        }
         Text(text, style = MaterialTheme.typography.labelLarge)
     }
 }

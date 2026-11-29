@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForwardIos
 import androidx.compose.material3.Card
@@ -101,7 +102,6 @@ fun SettingsCategoryItemRow(
             .padding(horizontal = 16.dp, vertical = 14.dp)
             .testTag(category.tag)
     ) {
-        // Left: Squircle Icon + Title & Subtitle
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.weight(1f)
@@ -110,11 +110,11 @@ fun SettingsCategoryItemRow(
             Box(
                 modifier = Modifier
                     .size(44.dp)
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(CircleShape)
                     .background(appColors.accentBrush())
                     .border(
                         BorderStroke(1.2.dp, LiquidGlass.specularBorderBrush(appColors, highlightAlpha = 0.55f)),
-                        RoundedCornerShape(14.dp)
+                        CircleShape
                     )
                     .testTag("${category.tag}_icon_surface"),
                 contentAlignment = Alignment.Center

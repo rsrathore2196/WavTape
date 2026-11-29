@@ -6,10 +6,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.example.connections.RecommendationProvider
 import com.example.ui.screens.settings.RecommendationProviderDialog
+import com.example.ui.screens.settings.RecommendationProviderRow
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -35,5 +37,24 @@ class RecommendationControlsUiTest {
         compose.runOnIdle { connected.value = true }
         compose.onNodeWithText("Spotify").assertIsEnabled().performClick()
         assertEquals(RecommendationProvider.SPOTIFY, selected)
+    }
+
+    @Test fun providerRowChangesItsBrandAndRemainsClickable() {
+        val provider = mutableStateOf(RecommendationProvider.YOUTUBE_MUSIC)
+        var clicks = 0
+        compose.setContent {
+            MaterialTheme {
+                RecommendationProviderRow(provider.value, enabled = true, onClick = { clicks++ })
+            }
+        }
+        compose.onNodeWithTag("recommendation_provider_icon_youtube", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("YouTube Music").assertExists()
+        compose.onNodeWithTag("recommendation_provider").performClick()
+        compose.runOnIdle { provider.value = RecommendationProvider.SPOTIFY }
+        compose.onNodeWithTag("recommendation_provider_icon_youtube", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithTag("recommendation_provider_icon_spotify", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("Spotify").assertExists()
+        compose.onNodeWithTag("recommendation_provider").performClick()
+        compose.runOnIdle { assertEquals(2, clicks) }
     }
 }

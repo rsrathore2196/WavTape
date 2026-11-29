@@ -290,19 +290,7 @@ fun SourcesScreen(
                             .padding(horizontal = 16.dp, vertical = 18.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(36.dp)
-                                .background(colors.primaryAccent.copy(alpha = 0.15f), CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Add,
-                                contentDescription = "Add Addon",
-                                tint = colors.primaryAccent,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
+                        SettingsOptionIcon(Icons.Default.Add, contentDescription = "Add Addon")
 
                         Spacer(modifier = Modifier.width(16.dp))
 
@@ -396,24 +384,12 @@ private fun SourceItemRow(
             modifier = Modifier.width(22.dp)
         )
 
-        // Source Icon
-        Box(
-            modifier = Modifier
-                .size(38.dp).clickable(enabled = item.iconType == "addon", onClick = onConfigure)
-                .background(
-                    if (isAllowed) appColors.primaryAccent.copy(alpha = 0.12f)
-                    else appColors.dividerColor.copy(alpha = 0.2f),
-                    CircleShape
-                ),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = getSourceIcon(item.iconType),
-                contentDescription = item.name,
-                tint = if (isAllowed) appColors.primaryAccent else appColors.textMuted,
-                modifier = Modifier.size(20.dp)
-            )
-        }
+        SettingsOptionIcon(
+            getSourceIcon(item.iconType),
+            modifier = Modifier.clickable(enabled = item.iconType == "addon", onClick = onConfigure),
+            tint = if (isAllowed) appColors.primaryAccent else appColors.textMuted,
+            contentDescription = item.name
+        )
 
         Spacer(modifier = Modifier.width(14.dp))
 

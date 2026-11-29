@@ -10,6 +10,22 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.SwitchAccount
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.PersonRemove
+import androidx.compose.material.icons.filled.ManageAccounts
+import androidx.compose.material.icons.filled.Login
+import androidx.compose.material.icons.filled.LinkOff
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material.icons.filled.SyncAlt
+import androidx.compose.material.icons.filled.Straighten
+import androidx.compose.material.icons.filled.Radio
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Percent
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -18,7 +34,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -82,17 +97,7 @@ fun AccountsConnectionsPage(modifier: Modifier = Modifier) {
         }
         error?.let { message -> item { Text(message, color = colors.primaryAccent) } }
         item {
-            Surface(onClick = { recommendationDialog = true }, enabled = ready,
-                shape = RoundedCornerShape(18.dp), color = colors.cardBackgroundElevated,
-                border = BorderStroke(1.dp, colors.cardBorder),
-                modifier = Modifier.fillMaxWidth().testTag("recommendation_provider")) {
-                Column(Modifier.padding(16.dp)) {
-                    Text(stringResource(R.string.recommendation_provider), style = MaterialTheme.typography.titleSmall,
-                        color = colors.textPrimary)
-                    Text(stringResource(state.recommendationProvider.labelRes()), color = colors.textSecondary,
-                        style = MaterialTheme.typography.bodySmall)
-                }
-            }
+            RecommendationProviderRow(state.recommendationProvider, ready) { recommendationDialog = true }
         }
         item { ConnectionCard(ConnectionService.YouTube, "Your playlists, saved albums and liked songs") {
             if (state.youtube.isEmpty()) Text("Not connected", color = colors.textSecondary)
@@ -102,7 +107,7 @@ fun AccountsConnectionsPage(modifier: Modifier = Modifier) {
                         { action { store.change { it.copy(selectedYouTube = account.id) } } },
                         colors = RadioButtonDefaults.colors(selectedColor = ConnectionService.YouTube.accent))
                     Text(account.name, color = colors.textPrimary, modifier = Modifier.weight(1f).padding(end = 8.dp))
-                    ConnectionActionButton("Remove", enabled = !clearingYouTube, onClick = {
+                    ConnectionActionButton("Remove", icon = Icons.Default.PersonRemove, enabled = !clearingYouTube, onClick = {
                         clearingYouTube = true
                         action {
                             try {
@@ -117,14 +122,15 @@ fun AccountsConnectionsPage(modifier: Modifier = Modifier) {
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (state.youtube.isEmpty()) ConnectionActionButton("Connect", { signIn("youtube") },
-                    Modifier.testTag("connect_youtube"), enabled = ready && !clearingYouTube, primary = true)
+                    Modifier.testTag("connect_youtube"), enabled = ready && !clearingYouTube, primary = true, icon = Icons.Default.Login)
                 if (state.activeYouTube != null) {
-                    ConnectionActionButton("Choose profile", { signIn("youtube", manage = true) }, enabled = !clearingYouTube)
-                    ConnectionActionButton("Library", { library = "youtube" })
+                    ConnectionActionButton("Choose profile", { signIn("youtube", manage = true) }, enabled = !clearingYouTube,
+                        icon = Icons.Default.SwitchAccount)
+                    ConnectionActionButton("Library", { library = "youtube" }, icon = Icons.Default.FolderOpen)
                 }
             }
             state.activeYouTube?.let { account ->
-                ConnectionToggle(stringResource(R.string.youtube_history_sync), stringResource(R.string.youtube_history_sync_summary),
+                ConnectionToggle(Icons.Default.History, stringResource(R.string.youtube_history_sync), stringResource(R.string.youtube_history_sync_summary),
                     account.historySyncEnabled, enabled = ready && !clearingYouTube) { enabled ->
                     action {
                         store.change { current ->
@@ -142,25 +148,26 @@ fun AccountsConnectionsPage(modifier: Modifier = Modifier) {
                 color = colors.textSecondary)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 ConnectionActionButton(if (fm.session.isBlank()) "Connect" else "Account settings", { lastFmDialog = true },
-                    Modifier.testTag("connect_lastfm"), enabled = ready, primary = true)
+                    Modifier.testTag("connect_lastfm"), enabled = ready, primary = true,
+                    icon = if (fm.session.isBlank()) Icons.Default.Login else Icons.Default.ManageAccounts)
                 if (fm.session.isNotBlank() || fm.username.isNotBlank()) ConnectionActionButton("Disconnect", { action {
                     store.change { it.copy(lastFm = LastFmConnection()) }; ScrobbleOutbox.get(context).clear()
-                } })
+                } }, icon = Icons.Default.LinkOff)
             }
             if (fm.session.isNotBlank()) {
-                ConnectionToggle("Scrobbling", "Send qualified plays to your Last.fm profile", fm.enabled) { value ->
+                ConnectionToggle(Icons.Default.SyncAlt, "Scrobbling", "Send qualified plays to your Last.fm profile", fm.enabled) { value ->
                     action { store.change { it.copy(lastFm = it.lastFm.copy(enabled = value)) }; if (value) ScrobbleOutbox.get(context).schedule() } }
-                ConnectionToggle("Now playing", "Show the track you’re currently listening to", fm.nowPlaying, fm.enabled) { value ->
+                ConnectionToggle(Icons.Default.Radio, "Now playing", "Show the track you’re currently listening to", fm.nowPlaying, fm.enabled) { value ->
                     action { store.change { it.copy(lastFm = it.lastFm.copy(nowPlaying = value)) } } }
-                ConnectionToggle("Primary artist only", "Use the first artist when a track has multiple credits", fm.primaryArtistOnly, fm.enabled) { value ->
+                ConnectionToggle(Icons.Default.Person, "Primary artist only", "Use the first artist when a track has multiple credits", fm.primaryArtistOnly, fm.enabled) { value ->
                     action { store.change { it.copy(lastFm = it.lastFm.copy(primaryArtistOnly = value)) } } }
                 Text("Scrobble after ${fm.thresholdPercent}% or ${fm.thresholdSeconds / 60} minutes, whichever comes first. Tracks must be longer than ${fm.minDurationSeconds} seconds.",
                     color = colors.textMuted, style = MaterialTheme.typography.bodySmall)
-                ChoiceSetting("Track progress", listOf(50, 75, 100), fm.thresholdPercent, { "$it%" }) { value ->
+                ChoiceSetting(Icons.Default.Percent, "Track progress", listOf(50, 75, 100), fm.thresholdPercent, { "$it%" }) { value ->
                     action { store.change { it.copy(lastFm = it.lastFm.copy(thresholdPercent = value)) } } }
-                ChoiceSetting("Maximum listening time", listOf(120, 180, 240), fm.thresholdSeconds, { "${it / 60} min" }) { value ->
+                ChoiceSetting(Icons.Default.Timer, "Maximum listening time", listOf(120, 180, 240), fm.thresholdSeconds, { "${it / 60} min" }) { value ->
                     action { store.change { it.copy(lastFm = it.lastFm.copy(thresholdSeconds = value)) } } }
-                ChoiceSetting("Minimum track length", listOf(30, 60, 90), fm.minDurationSeconds, { "$it sec" }) { value ->
+                ChoiceSetting(Icons.Default.Straighten, "Minimum track length", listOf(30, 60, 90), fm.minDurationSeconds, { "$it sec" }) { value ->
                     action { store.change { it.copy(lastFm = it.lastFm.copy(minDurationSeconds = value)) } } }
             }
         } }
@@ -168,10 +175,11 @@ fun AccountsConnectionsPage(modifier: Modifier = Modifier) {
             Text(if (state.spotify == null) "Not connected" else "Connected", color = colors.textSecondary)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 ConnectionActionButton(if (state.spotify == null) "Connect" else "Reconnect", { signIn("spotify") },
-                    Modifier.testTag("connect_spotify"), enabled = ready && !clearingSpotify, primary = true)
+                    Modifier.testTag("connect_spotify"), enabled = ready && !clearingSpotify, primary = true,
+                    icon = if (state.spotify == null) Icons.Default.Login else Icons.Default.Refresh)
                 if (state.spotify != null) {
-                    ConnectionActionButton("Library", { library = "spotify" })
-                    ConnectionActionButton("Disconnect", enabled = !clearingSpotify, onClick = {
+                    ConnectionActionButton("Library", { library = "spotify" }, icon = Icons.Default.FolderOpen)
+                    ConnectionActionButton("Disconnect", enabled = !clearingSpotify, icon = Icons.Default.LinkOff, onClick = {
                         clearingSpotify = true
                         action {
                             try {
@@ -190,6 +198,31 @@ private fun RecommendationProvider.labelRes() = when (this) {
     RecommendationProvider.SPOTIFY -> R.string.recommendation_provider_spotify
 }
 
+private fun RecommendationProvider.service(): ConnectionService = when (this) {
+    RecommendationProvider.YOUTUBE_MUSIC -> ConnectionService.YouTube
+    RecommendationProvider.SPOTIFY -> ConnectionService.Spotify
+}
+
+@Composable
+internal fun RecommendationProviderRow(provider: RecommendationProvider, enabled: Boolean, onClick: () -> Unit) {
+    val colors = LocalAppColors.current
+    val service = provider.service()
+    Surface(onClick = onClick, enabled = enabled, shape = RoundedCornerShape(24.dp),
+        color = connectionSurface(service), border = BorderStroke(1.dp, service.accent.copy(alpha = .4f)),
+        modifier = Modifier.fillMaxWidth().testTag("recommendation_provider")) {
+        Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            ConnectionServiceIcon(service, Modifier.testTag("recommendation_provider_icon_${service.name.lowercase()}"))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(stringResource(R.string.recommendation_provider), color = colors.textPrimary,
+                    style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(stringResource(provider.labelRes()), color = colors.textSecondary, style = MaterialTheme.typography.bodySmall)
+            }
+            Icon(Icons.Default.ChevronRight, null, Modifier.size(20.dp), tint = colors.textSecondary)
+        }
+    }
+}
+
 @Composable
 internal fun RecommendationProviderDialog(selected: RecommendationProvider, spotifyConnected: Boolean,
     onDismiss: () -> Unit, onSelect: (RecommendationProvider) -> Unit) {
@@ -201,19 +234,24 @@ internal fun RecommendationProviderDialog(selected: RecommendationProvider, spot
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(R.string.recommendation_provider_summary), color = colors.textSecondary)
                 RecommendationProvider.entries.forEach { provider ->
+                    val service = provider.service()
                     val enabled = provider == RecommendationProvider.YOUTUBE_MUSIC || spotifyConnected
                     val subtitle = when {
                         provider == RecommendationProvider.YOUTUBE_MUSIC -> R.string.recommendation_provider_youtube_summary
                         enabled -> R.string.recommendation_provider_spotify_summary
                         else -> R.string.recommendation_provider_spotify_connect
                     }
-                    Surface(color = if (selected == provider) colors.primaryAccent.copy(alpha = .10f) else Color.Transparent,
-                        shape = RoundedCornerShape(14.dp)) {
+                    Surface(color = if (selected == provider) connectionSurface(service) else Color.Transparent,
+                        shape = RoundedCornerShape(14.dp),
+                        border = if (selected == provider) BorderStroke(1.dp, service.accent.copy(alpha = .4f)) else null) {
                         Row(Modifier.fillMaxWidth().selectable(selected == provider, enabled = enabled, role = Role.RadioButton,
                             onClick = { onSelect(provider) }).padding(10.dp),
                             verticalAlignment = Alignment.CenterVertically) {
-                            RadioButton(selected == provider, onClick = null, enabled = enabled)
-                            Spacer(Modifier.width(12.dp))
+                            RadioButton(selected == provider, onClick = null, enabled = enabled,
+                                colors = RadioButtonDefaults.colors(selectedColor = service.button))
+                            Spacer(Modifier.width(8.dp))
+                            ConnectionServiceIcon(service, size = 32.dp)
+                            Spacer(Modifier.width(10.dp))
                             Column {
                                 Text(stringResource(provider.labelRes()), color = colors.textPrimary)
                                 Text(stringResource(subtitle), style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
@@ -234,11 +272,7 @@ private fun ConnectionCard(service: ConnectionService, subtitle: String, content
             modifier = Modifier.fillMaxWidth().testTag("connection_card_${service.name.lowercase()}")) {
             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Surface(shape = RoundedCornerShape(14.dp),
-                        color = if (service == ConnectionService.Spotify) Color.Black else service.accent,
-                        contentColor = if (service == ConnectionService.Spotify) service.accent else service.onButton) {
-                        Icon(painterResource(service.icon), null, Modifier.padding(10.dp).size(28.dp))
-                    }
+                    ConnectionServiceIcon(service, size = 48.dp)
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(service.title, color = colors.textPrimary, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         Text(subtitle, color = colors.textSecondary, style = MaterialTheme.typography.bodySmall)
@@ -252,10 +286,12 @@ private fun ConnectionCard(service: ConnectionService, subtitle: String, content
 }
 
 @Composable
-private fun ConnectionToggle(title: String, subtitle: String, value: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
+private fun ConnectionToggle(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, subtitle: String, value: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
     val colors = LocalAppColors.current
     val service = LocalConnectionService.current
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        SettingsOptionIcon(icon, size = 36.dp, accent = service.accent)
+        Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f).padding(end = 12.dp)) {
             Text(title, color = colors.textPrimary)
             Text(subtitle, color = colors.textSecondary, style = MaterialTheme.typography.bodySmall)
@@ -266,10 +302,13 @@ private fun ConnectionToggle(title: String, subtitle: String, value: Boolean, en
 }
 
 @Composable
-private fun ChoiceSetting(title: String, choices: List<Int>, selected: Int, label: (Int) -> String, onSelect: (Int) -> Unit) {
+private fun ChoiceSetting(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, choices: List<Int>, selected: Int, label: (Int) -> String, onSelect: (Int) -> Unit) {
     val service = LocalConnectionService.current
     Column {
-        Text(title, color = LocalAppColors.current.textPrimary, style = MaterialTheme.typography.bodySmall)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            SettingsOptionIcon(icon, size = 36.dp, accent = service.accent)
+            Text(title, color = LocalAppColors.current.textPrimary, style = MaterialTheme.typography.bodySmall)
+        }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             choices.forEach { choice ->
                 FilterChip(selected == choice, { onSelect(choice) }, label = { Text(label(choice)) },
@@ -306,7 +345,7 @@ internal fun LastFmConnectDialog(initial: LastFmConnection, onDismiss: () -> Uni
         AlertDialog(onDismissRequest = { if (!busy) { password = ""; onDismiss() } },
             containerColor = connectionSurface(service), shape = RoundedCornerShape(24.dp),
             titleContentColor = colors.textPrimary, textContentColor = colors.textSecondary,
-            icon = { Icon(painterResource(service.icon), null, Modifier.size(32.dp), tint = service.accent) },
+            icon = { ConnectionServiceIcon(service) },
             title = { Text("Sign in to Last.fm") }, text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("Sign in with your Last.fm account to sync your listening history. Your password is not saved.")
