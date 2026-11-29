@@ -132,6 +132,70 @@ class HeroArtworkFillUiTest {
         } finally { Coil.setImageLoader(previous); loader.shutdown() }
     }
 
+    @Test fun visibleHeroRecoversMissingAndFailedArtworkWithoutTappingPlay() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val previous = Coil.imageLoader(context)
+        val lookups = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val image = Bitmap.createBitmap(320, 180, Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.GREEN) }
+        val loader = ImageLoader.Builder(context).components {
+            add(object : Fetcher.Factory<Any> {
+                override fun create(data: Any, options: Options, imageLoader: ImageLoader) = Fetcher {
+                    if (data.toString().endsWith("unavailable.jpg")) throw java.io.IOException("Cover is unavailable")
+                    DrawableResult(BitmapDrawable(context.resources, image), false, DataSource.NETWORK)
+                }
+            })
+        }.build()
+        Coil.setImageLoader(loader)
+        var track by mutableStateOf(MusicTrack("yt_abcdefghijk", "Song", "Artist", "Album", 180_000, "", "audio"))
+        fun cover(id: String) = "https://i.ytimg.com/vi/${id.removePrefix("yt_")}/album.jpg"
+        try {
+            compose.setContent {
+                MaterialTheme {
+                    InfiniteRadioHeroCard(track, null, false, onPlayInfiniteRadio = { error("Playback was not requested") },
+                        artworkResolver = { song -> lookups.add(song.id); cover(song.id) })
+                }
+            }
+            fun waitForCover(id: String) = compose.waitUntil(5_000) {
+                org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                loader.memoryCache?.keys?.any { it.key == "hero-landscape:${cover(id)}" } == true
+            }
+            waitForCover("yt_abcdefghijk")
+            compose.runOnIdle {
+                track = track.copy(id = "yt_zyxwvutsrqp", coverUrl = "https://example.test/unavailable.jpg")
+            }
+            waitForCover("yt_zyxwvutsrqp")
+            assertEquals(listOf("yt_abcdefghijk", "yt_zyxwvutsrqp"), lookups)
+        } finally { Coil.setImageLoader(previous); loader.shutdown() }
+    }
+
+    @Test fun heroDisplaysUpdatedCoverMetadataForTheSameSeed() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val previous = Coil.imageLoader(context)
+        val image = Bitmap.createBitmap(320, 180, Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.GREEN) }
+        val loader = ImageLoader.Builder(context).components {
+            add(object : Fetcher.Factory<Any> {
+                override fun create(data: Any, options: Options, imageLoader: ImageLoader) = Fetcher {
+                    DrawableResult(BitmapDrawable(context.resources, image), false, DataSource.NETWORK)
+                }
+            })
+        }.build()
+        Coil.setImageLoader(loader)
+        var track by mutableStateOf(MusicTrack("yt_abcdefghijk", "Song", "Artist", "Album", 180_000,
+            "https://example.test/initial.jpg", "audio"))
+        try {
+            compose.setContent { MaterialTheme { InfiniteRadioHeroCard(track, null, false,
+                onPlayInfiniteRadio = {}, artworkResolver = { error("A valid cover needs no network lookup") }) } }
+            fun waitForCover(url: String) = compose.waitUntil(5_000) {
+                org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                loader.memoryCache?.keys?.any { it.key == "hero-landscape:$url" } == true
+            }
+            waitForCover(track.coverUrl)
+            val updated = "https://example.test/updated.jpg"
+            compose.runOnIdle { track = track.copy(coverUrl = updated) }
+            waitForCover(updated)
+        } finally { Coil.setImageLoader(previous); loader.shutdown() }
+    }
+
     @Test fun squareCoverFillsTheHeroUntilGenuineLandscapeArtworkIsReady() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val previous = Coil.imageLoader(context)

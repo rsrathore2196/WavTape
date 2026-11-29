@@ -44,6 +44,7 @@ class MainActivity : ComponentActivity() {
     private var mediaSearchIntentJob: Job? = null
     private var mediaSearchRequestId: String? = null
     private var mediaSearchDispatched = false
+    private lateinit var updateLaunchId: String
     private var performanceSettingsJob: Job? = null
     private var initialContentReady = false
     private var firstDrawListener: android.view.ViewTreeObserver.OnDrawListener? = null
@@ -161,6 +162,7 @@ class MainActivity : ComponentActivity() {
     @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        updateLaunchId = savedInstanceState?.getString("update_launch_id") ?: java.util.UUID.randomUUID().toString()
         com.example.data.local.AppLanguage.refresh(this)
         if (android.os.Build.VERSION.SDK_INT < 33) lifecycleScope.launch {
             com.example.data.local.AppLanguage.legacyRestores.collect { recreate() }
@@ -270,6 +272,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString("update_launch_id", updateLaunchId)
         mediaSearchRequestId?.let { outState.putString("media_search_request_id", it) }
         outState.putBoolean("media_search_dispatched", mediaSearchDispatched)
         super.onSaveInstanceState(outState)
@@ -297,9 +300,7 @@ class MainActivity : ComponentActivity() {
         observeForegroundDraw()
         updateRefreshRate()
         com.example.performance.BackgroundWorkCoordinator.foreground(true)
-        // Recover an existing verified download/install session immediately. This
-        // does not perform the optional GitHub release check.
-        com.example.updater.AppUpdateManager.onForeground(this)
+        com.example.updater.AppUpdateManager.onForeground(this, updateLaunchId)
     }
 
     override fun onPause() {

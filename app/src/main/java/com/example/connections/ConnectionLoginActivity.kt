@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
+import android.view.View
 import android.view.WindowManager
 import android.webkit.WebResourceError
 import android.webkit.RenderProcessGoneDetail
@@ -24,6 +25,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.lifecycleScope
 import androidx.webkit.WebStorageCompat
 import androidx.webkit.WebViewFeature
+import com.example.data.remote.YouTubeAudioStreamService
 import kotlinx.coroutines.*
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -62,6 +64,11 @@ class ConnectionLoginActivity : ComponentActivity() {
             return
         }
         val manageYouTube = provider == "youtube" && intent.getBooleanExtra("manage", false)
+        val startUrl = when {
+            manageYouTube -> "https://accounts.google.com/AccountChooser?service=youtube&continue=https%3A%2F%2Fmusic.youtube.com%2F"
+            provider == "youtube" -> "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fmusic.youtube.com%2F"
+            else -> "https://accounts.spotify.com/login?continue=https%3A%2F%2Fopen.spotify.com%2F"
+        }
         setContent {
             MaterialTheme {
                 var view by remember { mutableStateOf<WebView?>(null) }
@@ -74,20 +81,25 @@ class ConnectionLoginActivity : ComponentActivity() {
                 var youtubeLoadFailed by remember { mutableStateOf(false) }
                 var browserStopped by remember { mutableStateOf(false) }
                 val onYouTubeMusic = provider == "youtube" && isYouTubeMusicPage(pageUrl)
-                LaunchedEffect(view, onYouTubeMusic, youtubeAttempt, youtubeLoadFailed) {
+                LaunchedEffect(view, onYouTubeMusic, youtubeNavigation, youtubeAttempt, youtubeLoadFailed) {
                     val browser = view ?: return@LaunchedEffect
-                    if (!onYouTubeMusic || youtubeLoadFailed || manageYouTube && youtubeAttempt == 0) return@LaunchedEffect
+                    if (!onYouTubeMusic || youtubeLoadFailed) return@LaunchedEffect
                     saving = true
                     status = "Connecting YouTube Music…"
                     try {
                         val session = awaitYouTubeWebSession(
                             currentUrl = { browser.url },
                             readIdentity = { browser.readYouTubeIdentity() },
-                            readCookie = { ConnectionBrowserProfile.cookies().getCookie(YOUTUBE_MUSIC_HOME).orEmpty() },
-                            currentNavigation = { youtubeNavigation }
+                            readCookie = {
+                                browser.url?.takeIf(::isYouTubeMusicPage)
+                                    ?.let { ConnectionBrowserProfile.cookies().getCookie(it) }.orEmpty()
+                            },
+                            currentNavigation = { youtubeNavigation },
+                            verifiedProfileName = ::verifyYouTubeSession
                         )
                         if (session == null) {
-                            status = "Finish signing in on YouTube Music, then tap Use account."
+                            status = "The YouTube Music sign-in could not be confirmed. Tap Retry to sign in again."
+                            youtubeLoadFailed = true
                         } else if (view === browser && !isFinishing &&
                             session.pageUrl == browser.url && session.navigation == youtubeNavigation) {
                             val store = ConnectionStore.get(this@ConnectionLoginActivity)
@@ -96,7 +108,10 @@ class ConnectionLoginActivity : ComponentActivity() {
                             finish()
                         }
                     } catch (cancelled: CancellationException) { throw cancelled }
-                    catch (_: Exception) { status = "The secure connection could not be saved. Try again." }
+                    catch (_: Exception) {
+                        status = "The secure connection could not be saved. Tap Retry to sign in again."
+                        youtubeLoadFailed = true
+                    }
                     finally { saving = false }
                 }
                 fun saveSpotify(session: SpotifyConnection) {
@@ -120,7 +135,7 @@ class ConnectionLoginActivity : ComponentActivity() {
                             if (provider == "youtube") TextButton(
                                 enabled = view != null && !saving && (onYouTubeMusic || youtubeLoadFailed),
                                 onClick = {
-                                    if (youtubeLoadFailed) view?.reload() else youtubeAttempt++
+                                    if (youtubeLoadFailed) view?.loadUrl(startUrl) else youtubeAttempt++
                                 }
                             ) { Text(if (youtubeLoadFailed) "Retry" else "Use account") }
                         }
@@ -135,6 +150,7 @@ class ConnectionLoginActivity : ComponentActivity() {
                                             youtubeNavigation++
                                             youtubeLoadFailed = false
                                             pageUrl = url.orEmpty()
+                                            view.visibility = if (isYouTubeMusicPage(url)) View.INVISIBLE else View.VISIBLE
                                             if (!isYouTubeMusicPage(url)) {
                                                 youtubeAttempt = 0
                                                 status = "Sign in on the service’s secure website."
@@ -142,10 +158,16 @@ class ConnectionLoginActivity : ComponentActivity() {
                                         }
                                     }
                                     override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
-                                        if (provider == "youtube") pageUrl = (view.url ?: url).orEmpty()
+                                        if (provider == "youtube") {
+                                            pageUrl = (url ?: view.url).orEmpty()
+                                            view.visibility = if (isYouTubeMusicPage(pageUrl)) View.INVISIBLE else View.VISIBLE
+                                        }
                                     }
                                     override fun onPageFinished(view: WebView, url: String?) {
-                                        if (provider == "youtube") pageUrl = (view.url ?: url).orEmpty()
+                                        if (provider == "youtube") {
+                                            pageUrl = (view.url ?: url).orEmpty()
+                                            view.visibility = if (isYouTubeMusicPage(pageUrl)) View.INVISIBLE else View.VISIBLE
+                                        }
                                         if (provider == "spotify" && Uri.parse(url).host == "open.spotify.com") {
                                             status = "Completing your Spotify connection…"
                                             view.evaluateJavascript("document.querySelectorAll('audio,video').forEach(function(m){m.pause();});", null)
@@ -173,9 +195,7 @@ class ConnectionLoginActivity : ComponentActivity() {
                                     }
                                 }
                                 view = this
-                                loadUrl(if (manageYouTube) YOUTUBE_MUSIC_HOME
-                                    else if (provider == "youtube") "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fmusic.youtube.com%2F"
-                                    else "https://accounts.spotify.com/login?continue=https%3A%2F%2Fopen.spotify.com%2F")
+                                loadUrl(startUrl)
                             }
                         }, onRelease = {
                             if (view === it) view = null
@@ -184,7 +204,7 @@ class ConnectionLoginActivity : ComponentActivity() {
                         })
                     }
                 }
-                BackHandler { if (view?.canGoBack() == true) view?.goBack() else finish() }
+                BackHandler { if (!onYouTubeMusic && view?.canGoBack() == true) view?.goBack() else finish() }
             }
         }
     }
@@ -361,9 +381,28 @@ private suspend fun WebView.readYouTubeIdentity(): String? = suspendCancellableC
 
 private const val YOUTUBE_MUSIC_HOME = "https://music.youtube.com/"
 
+private suspend fun verifyYouTubeSession(session: YouTubeWebSession): String? {
+    val account = YouTubeAudioStreamService.discoveryConnection(session.cookie, session.visitor, session.profile, session.user)
+    return try {
+        youtubeProfileName(JSONObject(YouTubeAudioStreamService.connectedDiscoveryResponse(account, "accountMenu")))
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        null
+    }
+}
+
 private const val YOUTUBE_IDENTITY = """(function(){
-  if(location.origin !== 'https://music.youtube.com' || !window.ytcfg || !ytcfg.get) return null;
-  return {loggedIn:ytcfg.get('LOGGED_IN') === true, name:ytcfg.get('ACCOUNT_NAME')||ytcfg.get('CHANNEL_NAME')||'YouTube Music',
-    visitor:ytcfg.get('VISITOR_DATA')||'', page:ytcfg.get('DELEGATED_SESSION_ID')||'', sync:ytcfg.get('DATASYNC_ID')||'', user:String(ytcfg.get('SESSION_INDEX')||'0')};
+  if(location.origin !== 'https://music.youtube.com' || document.readyState === 'loading') return null;
+  const config = window.ytcfg, legacy = window.yt && window.yt.config_;
+  function get(key) {
+    const value = config && typeof config.get === 'function' ? config.get(key) : null;
+    return value != null ? value : (config && config.data_ && config.data_[key]) ?? (legacy && legacy[key]);
+  }
+  const loggedIn = get('LOGGED_IN'), context = get('INNERTUBE_CONTEXT') || {}, sessionIndex = get('SESSION_INDEX');
+  return {loggedIn:typeof loggedIn === 'boolean' ? loggedIn : null, name:get('ACCOUNT_NAME')||get('CHANNEL_NAME')||'YouTube Music',
+    visitor:get('VISITOR_DATA')||(context.client && context.client.visitorData)||'',
+    page:get('DELEGATED_SESSION_ID')||(context.user && context.user.onBehalfOfUser)||'', sync:get('DATASYNC_ID')||'',
+    user:String(sessionIndex == null || sessionIndex === '' ? new URLSearchParams(location.search).get('authuser') || '0' : sessionIndex)};
 })()
 """

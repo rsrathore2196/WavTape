@@ -257,7 +257,9 @@ class AppUpdaterTest {
             session.set(AppUpdateManager, null)
             setUpdateState(UpdateStatus.ReadyToInstall(file, info, "Verified"), progress = 100)
 
-            compose.runOnUiThread { AppUpdateManager.onForeground(context) }
+            compose.runOnUiThread {
+                AppUpdateManager.onForeground(context, "restore-fixture") { throw IOException("Release fixture offline") }
+            }
             compose.waitUntil(5_000) {
                 shadowOf(Looper.getMainLooper()).idle()
                 AppUpdateManager.updateStatus.value is UpdateStatus.Error && AppUpdateManager.downloadProgress.value == 0

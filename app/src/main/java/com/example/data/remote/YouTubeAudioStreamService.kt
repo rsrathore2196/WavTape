@@ -93,13 +93,13 @@ object YouTubeAudioStreamService {
     @Volatile private var metadataAccount: InnerTube.SessionSnapshot? = null
     /** This snapshot is consumed only by isolated discovery sessions, never by an audio extractor. */
     internal fun setDiscoveryConnection(cookie: String?, visitor: String?, sync: String?, user: String?) {
-        metadataAccount = cookie?.takeIf { it.isNotBlank() }?.let {
-            InnerTube.SessionSnapshot(cookie = it, visitorData = visitor?.takeIf(String::isNotBlank),
-                dataSyncId = sync?.takeIf(String::isNotBlank), authUser = user ?: "0",
-                sapisid = com.example.connections.ConnectionStore.youTubeSignInCookie(it), useLoginForBrowse = true)
-        }
+        metadataAccount = cookie?.takeIf(String::isNotBlank)?.let { discoveryConnection(it, visitor, sync, user) }
         accountChanges.value = metadataAccount
     }
+    internal fun discoveryConnection(cookie: String, visitor: String?, sync: String?, user: String?) =
+        InnerTube.SessionSnapshot(cookie = cookie, visitorData = visitor?.takeIf(String::isNotBlank),
+            dataSyncId = sync?.takeIf(String::isNotBlank), authUser = user ?: "0",
+            sapisid = com.example.connections.ConnectionStore.youTubeSignInCookie(cookie), useLoginForBrowse = true)
     internal val discoveryAccountChanges = accountChanges.asStateFlow()
     internal data class DiscoveryResponse(val body: String, val accountIdentity: String)
 
@@ -145,7 +145,6 @@ object YouTubeAudioStreamService {
         private val cipher = YouTubeCipherService(cipherHttp, config, nativeLogger)
         private data class Engine(val http: HttpClient, val innerTube: InnerTube, val extractor: InnerTubeExtractor)
         private val engines = mutableMapOf<String, Engine>()
-        fun accountSession(): InnerTube.SessionSnapshot? = metadataAccount
         private fun engine(cap: Int, opusOnly: Boolean = false): Engine = synchronized(engines) {
             // Transport is a per-extraction ContentHints capability, not session identity.
             // Reuse visitor/config/cipher state across Direct -> HLS -> SABR recovery.
@@ -184,11 +183,10 @@ object YouTubeAudioStreamService {
         }
         suspend fun discovery(operation: String, value: String, countryCode: String,
             params: String? = null, continuation: String? = null, languageCode: String = "en",
-            includeAccount: Boolean = false): DiscoveryResponse {
+            account: InnerTube.SessionSnapshot? = null): DiscoveryResponse {
             // Isolate locale/account state; recommendations must not mutate the playback
             // extractor's session or another concurrent search's regional context.
             val base = engine(320_000).innerTube
-            val account = accountSession().takeIf { includeAccount }
             val session = base.createIsolatedSession(includeAccount = false)
             try {
                 account?.let {
@@ -246,7 +244,16 @@ object YouTubeAudioStreamService {
     internal suspend fun discoveryResponseWithIdentity(operation: String, value: String, countryCode: String,
         params: String? = null, continuation: String? = null, languageCode: String = "en",
         includeAccount: Boolean = false): DiscoveryResponse =
-        withContext(AppDispatchers.Io) { runtime().discovery(operation, value, countryCode, params, continuation, languageCode, includeAccount) }
+        withContext(AppDispatchers.Io) {
+            runtime().discovery(operation, value, countryCode, params, continuation, languageCode,
+                discoveryAccountSession().takeIf { includeAccount })
+        }
+
+    internal suspend fun connectedDiscoveryResponse(account: InnerTube.SessionSnapshot,
+        operation: String, value: String = "", continuation: String? = null): String = withContext(AppDispatchers.Io) {
+        check(!account.sapisid.isNullOrBlank()) { "YouTube Music sign-in is required" }
+        runtime().discovery(operation, value, "US", continuation = continuation, account = account).body
+    }
 
     /** Does not construct the extractor, read disk, authenticate, or create a network session. */
     internal fun discoveryAccountSession(): InnerTube.SessionSnapshot? = metadataAccount

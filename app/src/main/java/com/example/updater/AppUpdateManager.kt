@@ -127,6 +127,8 @@ object AppUpdateManager {
     private var downloadJob: Job? = null
     private var downloadRequest: UpdateDownloadRequest? = null
     private var checking: Job? = null
+    private var foregroundLaunch: String? = null
+    private var checkedLaunch: String? = null
     private var checkListeners = UpdateCheckListeners()
     @Volatile private var manualCheckRequested = false
     private var installing = false
@@ -256,8 +258,9 @@ object AppUpdateManager {
         }
     }
 
-    fun onForeground(context: Context) {
+    internal fun onForeground(context: Context, launchId: String, releaseLookup: () -> UpdateStatus = ::latestRelease) {
         foreground = true
+        foregroundLaunch = launchId
         val app = context.applicationContext
         scope.launch {
             operations.withLock {
@@ -273,6 +276,9 @@ object AppUpdateManager {
                     fail(app, e.message ?: "Could not recover the update.")
                 }
             }
+            if (foreground && foregroundLaunch == launchId && checkedLaunch != launchId && checking?.isActive != true) {
+                startCheck(app, isManual = false, onResult = null, releaseLookup = releaseLookup)
+            }
         }
     }
 
@@ -281,6 +287,11 @@ object AppUpdateManager {
     }
 
     fun checkForUpdate(context: Context, isManual: Boolean = false, onResult: ((UpdateStatus) -> Unit)? = null) {
+        startCheck(context, isManual, onResult, ::latestRelease)
+    }
+
+    private fun startCheck(context: Context, isManual: Boolean, onResult: ((UpdateStatus) -> Unit)?,
+        releaseLookup: () -> UpdateStatus) {
         if (checking?.isActive == true) {
             if (isManual) {
                 manualCheckRequested = true
@@ -299,6 +310,7 @@ object AppUpdateManager {
                     val currentSession = session
                     if (currentSession != null) {
                         if (downloadJob?.isActive == true) {
+                            checkedLaunch = foregroundLaunch
                             if (manualCheckRequested) _isDismissedForSession.value = false
                             listeners.complete(_updateStatus.value)
                             true
@@ -314,6 +326,7 @@ object AppUpdateManager {
                                 _updateStatus.value = UpdateStatus.Idle
                             }
                             if (session != null) {
+                                checkedLaunch = foregroundLaunch
                                 if (manualCheckRequested) _isDismissedForSession.value = false
                                 listeners.complete(_updateStatus.value)
                                 true
@@ -331,16 +344,10 @@ object AppUpdateManager {
                 }
                 if (recovering) return@launch
 
-                // Run automatic checks promptly right after the first frame draws so
-                // users see updates shortly after opening the app instead of waiting
-                // behind heavy deferred/maintenance startup queues. Manual checks run immediately.
+                // Prefer the first drawn frame without depending on a navigation
+                // destination or a draw callback that may have been missed.
                 if (!isManual && !manualCheckRequested) {
-                    com.example.performance.BackgroundWorkCoordinator.awaitFirstFrame()
-                    withTimeoutOrNull(350L) {
-                        while (!manualCheckRequested) {
-                            delay(50L)
-                        }
-                    }
+                    withTimeoutOrNull(350L) { com.example.performance.BackgroundWorkCoordinator.awaitFirstFrame() }
                 }
                 operations.withLock {
                     if (downloadJob?.isActive == true || session?.ready == true) {
@@ -349,7 +356,8 @@ object AppUpdateManager {
                         return@withLock
                     }
                     _updateStatus.value = UpdateStatus.Checking
-                    val result = withContext(Dispatchers.IO) { latestRelease() }
+                    val result = withContext(Dispatchers.IO) { releaseLookup() }
+                    if (result is UpdateStatus.UpdateAvailable || result is UpdateStatus.UpToDate) checkedLaunch = foregroundLaunch
                     _updateStatus.value = result
                     if (manualCheckRequested && result is UpdateStatus.UpdateAvailable) {
                         _isDismissedForSession.value = false

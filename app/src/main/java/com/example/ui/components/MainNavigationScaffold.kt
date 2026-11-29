@@ -294,11 +294,6 @@ fun MainNavigationScaffold(
       }
     }
 
-    AutomaticAppUpdateCheck(viewModel, viewModel::beginAutomaticUpdateCheck) {
-        // The manager owns IO, maintenance admission and manual-check promotion.
-        com.example.updater.AppUpdateManager.checkForUpdate(context = context)
-    }
-
     // Handle Back Press gracefully across the app
     BackHandler(enabled = catalogDetail != null || isPlayerExpanded || playerVisibility.currentState ||
         !playerVisibility.isIdle || selectedPlaylistWithTracks != null || selectedTabIndex != 0) {

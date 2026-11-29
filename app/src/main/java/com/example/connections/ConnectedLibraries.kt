@@ -12,7 +12,11 @@ import com.example.data.model.MusicTrack
 import com.example.data.remote.YouTubeAudioStreamService
 import com.example.data.remote.YouTubeExploreParser
 import com.example.data.repository.CatalogDestination
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
@@ -45,25 +49,8 @@ internal class ConnectedLibraries(
     suspend fun collections(provider: String): List<ConnectedCollection> = withContext(Dispatchers.IO) {
         connections.load()
         if (provider == "youtube") {
-            check(connections.state.value.activeYouTube != null) { "Connect YouTube Music first" }
-            val items = mutableListOf(ConnectedCollection(provider, "VLLM", "Liked Songs"))
-            for (browse in listOf("FEmusic_liked_playlists", "FEmusic_liked_albums")) {
-                youtubePages(browse) { root ->
-                    walk(root) { node ->
-                        listOf("musicTwoRowItemRenderer", "musicResponsiveListItemRenderer").forEach { key ->
-                            val value = node.optJSONObject(key) ?: return@forEach
-                            when (val destination = YouTubeExploreParser.collection(value, "US", "en")) {
-                                is CatalogDestination.Playlist -> items += ConnectedCollection(provider,
-                                    destination.playlist.id.let { if (it.startsWith("VL")) it else "VL$it" }, destination.playlist.title, destination.playlist.image)
-                                is CatalogDestination.Album -> items += ConnectedCollection(provider, destination.album.id, destination.album.title, destination.album.image)
-                                else -> Unit
-                            }
-                        }
-                    }
-                    youtubeContinuation(root)
-                }
-            }
-            items.distinctBy { it.id }
+            val account = connections.state.value.activeYouTube ?: throw IOException("Connect YouTube Music first")
+            youtubeLibraryCollections(youtubeRequest(account)).also { checkActiveYouTube(account) }
         } else {
             val items = mutableListOf(ConnectedCollection("spotify", "liked", "Liked Songs"))
             var offset = 0
@@ -86,11 +73,11 @@ internal class ConnectedLibraries(
     }
     suspend fun import(collection: ConnectedCollection, onProgress: (Int, Int) -> Unit): ImportResult = withContext(Dispatchers.IO) {
         connections.load()
-        val account = if (collection.provider == "youtube") connections.state.value.activeYouTube?.id
-            ?: throw IOException("YouTube Music is disconnected")
+        val youtubeAccount = connections.state.value.activeYouTube
+        val account = if (collection.provider == "youtube") youtubeAccount?.id ?: throw IOException("YouTube Music is disconnected")
             else connections.state.value.spotify?.cookie?.let(ConnectionStore::digest) ?: throw IOException("Spotify is disconnected")
         val metadata = if (collection.provider == "youtube") buildList {
-            youtubePages(collection.id) { root ->
+            youtubePages(collection.id, youtubeRequest(checkNotNull(youtubeAccount))) { root ->
                 val page = connectedYouTubePage(root)
                 addAll(page.tracks.map(MusicTrack::toYouTubeImportMetadata))
                 page.continuation
@@ -129,17 +116,20 @@ internal class ConnectedLibraries(
             added
         }
     }
-    private suspend fun youtubePages(browse: String, onPage: (JSONObject) -> String?) {
-        var continuation: String? = null
-        val seen = hashSetOf<String>()
-        do {
-            currentCoroutineContext().ensureActive()
-            val root = JSONObject(YouTubeAudioStreamService.discoveryResponse("browse", browse, "US", continuation = continuation, includeAccount = true))
-            if (root.has("error")) throw IOException("YouTube Music session expired. Reconnect and try again.")
-            continuation = onPage(root)
-            if (continuation != null && !seen.add(continuation)) throw IOException("Music library returned a repeated page. Please retry.")
-            check(seen.size < 2000) { "Music library is too large to load" }
-        } while (continuation != null)
+    private fun youtubeRequest(account: YouTubeConnection): suspend (String, String?) -> JSONObject {
+        val session = YouTubeAudioStreamService.discoveryConnection(account.cookie, account.visitor, account.dataSyncId, account.authUser)
+        return { browse, token ->
+            checkActiveYouTube(account)
+            val response = YouTubeAudioStreamService.connectedDiscoveryResponse(session, "browse", browse, token)
+            checkActiveYouTube(account)
+            JSONObject(response)
+        }
+    }
+
+    private fun checkActiveYouTube(account: YouTubeConnection) {
+        val active = connections.state.value.activeYouTube
+        if (active == null || active.copy(name = account.name) != account)
+            throw IOException("The connected account changed. Try again.")
     }
     private suspend fun spotifyTracks(id: String): List<MetadataTrack> {
         val out = mutableListOf<MetadataTrack>()
@@ -257,6 +247,66 @@ internal fun parseSpotifyTracks(items: JSONArray): List<MetadataTrack> = (0 unti
 }
 private fun largestImage(sources: JSONArray?): String = sources?.let { a ->
     (0 until a.length()).mapNotNull { a.optJSONObject(it) }.maxByOrNull { it.optInt("width") }?.optString("url") }.orEmpty()
+
+private val youtubePageFields = listOf("contents", "continuationContents", "onResponseReceivedActions",
+    "onResponseReceivedCommands", "onResponseReceivedEndpoints")
+
+private suspend fun youtubePages(browse: String, request: suspend (String, String?) -> JSONObject,
+    onPage: (JSONObject) -> String?) {
+    var token: String? = null
+    val seen = hashSetOf<String>()
+    do {
+        currentCoroutineContext().ensureActive()
+        val root = request(browse, token)
+        val signedOut = root.optJSONObject("responseContext")?.optJSONObject("mainAppWebResponseContext")
+            ?.optBoolean("loggedOut") == true
+        if (signedOut || root.has("error") || youtubePageFields.none(root::has))
+            throw IOException("YouTube Music library is unavailable. Reconnect and try again.")
+        token = onPage(root)
+        if (token != null && !seen.add(token)) throw IOException("Music library returned a repeated page. Please retry.")
+        check(seen.size < 2000) { "Music library is too large to load" }
+    } while (token != null)
+}
+
+internal suspend fun youtubeLibraryCollections(request: suspend (String, String?) -> JSONObject): List<ConnectedCollection> = coroutineScope {
+    suspend fun loadSection(browse: String): Result<List<ConnectedCollection>> {
+        val items = linkedMapOf<String, ConnectedCollection>()
+        return try {
+            youtubePages(browse, request) { root ->
+                youtubePageFields.forEach { field ->
+                    walk(root.opt(field)) { node ->
+                        val row = node.optJSONObject("musicTwoRowItemRenderer")
+                            ?: node.optJSONObject("musicResponsiveListItemRenderer") ?: return@walk
+                        val collection = when (val destination = YouTubeExploreParser.collection(row, "US", "en")) {
+                            is CatalogDestination.Playlist -> ConnectedCollection("youtube",
+                                "VL" + destination.playlist.id.removePrefix("VL"), destination.playlist.title, destination.playlist.image)
+                            is CatalogDestination.Album -> ConnectedCollection("youtube", destination.album.id,
+                                destination.album.title, destination.album.image)
+                            else -> null
+                        }
+                        if (collection != null) items.putIfAbsent(collection.id, collection)
+                    }
+                }
+                youtubeContinuation(root)
+            }
+            Result.success(items.values.toList())
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            // Keep collections already received when a later page fails.
+            if (items.isNotEmpty()) Result.success(items.values.toList()) else Result.failure(error)
+        }
+    }
+
+    val sections = listOf("FEmusic_liked_playlists", "FEmusic_liked_albums")
+        .map { browse -> async { loadSection(browse) } }.awaitAll()
+    val results = if (sections.any { it.isFailure }) sections + loadSection("FEmusic_library_landing") else sections
+    if (results.none { it.isSuccess }) throw results.first().exceptionOrNull()
+        ?: IOException("Could not load the YouTube Music library.")
+    (listOf(ConnectedCollection("youtube", "VLLM", "Liked Songs")) +
+        results.flatMap { it.getOrNull().orEmpty() }).distinctBy { it.id }
+}
+
 internal fun youtubeContinuation(root: JSONObject): String? {
     var found: String? = null
     walk(root) { node ->

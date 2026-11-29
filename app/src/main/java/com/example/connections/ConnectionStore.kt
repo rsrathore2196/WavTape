@@ -144,6 +144,7 @@ internal class ConnectionStore internal constructor(context: Context) {
             it.substringBefore('=').trim() == name }?.substringAfter('=', "")?.trim().orEmpty()
         fun youTubeSignInCookie(cookie: String): String =
             cookieValue(cookie, "SAPISID").ifBlank { cookieValue(cookie, "__Secure-3PAPISID") }
+                .ifBlank { cookieValue(cookie, "__Secure-1PAPISID") }
         fun digest(value: String) = MessageDigest.getInstance("SHA-256").digest(value.toByteArray())
             .joinToString("") { "%02x".format(it) }
     }

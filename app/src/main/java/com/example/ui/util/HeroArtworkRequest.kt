@@ -26,15 +26,17 @@ internal fun rememberHeroArtworkRequest(track: MusicTrack, size: IntSize,
     val context = LocalContext.current
     val active = LocalArtworkRequestsActive.current
     val identity = heroArtworkIdentity(track)
-    val fallback = track.coverUrl
+    val fallback = YouTubeHeroArtworkResolver.initial(track).orEmpty()
     // LazyColumn disposes offscreen content. Retain the chosen URL, not a bitmap,
     // so returning to the Hero goes directly to the same Coil cache entry.
-    var source by rememberSaveable(identity) { mutableStateOf(YouTubeHeroArtworkResolver.initial(track) ?: fallback) }
+    var resolvedSource by rememberSaveable(identity) { mutableStateOf<String?>(null) }
     var resolved by rememberSaveable(identity) { mutableStateOf(false) }
     var refreshAfter by rememberSaveable(identity) { mutableLongStateOf(0L) }
     var retainedIdentity by rememberSaveable { mutableStateOf(identity) }
-    var fallbackRetryAttempt by remember(identity) { mutableIntStateOf(0) }
-    var pendingFallbackRetry by remember(identity) { mutableStateOf(false) }
+    var fallbackRetryAttempt by remember(identity, fallback) { mutableIntStateOf(0) }
+    var pendingFallbackRetry by remember(identity, fallback) { mutableStateOf(false) }
+    var fallbackFailed by remember(identity, fallback) { mutableStateOf(false) }
+    val needsMetadata = resolveMetadata || fallback.isBlank() || fallbackFailed
     val currentResolver by rememberUpdatedState(resolve)
     LaunchedEffect(identity, active, pendingFallbackRetry) {
         if (active && pendingFallbackRetry && fallbackRetryAttempt < 2) {
@@ -43,25 +45,28 @@ internal fun rememberHeroArtworkRequest(track: MusicTrack, size: IntSize,
             fallbackRetryAttempt += 1
         }
     }
-    LaunchedEffect(identity, active, resolveMetadata) {
+    LaunchedEffect(identity, active, needsMetadata) {
         // Saveable inputs are not validated when an offscreen item is restored.
         // A track change while scrolled away must never restore the previous art.
         if (retainedIdentity != identity) {
             retainedIdentity = identity
-            source = fallback
+            resolvedSource = null
             resolved = false
             refreshAfter = 0L
         }
-        if (active && resolveMetadata && (!resolved || System.currentTimeMillis() >= refreshAfter)) {
+        if (active && needsMetadata && (!resolved || System.currentTimeMillis() >= refreshAfter)) {
             val image = try { loadVisibleHeroArtwork { currentResolver(track) } }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { null }
-            if (!image.isNullOrBlank()) source = image
+            if (!image.isNullOrBlank() && image != fallback) {
+                pendingFallbackRetry = false
+                resolvedSource = image
+            }
             resolved = true
             refreshAfter = System.currentTimeMillis() + if (image.isNullOrBlank()) 60_000L else 24 * 60 * 60_000L
         }
     }
-    val displayedSource = if (retainedIdentity == identity) source else fallback
+    val displayedSource = resolvedSource.takeIf { retainedIdentity == identity } ?: fallback
     val visibility = remember(identity, displayedSource) { ArtworkVisibility(active) }
     SideEffect { visibility.active.value = active }
     return remember(context, displayedSource, fallback, size, visibility, fallbackRetryAttempt) {
@@ -78,10 +83,11 @@ internal fun rememberHeroArtworkRequest(track: MusicTrack, size: IntSize,
                 onError = { _, _ ->
                     // A removed/unavailable video image must leave the supplied cover
                     // filling the card, rather than a failed image or a fabricated frame.
-                    if (source == requestedSource && fallback.isNotBlank() && requestedSource != fallback) {
-                        source = fallback
-                    } else if (requestedSource == fallback && fallbackRetryAttempt < 2) {
-                        pendingFallbackRetry = true
+                    if (requestedSource != fallback && resolvedSource == requestedSource) {
+                        resolvedSource = null
+                    } else if (requestedSource == fallback) {
+                        fallbackFailed = true
+                        if (fallbackRetryAttempt < 2) pendingFallbackRetry = true
                     }
                 }
             ).build()

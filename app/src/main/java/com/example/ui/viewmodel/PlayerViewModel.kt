@@ -447,7 +447,6 @@ class PlayerViewModel(
     // Activity-retained startup requests survive navigation and configuration changes.
     private var notificationPermissionRequested = false
     private val notificationPermissionPending = MutableStateFlow(false)
-    private var automaticUpdateRequested = false
     val canRequestNotificationPermission: Boolean get() = !notificationPermissionRequested
     fun beginNotificationPermissionRequest(): Boolean {
         if (notificationPermissionRequested) return false
@@ -457,11 +456,6 @@ class PlayerViewModel(
     }
     fun finishNotificationPermissionRequest() { notificationPermissionPending.value = false }
     suspend fun awaitNotificationPermissionResult() { notificationPermissionPending.first { !it } }
-    fun beginAutomaticUpdateCheck(): Boolean {
-        if (automaticUpdateRequested) return false
-        automaticUpdateRequested = true
-        return true
-    }
 
     fun setDynamicGlassEnabled(enabled: Boolean) {
         com.example.data.local.OtherSettingsPreferences.setDynamicGlassEnabled(application, enabled)

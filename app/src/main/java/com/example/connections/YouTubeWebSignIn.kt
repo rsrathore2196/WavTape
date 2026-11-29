@@ -22,7 +22,8 @@ internal data class YouTubeWebSession(
 /** Navigation can finish before the web app initializes its identity or WebView commits its cookies. */
 internal suspend fun awaitYouTubeWebSession(
     currentUrl: () -> String?, readIdentity: suspend () -> String?, readCookie: () -> String,
-    timeoutMs: Long = 20_000L, currentNavigation: () -> Int = { 0 }
+    timeoutMs: Long = 30_000L, currentNavigation: () -> Int = { 0 },
+    verifiedProfileName: suspend (YouTubeWebSession) -> String? = { null }
 ): YouTubeWebSession? = withTimeoutOrNull(timeoutMs) {
     var session: YouTubeWebSession? = null
     while (session == null) {
@@ -33,14 +34,24 @@ internal suspend fun awaitYouTubeWebSession(
             val identity = withTimeoutOrNull(2_000L) { readIdentity() }?.let {
                 try { JSONObject(it) } catch (_: JSONException) { null }
             }
-            if (identity?.opt("loggedIn") == true && pageUrl == currentUrl() && navigation == currentNavigation()) {
+            if (identity != null && identity.opt("loggedIn") != false &&
+                pageUrl == currentUrl() && navigation == currentNavigation()) {
                 val cookie = readCookie()
                 if (ConnectionStore.youTubeSignInCookie(cookie).isNotBlank() &&
                     pageUrl == currentUrl() && navigation == currentNavigation()) {
-                    session = YouTubeWebSession(identity.optString("name"), cookie, identity.optString("visitor"),
+                    val candidate = YouTubeWebSession(identity.optString("name"), cookie, identity.optString("visitor"),
                         identity.optString("page").ifBlank { identity.optString("sync").substringBefore("||") },
                         identity.optString("user").toIntOrNull()?.takeIf { it >= 0 }?.toString() ?: "0",
                         pageUrl, navigation)
+                    if (identity.opt("loggedIn") == true) {
+                        session = candidate
+                    } else {
+                        // A page without the login flag is not proof of sign-in.
+                        val name = withTimeoutOrNull(6_000L) { verifiedProfileName(candidate) }
+                        if (!name.isNullOrBlank() && pageUrl == currentUrl() && navigation == currentNavigation()) {
+                            session = candidate.copy(name = name)
+                        } else delay(1_500L)
+                    }
                 }
             }
         }

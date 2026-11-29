@@ -105,4 +105,32 @@ class YouTubeWebSignInTest {
         assertNull(awaitYouTubeWebSession({ music }, { """{"loggedIn":false}""" },
             { error("A signed-out page must never use a previous session") }, timeoutMs = 700))
     }
+
+    @Test fun firstPartyCookieCompletesSignInWithoutWaitingForASecondLogin() = runTest {
+        val session = awaitYouTubeWebSession({ music }, { identity }, { "__Secure-1PAPISID=fixture" })
+        assertEquals("Music profile", session?.name)
+        assertEquals("2", session?.user)
+    }
+
+    @Test fun missingWebLoginFlagRequiresAnAuthenticatedProfileReply() = runTest {
+        val configuration = """{"name":"YouTube Music","visitor":"visitor","user":"1"}"""
+        var attempts = 0
+        val session = awaitYouTubeWebSession({ music }, { configuration }, { "SAPISID=fixture" },
+            verifiedProfileName = { candidate ->
+                assertEquals("1", candidate.user)
+                if (++attempts == 1) null else "Verified profile"
+            })
+        assertEquals(2, attempts)
+        assertEquals("Verified profile", session?.name)
+    }
+
+    @Test fun aVerifiedReplyIsDiscardedIfTheBrowserNavigatedWhileItWasLoading() = runTest {
+        var url = music
+        val session = awaitYouTubeWebSession({ url }, { """{"loggedIn":null}""" }, { "SAPISID=fixture" },
+            timeoutMs = 2_000L, verifiedProfileName = {
+                url = "https://accounts.google.com/AccountChooser"
+                "Previous profile"
+            })
+        assertNull(session)
+    }
 }

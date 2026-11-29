@@ -58,6 +58,18 @@ class NativeDiscoverySessionTest {
             assertEquals("IN", requests.last().second.getJSONObject("context").getJSONObject("client").getString("gl"))
             assertEquals("FEmusic_home", requests.last().second.getString("browseId"))
 
+            val connection = YouTubeAudioStreamService.discoveryConnection("__Secure-1PAPISID=first-party-cookie",
+                "fixture-visitor", "selected-channel", "2")
+            account.replaceSession(connection.cookie, connection.visitorData, connection.dataSyncId, connection.authUser, true)
+            YouTubeAudioStreamService.requestDiscovery(account, "browse", "FEmusic_liked_playlists",
+                continuation = "private-page-two", setLogin = true)
+            assertEquals("2", requests.last().first.header("X-Goog-AuthUser"))
+            assertTrue(requests.last().first.header("Authorization").orEmpty().startsWith("SAPISIDHASH "))
+            assertEquals("selected-channel", requests.last().second.getJSONObject("context")
+                .getJSONObject("user").getString("onBehalfOfUser"))
+            assertEquals("private-page-two", requests.last().second.getString("continuation"))
+
+            account.replaceSession(before.cookie, before.visitorData, before.dataSyncId, before.authUser, true)
             YouTubeAudioStreamService.requestDiscovery(account, "related", "abcdefghijk", setLogin = true)
             assertTrue(requests.last().first.url.encodedPath.endsWith("/next"))
             assertTrue(requests.last().first.header("Authorization").orEmpty().startsWith("SAPISIDHASH "))
