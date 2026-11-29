@@ -11,13 +11,15 @@ import com.example.performance.*
 import com.example.playback.PlaybackManager
 import com.example.recommendation.HomeRecommendationPolicy
 import com.example.recommendation.HomeUserMode
+import com.example.recommendation.PersonalHomePicks
+import com.example.recommendation.PersonalRecommendations
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import java.util.Calendar
 import android.os.SystemClock
 
-/** Retains the existing server feed; local playback records never trigger server recommendations. */
-@OptIn(ExperimentalCoroutinesApi::class)
+/** The native feed and its cursors stay independent from locally composed recommendations. */
+@OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
 class HomeViewModel(private val repository: MusicRepository, private val playbackManager: PlaybackManager,
     application: Application, private val suppliedDatabase: MusicDatabase? = null,
     private val homeLoader: suspend (String, String?, Boolean) -> com.example.data.remote.YouTubeHomeParser.ParsedHomeFeed = { region, token, authenticated ->
@@ -59,7 +61,15 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
     private val _serverShelves = MutableStateFlow<List<ServerHomeShelf>>(emptyList())
     val serverShelves = _serverShelves.asStateFlow()
     private val _serverCards = MutableStateFlow(initialHomeSkeletons())
-    val serverCards = _serverCards.asStateFlow()
+    private val personal = (application as? com.example.XtremeMusicApp)?.let(PersonalRecommendations::get)
+    private val personalPicks = MutableStateFlow<Pair<String, PersonalHomePicks>?>(null)
+    private val personalRecent = MutableStateFlow<List<MusicTrack>>(emptyList())
+    private val personalRefresh = MutableStateFlow(0)
+    val serverCards = personal?.let { service ->
+        combine(_serverCards, personalPicks, service.changes) { cards, picks, identity ->
+            applyPersonalQuickPicks(cards, picks?.takeIf { it.first == identity }?.second?.quickPicks.orEmpty())
+        }.stateIn(owner, SharingStarted.Eagerly, _serverCards.value)
+    } ?: _serverCards.asStateFlow()
     private val _profileStatus = MutableStateFlow(ShelfLoadStatus.EMPTY)
     val profileStatus = _profileStatus.asStateFlow()
     private val _continuationStatus = MutableStateFlow(ShelfLoadStatus.EMPTY)
@@ -67,7 +77,11 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
     private val _artistStatus = MutableStateFlow(ShelfLoadStatus.LOADING)
     val artistStatus = _artistStatus.asStateFlow()
     private val _profileShelf = MutableStateFlow<ServerHomeShelf?>(null)
-    val profileShelf = _profileShelf.asStateFlow()
+    val profileShelf = personal?.let { service ->
+        combine(_profileShelf, personalPicks, service.changes) { native, picks, identity ->
+            applyPersonalForYou(native, picks?.takeIf { it.first == identity }?.second?.forYou.orEmpty())
+        }.stateIn(owner, SharingStarted.Eagerly, null)
+    } ?: _profileShelf.asStateFlow()
     private val _revealedShelfCount = MutableStateFlow(3)
     val revealedShelfCount = _revealedShelfCount.asStateFlow()
     private val historyAdmitted = MutableStateFlow(false)
@@ -84,8 +98,10 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
     private val _userMode = MutableStateFlow(HomeUserMode.LOADING)
     val userMode = _userMode.asStateFlow()
     val heroSeedTrack = combine(playbackManager.uiState.map { it.currentTrack }.distinctUntilChanged(),
-        recentlyPlayed, _serverShelves, _profileShelf) { playing, recent, server, profile ->
-        playing ?: recent.firstOrNull() ?: server.firstNotNullOfOrNull { it.tracks.firstOrNull(::isNativeRadioSeed) }
+        recentlyPlayed, _serverShelves, _profileShelf, personalPicks) { playing, recent, server, profile, picks ->
+        playing ?: recent.firstOrNull() ?: picks?.takeIf { it.first == personal?.identity() }
+            ?.second?.quickPicks?.firstOrNull(::isNativeRadioSeed)
+            ?: server.firstNotNullOfOrNull { it.tracks.firstOrNull(::isNativeRadioSeed) }
             ?: profile?.tracks?.firstOrNull(::isNativeRadioSeed)
     }.stateIn(owner, SharingStarted.Eagerly, null)
     private val _isRefreshing = MutableStateFlow(false)
@@ -194,6 +210,47 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
     private var recentMetadata: List<MusicTrack> = emptyList()
 
     init {
+        personal?.let { service ->
+            owner.launch {
+                val visible = combine(homeVisible, profileWorkReady, BackgroundWorkCoordinator.uiForeground) { a, b, c -> a && b && c }
+                    .distinctUntilChanged()
+                visible.collectLatest { active ->
+                    if (!active) return@collectLatest
+                    val favorites = database.musicDao().observeRecommendationFavorites()
+                        .map { rows -> rows.map(TrackEntity::toMusicTrack) }
+                        .catch { if (it is CancellationException) throw it else emit(emptyList()) }
+                        .distinctUntilChanged().flowOn(AppDispatchers.Database)
+                    val native = _serverShelves.map { shelves ->
+                        (shelves.firstOrNull { com.example.data.model.initialHomeShelfRank(it.title) == 0 }?.tracks
+                            ?: shelves.firstOrNull { it.tracks.isNotEmpty() }?.tracks).orEmpty().take(40)
+                    }.distinctUntilChanged()
+                    var lastRefresh = personalRefresh.value
+                    service.changes.collectLatest { identity ->
+                        if (personalPicks.value?.first != identity) personalPicks.value = null
+                        combine(native, personalRecent, favorites, personalRefresh, _userProfile) { tracks, recent, liked, refresh, profile ->
+                            suspend {
+                                if (identity != "|" || recent.isNotEmpty() || liked.isNotEmpty()) {
+                                    val force = refresh != lastRefresh
+                                    lastRefresh = refresh
+                                    val picks = com.example.recommendation.DiscoveryRequestCoordinator.withPriority(
+                                        MutableStateFlow(false), awaitFrameQuiet = false
+                                    ) {
+                                        service.home(profile, tracks, recent, liked, force) { familiar ->
+                                            if (service.identity() == identity && personalPicks.value == null)
+                                                personalPicks.value = identity to familiar
+                                        }
+                                    }
+                                    if (service.identity() == identity) personalPicks.value = identity to picks
+                                } else personalPicks.value = null
+                            }
+                        }.debounce(1_500L).collectLatest { update ->
+                            try { update() } catch (cancelled: CancellationException) { throw cancelled }
+                            catch (_: Exception) { /* Keep the usable Home rows. */ }
+                        }
+                    }
+                }
+            }
+        }
         owner.launch {
             var previousForeground: Boolean? = null
             val foreground = BackgroundWorkCoordinator.uiForeground.onEach { active ->
@@ -336,6 +393,13 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
                                 .filter(seen::add).take(30).toList()
                         } }
                         recentMetadataRevision = metadataRevision; recentTrackIds = ids; recentPlayedIds = playedIds; recentMetadata = tracks
+                        if (personal != null) {
+                            personalRecent.value = withContext(AppDispatchers.CpuBounded) {
+                                val byId = tracks.associateBy { it.id }
+                                rowsSnapshot.asSequence().mapNotNull { it.event }.filter(HomeRecommendationPolicy::meaningful)
+                                    .map { it.trackId }.distinct().mapNotNull(byId::get).take(20).toList()
+                            }
+                        }
                         historyUnavailable = false
                         _userMode.value = HomeUserMode.confirmed(rowsSnapshot.firstOrNull()?.total ?: 0, false)
                         val historyChanged = _listeningHistoryCard.value.tracks != recent
@@ -634,9 +698,9 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
         }
         val completeInitialCache = initialHomeShelves(_serverShelves.value).size == 3
         val beforeNativeStage = nativeStageReadyAt.value == null && !_additionalShelvesUnlocked.value
-        if (!force && (beforeNativeStage && completeInitialCache ||
+        if (!force && serverCacheKey == homeKey && (beforeNativeStage && completeInitialCache && keyIsPublic() ||
             (nativeStageReadyAt.value != null || completeInitialCache) && fresh(serverSuccess, serverFetchedAt, sources.values.none { it.shelves.isNotEmpty() }) &&
-            (serverCacheKey == homeKey || serverAttemptAt != null))) {
+            sourceFailures["FEmusic_home"] == null)) {
             primarySettled.value = true
             markInitialNativeReady()
             return@withContext true
@@ -652,7 +716,8 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
         sourceFailures.remove("FEmusic_home")
         _continuationStatus.value = ShelfLoadStatus.EMPTY
         if (_serverShelves.value.isEmpty()) publishServer(emptyList(), ShelfLoadStatus.LOADING)
-        val urgent = MutableStateFlow(force || initialHomeShelves(_serverShelves.value).size < 3).also { serverUrgent = it }
+        val urgent = MutableStateFlow(force || serverCacheKey != key || initialHomeShelves(_serverShelves.value).size < 3)
+            .also { serverUrgent = it }
         val job = owner.async {
             try {
                 val response = com.example.recommendation.DiscoveryRequestCoordinator.withPriority(urgent, awaitFrameQuiet = false) {
@@ -671,6 +736,12 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
                 if (responseAccount != "anonymous" && responseAccount != key.substringAfter('|')) {
                     _refreshErrorMessage.value = "Home response account did not match the request"
                     if (_serverShelves.value.isEmpty()) publishServer(emptyList(), ShelfLoadStatus.ERROR)
+                    return@async false
+                }
+                if (responseAccount == "anonymous" && key.substringAfter('|') != "anonymous" &&
+                    serverCacheKey == key && sources["FEmusic_home"]?.shelves?.isNotEmpty() == true) {
+                    // A transient sign-in failure cannot erase a usable personalized feed.
+                    publishSources()
                     return@async false
                 }
                 val responseKey = HomeCacheIdentity.home(_userProfile.value, responseAccount)
@@ -702,6 +773,7 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
         } }
         loaded
     }
+    private fun keyIsPublic() = homeKey.substringAfter('|') == "anonymous"
     suspend fun loadProfileShelf(force: Boolean = false): Boolean = withContext(AppDispatchers.HomeBookkeeping) {
         profileRestored.await()
         while (true) {
@@ -1065,6 +1137,7 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
     }
     fun refreshHome(isExplicitPull: Boolean = true): Job = owner.launch {
         restored.await()
+        if (isExplicitPull) personalRefresh.update { it + 1 }
         if (isExplicitPull) { restoreRemainingNativeCache(urgent = true); _additionalShelvesUnlocked.value = true; supplementalDemand = true; pendingNativeReveal = true; automaticRevealPending = false }
         while (true) {
             val running = refreshJob?.takeIf { it.isActive } ?: break

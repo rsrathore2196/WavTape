@@ -91,6 +91,36 @@ class HomeStartupSchedulingTest {
         } finally { preparation.close(); BackgroundWorkCoordinator.foreground(false) }
     }
 
+    @Test fun aCompletePublicCacheDoesNotSatisfyTheFirstSignedInRequest() = runBlocking {
+        val profile = com.example.data.local.UserProfilePreferences.getUserProfile(context)
+        val publicKey = HomeCacheIdentity.home(profile, "anonymous")
+        val cards = listOf("Quick picks", "Albums and singles", "Trending community playlists").mapIndexed { index, title ->
+            shelf("public-$index").copy(title = title, tracks = listOf(
+                MusicTrack("yt_abcdefghij$index", title, "Artist", "Album", 140_000, "", "")))
+        }
+        val cache = HomeCardCache(context)
+        cache.saveHome(SavedHomeCards(publicKey, System.currentTimeMillis(), serverShelves = cards, serverFetchSucceeded = true))
+        val player = PlaybackManager(context)
+        val store = ViewModelStore()
+        val called = CompletableDeferred<Boolean>()
+        val factory = object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T = HomeViewModel(
+                MusicRepository(context), player, context,
+                homeLoader = { _, _, authenticated ->
+                    called.complete(authenticated)
+                    YouTubeHomeParser.ParsedHomeFeed(listOf(shelf("private").copy(title = "Quick picks")), null, accountIdentity = "signed-in")
+                }, accountIdentity = { "signed-in" }, prepareCoreTabs = {},
+                connectivityUpdates = MutableStateFlow(true)) as T
+        }
+        try {
+            val home = ViewModelProvider(store, factory)[HomeViewModel::class.java]
+            assertTrue(withTimeout(5_000L) { home.loadServerHome() })
+            assertTrue(called.await())
+            assertEquals("private", home.serverShelves.value.single().id)
+        } finally { store.clear(); player.release() }
+    }
+
     @Test fun cooperativeProjectionPreservesExistingDuplicateAndStableIdentityRules() = runBlocking {
         val initial = listOf(shelf("first"), shelf("duplicate"))
         val changed = listOf(shelf("new-id"), shelf("another-copy"))

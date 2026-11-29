@@ -231,10 +231,17 @@ class MusicService : MediaLibraryService() {
     }
 
     private val connectionScrobbler by lazy { com.example.connections.LastFmScrobbler(this) }
+    private val youtubeHistorySync = lazy { com.example.connections.YouTubeHistorySync(this) }
     private val listeningClock = com.example.data.local.ListeningClock(
         emit = { snapshot -> com.example.data.repository.ListeningStatsRepository.get(this).record(snapshot)
-            connectionScrobbler.accept(snapshot) },
-        onOccurrence = com.example.data.local.ListeningSessions::publish)
+            connectionScrobbler.accept(snapshot)
+            if (youtubeHistorySync.isInitialized()) youtubeHistorySync.value.accept(snapshot) },
+        onOccurrence = { track, occurrence ->
+            com.example.data.local.ListeningSessions.publish(track, occurrence)
+            if (youtubeHistorySync.isInitialized() || track != null &&
+                com.example.connections.ConnectionStore.get(this).state.value.activeYouTube?.historySyncEnabled == true)
+                youtubeHistorySync.value.onOccurrence(track, occurrence)
+        })
     private var listeningPosition = 0L
     private var listeningSpeed = 1f
     private var listeningTrackId: String? = null
@@ -1529,6 +1536,7 @@ class MusicService : MediaLibraryService() {
         listeningClock.update(null, false, android.os.SystemClock.elapsedRealtime(), System.currentTimeMillis(), advancing = false)
         checkpointJob?.cancel()
         connectionScrobbler.close()
+        if (youtubeHistorySync.isInitialized()) youtubeHistorySync.value.close()
         nextAudioPrefetcher?.close(); nextAudioPrefetcher = null
         crossfade?.close(); crossfade = null
         jioFallback?.cancel(); jioFallback = null

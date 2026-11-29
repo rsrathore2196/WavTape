@@ -93,3 +93,26 @@ internal fun addPendingArtistPlays(cached: List<MostListenedArtist>, tracks: Col
     }
     return artists.values.sortedByDescending { it.playCount }.take(15)
 }
+
+internal fun applyPersonalQuickPicks(cards: List<HomeShelfPresentation>, tracks: List<MusicTrack>): List<HomeShelfPresentation> {
+    if (tracks.isEmpty()) return cards
+    val index = cards.indexOfFirst { it.shelf?.let { shelf -> HomeShelfIdentity.title(shelf.title) == "quick picks" } == true }
+    val previous = cards.getOrNull(index)
+    val native = previous?.shelf
+    val ordered = HomeRecommendationPolicy.originals(tracks + native?.tracks.orEmpty()).take(20)
+    val shelf = (native ?: ServerHomeShelf("personal_quick_picks", "Quick picks", "", emptyList())).copy(
+        tracks = ordered, items = ordered.map { track ->
+            native?.items?.firstOrNull { it is ServerHomeItem.Song && it.track.id == track.id }
+                ?: ServerHomeItem.Song(track)
+        })
+    val result = HomeShelfPresentation(previous?.key ?: "personal_quick_picks", shelf, ShelfLoadStatus.SUCCESS)
+    return if (index < 0) listOf(result) + cards.filterNot { it.shelf == null && it.key == "native_initial_slot_0" }
+    else cards.mapIndexed { position, card -> if (position == index) result else card }
+}
+
+internal fun applyPersonalForYou(native: ServerHomeShelf?, tracks: List<MusicTrack>): ServerHomeShelf? {
+    if (tracks.isEmpty()) return native
+    return (native ?: ServerHomeShelf("profile_shelf_music_for_you", "Music for You",
+        "Based on your listening and music preferences", emptyList())).copy(
+        tracks = HomeRecommendationPolicy.originals(tracks + native?.tracks.orEmpty()).take(15))
+}

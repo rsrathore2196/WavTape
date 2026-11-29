@@ -20,12 +20,15 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
 
+internal enum class RecommendationProvider { YOUTUBE_MUSIC, SPOTIFY }
+
 internal data class YouTubeConnection(val id: String, val name: String, val cookie: String,
-    val visitor: String = "", val dataSyncId: String = "", val authUser: String = "0") {
+    val visitor: String = "", val dataSyncId: String = "", val authUser: String = "0",
+    val historySyncEnabled: Boolean = false) {
     override fun toString() = "YouTubeConnection(connected)"
 }
 internal data class SpotifyConnection(val cookie: String, val bearer: String, val expiresAt: Long,
-    val name: String = "Spotify", val clientToken: String = "") {
+    val name: String = "Spotify", val clientToken: String = "", val connectionId: String = "") {
     override fun toString() = "SpotifyConnection(connected)"
 }
 internal data class LastFmConnection(val apiKey: String = "", val secret: String = "", val session: String = "",
@@ -35,7 +38,8 @@ internal data class LastFmConnection(val apiKey: String = "", val secret: String
     override fun toString() = "LastFmConnection(connected=${session.isNotBlank()})"
 }
 internal data class ConnectionState(val youtube: List<YouTubeConnection> = emptyList(), val selectedYouTube: String = "",
-    val spotify: SpotifyConnection? = null, val lastFm: LastFmConnection = LastFmConnection()) {
+    val spotify: SpotifyConnection? = null, val lastFm: LastFmConnection = LastFmConnection(),
+    val recommendationProvider: RecommendationProvider = RecommendationProvider.YOUTUBE_MUSIC) {
     val activeYouTube get() = youtube.firstOrNull { it.id == selectedYouTube }
 }
 
@@ -67,33 +71,39 @@ internal class ConnectionStore internal constructor(context: Context) {
             val youtube = root.optJSONArray("youtube") ?: JSONArray()
             val sessions = (0 until youtube.length()).map { index -> youtube.getJSONObject(index).let {
                 YouTubeConnection(it.getString("id"), it.getString("name"), it.getString("cookie"),
-                    it.optString("visitor"), it.optString("sync"), it.optString("user", "0")) } }
+                    it.optString("visitor"), it.optString("sync"), it.optString("user", "0"), it.optBoolean("historySync")) } }
             val spotify = root.optJSONObject("spotify")?.let { SpotifyConnection(it.getString("cookie"),
-                it.optString("bearer"), it.optLong("expires"), it.optString("name", "Spotify"), it.optString("client")) }
+                it.optString("bearer"), it.optLong("expires"), it.optString("name", "Spotify"), it.optString("client"),
+                it.optString("connectionId").ifBlank { digest(it.getString("cookie")) }) }
             val fm = root.optJSONObject("lastfm") ?: JSONObject()
             val lastFm = LastFmConnection(fm.optString("key"), fm.optString("secret"), fm.optString("session"),
                 fm.optString("name"), fm.optBoolean("enabled", true), fm.optBoolean("now", true), fm.optBoolean("primary", true),
                 fm.optInt("min", 30), fm.optInt("percent", 50), fm.optInt("seconds", 240), fm.optString("pending"))
             encrypted = prefs
-            publish(ConnectionState(sessions, root.optString("active"), spotify, lastFm))
+            val provider = if (spotify != null && root.optString("recommendationProvider") == RecommendationProvider.SPOTIFY.name)
+                RecommendationProvider.SPOTIFY else RecommendationProvider.YOUTUBE_MUSIC
+            publish(ConnectionState(sessions, root.optString("active"), spotify, lastFm, provider))
             loaded = true
         }
     }
     suspend fun change(transform: (ConnectionState) -> ConnectionState) = withContext(Dispatchers.IO) {
         load()
         lock.withLock {
-            val next = transform(_state.value)
+            val updated = transform(_state.value)
+            val next = if (updated.spotify == null) updated.copy(recommendationProvider = RecommendationProvider.YOUTUBE_MUSIC) else updated
             if (next == _state.value) return@withLock
             val fm = next.lastFm
             val root = JSONObject().put("active", next.selectedYouTube)
+                .put("recommendationProvider", next.recommendationProvider.name)
                 .put("youtube", JSONArray(next.youtube.map { JSONObject().put("id", it.id).put("name", it.name)
-                    .put("cookie", it.cookie).put("visitor", it.visitor).put("sync", it.dataSyncId).put("user", it.authUser) }))
+                    .put("cookie", it.cookie).put("visitor", it.visitor).put("sync", it.dataSyncId).put("user", it.authUser)
+                    .put("historySync", it.historySyncEnabled) }))
                 .put("lastfm", JSONObject().put("key", fm.apiKey).put("secret", fm.secret).put("session", fm.session)
                     .put("name", fm.username).put("enabled", fm.enabled).put("now", fm.nowPlaying).put("primary", fm.primaryArtistOnly)
                     .put("min", fm.minDurationSeconds).put("percent", fm.thresholdPercent).put("seconds", fm.thresholdSeconds)
                     .put("pending", fm.pendingToken))
             next.spotify?.let { root.put("spotify", JSONObject().put("cookie", it.cookie).put("bearer", it.bearer)
-                .put("expires", it.expiresAt).put("name", it.name).put("client", it.clientToken)) }
+                .put("expires", it.expiresAt).put("name", it.name).put("client", it.clientToken).put("connectionId", it.connectionId)) }
             check(encrypted!!.edit().putString("connections", root.toString()).commit()) { "Could not save connection" }
             publish(next)
         }
@@ -108,8 +118,12 @@ internal class ConnectionStore internal constructor(context: Context) {
         require(signInCookie.isNotBlank()) { "The sign-in session is not ready yet" }
         val identity = digest(sync.ifBlank { "$signInCookie|$user" })
         val session = YouTubeConnection(identity, name.ifBlank { "YouTube Music" }, cookie, visitor, sync, user)
-        change { it.copy(youtube = it.youtube.filterNot { old -> old.id == identity } + session, selectedYouTube = identity) }
-        return session
+        change { current ->
+            val prior = current.youtube.firstOrNull { it.id == identity }
+            current.copy(youtube = current.youtube.filterNot { it.id == identity } +
+                session.copy(historySyncEnabled = prior?.historySyncEnabled == true), selectedYouTube = identity)
+        }
+        return state.value.youtube.firstOrNull { it.id == identity } ?: session
     }
 
     /** Account details are optional and must never hold the sign-in window open. */

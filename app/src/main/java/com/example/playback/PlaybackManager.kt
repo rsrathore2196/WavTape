@@ -46,6 +46,7 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -146,6 +147,8 @@ class PlaybackManager(
     private val TAG = "PlaybackManager"
 
     private val scope = CoroutineScope(AppDispatchers.Main + SupervisorJob())
+    private val recommendationPreferences = (context.applicationContext as? com.example.XtremeMusicApp)
+        ?.let(com.example.recommendation.PersonalRecommendations::get)
     private var networkQualityMonitor: NetworkQualityMonitor? = null
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var connectionGeneration = 0L
@@ -329,6 +332,18 @@ class PlaybackManager(
     }
 
     init {
+        recommendationPreferences?.let { service ->
+            scope.launch {
+                service.changes.drop(1).collect {
+                    if (artistRadio == null && controller != null) {
+                        recommendationFetchJob?.cancel()
+                        recommendationFetchJob = null
+                        lastRefillKey = null
+                        _uiState.value.currentTrack?.let(::refreshAutoplayRecommendation)
+                    }
+                }
+            }
+        }
         // EQ remains renderer-side DSP. Provider resolution is selection/policy driven,
         // never an effect edit or automatic background Archive upgrade.
         SleepTimerManager.addExpirationListener(sleepExpirationListener)
@@ -2148,6 +2163,8 @@ class PlaybackManager(
         if (remaining > refillThreshold) return
         val generation = queueGeneration
         val station = artistRadio
+        val recommendationIdentity = recommendationPreferences?.identity()
+        fun identityStillCurrent() = station != null || recommendationIdentity == recommendationPreferences?.identity()
         val artistCursor = artistRadioCursor
         val requestKey = "$generation|${track.id}|${player.currentMediaItemIndex}|$remaining"
         val now = android.os.SystemClock.elapsedRealtime()
@@ -2183,14 +2200,14 @@ class PlaybackManager(
                     station.loadSongs(artistCursor, queuedIds, needed, repo::searchArtistRadioSongs)
                 } else null
                 val radioTracks = if (station != null) artistBatch?.tracks.orEmpty()
-                    else repo?.fetchYouTubeRadio(seed, queuedIds, needed).orEmpty()
+                    else repo?.recommendationCandidates(seed, queuedIds, needed).orEmpty()
 
                 // Capture immutable snapshots on the controller Looper. Filtering,
                 // virtual URI/metadata preparation never reads the live snapshot list.
                 var candidates = radioTracks
                 var staleAttempts = 0
                 while (candidates.isNotEmpty()) {
-                    if (!isActive || queueGeneration != generation || !_uiState.value.isAutoplayEnabled) return@launch
+                    if (!isActive || queueGeneration != generation || !identityStillCurrent() || !_uiState.value.isAutoplayEnabled) return@launch
                     val capacity = (upcomingQueueTarget - availableUpcoming()).coerceAtLeast(0)
                     if (capacity == 0) return@launch
                     val revision = queueRevision
@@ -2224,7 +2241,7 @@ class PlaybackManager(
                         Triple(candidates.filterNot { it.id in consumed }, resolved,
                             resolved.map { it.toMediaItem(targetQuality = quality, metadata = metadata) })
                     }
-                    if (!isActive || queueGeneration != generation || !_uiState.value.isAutoplayEnabled) return@launch
+                    if (!isActive || queueGeneration != generation || !identityStillCurrent() || !_uiState.value.isAutoplayEnabled) return@launch
                     if (revision != queueRevision || pending !== pendingCollectionRadio || quality != _uiState.value.selectedQuality ||
                         metadata != queueMetadata()) {
                         if (++staleAttempts >= 3) return@launch
@@ -2261,7 +2278,7 @@ class PlaybackManager(
             } catch (e: Exception) {
                 Log.w(TAG, "YouTube Music Radio queue refill failed: ${e.message}", e)
             } finally {
-                if (queueGeneration == generation) {
+                if (queueGeneration == generation && identityStillCurrent()) {
                     if (advanceWhenQueueReady) {
                         advanceWhenQueueReady = false
                         _uiState.update {

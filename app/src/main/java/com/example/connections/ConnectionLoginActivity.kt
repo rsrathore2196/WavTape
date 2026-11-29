@@ -122,7 +122,9 @@ class ConnectionLoginActivity : ComponentActivity() {
                         try {
                             delay(1500) // Allow the first-party player to supply its companion client token.
                             val captured = pendingSpotify ?: session
-                            ConnectionStore.get(this@ConnectionLoginActivity).change { it.copy(spotify = captured) }; finish()
+                            ConnectionStore.get(this@ConnectionLoginActivity).change {
+                                it.copy(spotify = captured.copy(connectionId = java.util.UUID.randomUUID().toString()))
+                            }; finish()
                         }
                         catch (_: Exception) { saving = false; status = "The secure connection could not be saved. Try again." }
                     }

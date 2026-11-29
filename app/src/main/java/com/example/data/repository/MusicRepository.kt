@@ -295,17 +295,44 @@ class MusicRepository private constructor(
     suspend fun getEraHits(limit: Int = 15, @Suppress("UNUSED_PARAMETER") forceRefresh: Boolean = false,
         @Suppress("UNUSED_PARAMETER") deferRoomMergeUntilIdle: Boolean = false): List<MusicTrack> = getInitialCatalog().take(limit)
     suspend fun getYtmQuickPicks(limit: Int = 15, @Suppress("UNUSED_PARAMETER") forceRefresh: Boolean = false,
-        @Suppress("UNUSED_PARAMETER") deferRoomMergeUntilIdle: Boolean = false): List<MusicTrack> = getInitialCatalog().take(limit)
+        @Suppress("UNUSED_PARAMETER") deferRoomMergeUntilIdle: Boolean = false): List<MusicTrack> {
+        val app = context?.applicationContext as? com.example.XtremeMusicApp ?: return getInitialCatalog().take(limit)
+        val profile = homeProfile()
+        val personal = com.example.recommendation.PersonalRecommendations.get(app)
+        personal.cachedQuickPicks(profile).takeIf { it.isNotEmpty() }?.let { return it.take(limit) }
+        val base = getInitialCatalog().take(limit)
+        var familiar = emptyList<MusicTrack>()
+        val result = kotlinx.coroutines.withTimeoutOrNull(4_000L) {
+            app.awaitDiscoveryIdentity()
+            val recent = withContext(AppDispatchers.Database) {
+                val ids = app.database.listeningEventDao().getActualPlays(60)
+                    .filter(HomeRecommendationPolicy::meaningful).map { it.trackId }.distinct().take(20)
+                val indexed = musicDao.getTracksByIds(ids).associateBy { it.id }
+                ids.mapNotNull { indexed[it]?.toMusicTrack() }
+            }
+            if (recent.isEmpty() && personal.identity() == "|") return@withTimeoutOrNull emptyList()
+            personal.home(profile, base, recent, emptyList()) { familiar = it.quickPicks }.quickPicks
+        }.orEmpty()
+        return result.ifEmpty { familiar }.ifEmpty { base }.take(limit)
+    }
     suspend fun getCountryAndLanguageHits(profile: UserProfile?, limit: Int = 15, @Suppress("UNUSED_PARAMETER") forceRefresh: Boolean = false): List<MusicTrack> =
         getInitialCatalog(profile).take(limit)
 
+    internal suspend fun recommendationCandidates(seed: MusicTrack, excluded: Set<String>, limit: Int): List<MusicTrack> {
+        val app = context?.applicationContext as? com.example.XtremeMusicApp ?: return fetchYouTubeRadio(seed, excluded, limit)
+        val region = com.example.data.cache.HomeCacheIdentity.region(homeProfile())
+        return com.example.recommendation.PersonalRecommendations.get(app).related(seed, excluded, limit, region) {
+            fetchYouTubeRadio(seed, excluded, limit, region)
+        }
+    }
+
     suspend fun recommendationRadio(seed: MusicTrack, alreadyQueued: List<MusicTrack>, limit: Int,
         @Suppress("UNUSED_PARAMETER") taste: Any? = null): List<MusicTrack> =
-        fetchYouTubeRadio(seed, alreadyQueued.map { it.id }.toSet(), limit)
+        recommendationCandidates(seed, alreadyQueued.map { it.id }.toSet(), limit)
 
     suspend fun cachedRadioCandidates(seed: MusicTrack, queued: List<MusicTrack>, @Suppress("UNUSED_PARAMETER") tracks: List<MusicTrack>,
         @Suppress("UNUSED_PARAMETER") taste: Any? = null, limit: Int = 10): List<MusicTrack> =
-        fetchYouTubeRadio(seed, queued.map { it.id }.toSet(), limit)
+        recommendationCandidates(seed, queued.map { it.id }.toSet(), limit)
 
     fun observeFavoriteTrackIds(): Flow<Set<String>> = flow { emitAll(musicDao.observeFavoriteTrackIds()) }
         .flowOn(AppDispatchers.Database).map { it.toSet() }.distinctUntilChanged().flowOn(homeDispatcher)

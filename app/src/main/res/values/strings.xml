@@ -81,4 +81,14 @@
     <string name="action_clear">Clear</string>
     <string name="output_devices">Output Devices</string>
     <string name="player_artwork">Track Artwork</string>
+    <string name="recommendation_provider">Recommendation provider</string>
+    <string name="recommendation_provider_summary">Chooses music for Home, radio, and autoplay. Your playback sources stay the same.</string>
+    <string name="recommendation_provider_youtube">YouTube Music</string>
+    <string name="recommendation_provider_spotify">Spotify</string>
+    <string name="recommendation_provider_youtube_summary">Suggestions from YouTube Music and your listening</string>
+    <string name="recommendation_provider_spotify_summary">Spotify radio based on songs you listen to</string>
+    <string name="recommendation_provider_spotify_connect">Connect Spotify first</string>
+    <string name="recommendation_provider_done">Done</string>
+    <string name="youtube_history_sync">Sync playback to YouTube Music history</string>
+    <string name="youtube_history_sync_summary">Send qualified plays to this profile when the recording can be matched.</string>
 </resources>

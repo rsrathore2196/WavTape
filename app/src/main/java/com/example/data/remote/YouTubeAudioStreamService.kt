@@ -250,9 +250,14 @@ object YouTubeAudioStreamService {
         }
 
     internal suspend fun connectedDiscoveryResponse(account: InnerTube.SessionSnapshot,
-        operation: String, value: String = "", continuation: String? = null): String = withContext(AppDispatchers.Io) {
+        operation: String, value: String = "", continuation: String? = null, countryCode: String = "US",
+        languageCode: String = "en", params: String? = null): String = withContext(AppDispatchers.Io) {
         check(!account.sapisid.isNullOrBlank()) { "YouTube Music sign-in is required" }
-        runtime().discovery(operation, value, "US", continuation = continuation, account = account).body
+        val response = runtime().discovery(operation, value, countryCode, params, continuation, languageCode, account).body
+        val root = org.json.JSONObject(response)
+        if (root.has("error") || root.optJSONObject("responseContext")?.optJSONObject("mainAppWebResponseContext")
+                ?.optBoolean("loggedOut") == true) throw IOException("YouTube Music sign-in is unavailable")
+        response
     }
 
     /** Does not construct the extractor, read disk, authenticate, or create a network session. */
@@ -262,6 +267,8 @@ object YouTubeAudioStreamService {
         params: String? = null, continuation: String? = null, setLogin: Boolean = false): String {
         val response = when (operation) {
             "accountMenu" -> session.accountMenu(client = YouTubeClient.WEB_REMIX)
+            "historyTracking" -> session.player(client = YouTubeClient.WEB_REMIX, videoId = value,
+                signatureTimestamp = (System.currentTimeMillis() / 86_400_000L - 1).toInt())
             "radio" -> session.next(client = YouTubeClient.WEB_REMIX,
                 videoId = value.takeIf { it.isNotBlank() && continuation == null },
                 playlistId = (params ?: "RDAMVM$value").takeIf { continuation == null },

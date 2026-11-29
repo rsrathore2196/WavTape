@@ -453,18 +453,22 @@ object YouTubeMusicApiService {
     ): YouTubeHomeParser.ParsedHomeFeed = withContext(AppDispatchers.Io) {
         require(browseId in setOf("FEmusic_home", "FEmusic_new_releases", "FEmusic_explore"))
         val region = countryCode.takeIf { it.matches(Regex("[A-Za-z]{2}")) }?.uppercase(java.util.Locale.ROOT) ?: "US"
+        val account = YouTubeAudioStreamService.discoveryAccountSession().takeIf { includeAccount }
+        val identity = YouTubeAudioStreamService.accountIdentity(account)
         android.util.Log.d("NativeHome", "request browse=$browseId authRequested=$includeAccount region=$region language=$languageCode continuation=${continuation != null}")
         homeWithFallback(primary = {
             val body = com.example.recommendation.DiscoveryRequestCoordinator.network(essential = essential) {
                 kotlinx.coroutines.withTimeoutOrNull(4_000L) {
-                    YouTubeAudioStreamService.discoveryResponseWithIdentity("browse", browseId, region,
-                        continuation = continuation, languageCode = languageCode, includeAccount = includeAccount)
+                    if (account != null) YouTubeAudioStreamService.connectedDiscoveryResponse(account, "browse", browseId,
+                        continuation, region, languageCode)
+                    else YouTubeAudioStreamService.discoveryResponse("browse", browseId, region,
+                        continuation = continuation, languageCode = languageCode)
                 } ?: throw java.io.IOException("Home request timed out")
             }
-            withContext(AppDispatchers.CpuBounded) { val root = com.example.performance.BackgroundWorkCoordinator.traceWork("Home JSON decoding") { JSONObject(body.body) }
+            withContext(AppDispatchers.CpuBounded) { val root = com.example.performance.BackgroundWorkCoordinator.traceWork("Home JSON decoding") { JSONObject(body) }
                 android.util.Log.d("NativeHome", "shape=" + listOf("contents", "continuationContents", "onResponseReceivedActions", "onResponseReceivedCommands", "onResponseReceivedEndpoints", "error").filter(root::has).joinToString(","))
                 YouTubeHomeParser.parseHomeFeedCooperatively(root, continuation, region, languageCode)
-                .copy(accountIdentity = body.accountIdentity) }
+                .copy(accountIdentity = identity) }
         }, fallback = {
             // An account-scoped cursor cannot be appended to an anonymous feed.
             if (continuation != null && includeAccount) throw java.io.IOException("Home continuation requires its original session")
@@ -595,6 +599,18 @@ object YouTubeMusicApiService {
         if (!YouTubeAudioStreamService.isVideoId(videoId) || limit <= 0) return@withContext emptyList()
         val region = countryCode?.takeIf { it.matches(Regex("[A-Za-z]{2}")) }?.uppercase(java.util.Locale.ROOT) ?: "US"
         val language = com.example.data.local.AppLanguage.catalogTag
+        val account = YouTubeAudioStreamService.discoveryAccountSession()
+        if (account != null) {
+            try {
+                val personalized = loadYouTubeRadioQueue(videoId, excludedTrackIds, limit) { request ->
+                    YouTubeAudioStreamService.connectedDiscoveryResponse(account, "radio", request.videoId.orEmpty(),
+                        request.continuation, region, language, request.playlistId)
+                }
+                if (personalized.isNotEmpty()) return@withContext personalized
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) { /* A fresh public request owns its own cursor. */ }
+        }
         try {
             val parsed = loadYouTubeRadioQueue(videoId, excludedTrackIds, limit) { request ->
                 YouTubeAudioStreamService.discoveryResponse("radio", request.videoId.orEmpty(), region,

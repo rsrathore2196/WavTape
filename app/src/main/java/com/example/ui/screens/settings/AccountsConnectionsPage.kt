@@ -5,6 +5,7 @@ package com.example.ui.screens.settings
 import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -18,6 +19,8 @@ import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -25,6 +28,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.connections.*
+import com.example.R
 import com.example.ui.theme.LocalAppColors
 import kotlinx.coroutines.*
 
@@ -40,6 +44,7 @@ fun AccountsConnectionsPage(modifier: Modifier = Modifier) {
     var clearingYouTube by remember { mutableStateOf(false) }
     var clearingSpotify by remember { mutableStateOf(false) }
     var lastFmDialog by remember { mutableStateOf(false) }
+    var recommendationDialog by remember { mutableStateOf(false) }
     var library by remember { mutableStateOf<String?>(null) }
     fun action(block: suspend () -> Unit) { scope.launch {
         try { block(); error = null } catch (cancelled: CancellationException) { throw cancelled }
@@ -54,6 +59,13 @@ fun AccountsConnectionsPage(modifier: Modifier = Modifier) {
         catch (_: Exception) { error = "Secure account storage is unavailable. Unlock your device and reopen this page." }
     }
     if (lastFmDialog) LastFmConnectDialog(state.lastFm, onDismiss = { lastFmDialog = false })
+    if (recommendationDialog) RecommendationProviderDialog(state.recommendationProvider, state.spotify != null,
+        onDismiss = { recommendationDialog = false }, onSelect = { provider ->
+            action {
+                store.change { it.copy(recommendationProvider = provider) }
+                recommendationDialog = false
+            }
+        })
     library?.let { provider ->
         ConnectedLibraryPage(provider, modifier)
         BackHandler { library = null }
@@ -69,6 +81,18 @@ fun AccountsConnectionsPage(modifier: Modifier = Modifier) {
                 style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
         }
         error?.let { message -> item { Text(message, color = colors.primaryAccent) } }
+        item {
+            Surface(onClick = { recommendationDialog = true }, enabled = ready,
+                shape = RoundedCornerShape(18.dp), color = colors.cardBackgroundElevated,
+                modifier = Modifier.fillMaxWidth().testTag("recommendation_provider")) {
+                Column(Modifier.padding(16.dp)) {
+                    Text(stringResource(R.string.recommendation_provider), style = MaterialTheme.typography.titleSmall,
+                        color = colors.textPrimary)
+                    Text(stringResource(state.recommendationProvider.labelRes()), color = colors.textSecondary,
+                        style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
         item { ConnectionCard(ConnectionService.YouTube, "Your playlists, saved albums and liked songs") {
             if (state.youtube.isEmpty()) Text("Not connected", color = colors.textSecondary)
             state.youtube.forEach { account ->
@@ -96,6 +120,18 @@ fun AccountsConnectionsPage(modifier: Modifier = Modifier) {
                 if (state.activeYouTube != null) {
                     ConnectionActionButton("Choose profile", { signIn("youtube", manage = true) }, enabled = !clearingYouTube)
                     ConnectionActionButton("Library", { library = "youtube" })
+                }
+            }
+            state.activeYouTube?.let { account ->
+                ConnectionToggle(stringResource(R.string.youtube_history_sync), stringResource(R.string.youtube_history_sync_summary),
+                    account.historySyncEnabled, enabled = ready && !clearingYouTube) { enabled ->
+                    action {
+                        store.change { current ->
+                            if (current.activeYouTube?.id != account.id) current else current.copy(
+                                youtube = current.youtube.map { if (it.id == account.id) it.copy(historySyncEnabled = enabled) else it }
+                            )
+                        }
+                    }
                 }
             }
         } }
@@ -146,6 +182,46 @@ fun AccountsConnectionsPage(modifier: Modifier = Modifier) {
             }
         } }
     }
+}
+
+private fun RecommendationProvider.labelRes() = when (this) {
+    RecommendationProvider.YOUTUBE_MUSIC -> R.string.recommendation_provider_youtube
+    RecommendationProvider.SPOTIFY -> R.string.recommendation_provider_spotify
+}
+
+@Composable
+internal fun RecommendationProviderDialog(selected: RecommendationProvider, spotifyConnected: Boolean,
+    onDismiss: () -> Unit, onSelect: (RecommendationProvider) -> Unit) {
+    val colors = LocalAppColors.current
+    AlertDialog(onDismissRequest = onDismiss, shape = RoundedCornerShape(24.dp),
+        containerColor = colors.cardBackgroundElevated,
+        title = { Text(stringResource(R.string.recommendation_provider), color = colors.textPrimary) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(R.string.recommendation_provider_summary), color = colors.textSecondary)
+                RecommendationProvider.entries.forEach { provider ->
+                    val enabled = provider == RecommendationProvider.YOUTUBE_MUSIC || spotifyConnected
+                    val subtitle = when {
+                        provider == RecommendationProvider.YOUTUBE_MUSIC -> R.string.recommendation_provider_youtube_summary
+                        enabled -> R.string.recommendation_provider_spotify_summary
+                        else -> R.string.recommendation_provider_spotify_connect
+                    }
+                    Surface(color = if (selected == provider) colors.primaryAccent.copy(alpha = .10f) else Color.Transparent,
+                        shape = RoundedCornerShape(14.dp)) {
+                        Row(Modifier.fillMaxWidth().selectable(selected == provider, enabled = enabled, role = Role.RadioButton,
+                            onClick = { onSelect(provider) }).padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(selected == provider, onClick = null, enabled = enabled)
+                            Spacer(Modifier.width(12.dp))
+                            Column {
+                                Text(stringResource(provider.labelRes()), color = colors.textPrimary)
+                                Text(stringResource(subtitle), style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+                            }
+                        }
+                    }
+                }
+            }
+        }, confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.recommendation_provider_done)) } })
 }
 
 @Composable

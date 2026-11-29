@@ -72,6 +72,9 @@ interface MusicDao {
     @Query("SELECT * FROM tracks WHERE isLiked = 1 ORDER BY addedAt DESC")
     fun getFavoriteTracks(): Flow<List<TrackEntity>>
 
+    @Query("SELECT * FROM tracks WHERE isLiked = 1 ORDER BY addedAt DESC, id LIMIT 20")
+    fun observeRecommendationFavorites(): Flow<List<TrackEntity>>
+
     // Browser status needs identities, not every artwork/stream/metadata column.
     @Query("SELECT id FROM tracks WHERE isLiked = 1 ORDER BY addedAt DESC")
     fun observeFavoriteTrackIds(): Flow<List<String>>

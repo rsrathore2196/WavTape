@@ -197,18 +197,23 @@ internal class ConnectedLibraries(
         return if (refreshExpired) spotifyTokens() else saved.takeIf { canReuseSpotifySession(it) }
     }
 
+    internal suspend fun spotifyRecommendationSession(connectionId: String, rejectedBearer: String? = null): SpotifyConnection =
+        spotifyTokens(rejectedBearer, connectionId)
+
     private fun canReuseSpotifySession(saved: SpotifyConnection) = saved.bearer.isNotBlank() &&
         saved.clientToken.isNotBlank() && saved.expiresAt > System.currentTimeMillis() + 60_000L
 
-    private suspend fun spotifyTokens(rejectedBearer: String? = null): SpotifyConnection = tokenLock.withLock {
+    private suspend fun spotifyTokens(rejectedBearer: String? = null, expectedConnection: String? = null): SpotifyConnection = tokenLock.withLock {
         val saved = connections.state.value.spotify ?: throw IOException("Connect Spotify first")
+        if (expectedConnection != null && saved.connectionId != expectedConnection) throw IOException("Spotify account changed")
         if (saved.bearer != rejectedBearer && canReuseSpotifySession(saved)) return@withLock saved
         val refreshed = refreshSession(saved)
         if (refreshed.bearer.isBlank() || refreshed.clientToken.isBlank() || refreshed.expiresAt <= System.currentTimeMillis())
             throw IOException("Spotify session refresh did not finish. Please retry.")
         currentCoroutineContext().ensureActive()
-        connections.change { if (it.spotify?.cookie == saved.cookie) it.copy(spotify = refreshed) else it }
-        connections.state.value.spotify?.takeIf { it.cookie == refreshed.cookie } ?: throw IOException("Spotify account changed")
+        connections.change { if (it.spotify == saved) it.copy(spotify = refreshed.copy(connectionId = saved.connectionId)) else it }
+        connections.state.value.spotify?.takeIf { it.cookie == refreshed.cookie && it.connectionId == saved.connectionId }
+            ?: throw IOException("Spotify account changed")
     }
     companion object {
         private val tokenLock = Mutex()
