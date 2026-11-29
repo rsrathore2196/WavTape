@@ -67,7 +67,9 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
     private val personalRefresh = MutableStateFlow(0)
     val serverCards = personal?.let { service ->
         combine(_serverCards, personalPicks, service.changes) { cards, picks, identity ->
-            applyPersonalQuickPicks(cards, picks?.takeIf { it.first == identity }?.second?.quickPicks.orEmpty())
+            val current = picks?.takeIf { it.first == identity }?.second
+            insertAiShelves(applyPersonalQuickPicks(applyAiShelfOrder(cards, current?.aiOrder.orEmpty()),
+                current?.quickPicks.orEmpty()), current?.aiShelves.orEmpty())
         }.stateIn(owner, SharingStarted.Eagerly, _serverCards.value)
     } ?: _serverCards.asStateFlow()
     private val _profileStatus = MutableStateFlow(ShelfLoadStatus.EMPTY)
@@ -97,6 +99,11 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
         .stateIn(owner, SharingStarted.Eagerly, false)
     private val _userMode = MutableStateFlow(HomeUserMode.LOADING)
     val userMode = _userMode.asStateFlow()
+    internal val aiRadioSeed = personal?.let { service ->
+        combine(personalPicks, service.changes) { picks, identity ->
+            picks?.takeIf { it.first == identity }?.second?.aiOrder?.firstOrNull(::isNativeRadioSeed)
+        }.stateIn(owner, SharingStarted.Eagerly, null)
+    } ?: flowOf(null)
     val heroSeedTrack = combine(playbackManager.uiState.map { it.currentTrack }.distinctUntilChanged(),
         recentlyPlayed, _serverShelves, _profileShelf, personalPicks) { playing, recent, server, profile, picks ->
         playing ?: recent.firstOrNull() ?: picks?.takeIf { it.first == personal?.identity() }
@@ -225,9 +232,12 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
                             .flatMap { it.tracks.asSequence() }.distinctBy(MusicTrack::id).take(40).toList()
                     }.distinctUntilChanged()
                     var lastRefresh = personalRefresh.value
-                    service.changes.collectLatest { identity ->
+                    service.homeChanges.collectLatest { (identity, _) ->
                         if (personalPicks.value?.first != identity) personalPicks.value = null
-                        combine(native, personalRecent, favorites, personalRefresh, _userProfile) { tracks, recent, liked, refresh, profile ->
+                        val liveTracks = if (com.example.recommendation.isAiIdentity(identity))
+                            playbackManager.uiState.map { it.currentTrack }.distinctUntilChanged() else flowOf(null)
+                        val liveAndNative = combine(native, liveTracks, ::Pair)
+                        combine(liveAndNative, personalRecent, favorites, personalRefresh, _userProfile) { (tracks, live), recent, liked, refresh, profile ->
                             suspend {
                                 if (identity != "|" || recent.isNotEmpty() || liked.isNotEmpty()) {
                                     val force = refresh != lastRefresh
@@ -235,7 +245,7 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
                                     val picks = com.example.recommendation.DiscoveryRequestCoordinator.withPriority(
                                         MutableStateFlow(false), awaitFrameQuiet = false
                                     ) {
-                                        service.home(profile, tracks, recent, liked, force) { familiar ->
+                                        service.home(profile, tracks, recent, liked, force, liveTrack = live) { familiar ->
                                             if (service.identity() == identity && personalPicks.value == null)
                                                 personalPicks.value = identity to familiar
                                         }

@@ -19,7 +19,8 @@ import com.example.ui.theme.LocalAppColors
 internal enum class ConnectionService(val title: String, val accent: Color, val button: Color, val onButton: Color, val icon: Int) {
     YouTube("YouTube Music", Color(0xFFFF0033), Color(0xFFD9002B), Color.White, R.drawable.ic_connection_youtube),
     LastFm("Last.fm", Color(0xFFD51007), Color(0xFFD51007), Color.White, R.drawable.ic_connection_lastfm),
-    Spotify("Spotify", Color(0xFF1ED760), Color(0xFF1ED760), Color.Black, R.drawable.ic_connection_spotify)
+    Spotify("Spotify", Color(0xFF1ED760), Color(0xFF1ED760), Color.Black, R.drawable.ic_connection_spotify),
+    WavTapeAi("WavTape Ai", Color(0xFF4285F4), Color(0xFF1557B0), Color.White, R.drawable.ic_connection_assistant)
 }
 
 internal val LocalConnectionService = staticCompositionLocalOf { ConnectionService.YouTube }
@@ -52,6 +53,7 @@ internal fun ConnectionActionButton(text: String, onClick: () -> Unit, modifier:
         ConnectionService.YouTube -> Color(0xFFAD0022)
         ConnectionService.LastFm -> Color(0xFFAD0D06)
         ConnectionService.Spotify -> Color(0xFF086A2D)
+        ConnectionService.WavTapeAi -> Color(0xFF1557B0)
     }
     Button(onClick, modifier.heightIn(min = 40.dp), enabled = enabled, shape = RoundedCornerShape(12.dp),
         border = BorderStroke(1.dp, service.accent.copy(alpha = if (primary) 1f else .35f)),

@@ -957,6 +957,38 @@ class PlayerViewModel(
         }
     }
 
+    internal val assistantPlaybackRevision: Long get() = playbackManager.currentSelectionRevision
+
+    internal fun startAssistantMusic(revision: Long, track: MusicTrack, queue: List<MusicTrack>, artist: String?): Boolean {
+        if (revision != assistantPlaybackRevision) return false
+        activePlaybackLaunchJob?.cancel()
+        if (artist == null) playbackManager.playTrack(track, queue, preserveQueue = true)
+        else playbackManager.playArtistRadio(track, artist, queue = queue)
+        return playbackManager.uiState.value.let { it.currentTrack?.id == track.id && it.errorMessage == null }
+    }
+
+    internal fun applyAssistantControl(action: com.example.assistant.AssistantCommand.Action): String {
+        val state = playbackManager.uiState.value
+        val track = state.currentTrack ?: return "Nothing is queued yet. Ask me to play a song."
+        return when (action) {
+            com.example.assistant.AssistantCommand.Action.PAUSE -> {
+                if (state.isPlaying) togglePlayPause()
+                "Playback is paused."
+            }
+            com.example.assistant.AssistantCommand.Action.RESUME -> {
+                if (!state.isPlaying && !state.isLoading) togglePlayPause()
+                "Resuming ${track.title}."
+            }
+            com.example.assistant.AssistantCommand.Action.NEXT -> { skipNext(); "Skipping to the next song." }
+            com.example.assistant.AssistantCommand.Action.PREVIOUS -> { skipPrevious(); "Going back a song." }
+            com.example.assistant.AssistantCommand.Action.SHUFFLE -> {
+                toggleShuffle()
+                if (state.isShuffle) "Turning shuffle off." else "Turning shuffle on."
+            }
+            com.example.assistant.AssistantCommand.Action.NOW_PLAYING -> "${track.title} by ${track.artist}."
+        }
+    }
+
     fun playQueuedTrack(track: MusicTrack) {
         activePlaybackLaunchJob?.cancel()
         playbackManager.playQueuedTrack(track)

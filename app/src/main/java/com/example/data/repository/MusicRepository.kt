@@ -272,7 +272,8 @@ class MusicRepository private constructor(
         seed: MusicTrack,
         excludedIds: Set<String> = emptySet(),
         limit: Int = 10,
-        countryCode: String? = null
+        countryCode: String? = null,
+        catalogueOnly: Boolean = false
     ): List<MusicTrack> = withContext(AppDispatchers.Io) {
         val resolvedVideoId = com.example.data.remote.YouTubeMusicApiService.resolveSeedVideoId(seed) ?: return@withContext emptyList()
         val profile = homeProfile()
@@ -281,7 +282,8 @@ class MusicRepository private constructor(
             videoId = resolvedVideoId,
             limit = limit,
             countryCode = region,
-            excludedTrackIds = excludedIds + seed.id
+            excludedTrackIds = excludedIds + seed.id,
+            catalogueOnly = catalogueOnly
         )
     }
 
@@ -321,8 +323,10 @@ class MusicRepository private constructor(
     internal suspend fun recommendationCandidates(seed: MusicTrack, excluded: Set<String>, limit: Int): List<MusicTrack> {
         val app = context?.applicationContext as? com.example.XtremeMusicApp ?: return fetchYouTubeRadio(seed, excluded, limit)
         val region = com.example.data.cache.HomeCacheIdentity.region(homeProfile())
-        return com.example.recommendation.PersonalRecommendations.get(app).related(seed, excluded, limit, region) {
-            fetchYouTubeRadio(seed, excluded, limit, region)
+        val personal = com.example.recommendation.PersonalRecommendations.get(app)
+        val ai = com.example.recommendation.isAiIdentity(personal.identity())
+        return personal.related(seed, excluded, limit, region) {
+            fetchYouTubeRadio(seed, excluded, if (ai) 24 else limit, region, catalogueOnly = ai)
         }
     }
 

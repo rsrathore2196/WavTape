@@ -57,4 +57,20 @@ class RecommendationControlsUiTest {
         compose.onNodeWithTag("recommendation_provider").performClick()
         compose.runOnIdle { assertEquals(2, clicks) }
     }
+
+    @Test fun assistantChoiceRequiresAnEnabledConnectionEvenWithoutSpotify() {
+        val enabled = mutableStateOf(false)
+        var selected = RecommendationProvider.YOUTUBE_MUSIC
+        compose.setContent {
+            MaterialTheme {
+                RecommendationProviderDialog(selected, spotifyConnected = false, onDismiss = {},
+                    onSelect = { selected = it }, assistantAvailable = enabled.value)
+            }
+        }
+        compose.onNodeWithText("WavTape Ai").assertIsNotEnabled()
+        compose.runOnIdle { enabled.value = true }
+        compose.onNodeWithText("WavTape Ai").assertIsEnabled().performClick()
+        assertEquals(RecommendationProvider.WAVTAPE_AI, selected)
+        compose.onNodeWithText("Spotify").assertIsNotEnabled()
+    }
 }

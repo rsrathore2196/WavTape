@@ -1,6 +1,7 @@
 package com.example.ui.viewmodel
 
 import androidx.compose.runtime.Immutable
+import com.example.assistant.AiShelf
 import com.example.data.model.MusicTrack
 import com.example.data.model.ServerHomeShelf
 import com.example.data.model.ServerHomeItem
@@ -112,6 +113,38 @@ internal fun applyPersonalQuickPicks(cards: List<HomeShelfPresentation>, tracks:
     val result = HomeShelfPresentation(previous?.key ?: "personal_quick_picks", shelf, ShelfLoadStatus.SUCCESS)
     return if (index < 0) listOf(result) + cards.filterNot { it.shelf == null && it.key == "native_initial_slot_0" }
     else cards.mapIndexed { position, card -> if (position == index) result else card }
+}
+
+internal fun applyAiShelfOrder(cards: List<HomeShelfPresentation>, ranked: List<MusicTrack>): List<HomeShelfPresentation> {
+    if (ranked.isEmpty()) return cards
+    val order = ranked.mapIndexed { index, track -> track.id to index }.toMap()
+    return cards.map { card ->
+        val shelf = card.shelf ?: return@map card
+        // Server-defined charts, release lists and named collections carry their own ordering.
+        val title = HomeShelfIdentity.title(shelf.title)
+        val personalized = listOf("for you", "recommended", "based on", "listen again", "your mix", "similar to")
+            .any(title::contains)
+        if (!personalized || shelf.nativeKind() == NativeShelfKind.MUSIC_VIDEOS || shelf.tracks.size < 2) return@map card
+        val tracks = shelf.tracks.sortedBy { order[it.id] ?: Int.MAX_VALUE }
+        if (tracks == shelf.tracks) return@map card
+        val songs = shelf.items.filterIsInstance<ServerHomeItem.Song>().sortedBy { order[it.track.id] ?: Int.MAX_VALUE }.iterator()
+        card.copy(shelf = shelf.copy(tracks = tracks, items = shelf.items.map { if (it is ServerHomeItem.Song) songs.next() else it }))
+    }
+}
+
+internal fun insertAiShelves(cards: List<HomeShelfPresentation>, shelves: List<AiShelf>): List<HomeShelfPresentation> {
+    if (shelves.isEmpty()) return cards
+    val used = HomeRecommendationPolicy.Recordings()
+    val themed = shelves.mapIndexedNotNull { index, shelf ->
+        val tracks = shelf.tracks.filter(used::add)
+        if (tracks.size < 2) return@mapIndexedNotNull null
+        val key = "wavtape_ai_shelf_$index"
+        HomeShelfPresentation(key, ServerHomeShelf(key, shelf.title, "Picked by WavTape Ai", tracks,
+            items = tracks.map { ServerHomeItem.Song(it) }), status = ShelfLoadStatus.SUCCESS)
+    }
+    val quick = cards.indexOfFirst { card -> card.shelf?.nativeKind() == NativeShelfKind.QUICK_PICKS }
+    val index = if (quick >= 0) quick + 1 else 0
+    return cards.take(index) + themed + cards.drop(index)
 }
 
 /** Apply the same filter to restored and fresh native rows while preserving explicit video shelves. */

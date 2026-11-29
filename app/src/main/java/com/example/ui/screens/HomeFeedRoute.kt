@@ -3,18 +3,26 @@ package com.example.ui.screens
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.XtremeMusicApp
+import com.example.BuildConfig
+import com.example.assistant.WavTapeAiDialog
+import com.example.connections.ConnectionStore
 import com.example.data.model.MusicTrack
 import com.example.data.repository.CatalogArtist
 import com.example.playback.PlayerUiState
 import com.example.ui.viewmodel.HomeViewModel
 import com.example.ui.viewmodel.MostListenedArtist
+import com.example.ui.viewmodel.PlayerViewModel
 import kotlinx.coroutines.awaitCancellation
 
 @Composable
@@ -44,7 +52,8 @@ internal fun HomeFeedRoute(
     onPlayArtistRadio: (MostListenedArtist) -> Unit,
     isStartingRadio: Boolean,
     onOpenCatalog: (com.example.data.repository.CatalogDestination) -> Unit = {},
-    prepareCoreTabs: suspend () -> Unit = {}
+    prepareCoreTabs: suspend () -> Unit = {},
+    assistantPlayer: PlayerViewModel? = null
 ) {
     val feed = retainedHomeFeed(prepareCoreTabs)
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -52,6 +61,20 @@ internal fun HomeFeedRoute(
         if (isVisible) lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             feed.setHomeVisible(true)
             try { awaitCancellation() } finally { feed.setHomeVisible(false) }
+        }
+    }
+    val context = LocalContext.current
+    var openAssistant: (() -> Unit)? = null
+    if (BuildConfig.WAVTAPE_AI_BETA && assistantPlayer != null) {
+        val store = remember(context) { ConnectionStore.get(context) }
+        val state by store.state.collectAsStateWithLifecycle()
+        var requested by remember { mutableStateOf(false) }
+        LaunchedEffect(isVisible, state.assistant.available, state.assistant.revision) {
+            if (!isVisible || !state.assistant.available) requested = false
+        }
+        if (state.assistant.available) {
+            openAssistant = { requested = true }
+            if (isVisible && requested) WavTapeAiDialog(store, state.assistant, assistantPlayer) { requested = false }
         }
     }
     HomeScreen(
@@ -68,6 +91,7 @@ internal fun HomeFeedRoute(
         onShuffleQuickPicks = onShuffleQuickPicks,
         onToggleFavorite = onToggleFavorite,
         onOpenSettings = onOpenSettings,
+        onOpenAssistant = openAssistant,
         onPlayInfiniteRadio = onPlayInfiniteRadio,
         onAddToQueue = onAddToQueue,
         onPlayArtistRadio = onPlayArtistRadio,

@@ -1,6 +1,7 @@
 package com.example.connections
 
 import android.content.Context
+import com.example.BuildConfig
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import com.example.data.remote.YouTubeAudioStreamService
@@ -20,7 +21,20 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
 
-internal enum class RecommendationProvider { YOUTUBE_MUSIC, SPOTIFY }
+internal enum class RecommendationProvider { YOUTUBE_MUSIC, SPOTIFY, WAVTAPE_AI }
+internal enum class AssistantVoice { FEMALE, MALE }
+
+internal data class AssistantConnection(
+    val key: String = "",
+    val revision: String = "",
+    val enabled: Boolean = false,
+    val voice: AssistantVoice = AssistantVoice.FEMALE,
+    val verified: Boolean = false
+) {
+    val connected get() = key.isNotBlank() && verified && revision.isNotBlank()
+    val available get() = BuildConfig.WAVTAPE_AI_BETA && enabled && connected
+    override fun toString() = "AssistantConnection(connected=$connected, enabled=$enabled)"
+}
 
 internal data class YouTubeConnection(val id: String, val name: String, val cookie: String,
     val visitor: String = "", val dataSyncId: String = "", val authUser: String = "0",
@@ -39,8 +53,18 @@ internal data class LastFmConnection(val apiKey: String = "", val secret: String
 }
 internal data class ConnectionState(val youtube: List<YouTubeConnection> = emptyList(), val selectedYouTube: String = "",
     val spotify: SpotifyConnection? = null, val lastFm: LastFmConnection = LastFmConnection(),
-    val recommendationProvider: RecommendationProvider = RecommendationProvider.YOUTUBE_MUSIC) {
+    val recommendationProvider: RecommendationProvider = RecommendationProvider.YOUTUBE_MUSIC,
+    val assistant: AssistantConnection = AssistantConnection()) {
     val activeYouTube get() = youtube.firstOrNull { it.id == selectedYouTube }
+
+    fun withAvailableProvider(): ConnectionState {
+        val available = when (recommendationProvider) {
+            RecommendationProvider.YOUTUBE_MUSIC -> true
+            RecommendationProvider.SPOTIFY -> spotify != null
+            RecommendationProvider.WAVTAPE_AI -> assistant.available
+        }
+        return if (available) this else copy(recommendationProvider = RecommendationProvider.YOUTUBE_MUSIC)
+    }
 }
 
 /** Authentication material is encrypted with the device Keystore and excluded from backups. */
@@ -80,17 +104,20 @@ internal class ConnectionStore internal constructor(context: Context) {
                 fm.optString("name"), fm.optBoolean("enabled", true), fm.optBoolean("now", true), fm.optBoolean("primary", true),
                 fm.optInt("min", 30), fm.optInt("percent", 50), fm.optInt("seconds", 240), fm.optString("pending"))
             encrypted = prefs
-            val provider = if (spotify != null && root.optString("recommendationProvider") == RecommendationProvider.SPOTIFY.name)
-                RecommendationProvider.SPOTIFY else RecommendationProvider.YOUTUBE_MUSIC
-            publish(ConnectionState(sessions, root.optString("active"), spotify, lastFm, provider))
+            val provider = RecommendationProvider.entries.firstOrNull { it.name == root.optString("recommendationProvider") }
+                ?: RecommendationProvider.YOUTUBE_MUSIC
+            val ai = root.optJSONObject("assistant") ?: JSONObject()
+            val voice = AssistantVoice.entries.firstOrNull { it.name == ai.optString("voice") } ?: AssistantVoice.FEMALE
+            val assistant = AssistantConnection(ai.optString("key"), ai.optString("revision"), ai.optBoolean("enabled"),
+                voice, ai.optBoolean("verified"))
+            publish(ConnectionState(sessions, root.optString("active"), spotify, lastFm, provider, assistant).withAvailableProvider())
             loaded = true
         }
     }
     suspend fun change(transform: (ConnectionState) -> ConnectionState) = withContext(Dispatchers.IO) {
         load()
         lock.withLock {
-            val updated = transform(_state.value)
-            val next = if (updated.spotify == null) updated.copy(recommendationProvider = RecommendationProvider.YOUTUBE_MUSIC) else updated
+            val next = transform(_state.value).withAvailableProvider()
             if (next == _state.value) return@withLock
             val fm = next.lastFm
             val root = JSONObject().put("active", next.selectedYouTube)
@@ -102,6 +129,8 @@ internal class ConnectionStore internal constructor(context: Context) {
                     .put("name", fm.username).put("enabled", fm.enabled).put("now", fm.nowPlaying).put("primary", fm.primaryArtistOnly)
                     .put("min", fm.minDurationSeconds).put("percent", fm.thresholdPercent).put("seconds", fm.thresholdSeconds)
                     .put("pending", fm.pendingToken))
+            next.assistant.let { root.put("assistant", JSONObject().put("key", it.key).put("revision", it.revision)
+                .put("enabled", it.enabled).put("verified", it.verified).put("voice", it.voice.name)) }
             next.spotify?.let { root.put("spotify", JSONObject().put("cookie", it.cookie).put("bearer", it.bearer)
                 .put("expires", it.expiresAt).put("name", it.name).put("client", it.clientToken).put("connectionId", it.connectionId)) }
             check(encrypted!!.edit().putString("connections", root.toString()).commit()) { "Could not save connection" }

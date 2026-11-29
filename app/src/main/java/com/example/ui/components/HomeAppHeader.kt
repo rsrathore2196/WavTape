@@ -13,6 +13,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.AbsoluteRoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -65,9 +67,10 @@ internal fun TabHeaderScaffold(
 }
 
 @Composable
-internal fun HomeAppHeader(onOpenSettings: (() -> Unit)?, modifier: Modifier = Modifier, headerTag: String = "home_fixed_header") {
+internal fun HomeAppHeader(onOpenSettings: (() -> Unit)?, modifier: Modifier = Modifier, headerTag: String = "home_fixed_header",
+    onOpenAssistant: (() -> Unit)? = null) {
     GlassHeaderSurface(modifier, headerTag) {
-        HomeHeaderContent(onOpenSettings)
+        HomeHeaderContent(onOpenSettings, onOpenAssistant)
     }
 }
 
@@ -103,9 +106,8 @@ private fun GlassHeaderSurface(modifier: Modifier = Modifier, headerTag: String,
 }
 
 @Composable
-private fun HomeHeaderContent(onOpenSettings: (() -> Unit)?) {
+private fun HomeHeaderContent(onOpenSettings: (() -> Unit)?, onOpenAssistant: (() -> Unit)?) {
     val colors = LocalAppColors.current
-    val settingsIconTint = if (colors.isDark) Color.White else Color(0xFF0E1117)
     Row(Modifier.widthIn(max = 640.dp).fillMaxWidth().statusBarsPadding()
         .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -124,39 +126,48 @@ private fun HomeHeaderContent(onOpenSettings: (() -> Unit)?) {
                 adaptForLightSurface = !colors.isDark
             )
         }
+        if (onOpenAssistant != null) HomeHeaderAction(Icons.Default.AutoAwesome, stringResource(R.string.assistant_name),
+            "top_assistant_button", onOpenAssistant)
+        HomeHeaderAction(Icons.Outlined.Settings, stringResource(R.string.nav_settings), "top_settings_button") { onOpenSettings?.invoke() }
+    }
+}
+
+@Composable
+private fun HomeHeaderAction(icon: ImageVector, label: String, tag: String, onClick: () -> Unit) {
+    val colors = LocalAppColors.current
+    val tint = if (colors.isDark) Color.White else Color(0xFF0E1117)
+    Box(
+        Modifier
+            .size(48.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onClick)
+            .testTag(tag),
+        contentAlignment = Alignment.Center
+    ) {
         Box(
             Modifier
-                .size(48.dp)
-                .clip(CircleShape)
-                .clickable { onOpenSettings?.invoke() }
-                .testTag("top_settings_button"),
+                .size(40.dp)
+                .xtremeLiquidGlassBackground(
+                    shape = CircleShape,
+                    floatingDock = true,
+                    surfaceTintAlpha = .02f,
+                    tintColor = colors.primaryAccent,
+                    borderWidth = 0.8.dp,
+                    elevation = 16.dp,
+                    appColors = colors,
+                    backdrop = LocalTabHeaderBackdrop.current,
+                    baseFillAlpha = if (colors.isDark) .32f else .30f,
+                    neutralFinish = true
+                )
+                .testTag("${tag}_surface"),
             contentAlignment = Alignment.Center
         ) {
-            Box(
-                Modifier
-                    .size(40.dp)
-                    .xtremeLiquidGlassBackground(
-                        shape = CircleShape,
-                        floatingDock = true,
-                        surfaceTintAlpha = .02f,
-                        tintColor = colors.primaryAccent,
-                        borderWidth = 0.8.dp,
-                        elevation = 16.dp,
-                        appColors = colors,
-                        backdrop = LocalTabHeaderBackdrop.current,
-                        baseFillAlpha = if (colors.isDark) .32f else .30f,
-                        neutralFinish = true
-                    )
-                    .testTag("top_settings_button_surface"),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    Icons.Outlined.Settings,
-                    stringResource(R.string.nav_settings),
-                    tint = settingsIconTint,
-                    modifier = Modifier.size(21.dp)
-                )
-            }
+            Icon(
+                icon,
+                label,
+                tint = tint,
+                modifier = Modifier.size(21.dp)
+            )
         }
     }
 }

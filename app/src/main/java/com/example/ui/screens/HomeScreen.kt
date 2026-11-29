@@ -226,7 +226,8 @@ fun HomeScreen(
     onOpenCatalog: (CatalogDestination) -> Unit = {},
     onPlayArtistRadio: ((MostListenedArtist) -> Unit)? = null,
     isStartingRadio: Boolean = false,
-    onShuffleQuickPicks: (MusicTrack, List<MusicTrack>) -> Unit = onTrackClick
+    onShuffleQuickPicks: (MusicTrack, List<MusicTrack>) -> Unit = onTrackClick,
+    onOpenAssistant: (() -> Unit)? = null
 ) {
     val isRefreshing by homeViewModel.isRefreshing.collectAsStateWithLifecycle()
     val scrollMonitor: (Any, Boolean) -> Unit = remember(homeViewModel) {
@@ -252,6 +253,7 @@ fun HomeScreen(
             onShuffleQuickPicks = onShuffleQuickPicks,
             onToggleFavorite = onToggleFavorite,
             onOpenSettings = onOpenSettings,
+            onOpenAssistant = onOpenAssistant,
             onPlayInfiniteRadio = onPlayInfiniteRadio,
             onPlayArtistRadio = onPlayArtistRadio,
             onAddToQueue = onAddToQueue,
@@ -275,6 +277,7 @@ fun HomeScreenContent(
     onTrackClick: (MusicTrack, List<MusicTrack>) -> Unit,
     onToggleFavorite: (MusicTrack) -> Unit,
     onOpenSettings: (() -> Unit)? = null,
+    onOpenAssistant: (() -> Unit)? = null,
     onPlayInfiniteRadio: ((MusicTrack?) -> Unit)? = null,
     onAddToQueue: ((MusicTrack) -> Unit)? = null,
     mostListenedArtists: List<MostListenedArtist> = emptyList(),
@@ -323,7 +326,8 @@ fun HomeScreenContent(
     val nativeCards = homeViewModel?.serverCards?.collectAsStateWithLifecycle()?.value
         ?: remember(serverShelves) { serverShelves.map { HomeShelfPresentation("server_shelf_${it.id}", it, ShelfLoadStatus.SUCCESS) } }
     val artworkActive = LocalArtworkRequestsActive.current
-    val effectiveHeroSeed = currentTrack ?: homeViewModel?.heroSeedTrack?.collectAsStateWithLifecycle()?.value ?: heroSeedTrack
+    val aiRadioSeed = homeViewModel?.aiRadioSeed?.collectAsStateWithLifecycle(initialValue = null)?.value
+    val effectiveHeroSeed = aiRadioSeed ?: currentTrack ?: homeViewModel?.heroSeedTrack?.collectAsStateWithLifecycle()?.value ?: heroSeedTrack
     LaunchedEffect(homeViewModel, listState, artworkActive) {
         if (homeViewModel == null) return@LaunchedEffect
         if (!artworkActive) { homeViewModel.setArtistSectionRelevant(false); return@LaunchedEffect }
@@ -358,7 +362,7 @@ fun HomeScreenContent(
     androidx.compose.runtime.CompositionLocalProvider(com.example.ui.util.LocalHomeThumbnailLoading provides true) {
     com.example.ui.components.TabHeaderScaffold(
         modifier = modifier.fillMaxSize().background(screenBg),
-        header = { HomeAppHeader(onOpenSettings = onOpenSettings) }
+        header = { HomeAppHeader(onOpenSettings = onOpenSettings, onOpenAssistant = onOpenAssistant) }
     ) { headerInsets ->
         val headerInset = headerInsets.calculateTopPadding()
         HomePullRefreshOverscrollLayout(

@@ -389,7 +389,8 @@ fun MainNavigationScaffold(
                                 onPlayArtistRadio = viewModel::playArtistRadio,
                                 isStartingRadio = viewModel.startingHomeRadio.collectAsStateWithLifecycle().value,
                                 onAddToQueue = onHomeAddToQueue,
-                                prepareCoreTabs = viewModel::prepareStartupTabs
+                                prepareCoreTabs = viewModel::prepareStartupTabs,
+                                assistantPlayer = viewModel
                             )
                             1 -> {
                                 val searchState by viewModel.searchState.collectAsStateWithLifecycle()

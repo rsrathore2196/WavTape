@@ -5,6 +5,7 @@ package com.example.ui.screens.settings
 import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -37,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.connections.*
 import com.example.R
+import com.example.BuildConfig
 import com.example.ui.theme.LocalAppColors
 import kotlinx.coroutines.*
 
@@ -73,7 +75,7 @@ fun AccountsConnectionsPage(modifier: Modifier = Modifier) {
                 store.change { it.copy(recommendationProvider = provider) }
                 recommendationDialog = false
             }
-        })
+        }, assistantAvailable = state.assistant.available)
     library?.let { provider ->
         ConnectedLibraryPage(provider, modifier)
         BackHandler { library = null }
@@ -92,6 +94,7 @@ fun AccountsConnectionsPage(modifier: Modifier = Modifier) {
         item {
             RecommendationProviderRow(state.recommendationProvider, ready) { recommendationDialog = true }
         }
+        if (BuildConfig.WAVTAPE_AI_BETA) item { WavTapeAiSettings(store, state.assistant, ready) }
         item { ConnectionCard(ConnectionService.YouTube, "Your playlists, saved albums and liked songs") {
             if (state.youtube.isEmpty()) Text("Not connected", color = colors.textSecondary)
             state.youtube.forEach { account ->
@@ -186,11 +189,13 @@ fun AccountsConnectionsPage(modifier: Modifier = Modifier) {
 private fun RecommendationProvider.labelRes() = when (this) {
     RecommendationProvider.YOUTUBE_MUSIC -> R.string.recommendation_provider_youtube
     RecommendationProvider.SPOTIFY -> R.string.recommendation_provider_spotify
+    RecommendationProvider.WAVTAPE_AI -> R.string.assistant_name
 }
 
 private fun RecommendationProvider.service(): ConnectionService = when (this) {
     RecommendationProvider.YOUTUBE_MUSIC -> ConnectionService.YouTube
     RecommendationProvider.SPOTIFY -> ConnectionService.Spotify
+    RecommendationProvider.WAVTAPE_AI -> ConnectionService.WavTapeAi
 }
 
 @Composable
@@ -219,7 +224,7 @@ internal fun RecommendationProviderRow(provider: RecommendationProvider, enabled
 
 @Composable
 internal fun RecommendationProviderDialog(selected: RecommendationProvider, spotifyConnected: Boolean,
-    onDismiss: () -> Unit, onSelect: (RecommendationProvider) -> Unit) {
+    onDismiss: () -> Unit, onSelect: (RecommendationProvider) -> Unit, assistantAvailable: Boolean = false) {
     val colors = LocalAppColors.current
     AlertDialog(onDismissRequest = onDismiss, shape = RoundedCornerShape(24.dp),
         containerColor = colors.cardBackgroundElevated,
@@ -227,13 +232,17 @@ internal fun RecommendationProviderDialog(selected: RecommendationProvider, spot
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(R.string.recommendation_provider_summary), color = colors.textSecondary)
-                RecommendationProvider.entries.forEach { provider ->
+                RecommendationProvider.entries.filter { it != RecommendationProvider.WAVTAPE_AI || BuildConfig.WAVTAPE_AI_BETA }.forEach { provider ->
                     val service = provider.service()
-                    val enabled = provider == RecommendationProvider.YOUTUBE_MUSIC || spotifyConnected
-                    val subtitle = when {
-                        provider == RecommendationProvider.YOUTUBE_MUSIC -> R.string.recommendation_provider_youtube_summary
-                        enabled -> R.string.recommendation_provider_spotify_summary
-                        else -> R.string.recommendation_provider_spotify_connect
+                    val enabled = when (provider) {
+                        RecommendationProvider.YOUTUBE_MUSIC -> true
+                        RecommendationProvider.SPOTIFY -> spotifyConnected
+                        RecommendationProvider.WAVTAPE_AI -> assistantAvailable
+                    }
+                    val subtitle = when (provider) {
+                        RecommendationProvider.YOUTUBE_MUSIC -> R.string.recommendation_provider_youtube_summary
+                        RecommendationProvider.SPOTIFY -> if (enabled) R.string.recommendation_provider_spotify_summary else R.string.recommendation_provider_spotify_connect
+                        RecommendationProvider.WAVTAPE_AI -> if (enabled) R.string.assistant_provider_summary else R.string.assistant_provider_disabled
                     }
                     Surface(color = if (selected == provider) connectionSurface(service) else Color.Transparent,
                         shape = RoundedCornerShape(14.dp),
@@ -258,17 +267,19 @@ internal fun RecommendationProviderDialog(selected: RecommendationProvider, spot
 }
 
 @Composable
-private fun ConnectionCard(service: ConnectionService, subtitle: String, content: @Composable ColumnScope.() -> Unit) {
+internal fun ConnectionCard(service: ConnectionService, subtitle: String, title: String = service.title, onOpen: (() -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit) {
     val colors = LocalAppColors.current
     CompositionLocalProvider(LocalConnectionService provides service) {
+        val interaction = onOpen?.let { Modifier.clickable(onClick = it) } ?: Modifier
         Surface(shape = RoundedCornerShape(24.dp), color = connectionSurface(service),
             border = BorderStroke(1.dp, service.accent.copy(alpha = .4f)),
-            modifier = Modifier.fillMaxWidth().testTag("connection_card_${service.name.lowercase()}")) {
+            modifier = Modifier.fillMaxWidth().then(interaction).testTag("connection_card_${service.name.lowercase()}")) {
             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     ConnectionServiceIcon(service, size = 44.dp)
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(service.title, color = colors.textPrimary, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text(title, color = colors.textPrimary, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         Text(subtitle, color = colors.textSecondary, style = MaterialTheme.typography.bodySmall)
                     }
                 }
