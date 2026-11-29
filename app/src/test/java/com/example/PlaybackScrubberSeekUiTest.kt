@@ -297,6 +297,33 @@ class PlaybackScrubberSeekUiTest {
         assertTrue("The glow should be visible beyond the solid stroke", red(redImage, tip, glowRow) > 15)
         val unplayed = redImage.width * 4 / 5
         assertEquals("The glow should not tint the unplayed portion", red(redImage, unplayed, center), blue(redImage, unplayed, center))
+
+        // Tip center must be a brighter glowing glossy highlight with NO round black dot.
+        val thumbCenterY = (redImage.height / 2f - with(compose.density) { 2.75.dp.toPx() }).toInt()
+        val tipRed = red(redImage, tip, thumbCenterY)
+        val tipGreen = (redImage.getRGB(tip, thumbCenterY) ushr 8) and 0xff
+        val tipBlue = blue(redImage, tip, thumbCenterY)
+        assertTrue("Tip center must be bright with no black dot (r=$tipRed, g=$tipGreen, b=$tipBlue)",
+            tipRed > 220 && tipGreen > 170 && tipBlue > 170)
+        assertTrue("Tip should be brighter than the mid-track played stroke",
+            tipRed + tipGreen + tipBlue > red(redImage, x, center) + ((redImage.getRGB(x, center) ushr 8) and 0xff) + blue(redImage, x, center) + 80)
+    }
+
+    @Test fun neutralScrubberTipIsBrightAndGlossyWithoutABlackCenterDot() {
+        compose.setContent { MaterialTheme {
+            WavyScrubberBar({ .50f }, false, {}, {}, {}, isDark = true, artworkColor = null,
+                modifier = Modifier.width(300.dp).background(Color.Black))
+        } }
+        val image = captureScrubber()
+        val inset = with(compose.density) { 16.dp.toPx() }
+        val tip = (inset + (image.width - 2 * inset) * .50f).toInt()
+        val thumbCenterY = (image.height / 2f - with(compose.density) { 2.75.dp.toPx() }).toInt()
+        val rgb = image.getRGB(tip, thumbCenterY)
+        val r = (rgb ushr 16) and 0xff
+        val g = (rgb ushr 8) and 0xff
+        val b = rgb and 0xff
+        assertTrue("Neutral tip center must not render a dark dot (r=$r, g=$g, b=$b)",
+            r > 235 && g > 235 && b > 235)
     }
 
     @OptIn(ExperimentalRoborazziApi::class)

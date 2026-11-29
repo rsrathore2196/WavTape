@@ -207,16 +207,21 @@ internal fun prepareUpcomingPlayerArtwork(
 
 private suspend fun cachePlayerBackdrop(context: Context, track: MusicTrack, artwork: SuccessResult,
     fullRequest: ImageRequest?, urgent: () -> Boolean = { false }) {
-    if (!OtherSettingsPreferences.isDynamicGlassEnabled(context)) return
     val appearance = OtherSettingsPreferences.playerExperienceSettings(context)
-    if (!appearance.dynamicAlbumGlow || !LiquidGlassDeviceCapability.resolveEffectiveProfile(
-            context, OtherSettingsPreferences.getLiquidGlassProfile(context)).supportsDynamicGlass) return
+    val prepareBackdrop = OtherSettingsPreferences.isDynamicGlassEnabled(context) &&
+        appearance.dynamicAlbumGlow &&
+        LiquidGlassDeviceCapability.resolveEffectiveProfile(
+            context, OtherSettingsPreferences.getLiquidGlassProfile(context)
+        ).supportsDynamicGlass
+    if (!prepareBackdrop && !appearance.adaptAlbumArtAccent) return
     val effect = appearance.playerEffect
     fun key(url: String) = playerEffectPaletteKey(playerPaletteKey(track, true, Color.White, Color.Black, url), effect)
     try {
         val selectedKey = key(artwork.request.data.toString())
         val bitmap = (artwork.drawable as? BitmapDrawable)?.bitmap ?: return
-        val colors = prepareDecodedPlayerArtworkColors(selectedKey, bitmap, urgent, effect) ?: return
+        val colors = prepareDecodedPlayerArtworkColors(
+            selectedKey, bitmap, urgent, effect, includeBackdrop = prepareBackdrop
+        ) ?: return
         currentCoroutineContext().ensureActive()
         // An early sample supplies a fallback until the actual full-size source is known.
         for (alias in setOfNotNull(key(track.coverUrl), fullRequest?.let { key(it.data.toString()) })) {
@@ -292,6 +297,79 @@ internal suspend fun prepareDecodedPlayerArtworkColors(key: String, bitmap: Bitm
             finally { if (sample !== scaled) sample.recycle() }
         } finally { if (scaled !== bitmap) scaled.recycle() }
     }
+}
+
+/**
+ * Observes (and if needed, extracts via a lightweight thumbnail sample) the current track's
+ * album art scrubber color for global "Adapt Album Art Accent" theming.
+ */
+@Composable
+internal fun rememberAdaptedAlbumArtAccent(track: MusicTrack?, enabled: Boolean): Color? {
+    var lastAccent by remember { mutableStateOf<Color?>(null) }
+    if (!enabled) {
+        if (lastAccent != null) lastAccent = null
+        return null
+    }
+    if (track == null) {
+        if (lastAccent != null) lastAccent = null
+        return null
+    }
+
+    val context = LocalContext.current
+    val resolvedCover by selectedPlayerCover.collectAsState()
+    val coverUrl = remember(track, resolvedCover) {
+        resolvedCover?.takeIf { it.identity == playerCoverIdentity(track) }?.url
+            ?: cachedPlayerCover(track)?.url
+            ?: track.coverUrl
+    }
+    val keys = remember(track.id, track.title, track.artist, track.album, track.coverUrl, coverUrl) {
+        val primary = playerPaletteKey(track, true, Color.White, Color.Black, coverUrl)
+        val raw = playerPaletteKey(track, true, Color.White, Color.Black, track.coverUrl)
+        val preview = playerPreviewPaletteKey(track)
+        listOf(
+            primary,
+            playerEffectPaletteKey(primary, PlayerEffect.LEGACY),
+            raw,
+            playerEffectPaletteKey(raw, PlayerEffect.LEGACY),
+            "scrubber-v2:$primary",
+            "scrubber-v2:$raw",
+            preview,
+            playerEffectPaletteKey(preview, PlayerEffect.LEGACY)
+        ).distinct().toTypedArray()
+    }
+    val initial = remember(keys) { TrackPaletteCache.colorsForArtwork(*keys) }
+    val cachedColors by remember(keys) { TrackPaletteCache.observeArtwork(*keys) }.collectAsState(initial)
+
+    LaunchedEffect(track.id, coverUrl, cachedColors == null) {
+        if (cachedColors != null || coverUrl.isBlank()) return@LaunchedEffect
+        val key = "scrubber-v2:${playerPaletteKey(track, true, Color.White, Color.Black, coverUrl)}"
+        if (TrackPaletteCache.get(key) != null) return@LaunchedEffect
+        try {
+            val request = buildOptimizedImageRequest(
+                context = context,
+                url = coverUrl,
+                targetSize = ImageConfig.PALETTE_THUMBNAIL_SIZE,
+                track = track,
+                currentTrack = true
+            ).newBuilder()
+                .size(ImageConfig.PALETTE_THUMBNAIL_SIZE)
+                .scale(Scale.FIT)
+                .allowHardware(false)
+                .bitmapConfig(Bitmap.Config.ARGB_8888)
+                .build()
+            val result = withContext(AppDispatchers.Io) {
+                context.imageLoader.execute(request) as? SuccessResult
+            } ?: return@LaunchedEffect
+            val bitmap = (result.drawable as? BitmapDrawable)?.bitmap ?: return@LaunchedEffect
+            prepareDecodedPlayerArtworkColors(key, bitmap, urgent = { true }, includeBackdrop = false)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) { /* Leave previous accent intact if extraction fails. */ }
+    }
+
+    val extracted = cachedColors?.scrubberColor
+    if (extracted != null) lastAccent = extracted
+    return extracted ?: lastAccent.takeIf { coverUrl.isNotBlank() }
 }
 
 /** Show the native cover immediately; resolve a landscape shelf image to song art while visible. */

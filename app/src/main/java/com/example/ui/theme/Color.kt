@@ -65,6 +65,7 @@ data class AppThemeColors(
     val dividerColor: Color,
     val dynamicGlassEnabled: Boolean = true,
     val dynamicAlbumGlow: Boolean = true,
+    val adaptAlbumArtAccent: Boolean = false,
     val highContrastTypography: Boolean = false,
     val neutralSurfaces: Boolean = false,
     val settingsSurface: Boolean = false,

@@ -268,6 +268,77 @@ private fun ThemesAppUiOverview(
 
         Spacer(modifier = Modifier.height(16.dp))
 
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .liquidGlassCard(
+                    appColors,
+                    shape = RoundedCornerShape(22.dp),
+                    elevation = 6.dp,
+                    translucency = 0.82f,
+                    tintAccent = false
+                )
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 56.dp)
+                    .padding(horizontal = 16.dp, vertical = 14.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(accentColor.copy(alpha = if (isDarkMode) 0.18f else 0.12f))
+                        .border(1.dp, accentColor.copy(alpha = 0.28f), RoundedCornerShape(12.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Palette,
+                        contentDescription = null,
+                        tint = accentColor,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(14.dp))
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 12.dp)
+                ) {
+                    Text(
+                        text = "Adapt Album Art Accent",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = appColors.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "Applies the playing album art color with a brighter gradient tone across buttons, pills, switches, and icons",
+                        fontSize = 11.5.sp,
+                        color = appColors.textMuted
+                    )
+                }
+
+                com.example.ui.theme.AccentSwitch(
+                    checked = playerExperience.adaptAlbumArtAccent,
+                    onCheckedChange = {
+                        com.example.data.local.OtherSettingsPreferences.setAdaptAlbumArtAccent(settingsContext, it)
+                    },
+                    colors = liquidGlassSwitchColors(appColors),
+                    modifier = Modifier.testTag("switch_adapt_album_art_accent")
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
         var showFontStyleDialog by remember { mutableStateOf(false) }
 
         if (showFontStyleDialog) {

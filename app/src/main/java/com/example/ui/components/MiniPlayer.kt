@@ -131,18 +131,23 @@ fun MiniPlayer(
     val buttonContentColor = appColors.onAccentGradient
     val imageRequest = rememberOptimizedImageRequest(track = track, targetSize = ImageConfig.MINI_PLAYER_SIZE)
     val prepareReflection = LocalDynamicGlassEnabled.current && appColors.dynamicAlbumGlow
+    val prepareAccentOnly = !prepareReflection && appColors.adaptAlbumArtAccent
     val effect = LocalPlayerEffect.current
     val previewKey = remember(track.id, track.title, track.artist, track.album, track.coverUrl, effect) {
         playerEffectPaletteKey(playerPreviewPaletteKey(track), effect)
     }
-    LaunchedEffect(previewKey, morphArtwork, prepareReflection) {
+    LaunchedEffect(previewKey, morphArtwork, prepareReflection, prepareAccentOnly) {
         val bitmap = morphArtwork?.asAndroidBitmap() ?: return@LaunchedEffect
         val fullKey = playerEffectPaletteKey(playerPaletteKey(track, true, Color.White, Color.Black), effect)
-        if (!prepareReflection || TrackPaletteCache.get(fullKey)?.hasBackdrop == true)
+        if (!prepareReflection && !prepareAccentOnly) return@LaunchedEffect
+        if (prepareReflection && TrackPaletteCache.get(fullKey)?.hasBackdrop == true) return@LaunchedEffect
+        if (prepareAccentOnly && (TrackPaletteCache.get(fullKey) != null || TrackPaletteCache.get(previewKey) != null))
             return@LaunchedEffect
         try {
             // The dock already has a bitmap, even if finding verified album art is still in progress.
-            prepareDecodedPlayerArtworkColors(previewKey, bitmap, urgent = { true }, effect = effect)
+            prepareDecodedPlayerArtworkColors(
+                previewKey, bitmap, urgent = { true }, effect = effect, includeBackdrop = prepareReflection
+            )
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (_: Exception) { /* The native artwork remains visible if reflection preparation fails. */ }

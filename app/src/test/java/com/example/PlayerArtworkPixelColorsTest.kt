@@ -124,4 +124,47 @@ class PlayerArtworkPixelColorsTest {
         assertEquals(expectedRatio, colors.accentColor.green / colors.accentColor.red, .005f)
         assertEquals(expectedRatio, colors.vibrantColor.green / colors.vibrantColor.red, .005f)
     }
+
+    @Test fun scrubberColorExtractsVibrantCenterSubjectFromDarkAlbumArt() {
+        val neonCyan = 0xff00d4ff.toInt()
+        val colors = sample(0xff0b0b0d.toInt()) { pixels ->
+            for (y in 34 until 86) for (x in 34 until 86) pixels[y * size + x] = neonCyan
+        }
+        // Backdrop stays dark for legibility, while scrubberColor extracts the cyan subject in a softer luminous tone.
+        assertTrue(colors.dominantColor.luminance() < 0.05f)
+        assertTrue("Scrubber color should adapt to the cyan subject", colors.scrubberColor.blue > colors.scrubberColor.red + 0.35f)
+        assertTrue("Scrubber color should remain luminous", colors.scrubberColor.green > colors.scrubberColor.red + 0.25f)
+        // Saturation is softened (not harsh raw neon 0.0 red channel).
+        assertTrue("Scrubber color should be softened rather than overly neon", colors.scrubberColor.red > 0.20f)
+    }
+
+    @Test fun scrubberColorMatchesAcrossFullAndSimpleExtractionAndStaysNeutralForMonochrome() {
+        val crimson = 0xffd32f2f.toInt()
+        val pixels = IntArray(size * size) { 0xff121212.toInt() }.also { p ->
+            for (y in 25 until 95) for (x in 25 until 95) p[y * size + x] = crimson
+        }
+        val full = extractPlayerArtworkColors(pixels, size, size)!!
+        val simple = extractPlayerArtworkColors(pixels, size, size, includeBackdrop = false)!!
+        assertEquals(full.scrubberColor, simple.scrubberColor)
+        assertTrue(full.scrubberColor.red > full.scrubberColor.green + 0.25f)
+        assertTrue(full.scrubberColor.red > full.scrubberColor.blue + 0.25f)
+
+        val mono = sample(0xff141414.toInt())
+        assertEquals(mono.scrubberColor.red, mono.scrubberColor.green, 0.001f)
+        assertEquals(mono.scrubberColor.red, mono.scrubberColor.blue, 0.001f)
+    }
+
+    @Test fun adaptAlbumArtAccentAppliesAlbumColorWithBrighterGradientTone() {
+        val magenta = sample(0xffd81b9c.toInt()).scrubberColor
+        val (darkPrimary, darkSecondary) = com.example.ui.util.adaptAlbumArtAccentForTheme(magenta, isDark = true)
+        assertEquals(magenta, darkPrimary)
+        assertTrue("Secondary gradient tone should be brighter than primary in dark mode",
+            darkSecondary.luminance() > darkPrimary.luminance() + 0.12f)
+
+        val (lightPrimary, lightSecondary) = com.example.ui.util.adaptAlbumArtAccentForTheme(magenta, isDark = false)
+        assertTrue("Light mode primary stays readable on bright surfaces", lightPrimary.luminance() < 0.35f)
+        assertTrue("Light mode secondary gradient tone is brighter than primary",
+            lightSecondary.luminance() > lightPrimary.luminance() + 0.08f)
+    }
 }
+

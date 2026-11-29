@@ -111,6 +111,7 @@ data class ExtractedTrackColors(
     val vibrantColor: Color = accentColor,
     val topEdgeColor: Color = dominantColor,
     val bottomEdgeColor: Color = dominantColor,
+    val scrubberColor: Color = accentColor,
     val colorField: ArtworkColorField? = null,
     val legacyColorField: LegacyArtworkColorField? = null,
     internal val popupSample: PlayerArtworkSample? = null
@@ -141,8 +142,14 @@ object TrackPaletteCache {
                         json.keys().asSequence().take(MAX_ENTRIES).mapNotNull { key ->
                             val item = json.optJSONArray(key) ?: return@mapNotNull null
                             runCatching {
-                                key to ExtractedTrackColors(Color(item.getInt(0)), Color(item.getInt(1)), Color(item.getInt(2)),
-                                    Color(item.optInt(3, item.getInt(0))), Color(item.optInt(4, item.getInt(0))))
+                                key to ExtractedTrackColors(
+                                    Color(item.getInt(0)),
+                                    Color(item.getInt(1)),
+                                    Color(item.getInt(2)),
+                                    Color(item.optInt(3, item.getInt(0))),
+                                    Color(item.optInt(4, item.getInt(0))),
+                                    Color(item.optInt(5, item.getInt(1)))
+                                )
                             }.getOrNull()
                         }.toList()
                     }
@@ -165,7 +172,8 @@ object TrackPaletteCache {
                     val json = org.json.JSONObject()
                     snapshot.forEach { (key, c) -> json.put(key, org.json.JSONArray().put(c.dominantColor.toArgb())
                         .put(c.accentColor.toArgb()).put(c.vibrantColor.toArgb())
-                        .put(c.topEdgeColor.toArgb()).put(c.bottomEdgeColor.toArgb())) }
+                        .put(c.topEdgeColor.toArgb()).put(c.bottomEdgeColor.toArgb())
+                        .put(c.scrubberColor.toArgb())) }
                     json.toString().toByteArray()
                     }
                     val stream = storage.startWrite()

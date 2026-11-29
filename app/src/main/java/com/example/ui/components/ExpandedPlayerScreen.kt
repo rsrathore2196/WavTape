@@ -629,15 +629,25 @@ fun ExpandedPlayerScreen(
                     bitmap, urgent = { isScreenVisible }, effect = playerEffect)
             } else {
                 // A palette-only sample gives the scrubber its tint even on the lightest rendering profile.
-                scrubberCoverColor = com.example.ui.util.prepareDecodedPlayerArtworkColors("scrubber:$resolvedKey",
-                    bitmap, urgent = { isScreenVisible }, includeBackdrop = false)?.accentColor
+                scrubberCoverColor = com.example.ui.util.prepareDecodedPlayerArtworkColors("scrubber-v2:$resolvedKey",
+                    bitmap, urgent = { isScreenVisible }, includeBackdrop = false)?.scrubberColor
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) { /* A failed backdrop sample leaves the foreground cover intact. */ }
     }
-    val scrubberArtworkColor = if (prepareArtworkBackdrop) cachedColors?.accentColor
-        else scrubberCoverColor ?: cachedColors?.accentColor
+    val rawScrubberArtworkColor = if (prepareArtworkBackdrop) cachedColors?.scrubberColor
+        else scrubberCoverColor ?: cachedColors?.scrubberColor
+    var lastScrubberArtworkColor by remember { mutableStateOf<Color?>(null) }
+    if (rawScrubberArtworkColor != null) lastScrubberArtworkColor = rawScrubberArtworkColor
+    val effectiveScrubberArtworkColor = rawScrubberArtworkColor
+        ?: lastScrubberArtworkColor.takeIf { track.coverUrl.isNotBlank() }
+    val animatedScrubberColor = animateColorAsState(
+        targetValue = effectiveScrubberArtworkColor ?: appColors.primaryAccent,
+        animationSpec = tween(480, easing = LinearOutSlowInEasing),
+        label = "scrubber_artwork_color"
+    )
+    val scrubberArtworkColor = effectiveScrubberArtworkColor?.let { animatedScrubberColor.value }
 
     val animatedDominantColor = animateColorAsState(
         targetValue = cachedColors?.dominantColor ?: appColors.cardBackgroundElevated,

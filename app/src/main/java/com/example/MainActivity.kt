@@ -24,8 +24,10 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import androidx.core.content.ContextCompat
 import androidx.compose.runtime.getValue
@@ -222,6 +224,27 @@ class MainActivity : ComponentActivity() {
                 playerViewModel.setResolvedDarkMode(effectiveDark)
             }
 
+            val adaptAlbumArtAccent by androidx.compose.runtime.remember(this@MainActivity) {
+                com.example.data.local.OtherSettingsPreferences
+                    .observePlayerExperience(this@MainActivity)
+                    .map { it.adaptAlbumArtAccent }
+                    .distinctUntilChanged()
+            }.collectAsStateWithLifecycle(
+                initialValue = com.example.data.local.OtherSettingsPreferences
+                    .playerExperienceSettings(this@MainActivity).adaptAlbumArtAccent
+            )
+            val currentAccentTrack by androidx.compose.runtime.remember(playerViewModel) {
+                playerViewModel.navigationPlayerUiState
+                    .map { it.currentTrack }
+                    .distinctUntilChanged()
+            }.collectAsStateWithLifecycle(
+                initialValue = playerViewModel.navigationPlayerUiState.value.currentTrack
+            )
+            val adaptedAlbumArtAccent = com.example.ui.util.rememberAdaptedAlbumArtAccent(
+                track = currentAccentTrack,
+                enabled = adaptAlbumArtAccent
+            )
+
             MyApplicationTheme(
                 darkTheme = effectiveDark,
                 customThemeState = androidx.compose.runtime.remember(themeSelection, effectiveDark) {
@@ -230,7 +253,8 @@ class MainActivity : ComponentActivity() {
                 },
                 textScale = textScale,
                 uiScale = uiScale,
-                appFontStyle = appFontStyle
+                appFontStyle = appFontStyle,
+                albumArtAccent = adaptedAlbumArtAccent
             ) {
                 androidx.compose.animation.Crossfade(
                     targetState = isOnboardingCompleted,

@@ -49,6 +49,9 @@ internal fun extractPlayerArtworkColors(pixels: IntArray, w: Int, h: Int,
     val binSumG = FloatArray(binCount)
     val binSumB = FloatArray(binCount)
     val binTotalW = FloatArray(binCount)
+    val rawSumR = FloatArray(binCount)
+    val rawSumG = FloatArray(binCount)
+    val rawSumB = FloatArray(binCount)
     val binZoneMask = ShortArray(binCount)
     val populations = FloatArray(binCount)
     var opaquePopulation = 0f
@@ -86,6 +89,9 @@ internal fun extractPlayerArtworkColors(pixels: IntArray, w: Int, h: Int,
             binSumG[bin] += g * weight
             binSumB[bin] += b * weight
             binTotalW[bin] += weight
+            rawSumR[bin] += r * alpha
+            rawSumG[bin] += g * alpha
+            rawSumB[bin] += b * alpha
             binZoneMask[bin] = (binZoneMask[bin].toInt() or (1 shl zone)).toShort()
         }
     }
@@ -187,19 +193,40 @@ internal fun extractPlayerArtworkColors(pixels: IntArray, w: Int, h: Int,
         else (binSumB[bestBin] / binTotalW[bestBin]).roundToInt().coerceIn(0, 255)
 
     val dominant = playerBackdropTone(backgroundTone(Color(domR, domG, domB)))
+    val scrubberColor = extractScrubberColor(
+        rawSumR = rawSumR,
+        rawSumG = rawSumG,
+        rawSumB = rawSumB,
+        populations = populations,
+        activeBins = activeBins,
+        slots = slots,
+        opaquePopulation = opaquePopulation,
+        chromaticPopulation = chromaticPopulation,
+        fallbackColor = Color(domR, domG, domB)
+    )
     // Scale RGB together: retain the selected hue without mixing in a white tint.
     fun scaled(factor: Float): Color {
         val scale = minOf(factor, 1f / maxOf(dominant.red, dominant.green, dominant.blue).coerceAtLeast(0.001f))
         return Color(dominant.red * scale, dominant.green * scale, dominant.blue * scale)
     }
-    if (!includeBackdrop) return ExtractedTrackColors(dominant, scaled(1.12f), scaled(0.90f))
+    if (!includeBackdrop) return ExtractedTrackColors(
+        dominantColor = dominant,
+        accentColor = scaled(1.12f),
+        vibrantColor = scaled(0.90f),
+        scrubberColor = scrubberColor
+    )
     val popupSample = samplePlayerArtwork(pixels, w, h)
-    return ExtractedTrackColors(dominant, scaled(1.12f), scaled(0.90f),
-        edgeColor(pixels, w, h, bottom = false, fallback = dominant),
-        edgeColor(pixels, w, h, bottom = true, fallback = dominant),
+    return ExtractedTrackColors(
+        dominantColor = dominant,
+        accentColor = scaled(1.12f),
+        vibrantColor = scaled(0.90f),
+        topEdgeColor = edgeColor(pixels, w, h, bottom = false, fallback = dominant),
+        bottomEdgeColor = edgeColor(pixels, w, h, bottom = true, fallback = dominant),
+        scrubberColor = scrubberColor,
         colorField = if (effect == PlayerEffect.DEFAULT) artworkColorField(popupSample) else null,
         legacyColorField = if (effect == PlayerEffect.LEGACY) legacyArtworkColorField(pixels, w, h, dominant) else null,
-        popupSample = popupSample)
+        popupSample = popupSample
+    )
 }
 
 private fun isLightNeutral(color: Color): Boolean =
@@ -255,3 +282,187 @@ private fun edgeColor(pixels: IntArray, w: Int, h: Int, bottom: Boolean, fallbac
     }
     return backgroundTone(Color((red / total).roundToInt(), (green / total).roundToInt(), (blue / total).roundToInt()))
 }
+
+/**
+ * Selects the dominant vibrant color across the entire album cover (including the center subject)
+ * and calibrates its saturation/lightness while preserving exact hue so the track progress bar
+ * glows vividly against both dark and bright backdrops.
+ */
+private fun extractScrubberColor(
+    rawSumR: FloatArray,
+    rawSumG: FloatArray,
+    rawSumB: FloatArray,
+    populations: FloatArray,
+    activeBins: IntArray?,
+    slots: IntArray?,
+    opaquePopulation: Float,
+    chromaticPopulation: Float,
+    fallbackColor: Color
+): Color {
+    val hasSubstantialColor = chromaticPopulation >= opaquePopulation * 0.025f
+    var bestBin = -1
+    var bestScore = -1f
+
+    if (hasSubstantialColor) {
+        for (i in populations.indices) {
+            val pop = populations[i]
+            if (pop <= 0f) continue
+            val r = (rawSumR[i] / pop / 255f).coerceIn(0f, 1f)
+            val g = (rawSumG[i] / pop / 255f).coerceIn(0f, 1f)
+            val b = (rawSumB[i] / pop / 255f).coerceIn(0f, 1f)
+
+            val maxC = maxOf(r, g, b)
+            val minC = minOf(r, g, b)
+            val delta = maxC - minC
+            if (maxC < 0.14f || delta < 0.08f) continue
+            val hsvSat = delta / maxC
+            if (hsvSat < 0.18f) continue
+
+            val light = (maxC + minC) * 0.5f
+            if (light !in 0.08f..0.94f) continue
+            val hslSat = delta / (1f - kotlin.math.abs(2f * light - 1f)).coerceAtLeast(1e-4f)
+
+            val share = pop / opaquePopulation
+            val dominance = share.pow(0.58f) * if (share < 0.015f) 0.20f else 1f
+            val vibrancy = (0.30f + 1.50f * hslSat) * (0.35f + 0.65f * hsvSat)
+            val lightnessWeight = 1f - (kotlin.math.abs(light - 0.50f) * 1.10f).coerceIn(0f, 0.72f)
+            val score = dominance * vibrancy * lightnessWeight
+            if (score > bestScore) {
+                bestScore = score
+                bestBin = i
+            }
+        }
+    }
+
+    if (bestBin < 0) {
+        return if (hasUsefulTint(fallbackColor)) {
+            calibrateScrubberColor(fallbackColor.red, fallbackColor.green, fallbackColor.blue, tintedNeutral = true)
+        } else {
+            Color(0xFFDCDCDC)
+        }
+    }
+
+    // Merge immediate 5-bit chromatic neighbors to eliminate quantization bias while keeping vibrancy pure.
+    val quantizedBest = activeBins?.get(bestBin) ?: bestBin
+    val bestR5 = (quantizedBest shr 10) and 0x1F
+    val bestG5 = (quantizedBest shr 5) and 0x1F
+    val bestB5 = quantizedBest and 0x1F
+
+    var mergedR = 0f
+    var mergedG = 0f
+    var mergedB = 0f
+    var mergedPop = 0f
+
+    for (dr in -1..1) {
+        val r5 = bestR5 + dr
+        if (r5 !in 0..31) continue
+        for (dg in -1..1) {
+            val g5 = bestG5 + dg
+            if (g5 !in 0..31) continue
+            for (db in -1..1) {
+                if (kotlin.math.abs(dr) + kotlin.math.abs(dg) + kotlin.math.abs(db) > 1) continue
+                val b5 = bestB5 + db
+                if (b5 !in 0..31) continue
+                val neighborQuantized = (r5 shl 10) or (g5 shl 5) or b5
+                val neighborBin = slots?.get(neighborQuantized)?.minus(1) ?: neighborQuantized
+                if (neighborBin >= 0 && populations[neighborBin] > 0f) {
+                    val np = populations[neighborBin]
+                    val nr = (rawSumR[neighborBin] / np).roundToInt().coerceIn(0, 255)
+                    val ng = (rawSumG[neighborBin] / np).roundToInt().coerceIn(0, 255)
+                    val nb = (rawSumB[neighborBin] / np).roundToInt().coerceIn(0, 255)
+                    if (neighborBin == bestBin || isChromatic(nr, ng, nb)) {
+                        mergedR += rawSumR[neighborBin]
+                        mergedG += rawSumG[neighborBin]
+                        mergedB += rawSumB[neighborBin]
+                        mergedPop += np
+                    }
+                }
+            }
+        }
+    }
+
+    val denom = if (mergedPop > 0f) mergedPop else populations[bestBin]
+    val finalR = ((if (mergedPop > 0f) mergedR else rawSumR[bestBin]) / denom / 255f).coerceIn(0f, 1f)
+    val finalG = ((if (mergedPop > 0f) mergedG else rawSumG[bestBin]) / denom / 255f).coerceIn(0f, 1f)
+    val finalB = ((if (mergedPop > 0f) mergedB else rawSumB[bestBin]) / denom / 255f).coerceIn(0f, 1f)
+    return calibrateScrubberColor(finalR, finalG, finalB, tintedNeutral = false)
+}
+
+private fun calibrateScrubberColor(r: Float, g: Float, b: Float, tintedNeutral: Boolean): Color {
+    val maxC = maxOf(r, g, b)
+    val minC = minOf(r, g, b)
+    val delta = maxC - minC
+    val l = (maxC + minC) * 0.5f
+    if (delta < 1e-4f) return Color(0xFFDCDCDC)
+
+    val h = when (maxC) {
+        r -> ((g - b) / delta + if (g < b) 6f else 0f) * 60f
+        g -> ((b - r) / delta + 2f) * 60f
+        else -> ((r - g) / delta + 4f) * 60f
+    }
+    val s = delta / (1f - kotlin.math.abs(2f * l - 1f)).coerceAtLeast(1e-4f)
+
+    // Keep the authentic album art hue while softening harsh neon saturation into a refined luminous tone.
+    val sOut = if (tintedNeutral) {
+        s.coerceIn(0.14f, 0.32f)
+    } else {
+        (s * 0.68f).coerceIn(0.30f, 0.64f)
+    }
+    val isDeepBlueHue = h in 210f..275f
+    val minL = if (isDeepBlueHue) 0.62f else 0.58f
+    val maxL = if (isDeepBlueHue) 0.74f else 0.72f
+    val lOut = (l * 0.45f + 0.36f).coerceIn(minL, maxL)
+    return hslToColor(h, sOut, lOut)
+}
+
+/**
+ * Derives the primary and brighter gradient secondary accent pair from the extracted album art
+ * scrubber color so theme-accented UI elements match the progress bar's soft luminous gradient.
+ */
+internal fun adaptAlbumArtAccentForTheme(scrubberColor: Color, isDark: Boolean): Pair<Color, Color> {
+    val maxC = maxOf(scrubberColor.red, scrubberColor.green, scrubberColor.blue)
+    val minC = minOf(scrubberColor.red, scrubberColor.green, scrubberColor.blue)
+    val delta = maxC - minC
+    if (delta < 1e-3f) {
+        return if (isDark) {
+            Color(0xFFD8D8DC) to Color(0xFFF5F5F8)
+        } else {
+            Color(0xFF475569) to Color(0xFF64748B)
+        }
+    }
+    if (isDark) {
+        val brighter = androidx.compose.ui.graphics.lerp(scrubberColor, Color.White, 0.46f)
+        return scrubberColor to brighter
+    }
+    val l = (maxC + minC) * 0.5f
+    val h = when (maxC) {
+        scrubberColor.red -> ((scrubberColor.green - scrubberColor.blue) / delta + if (scrubberColor.green < scrubberColor.blue) 6f else 0f) * 60f
+        scrubberColor.green -> ((scrubberColor.blue - scrubberColor.red) / delta + 2f) * 60f
+        else -> ((scrubberColor.red - scrubberColor.green) / delta + 4f) * 60f
+    }
+    val s = delta / (1f - kotlin.math.abs(2f * l - 1f)).coerceAtLeast(1e-4f)
+    val lightPrimary = hslToColor(h, s.coerceIn(0.36f, 0.66f), l.coerceIn(0.40f, 0.46f))
+    val lightSecondary = androidx.compose.ui.graphics.lerp(lightPrimary, Color.White, 0.32f)
+    return lightPrimary to lightSecondary
+}
+
+private fun hslToColor(hue: Float, saturation: Float, lightness: Float): Color {
+    val h = ((hue % 360f) + 360f) % 360f
+    val c = (1f - kotlin.math.abs(2f * lightness - 1f)) * saturation
+    val x = c * (1f - kotlin.math.abs((h / 60f) % 2f - 1f))
+    val m = lightness - c * 0.5f
+    val (r1, g1, b1) = when {
+        h < 60f -> Triple(c, x, 0f)
+        h < 120f -> Triple(x, c, 0f)
+        h < 180f -> Triple(0f, c, x)
+        h < 240f -> Triple(0f, x, c)
+        h < 300f -> Triple(x, 0f, c)
+        else -> Triple(c, 0f, x)
+    }
+    return Color(
+        ((r1 + m) * 255f).roundToInt().coerceIn(0, 255),
+        ((g1 + m) * 255f).roundToInt().coerceIn(0, 255),
+        ((b1 + m) * 255f).roundToInt().coerceIn(0, 255)
+    )
+}
+

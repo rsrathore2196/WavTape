@@ -249,6 +249,20 @@ fun resolveColorScheme(darkTheme: Boolean, appColors: AppThemeColors): ColorSche
     )
 }
 
+/**
+ * Applies the playing album art color with a brighter gradient tone (matching the track progress bar)
+ * across all theme-accented UI elements when "Adapt Album Art Accent" is enabled.
+ */
+internal fun applyAlbumArtAccent(baseColors: AppThemeColors, albumAccent: Color): AppThemeColors {
+    val (adaptedPrimary, adaptedSecondary) = com.example.ui.util.adaptAlbumArtAccentForTheme(albumAccent, baseColors.isDark)
+    return baseColors.copy(
+        primaryAccent = adaptedPrimary,
+        secondaryAccent = adaptedSecondary,
+        bottomBarIndicator = adaptedPrimary.copy(alpha = if (baseColors.isDark) 0.22f else 0.15f),
+        bottomBarSelectedIcon = adaptedPrimary
+    )
+}
+
 @Composable
 fun MyApplicationTheme(
     darkTheme: Boolean = true,
@@ -256,6 +270,7 @@ fun MyApplicationTheme(
     textScale: Float = 0.95f,
     uiScale: Float = 0.94f,
     appFontStyle: AppFontStyle = AppFontStyle.SYSTEM,
+    albumArtAccent: Color? = null,
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
@@ -263,9 +278,21 @@ fun MyApplicationTheme(
     val playerExperience by playerExperienceFlow.collectAsStateWithLifecycle(
         initialValue = OtherSettingsPreferences.playerExperienceSettings(context))
     val custom = customThemeState ?: remember { ThemePreferences.getCustomThemeState(context) }
-    val appColors = remember(darkTheme, custom, playerExperience.dynamicAlbumGlow, playerExperience.highContrastTypography) {
-        resolveAppThemeColors(darkTheme, custom, playerExperience.highContrastTypography)
-            .copy(dynamicAlbumGlow = playerExperience.dynamicAlbumGlow)
+    val activeAlbumArtAccent = if (playerExperience.adaptAlbumArtAccent) albumArtAccent else null
+    val appColors = remember(
+        darkTheme,
+        custom,
+        playerExperience.dynamicAlbumGlow,
+        playerExperience.highContrastTypography,
+        playerExperience.adaptAlbumArtAccent,
+        activeAlbumArtAccent
+    ) {
+        val resolved = resolveAppThemeColors(darkTheme, custom, playerExperience.highContrastTypography)
+            .copy(
+                dynamicAlbumGlow = playerExperience.dynamicAlbumGlow,
+                adaptAlbumArtAccent = playerExperience.adaptAlbumArtAccent
+            )
+        if (activeAlbumArtAccent != null) applyAlbumArtAccent(resolved, activeAlbumArtAccent) else resolved
     }
     val colorScheme = remember(darkTheme, appColors) { resolveColorScheme(darkTheme, appColors) }
     val appTypography = remember(appFontStyle) { buildAppTypography(appFontStyle) }

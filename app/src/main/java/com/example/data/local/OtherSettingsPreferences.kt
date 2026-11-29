@@ -69,7 +69,8 @@ data class PlayerExperienceSettings(
     val bitPerfect: Boolean = false,
     val playerEffect: PlayerEffect = PlayerEffect.DEFAULT,
     val showMiniHeart: Boolean = true,
-    val showMiniNext: Boolean = true
+    val showMiniNext: Boolean = true,
+    val adaptAlbumArtAccent: Boolean = false
 )
 
 enum class PlayerEffect(val storageKey: String, val label: String) {
@@ -167,6 +168,7 @@ object OtherSettingsPreferences {
     private const val KEY_OUTPUT_PRECISION = "playback_output_precision"
     private const val KEY_BIT_PERFECT = "playback_bit_perfect"
     private const val KEY_KEEP_LYRICS_AWAKE = "keep_lyrics_screen_awake"
+    private const val KEY_ADAPT_ALBUM_ART_ACCENT = "appearance_adapt_album_art_accent"
 
     data class ScaleOption(
         val index: Int,
@@ -325,7 +327,8 @@ object OtherSettingsPreferences {
             bitPerfect = prefs.getBoolean(KEY_BIT_PERFECT, false),
             playerEffect = PlayerEffect.fromStored(prefs.getString(KEY_PLAYER_EFFECT, null)),
             showMiniHeart = prefs.getBoolean(KEY_MINI_HEART, true),
-            showMiniNext = prefs.getBoolean(KEY_MINI_NEXT, true)
+            showMiniNext = prefs.getBoolean(KEY_MINI_NEXT, true),
+            adaptAlbumArtAccent = prefs.getBoolean(KEY_ADAPT_ALBUM_ART_ACCENT, false)
         )
     }
 
@@ -342,7 +345,8 @@ object OtherSettingsPreferences {
             KEY_BIT_PERFECT,
             KEY_FULL_SCREEN_ALBUM_ART,
             KEY_MINI_HEART,
-            KEY_MINI_NEXT
+            KEY_MINI_NEXT,
+            KEY_ADAPT_ALBUM_ART_ACCENT
         )
         return callbackFlow {
             val app = context.applicationContext
@@ -365,6 +369,10 @@ object OtherSettingsPreferences {
 
     fun setDynamicAlbumGlow(context: Context, enabled: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_ALBUM_GLOW, enabled).apply()
+    }
+
+    fun setAdaptAlbumArtAccent(context: Context, enabled: Boolean) {
+        getPrefs(context).edit().putBoolean(KEY_ADAPT_ALBUM_ART_ACCENT, enabled).apply()
     }
 
     fun setMiniHeartVisible(context: Context, enabled: Boolean) {
