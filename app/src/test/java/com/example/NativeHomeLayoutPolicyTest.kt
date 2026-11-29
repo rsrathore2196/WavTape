@@ -6,6 +6,7 @@ import com.example.data.cache.HomeCardCache
 import com.example.data.cache.SavedHomeCards
 import com.example.data.model.*
 import com.example.data.remote.YouTubeHomeParser
+import com.example.ui.viewmodel.songRecommendations
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -74,6 +75,25 @@ class NativeHomeLayoutPolicyTest {
         assertTrue(entry.landscapeThumbnail.endsWith("hq720.jpg"))
         assertEquals("https://lh3.googleusercontent.com/album=w600-h600-l90-rj", entry.track.coverUrl)
         assertEquals("A square crop in video metadata is not native audio-cover proof", "", entry.squareSongThumbnail)
+    }
+
+    @Test fun homeSongShelvesRejectVideoAndUnclassifiedRowsWhileVideoShelvesKeepTheirPurpose() {
+        val song = NativeFeedFixtures.song(2)
+        val video = video("MUSIC_VIDEO_TYPE_UGC")
+        val unclassified = NativeFeedFixtures.song(3).apply {
+            getJSONObject("musicResponsiveListItemRenderer").remove("overlay")
+        }
+        val home = NativeFeedFixtures.home(
+            NativeFeedFixtures.collectionShelf("Quick Picks", video, unclassified, song),
+            NativeFeedFixtures.collectionShelf("Trending", unclassified, song),
+            NativeFeedFixtures.collectionShelf("Music Videos", video))
+        val native = YouTubeHomeParser.parseHomeFeed(JSONObject(home)).shelves.associateBy { it.title }
+        for (title in listOf("Quick Picks", "Trending")) {
+            val shelf = songRecommendations(native.getValue(title))!!
+            assertEquals(listOf("yt_${NativeFeedFixtures.id(2)}"), shelf.tracks.map { it.id })
+            assertEquals(shelf.tracks.single(), (shelf.items.single() as ServerHomeItem.Song).track)
+        }
+        assertEquals(native.getValue("Music Videos"), songRecommendations(native.getValue("Music Videos")))
     }
 
     @Test fun trendingNativeAudioProofIsPreservedWithoutTreatingVideoCropsOrPlaylistsAsSongArt() = runBlocking {

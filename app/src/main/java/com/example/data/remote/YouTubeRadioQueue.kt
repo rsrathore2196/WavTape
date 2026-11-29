@@ -18,6 +18,7 @@ internal suspend fun loadYouTubeRadioQueue(
     seedVideoId: String,
     excludedTrackIds: Set<String>,
     limit: Int,
+    catalogueOnly: Boolean = false,
     fetch: suspend (YouTubeRadioRequest) -> String
 ): List<MusicTrack> {
     val initial = YouTubeRadioRequest(seedVideoId, "RDAMVM$seedVideoId")
@@ -25,30 +26,35 @@ internal suspend fun loadYouTubeRadioQueue(
     val pending = ArrayDeque<YouTubeRadioRequest>().apply { add(initial) }
     val seenPlaylists = mutableSetOf(initial.playlistId)
     val seenContinuations = mutableSetOf<String>()
+    val songs = linkedMapOf<String, MusicTrack>()
     repeat(3) {
-        val request = pending.removeFirstOrNull() ?: return emptyList()
+        val request = pending.removeFirstOrNull() ?: return songs.values.toList()
         val panel = try {
             val body = fetch(request)
-            withContext(AppDispatchers.CpuBounded) { parseRadioPanel(JSONObject(body), excluded, limit) }
+            withContext(AppDispatchers.CpuBounded) {
+                parseRadioPanel(JSONObject(body), excluded + songs.keys, limit - songs.size, catalogueOnly)
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
             return@repeat
         }
-        if (panel.tracks.isNotEmpty()) return panel.tracks
+        if (panel.tracks.isNotEmpty() && !catalogueOnly) return panel.tracks
+        panel.tracks.forEach { songs[it.id] = it }
+        if (songs.size >= limit) return songs.values.toList()
         panel.automix?.takeIf(seenPlaylists::add)?.let { pending.add(YouTubeRadioRequest(null, it)) }
         panel.continuation?.takeIf(seenContinuations::add)?.let {
             pending.add(YouTubeRadioRequest(null, request.playlistId, it))
         }
     }
-    return emptyList()
+    return songs.values.toList()
 }
 
 private data class RadioPanel(val tracks: List<MusicTrack>, val automix: String?, val continuation: String?)
 
 private val radioPlaylistId = Regex("RD[A-Za-z0-9_-]{1,255}")
 
-private fun parseRadioPanel(root: JSONObject, excluded: Set<String>, limit: Int): RadioPanel {
+private fun parseRadioPanel(root: JSONObject, excluded: Set<String>, limit: Int, catalogueOnly: Boolean): RadioPanel {
     val tracks = linkedMapOf<String, MusicTrack>()
     var automix: String? = null
     var continuation: String? = null
@@ -67,7 +73,9 @@ private fun parseRadioPanel(root: JSONObject, excluded: Set<String>, limit: Int)
                         if ("yt_$id" !in excluded && "yt_$id" !in tracks && YouTubeAudioStreamService.isVideoId(id)) {
                             val item = if (renderer.optString("videoId").isNotBlank()) primary ?: value else
                                 JSONObject().put("playlistPanelVideoRenderer", JSONObject(renderer.toString()).put("videoId", id))
-                            YouTubeMusicApiService.parseAnyRenderer(item)?.let { tracks[it.id] = it }
+                            YouTubeMusicApiService.parseAnyRenderer(item)
+                                ?.takeIf { !catalogueOnly || isYouTubeCatalogueSong(renderer, it) }
+                                ?.let { tracks[it.id] = it }
                         }
                     }
                     return

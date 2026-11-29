@@ -46,7 +46,8 @@ class NativeHomeFirstPublicationTest {
                         assertNull("Initial presentation never consumes a continuation", token)
                         calls.incrementAndGet(); entered.complete(Unit); release.await()
                         YouTubeHomeParser.ParsedHomeFeed(listOf(ServerHomeShelf("native", "Quick Picks", tracks = listOf(
-                            MusicTrack("yt_abcdefghijk", "Song", "Singer", "Album", 180_000, "", "")))), "later")
+                            MusicTrack("yt_abcdefghijk", "Song", "Singer", "Album", 180_000, "", "",
+                                primaryArtists = listOf("Singer"))))), "later")
                     }, profileLoader = { _, _, _ ->
                         profileEntered.complete(Unit); profileRelease.await(); YouTubeMusicApiService.ProfileShelfResult(null)
                     }, idleAdmission = { idle.await() },

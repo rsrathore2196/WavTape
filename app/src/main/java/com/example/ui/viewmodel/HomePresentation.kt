@@ -5,6 +5,10 @@ import com.example.data.model.MusicTrack
 import com.example.data.model.ServerHomeShelf
 import com.example.data.model.ServerHomeItem
 import com.example.data.model.HomeShelfIdentity
+import com.example.data.model.NativeShelfKind
+import com.example.data.model.nativeKind
+import com.example.data.remote.YOUTUBE_AUDIO_TRACK
+import com.example.data.remote.hasYouTubeAlbumCredits
 import com.example.recommendation.HomeRecommendationPolicy
 
 internal const val RECENTLY_PLAYED_CARD_LIMIT = 4
@@ -108,6 +112,27 @@ internal fun applyPersonalQuickPicks(cards: List<HomeShelfPresentation>, tracks:
     val result = HomeShelfPresentation(previous?.key ?: "personal_quick_picks", shelf, ShelfLoadStatus.SUCCESS)
     return if (index < 0) listOf(result) + cards.filterNot { it.shelf == null && it.key == "native_initial_slot_0" }
     else cards.mapIndexed { position, card -> if (position == index) result else card }
+}
+
+/** Apply the same filter to restored and fresh native rows while preserving explicit video shelves. */
+internal fun songRecommendations(shelf: ServerHomeShelf): ServerHomeShelf? {
+    if (shelf.nativeKind() == NativeShelfKind.MUSIC_VIDEOS) return shelf
+    fun eligible(track: MusicTrack, type: String = "") =
+        HomeRecommendationPolicy.verified(track) && when (type) {
+            YOUTUBE_AUDIO_TRACK -> true
+            "" -> hasYouTubeAlbumCredits(track)
+            else -> false
+        }
+    if (shelf.items.isEmpty()) {
+        val tracks = shelf.tracks.filter { eligible(it) }
+        return if (tracks.isEmpty()) null else if (tracks == shelf.tracks) shelf else shelf.copy(tracks = tracks)
+    }
+    val items = shelf.items.filter { it !is ServerHomeItem.Song || eligible(it.track, it.videoType) }
+    return when {
+        items.isEmpty() -> null
+        items.size == shelf.items.size -> shelf
+        else -> shelf.copy(items = items, tracks = items.filterIsInstance<ServerHomeItem.Song>().map { it.track })
+    }
 }
 
 internal fun applyPersonalForYou(native: ServerHomeShelf?, tracks: List<MusicTrack>): ServerHomeShelf? {

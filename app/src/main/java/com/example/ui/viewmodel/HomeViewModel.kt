@@ -221,8 +221,8 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
                         .catch { if (it is CancellationException) throw it else emit(emptyList()) }
                         .distinctUntilChanged().flowOn(AppDispatchers.Database)
                     val native = _serverShelves.map { shelves ->
-                        (shelves.firstOrNull { com.example.data.model.initialHomeShelfRank(it.title) == 0 }?.tracks
-                            ?: shelves.firstOrNull { it.tracks.isNotEmpty() }?.tracks).orEmpty().take(40)
+                        shelves.asSequence().filter { it.nativeKind() != NativeShelfKind.MUSIC_VIDEOS }
+                            .flatMap { it.tracks.asSequence() }.distinctBy(MusicTrack::id).take(40).toList()
                     }.distinctUntilChanged()
                     var lastRefresh = personalRefresh.value
                     service.changes.collectLatest { identity ->
@@ -623,7 +623,7 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
         message: String = "", revealed: Int? = null) {
         val key = homeKey; val generation = serverGeneration
         val unique = if (shelves.isEmpty() || shelves === _serverShelves.value) shelves else withContext(AppDispatchers.CpuBounded) {
-            shelfIndex.deduplicate(shelves)
+            shelfIndex.deduplicate(shelves.mapNotNull(::songRecommendations))
         }
         val presented = if (nativeStageReadyAt.value == null && !_additionalShelvesUnlocked.value) initialHomeShelves(unique)
             else initialHomeShelves(unique).let { first -> first + unique.filterNot { it.id in first.map(ServerHomeShelf::id) } }
@@ -683,8 +683,10 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
     }
     private fun restoreProfile(saved: SavedHomeCards) {
         if (saved.profileShelfKey != profileKey || profileKey != currentProfileKey(_userProfile.value)) return
-        profileFetchedAt = saved.profileFetchedAt; profileSuccess = saved.profileFetchSucceeded
-        _profileShelf.value = saved.profileShelf; _profileStatus.value = if (saved.profileShelf == null) ShelfLoadStatus.EMPTY else ShelfLoadStatus.SUCCESS
+        _profileShelf.value = saved.profileShelf?.let(::songRecommendations)
+        profileFetchedAt = saved.profileFetchedAt
+        profileSuccess = saved.profileFetchSucceeded && (saved.profileShelf == null || _profileShelf.value != null)
+        _profileStatus.value = if (_profileShelf.value == null) ShelfLoadStatus.EMPTY else ShelfLoadStatus.SUCCESS
     }
     private fun fresh(success: Boolean, fetchedAt: Long, empty: Boolean = false) = success &&
         System.currentTimeMillis() - fetchedAt in 0 until (if (empty) 60_000L else 10 * 60_000L)
@@ -841,7 +843,7 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
         val allShelves = if (reuse) projectedShelves else BackgroundWorkCoordinator.localDataPreparation(
             urgent = { urgent || _isRefreshing.value || serverUrgent.value }, awaitFrameQuiet = false) {
             withContext(AppDispatchers.CpuBounded) { BackgroundWorkCoordinator.traceWork("Home shelf projection") {
-                shelfIndex.refresh(previous, inputs.flatten())
+                shelfIndex.refresh(previous, inputs.flatten().mapNotNull(::songRecommendations))
             } }
         }
         if (key != homeKey || generation != serverGeneration) return

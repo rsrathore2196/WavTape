@@ -1443,7 +1443,11 @@ class MusicService : MediaLibraryService() {
         // 5. MediaLibrarySession Setup for Phone, Tablet, and Android Auto Head Units
         mediaLibrarySession = MediaLibrarySession.Builder(this, player, CustomMediaLibrarySessionCallback())
             .setSessionActivity(pendingIntent)
-            .setBitmapLoader(androidx.media3.session.CacheBitmapLoader(SessionArtworkLoader(this, serviceScope)))
+            .setBitmapLoader(SessionArtworkLoader(this, serviceScope, trackForMetadata = { metadata ->
+                if (android.os.Looper.myLooper() == player.applicationLooper && metadata == player.mediaMetadata)
+                    player.currentMediaItem?.let { currentPolicyTrack(player, it) }
+                else null
+            }))
             .build()
         _liveSession.value = true
     }

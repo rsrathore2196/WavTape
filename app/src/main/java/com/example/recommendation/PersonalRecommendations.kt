@@ -15,6 +15,8 @@ import com.example.data.local.UserProfile
 import com.example.data.model.MusicTrack
 import com.example.data.remote.YouTubeAudioStreamService
 import com.example.data.remote.YouTubeMusicApiService
+import com.example.data.remote.hasYouTubeAlbumCredits
+import com.example.data.remote.isYouTubeCatalogueSong
 import com.example.performance.AppDispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
@@ -65,27 +67,70 @@ internal class PersonalRecommendations private constructor(context: Context) {
         val region = HomeCacheIdentity.region(profile)
         val language = AppLanguage.catalogTag
         val signals = if (store.state.value.activeYouTube != null) taste(region, language, force) else emptyList()
-        val familiar = HomeRecommendationPolicy.interleave(listOf(native.take(40), recent.take(20), favorites.take(20), signals))
-        val profileDiscoveries = if (store.state.value.activeYouTube == null) emptyList() else withContext(AppDispatchers.CpuBounded) {
-            val listened = HomeRecommendationPolicy.Recordings()
-            (recent + favorites + signals).forEach(listened::add)
-            native.filterNot(listened::contains)
+        val evidence = (signals + native).associateBy(MusicTrack::id)
+        fun qualified(tracks: List<MusicTrack>) = tracks.mapNotNull { track ->
+            val video = YouTubeAudioStreamService.videoIdFromReference(track.id, track.audioUrl)
+            if (video == null) track else evidence["yt_$video"] ?: track.takeIf(::hasYouTubeAlbumCredits)
+        }
+        val local = qualified(recent)
+        val liked = qualified(favorites)
+        suspend fun discoveries(tastes: List<MusicTrack>): List<MusicTrack> = withContext(AppDispatchers.CpuBounded) {
+            if (tastes.isEmpty()) emptyList() else {
+                val listened = HomeRecommendationPolicy.Recordings()
+                tastes.forEach(listened::add)
+                native.filterNot(listened::contains)
+            }
         }
         if (key == identity() && language == AppLanguage.catalogTag) {
-            onFamiliar(withContext(AppDispatchers.CpuBounded) { assemblePersonalHome(familiar, emptyList(), profileDiscoveries) })
+            val initialDiscoveries = discoveries(local + liked + signals)
+            onFamiliar(withContext(AppDispatchers.CpuBounded) {
+                assemblePersonalHome(rankFamiliarSongs(native, local, liked, signals), emptyList(), initialDiscoveries)
+            })
         }
-        val seeds = HomeRecommendationPolicy.originals(recent + signals + favorites + native)
-            .filter { it.title.isNotBlank() && it.artist.isNotBlank() }
-            .distinctBy { HomeRecommendationPolicy.artists(it).firstOrNull() }
-            .take(if (store.state.value.recommendationProvider == RecommendationProvider.SPOTIFY) 1 else 2)
-        val related = HomeRecommendationPolicy.interleave(seeds.map { seed ->
-            // Optional enrichment cannot delay publishing the native or cached rows.
-            withTimeoutOrNull(7_000L) {
-                related(seed, emptySet(), 20, region) {
-                    val video = YouTubeMusicApiService.resolveSeedVideoId(seed) ?: return@related emptyList()
-                    DiscoveryRequestCoordinator.network { YouTubeMusicApiService.getRadioRecommendations(video, 20, region) }
+        val knownVideos = (local + liked).mapNotNull { YouTubeAudioStreamService.videoIdFromReference(it.id, it.audioUrl) }.toSet()
+        val unresolved = withContext(AppDispatchers.CpuBounded) {
+            HomeRecommendationPolicy.originals(recent + favorites).filter { track ->
+                YouTubeAudioStreamService.videoIdFromReference(track.id, track.audioUrl)?.let { it !in knownVideos } == true
+            }.take(3)
+        }
+        val confirmed = coroutineScope {
+            unresolved.map { track -> async {
+                val matchKey = "history|${HomeRecommendationPolicy.seedKey(track)}|${track.album}|${track.durationMs}|$region|$language"
+                rememberedMatch(matchKey, track, region, language)
+            } }.awaitAll().filterNotNull()
+        }
+        val tastes = HomeRecommendationPolicy.interleave(listOf(local + confirmed, signals, liked))
+        val familiar = withContext(AppDispatchers.CpuBounded) { rankFamiliarSongs(native, local + confirmed, liked, signals) }
+        val profileDiscoveries = discoveries(tastes)
+        val spotifyConnection = store.state.value.let { state ->
+            state.spotify?.takeIf { state.recommendationProvider == RecommendationProvider.SPOTIFY }
+        }
+        val seeds = withContext(AppDispatchers.CpuBounded) {
+            HomeRecommendationPolicy.originals(tastes + familiar)
+                .distinctBy { HomeRecommendationPolicy.artists(it).firstOrNull() }
+                .take(if (spotifyConnection != null) 1 else 2)
+        }
+        // Renew an expired browser session after publishing familiar songs, before
+        // starting the much shorter recommendation and matching budget.
+        val spotifyReady = if (spotifyConnection == null || seeds.isEmpty()) false else
+            withTimeoutOrNull(45_000L) {
+                recoverMetadata { spotify.prepareSession(spotifyConnection.connectionId); true }
+            } == true
+        val related = HomeRecommendationPolicy.interleave(coroutineScope {
+            seeds.map { seed ->
+                async {
+                    // Optional enrichment cannot delay publishing the native or cached rows.
+                    withTimeoutOrNull(14_000L) {
+                        related(seed, emptySet(), 20, region, allowSpotify = spotifyReady) {
+                            val video = videoIdFromVerifiedRecommendation(seed, region, language)
+                                ?: return@related emptyList()
+                            DiscoveryRequestCoordinator.network {
+                                YouTubeMusicApiService.getRadioRecommendations(video, 20, region, catalogueOnly = true)
+                            }
+                        }
+                    }.orEmpty()
                 }
-            }.orEmpty()
+            }.awaitAll()
         })
         if (key != identity() || language != AppLanguage.catalogTag) return@withContext PersonalHomePicks(emptyList(), emptyList())
         withContext(AppDispatchers.CpuBounded) { assemblePersonalHome(familiar, related, profileDiscoveries) }.also {
@@ -94,20 +139,21 @@ internal class PersonalRecommendations private constructor(context: Context) {
         }
     }
 
-    suspend fun related(seed: MusicTrack, excluded: Set<String>, limit: Int, region: String,
+    suspend fun related(seed: MusicTrack, excluded: Set<String>, limit: Int, region: String, allowSpotify: Boolean = true,
         youtube: suspend () -> List<MusicTrack>): List<MusicTrack> {
         if (limit <= 0) return emptyList()
         val before = store.state.value
         val identity = recommendationIdentity(before)
-        val connection = before.spotify.takeIf { before.recommendationProvider == RecommendationProvider.SPOTIFY }
+        val connection = before.spotify.takeIf { allowSpotify && before.recommendationProvider == RecommendationProvider.SPOTIFY }
         val seedIdentity = HomeRecommendationPolicy.Recordings().apply { add(seed) }
         fun eligible(track: MusicTrack) = track.id !in excluded && track.id != seed.id && !seedIdentity.contains(track)
         val found = connection?.let { session ->
             recoverMetadata { spotifyMatches(session.connectionId, seed, region, limit) }
         }.orEmpty().filter(::eligible)
         if (identity != identity()) return emptyList()
-        if (found.size >= minOf(3, limit)) return found.take(limit)
-        val fallback = recoverMetadata { youtube() }.orEmpty()
+        if (found.size >= limit) return found.take(limit)
+        val fallback = if (found.isEmpty()) recoverMetadata(youtube).orEmpty()
+            else withTimeoutOrNull(3_000L) { recoverMetadata(youtube) }.orEmpty()
         if (identity != identity()) return emptyList()
         return HomeRecommendationPolicy.originals(found + fallback.filter(::eligible)).take(limit)
     }
@@ -118,22 +164,26 @@ internal class PersonalRecommendations private constructor(context: Context) {
         radioCache.get(cacheKey)?.takeIf { it.current() }?.let { return it.value }
         // Small waves allow the prefix to become useful without fanning out all searches.
         val matched = mutableListOf<MusicTrack>()
-        withTimeoutOrNull(6_000L) {
+        withTimeoutOrNull(9_000L) {
             val candidates = spotify.related(connection, seed, 24)
             for (wave in candidates.chunked(2)) {
                 matched += coroutineScope { wave.map { candidate -> async {
-                    val key = "${candidate.id}|$region|$language"
-                    val prior = matches.get(key)?.takeIf { it.current() }
-                    if (prior != null) return@async prior.value
-                    val found = matchSlots.withPermit { matchYouTubeRecording(candidate, region, language) }
-                    matches.put(key, cached(found, if (found == null) 60_000L else 30 * 60_000L))
-                    found
+                    rememberedMatch("spotify|${candidate.id}|$region|$language", candidate, region, language)
                 } }.awaitAll().filterNotNull() }
-                if (matched.size >= limit.coerceIn(3, 12)) break
+                if (matched.distinctBy(MusicTrack::id).size >= limit.coerceIn(1, 24)) break
             }
         }
         return HomeRecommendationPolicy.originals(matched).filter(HomeRecommendationPolicy::verified).also { result ->
             radioCache.put(cacheKey, cached(result, if (result.isEmpty()) 60_000L else 10 * 60_000L))
+        }
+    }
+
+    private suspend fun rememberedMatch(key: String, track: MusicTrack, region: String, language: String): MusicTrack? {
+        matches.get(key)?.takeIf { it.current() }?.let { return it.value }
+        return recoverMetadata {
+            val found = matchSlots.withPermit { matchYouTubeRecording(track, region, language) }
+            matches.put(key, cached(found, if (found == null) 60_000L else 30 * 60_000L))
+            found
         }
     }
 
@@ -168,12 +218,16 @@ internal class PersonalRecommendations private constructor(context: Context) {
 }
 
 internal suspend fun matchYouTubeRecording(track: MusicTrack, region: String, language: String): MusicTrack? {
-    val page = YouTubeMusicApiService.searchSongsPage("${track.fullTitle} ${track.artist}", useInnerTubeX = true,
+    val primary = track.primaryArtists.firstOrNull() ?: track.artist
+    val page = YouTubeMusicApiService.searchSongsPage("${track.fullTitle} $primary", useInnerTubeX = true,
         countryCode = region, languageCode = language, transportTimeoutMs = 3_000L)
-    return strictRecommendationMatch(track, page.tracks.filter {
-        YouTubeAudioStreamService.isVideoId(it.id.removePrefix("yt_")) && it.id.startsWith("yt_")
-    })
+    return strictRecommendationMatch(track, page.tracks.filter { it.id in page.catalogueSongIds })
 }
+
+private suspend fun videoIdFromVerifiedRecommendation(track: MusicTrack,
+    region: String, language: String): String? =
+    YouTubeAudioStreamService.videoIdFromReference(track.id, track.audioUrl)
+        ?: recoverMetadata { matchYouTubeRecording(track, region, language) }?.id?.removePrefix("yt_")
 
 internal suspend fun <T> recoverMetadata(block: suspend () -> T): T? = try { block() }
 catch (cancelled: CancellationException) { throw cancelled }
@@ -182,7 +236,8 @@ catch (_: Exception) { null }
 internal fun parseTasteTracks(root: JSONObject, playlist: Boolean): List<MusicTrack> {
     fun normalize(track: MusicTrack): MusicTrack =
         if (track.album == "YouTube Playlist") track.copy(album = "Unknown") else track
-    if (playlist) return connectedYouTubePage(root).tracks.map(::normalize).filter(HomeRecommendationPolicy::verified)
+    if (playlist) return connectedYouTubePage(root) { row, track -> row != null && isYouTubeCatalogueSong(row, track) }
+        .tracks.map(::normalize).filter(HomeRecommendationPolicy::verified)
         .distinctBy { it.id }.take(40)
     val tracks = linkedMapOf<String, MusicTrack>()
     var visited = 0
@@ -193,9 +248,10 @@ internal fun parseTasteTracks(root: JSONObject, playlist: Boolean): List<MusicTr
                 if (node.has("musicCarouselShelfRenderer") || node.has("musicDescriptionShelfRenderer")) return
                 if (node.has("musicResponsiveListItemRenderer") || node.has("playlistVideoRenderer")) {
                     val row = node.optJSONObject("musicResponsiveListItemRenderer") ?: node.optJSONObject("playlistVideoRenderer")
-                    if (row?.optBoolean("isPlayable", true) == false ||
-                        row?.optString("musicItemRendererDisplayPolicy") == "MUSIC_ITEM_RENDERER_DISPLAY_POLICY_GREY_OUT") return
-                    YouTubeMusicApiService.parseAnyRenderer(node)?.let(::normalize)?.takeIf(HomeRecommendationPolicy::verified)
+                    if (row == null || !row.optBoolean("isPlayable", true) ||
+                        row.optString("musicItemRendererDisplayPolicy") == "MUSIC_ITEM_RENDERER_DISPLAY_POLICY_GREY_OUT") return
+                    YouTubeMusicApiService.parseAnyRenderer(node)?.takeIf { isYouTubeCatalogueSong(row, it) }
+                        ?.let(::normalize)?.takeIf(HomeRecommendationPolicy::verified)
                         ?.let { tracks.putIfAbsent(it.id, it) }
                     return
                 }
@@ -206,6 +262,24 @@ internal fun parseTasteTracks(root: JSONObject, playlist: Boolean): List<MusicTr
     }
     visit(root.opt("contents"), 0)
     return tracks.values.toList()
+}
+
+internal fun rankFamiliarSongs(native: List<MusicTrack>, recent: List<MusicTrack>, liked: List<MusicTrack>,
+    account: List<MusicTrack>): List<MusicTrack> {
+    val affinity = mutableMapOf<String, Int>()
+    listOf(recent to 10, liked to 7, account to 6).forEach { (tracks, weight) ->
+        tracks.take(20).forEachIndexed { index, track ->
+            HomeRecommendationPolicy.artists(track).forEach { affinity.merge(it, weight * (20 - index), Int::plus) }
+        }
+    }
+    val candidates = HomeRecommendationPolicy.interleave(listOf(native.take(40), recent.take(20), liked.take(20), account))
+    return HomeRecommendationPolicy.originals(candidates)
+        .filter(HomeRecommendationPolicy::verified)
+        .mapIndexed { position, track ->
+            val taste = HomeRecommendationPolicy.artists(track).maxOfOrNull { affinity[it] ?: 0 } ?: 0
+            track to (taste.coerceAtMost(700) / 20 - position)
+        }
+        .sortedByDescending { it.second }.map { it.first }
 }
 
 internal fun assemblePersonalHome(familiar: List<MusicTrack>, related: List<MusicTrack>,

@@ -26,10 +26,15 @@ internal class SpotifyRecommendations(
         { ConnectionStore.get(context).state.value.spotify?.connectionId },
         ConnectedLibraries(context)::spotifyRecommendationSession
     )
-    @Volatile private var retryAt = 0L
+    @Volatile private var backoff: Pair<String, Long>? = null
+
+    suspend fun prepareSession(connectionId: String) {
+        sessionFor(connectionId, null)
+    }
 
     suspend fun related(connectionId: String, seed: MusicTrack, limit: Int): List<MusicTrack> {
-        if (seed.title.isBlank() || seed.artist.isBlank() || SystemClock.elapsedRealtime() < retryAt) return emptyList()
+        if (limit <= 0 || seed.title.isBlank() || seed.artist.isBlank() ||
+            backoff?.let { it.first == connectionId && it.second > SystemClock.elapsedRealtime() } == true) return emptyList()
         var rejectedBearer: String? = null
         repeat(2) { attempt ->
             val session = sessionFor(connectionId, rejectedBearer)
@@ -43,7 +48,7 @@ internal class SpotifyRecommendations(
                     .addQueryParameter("seed_tracks", id).addQueryParameter("limit", limit.coerceIn(1, 24).toString()).build()
                 val tracks = optional { spotifyRecommendationTracks(request(session, Request.Builder().url(radio))) }
                     .orEmpty().ifEmpty {
-                        optional { spotifyRecommendationTracks(request(session, Request.Builder().url(fallback))) }.orEmpty()
+                        optional(allowForbidden = false) { spotifyRecommendationTracks(request(session, Request.Builder().url(fallback))) }.orEmpty()
                     }
                 if (activeConnection() != connectionId) return emptyList()
                 return tracks.filterNot { it.id == id }.take(limit)
@@ -54,7 +59,8 @@ internal class SpotifyRecommendations(
                         rejectedBearer = session.bearer
                     }
                     429 -> {
-                        retryAt = SystemClock.elapsedRealtime() + (response.retryAfter ?: 60L).coerceIn(1, 3_600) * 1_000
+                        backoff = connectionId to
+                            (SystemClock.elapsedRealtime() + (response.retryAfter ?: 60L).coerceIn(1, 3_600) * 1_000)
                         return emptyList()
                     }
                     else -> return emptyList()
@@ -65,7 +71,21 @@ internal class SpotifyRecommendations(
     }
 
     private suspend fun search(session: SpotifyConnection, seed: MusicTrack): MusicTrack? {
-        val query = "${seed.fullTitle} ${seed.artist}"
+        val full = "${seed.fullTitle} ${seed.artist}"
+        val primary = seed.primaryArtists.firstOrNull() ?: seed.artist
+        val focused = "${seed.cleanTitle.ifBlank { seed.fullTitle }} $primary"
+        for (query in listOf(focused, full).distinct()) {
+            strictRecommendationMatch(seed, optional { webPlayerSearch(session, query) }.orEmpty())?.let { return it }
+        }
+        return optional(allowForbidden = false) {
+            val url = "https://api.spotify.com/v1/search".toHttpUrl().newBuilder()
+                .addQueryParameter("q", full).addQueryParameter("type", "track").addQueryParameter("limit", "5").build()
+            strictRecommendationMatch(seed, spotifyTracks(request(session, Request.Builder().url(url))
+                .optJSONObject("tracks")?.optJSONArray("items")))
+        }
+    }
+
+    private suspend fun webPlayerSearch(session: SpotifyConnection, query: String): List<MusicTrack> {
         val variables = JSONObject().put("searchTerm", query).put("offset", 0).put("limit", 5)
             .put("numberOfTopResults", 5).put("includeAudiobooks", false).put("includePreReleases", false)
         val extensions = JSONObject().put("persistedQuery", JSONObject().put("version", 1)
@@ -73,16 +93,8 @@ internal class SpotifyRecommendations(
         val graph = "https://api-partner.spotify.com/pathfinder/v1/query".toHttpUrl().newBuilder()
             .addQueryParameter("operationName", "searchTracks").addQueryParameter("variables", variables.toString())
             .addQueryParameter("extensions", extensions.toString()).build()
-        val web = optional {
-            val root = request(session, Request.Builder().url(graph))
-            spotifyTracks(root.optJSONObject("data")?.optJSONObject("searchV2")?.optJSONObject("tracksV2")?.optJSONArray("items"))
-        }.orEmpty()
-        return strictRecommendationMatch(seed, web) ?: optional {
-            val url = "https://api.spotify.com/v1/search".toHttpUrl().newBuilder()
-                .addQueryParameter("q", query).addQueryParameter("type", "track").addQueryParameter("limit", "5").build()
-            strictRecommendationMatch(seed, spotifyTracks(request(session, Request.Builder().url(url))
-                .optJSONObject("tracks")?.optJSONArray("items")))
-        }
+        val root = request(session, Request.Builder().url(graph))
+        return spotifyTracks(root.optJSONObject("data")?.optJSONObject("searchV2")?.optJSONObject("tracksV2")?.optJSONArray("items"))
     }
 
     private suspend fun request(session: SpotifyConnection, builder: Request.Builder): JSONObject {
@@ -102,10 +114,10 @@ internal class SpotifyRecommendations(
         return root
     }
 
-    private suspend fun <T> optional(block: suspend () -> T): T? = try { block() }
+    private suspend fun <T> optional(allowForbidden: Boolean = true, block: suspend () -> T): T? = try { block() }
     catch (cancelled: CancellationException) { throw cancelled }
     catch (response: CatalogHttpException) {
-        if (response.status == 401 || response.status == 429) throw response
+        if (response.status == 401 || response.status == 429 || !allowForbidden && response.status == 403) throw response
         null
     } catch (_: Exception) { null }
 }
@@ -136,6 +148,10 @@ private fun spotifyTracks(items: JSONArray?): List<MusicTrack> = (0 until minOf(
 
 internal fun strictRecommendationMatch(seed: MusicTrack, candidates: List<MusicTrack>): MusicTrack? {
     val matches = candidates.filter { RecordingIdentity.same(seed, it, requireAlbum = false) }
-    val first = matches.firstOrNull() ?: return null
-    return first.takeIf { matches.all { match -> RecordingIdentity.same(first, match, requireAlbum = true) } }
+    val signature = RecordingIdentity.signature(seed)
+    val release = matches.filter { signature.isrc != null && signature.isrc == RecordingIdentity.isrc(it.isrc) }
+        .ifEmpty { matches.filter { signature.album != null && signature.album == RecordingIdentity.signature(it).album } }
+        .ifEmpty { matches }
+    val first = release.firstOrNull() ?: return null
+    return first.takeIf { release.all { match -> RecordingIdentity.same(first, match, requireAlbum = true) } }
 }

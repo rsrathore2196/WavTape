@@ -35,7 +35,8 @@ object YouTubeMusicApiService {
             .build()
     }
     data class SongSearchPage(val tracks: List<MusicTrack>, val continuation: String?,
-        val artistCredits: Map<String, List<String>> = emptyMap())
+        val artistCredits: Map<String, List<String>> = emptyMap(),
+        val catalogueSongIds: Set<String> = emptySet())
     enum class SearchFilter(val params: String) {
         SONGS("EgWKAQIIAWoKEAkQBRAKEAMQBA=="),
         VIDEOS("EgWKAQIQAWoKEAkQChAFEAMQBA==")
@@ -162,6 +163,7 @@ object YouTubeMusicApiService {
             throw IOException("YouTube Music song catalogue unavailable")
         val tracks = mutableListOf<MusicTrack>()
         val credits = mutableMapOf<String, List<String>>()
+        val catalogue = mutableSetOf<String>()
         var continuation: String? = null
         fun shelf(value: JSONObject) {
             val contents = value.optJSONArray("contents") ?: value.optJSONArray("continuationItems")
@@ -169,6 +171,7 @@ object YouTubeMusicApiService {
                 val item = contents?.optJSONObject(i)?.optJSONObject("musicResponsiveListItemRenderer") ?: continue
                 val track = parseListItemRenderer(item) ?: continue
                 tracks.add(track)
+                if (isYouTubeCatalogueSong(item, track)) catalogue.add(track.id)
                 val columns = item.optJSONArray("flexColumns")
                 val names = mutableListOf<String>()
                 for (column in 1 until (columns?.length() ?: 0)) {
@@ -198,7 +201,10 @@ object YouTubeMusicApiService {
                     else {
                         // Corrected searches and Top Results can wrap songs outside musicShelfRenderer.
                         node.optJSONObject("musicResponsiveListItemRenderer")?.let { item ->
-                            parseListItemRenderer(item)?.let(tracks::add)
+                            parseListItemRenderer(item)?.let { track ->
+                                tracks.add(track)
+                                if (isYouTubeCatalogueSong(item, track)) catalogue.add(track.id)
+                            }
                         }
                         node.keys().forEach { visit(node.opt(it), depth + 1) }
                         if (continuation == null && node.has("continuations"))
@@ -209,7 +215,7 @@ object YouTubeMusicApiService {
             }
         }
         visit(root)
-        return SongSearchPage(tracks.distinctBy { it.id }, continuation, credits)
+        return SongSearchPage(tracks.distinctBy { it.id }, continuation, credits, catalogue)
     }
 
     /** Resolve the selected video itself, retaining its identity and metadata. */
@@ -508,7 +514,14 @@ object YouTubeMusicApiService {
             // One transport per language. The general search helper's native+HTTP
             // fallback can otherwise multiply three optional queries into many requests.
             searchSongsPage(query, useInnerTubeX = false, countryCode = region,
-                languageCode = language, forceRefresh = forceRefresh, transportTimeoutMs = 4_000L)
+                languageCode = language, forceRefresh = forceRefresh, transportTimeoutMs = 4_000L).let { page ->
+                page.copy(tracks = page.tracks.filter { it.id in page.catalogueSongIds &&
+                    com.example.recommendation.HomeRecommendationPolicy.verified(it) })
+            }
+        }.let { result ->
+            result.copy(shelf = result.shelf?.let { shelf ->
+                shelf.copy(items = shelf.tracks.map { com.example.data.model.ServerHomeItem.Song(it, YOUTUBE_AUDIO_TRACK) })
+            })
         }
     }
 
@@ -595,14 +608,14 @@ object YouTubeMusicApiService {
 
     /** Direct native YouTube Music radio recommendations preserving server ordering. */
     suspend fun getRadioRecommendations(videoId: String, limit: Int = 40, countryCode: String? = null,
-        excludedTrackIds: Set<String> = emptySet()): List<MusicTrack> = withContext(Dispatchers.IO) {
+        excludedTrackIds: Set<String> = emptySet(), catalogueOnly: Boolean = false): List<MusicTrack> = withContext(Dispatchers.IO) {
         if (!YouTubeAudioStreamService.isVideoId(videoId) || limit <= 0) return@withContext emptyList()
         val region = countryCode?.takeIf { it.matches(Regex("[A-Za-z]{2}")) }?.uppercase(java.util.Locale.ROOT) ?: "US"
         val language = com.example.data.local.AppLanguage.catalogTag
         val account = YouTubeAudioStreamService.discoveryAccountSession()
         if (account != null) {
             try {
-                val personalized = loadYouTubeRadioQueue(videoId, excludedTrackIds, limit) { request ->
+                val personalized = loadYouTubeRadioQueue(videoId, excludedTrackIds, limit, catalogueOnly) { request ->
                     YouTubeAudioStreamService.connectedDiscoveryResponse(account, "radio", request.videoId.orEmpty(),
                         request.continuation, region, language, request.playlistId)
                 }
@@ -612,7 +625,7 @@ object YouTubeMusicApiService {
             } catch (_: Exception) { /* A fresh public request owns its own cursor. */ }
         }
         try {
-            val parsed = loadYouTubeRadioQueue(videoId, excludedTrackIds, limit) { request ->
+            val parsed = loadYouTubeRadioQueue(videoId, excludedTrackIds, limit, catalogueOnly) { request ->
                 YouTubeAudioStreamService.discoveryResponse("radio", request.videoId.orEmpty(), region,
                     params = request.playlistId, continuation = request.continuation, languageCode = language)
             }
@@ -620,7 +633,7 @@ object YouTubeMusicApiService {
         } catch (e: CancellationException) { throw e } catch (_: Exception) {}
 
         try {
-            val parsed = loadYouTubeRadioQueue(videoId, excludedTrackIds, limit) { page ->
+            val parsed = loadYouTubeRadioQueue(videoId, excludedTrackIds, limit, catalogueOnly) { page ->
                 val payload = JSONObject().apply {
                     put("context", JSONObject().put("client", JSONObject()
                         .put("clientName", "WEB_REMIX").put("clientVersion", "1.20231204.01.00")
@@ -642,7 +655,7 @@ object YouTubeMusicApiService {
         } catch (e: CancellationException) { throw e } catch (_: Exception) {}
 
         try {
-            loadYouTubeRadioQueue(videoId, excludedTrackIds, limit) { request ->
+            loadYouTubeRadioQueue(videoId, excludedTrackIds, limit, catalogueOnly) { request ->
                 val initial = request.videoId != null
                 YouTubeAudioStreamService.discoveryResponse(if (initial) "related" else "radio",
                     request.videoId.orEmpty(), region, params = request.playlistId,

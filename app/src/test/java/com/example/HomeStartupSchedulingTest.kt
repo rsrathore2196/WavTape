@@ -36,7 +36,7 @@ class HomeStartupSchedulingTest {
     @After fun stop() { BackgroundWorkCoordinator.foreground(false); Dispatchers.resetMain() }
 
     private fun shelf(id: String) = ServerHomeShelf(id, "Trending", tracks = listOf(
-        MusicTrack("yt_abcdefghijk", id, "Artist", "Album", 1000, "", "")))
+        MusicTrack("yt_abcdefghijk", id, "Artist", "Album", 1000, "", "", primaryArtists = listOf("Artist"))))
 
     @Test fun accountReadinessPreventsAnAnonymousFlightAndGenerationRestart() = runBlocking {
         val ready = CompletableDeferred<Unit>()

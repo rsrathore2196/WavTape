@@ -17,6 +17,40 @@ class YouTubeWebSignInTest {
     private val music = "https://music.youtube.com/"
     private val identity = """{"loggedIn":true,"name":"Music profile","sync":"profile||account","user":"2"}"""
 
+    @Test fun googleFlowReturnsThroughYouTubeThenDirectlyToMusic() {
+        for (manage in listOf(false, true)) {
+            val start = android.net.Uri.parse(youTubeSignInStart(manage))
+            assertEquals("accounts.google.com", start.host)
+            assertEquals(if (manage) "/AccountChooser" else "/ServiceLogin", start.path)
+            val service = android.net.Uri.parse(start.getQueryParameter("continue"))
+            assertEquals("www.youtube.com", service.host)
+            assertEquals(music, service.getQueryParameter("next"))
+        }
+    }
+
+    @Test fun secondFactorWaitsForNewAuthenticationAndFinishesInTheSameBrowser() {
+        val oldCookie = "SAPISID=old; SID=old"
+        val handoff = YouTubeSignInHandoff(oldCookie, oldCookie)
+        val challenge = "https://accounts.google.com/v3/signin/challenge/dp?authuser=2"
+        assertNull(handoff.redirect(challenge, oldCookie, oldCookie))
+        assertNull(handoff.redirect(challenge, "SAPISID=partial", oldCookie))
+        assertEquals(youTubeSignInBridge("${music}?authuser=2"),
+            handoff.redirect(challenge, oldCookie, "SAPISID=google; SID=google"))
+        assertEquals("${music}?authuser=2", handoff.redirect(challenge, "__Secure-3PAPISID=music; __Secure-3PSID=music"))
+        assertNull(handoff.redirect(challenge, "__Secure-3PAPISID=music; __Secure-3PSID=music"))
+    }
+
+    @Test fun googleDashboardCanResumeButUntrustedPagesCannotTriggerAHandoff() {
+        val handoff = YouTubeSignInHandoff("")
+        val cookie = "SAPISID=new; SID=new"
+        assertNull(handoff.redirect("https://accounts.google.com.evil.test/", cookie))
+        assertNull(handoff.redirect("https://lh3.googleusercontent.com/", cookie))
+        val dashboard = "https://myaccount.google.com/u/1/"
+        assertEquals(youTubeSignInBridge("${music}?authuser=1"), handoff.redirect(dashboard, ""))
+        assertNull(handoff.redirect(dashboard, ""))
+        assertNull(handoff.redirect(music, cookie))
+    }
+
     @Test fun firstConnectionWaitsForThePageAndCookiesWithoutReopening() = runTest {
         var evaluations = 0
         val session = awaitYouTubeWebSession(

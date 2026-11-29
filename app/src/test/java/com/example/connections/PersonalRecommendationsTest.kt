@@ -8,6 +8,7 @@ import com.example.performance.BackgroundWorkCoordinator
 import com.example.recommendation.DiscoveryRequestCoordinator
 import com.example.recommendation.assemblePersonalHome
 import com.example.recommendation.parseTasteTracks
+import com.example.recommendation.rankFamiliarSongs
 import com.example.recommendation.recommendationIdentity
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.awaitCancellation
@@ -50,6 +51,7 @@ class PersonalRecommendationsTest {
         assertEquals(original, strictRecommendationMatch(seed, listOf(original.copy(title = "A good song (Live)"), original)))
         assertNull(strictRecommendationMatch(seed, listOf(original.copy(artist = "Different artist"))))
         assertNull(strictRecommendationMatch(seed, listOf(original.copy(album = "One album"), original.copy(album = "Another album"))))
+        assertEquals(original, strictRecommendationMatch(seed, listOf(original.copy(album = "Other album"), original)))
     }
 
     @Test fun homeKeepsFamiliarPicksAndOffersDistinctNewRecommendations() {
@@ -62,17 +64,36 @@ class PersonalRecommendationsTest {
     }
 
     @Test fun accountHistoryUsesTheRequestedTracksAndIgnoresSuggestionShelves() {
-        fun row(id: String) = """{"playlistVideoRenderer":{
+        fun row(id: String, type: String = "MUSIC_VIDEO_TYPE_ATV") = """{"playlistVideoRenderer":{
           "videoId":"$id","title":{"simpleText":"A song"},
+          "musicVideoType":"$type",
           "shortBylineText":{"runs":[{"text":"A singer"}]},"lengthSeconds":"186",
           "thumbnail":{"thumbnails":[{"url":"https://i.ytimg.com/example.jpg"}]}
         }}"""
         val root = JSONObject("""{"contents":{"sectionListRenderer":{"contents":[
           {"itemSectionRenderer":{"contents":[${row("abcdefghijk")}]}},
+          {"itemSectionRenderer":{"contents":[${row("otherVideo1", "MUSIC_VIDEO_TYPE_OMV")},${row("otherVideo2", "")}]}},
           {"musicCarouselShelfRenderer":{"contents":[${row("zyxwvutsrqp")}]}},
           {"itemSectionRenderer":{"contents":[${row("abcdefghijk")}]}}
         ]}}}""")
         assertEquals(listOf("yt_abcdefghijk"), parseTasteTracks(root, playlist = false).map { it.id })
+    }
+
+    @Test fun likedMusicDoesNotTreatGenericYoutubeVideoRowsAsTracks() {
+        val items = org.json.JSONArray().put(com.example.NativeFeedFixtures.song(1))
+        items.put(JSONObject("""{"playlistVideoRenderer":{"videoId":"aaaaaaaaaaa","title":{"simpleText":"News at five"},
+            "shortBylineText":{"runs":[{"text":"Evening News"}]},"lengthSeconds":"183"}}"""))
+        val root = JSONObject().put("contents", JSONObject().put("musicPlaylistShelfRenderer", JSONObject().put("contents", items)))
+        assertEquals(listOf("yt_00000000001"), parseTasteTracks(root, playlist = true).map { it.id })
+        assertEquals(2, connectedYouTubePage(root).tracks.size)
+    }
+
+    @Test fun recentAndLikedArtistsImproveTheRankOfNativeSongs() {
+        val listened = track("yt_abcdefghijk", "A recent song", "Favorite artist")
+        val similar = track("yt_bbbbbbbbbbb", "Another recording", "Favorite artist")
+        val other = track("yt_ccccccccccc", "Unrelated popular song", "Different artist")
+        val ranked = rankFamiliarSongs(listOf(other, similar), listOf(listened), listOf(listened), emptyList())
+        assertTrue(ranked.indexOf(similar) in 0 until ranked.indexOf(other))
     }
 
     @Test fun historyTrackingRejectsForeignOrUnexpectedTargetsAndUsesRealListenThresholds() {

@@ -84,6 +84,7 @@ fun AccountsConnectionsPage(modifier: Modifier = Modifier) {
         item {
             Surface(onClick = { recommendationDialog = true }, enabled = ready,
                 shape = RoundedCornerShape(18.dp), color = colors.cardBackgroundElevated,
+                border = BorderStroke(1.dp, colors.cardBorder),
                 modifier = Modifier.fillMaxWidth().testTag("recommendation_provider")) {
                 Column(Modifier.padding(16.dp)) {
                     Text(stringResource(R.string.recommendation_provider), style = MaterialTheme.typography.titleSmall,

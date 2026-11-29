@@ -160,6 +160,22 @@ class HomeRadioTest {
         assertEquals(listOf(null, "next-page"), visited.map { it.continuation })
     }
 
+    @Test fun catalogueRecommendationsFollowContinuationsPastVideoRows() = runBlocking {
+        fun typed(id: String, type: String) = row(id).apply {
+            getJSONObject("playlistPanelVideoRenderer").put("musicVideoType", type)
+        }
+        val audio = "MUSIC_VIDEO_TYPE_ATV"
+        val seen = mutableListOf<String?>()
+        val songs = loadYouTubeRadioQueue("abcdefghijk", emptySet(), 3, catalogueOnly = true) { request ->
+            seen += request.continuation
+            if (request.continuation == null) panel(typed("video123456", "MUSIC_VIDEO_TYPE_UGC"),
+                typed("first000000", audio), continuation = "more")
+            else panel(row("untyped1234"), typed("first000000", audio), typed("second00000", audio), continuation = "more")
+        }
+        assertEquals(listOf(null, "more"), seen)
+        assertEquals(listOf("yt_first000000", "yt_second00000"), songs.map { it.id })
+    }
+
     private fun row(id: String, playable: Boolean = true) = JSONObject().put("playlistPanelVideoRenderer",
         JSONObject().put("videoId", id).put("isPlayable", playable)
             .put("title", JSONObject().put("simpleText", "Song $id")))

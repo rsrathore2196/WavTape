@@ -11,8 +11,14 @@ internal object NativeFeedFixtures {
         val artist = text("Singer $number")
         artist.getJSONArray("runs").getJSONObject(0).put("navigationEndpoint", JSONObject().put("browseEndpoint",
             JSONObject().put("browseId", "UC-singer-$number")))
+        val musicConfig = JSONObject().put("watchEndpointMusicConfig", JSONObject().put("musicVideoType", "MUSIC_VIDEO_TYPE_ATV"))
+        val watch = JSONObject().put("videoId", id(number)).put("watchEndpointMusicSupportedConfigs", musicConfig)
+        val button = JSONObject().put("playNavigationEndpoint", JSONObject().put("watchEndpoint", watch))
+        val overlay = JSONObject().put("musicItemThumbnailOverlayRenderer",
+            JSONObject().put("content", JSONObject().put("musicPlayButtonRenderer", button)))
         return JSONObject().put("musicResponsiveListItemRenderer", JSONObject()
             .put("playlistItemData", JSONObject().put("videoId", id(number)))
+            .put("overlay", overlay)
             .put("flexColumns", JSONArray().put(column(text(title))).put(column(artist)))
             .put("thumbnail", JSONObject().put("musicThumbnailRenderer", JSONObject().put("thumbnail", JSONObject()
                 .put("thumbnails", JSONArray().put(JSONObject().put("url", "https://art.example/$number.jpg").put("width", 600)))))))

@@ -39,7 +39,8 @@ class AdaptiveHomeLoadingTest {
     private val primary = AtomicInteger(); private val supplements = AtomicInteger(); private val profiles = AtomicInteger()
     private val cores = AtomicInteger(); private val historyReads = AtomicInteger(); private val artistReads = AtomicInteger()
     private var clockPump: Job? = null
-    private fun song(n: Int) = MusicTrack("yt_${NativeFeedFixtures.id(n)}", "Song $n", "Artist $n", "Album", 120_000, "", "")
+    private fun song(n: Int) = MusicTrack("yt_${NativeFeedFixtures.id(n)}", "Song $n", "Artist $n", "Album", 120_000, "", "",
+        primaryArtists = listOf("Artist $n"))
     private fun shelf(n: Int) = ServerHomeShelf("s$n", when(n) { 1 -> "Quick Picks"; 2 -> "Albums & Singles"; 3 -> "Trending Community Playlists"; else -> "Native $n" }, tracks = listOf(song(n)))
     private val native get() = listOf(5, 3, 2, 1, 4, 6, 7).map(::shelf)
     @Before fun setup() {

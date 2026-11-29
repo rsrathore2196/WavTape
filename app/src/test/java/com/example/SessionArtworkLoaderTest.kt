@@ -1,15 +1,24 @@
 package com.example
 
 import android.app.Application
+import android.graphics.Bitmap
 import android.net.Uri
 import androidx.annotation.OptIn
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.util.UnstableApi
+import androidx.test.core.app.ApplicationProvider
+import com.example.data.model.MusicTrack
 import com.example.service.SessionArtworkLoader
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.util.concurrent.TimeUnit
 
 @OptIn(UnstableApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -30,5 +39,41 @@ class SessionArtworkLoaderTest {
             "https://music.example/120x120.jpg?signature=keep")) {
             assertEquals(listOf(Uri.parse(uri)), SessionArtworkLoader.artworkCandidates(Uri.parse(uri)))
         }
+    }
+
+    @Test fun mediaSessionLoadsTheSameRecordingCoverBeforeItsVideoArtwork() {
+        val video = "https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg"
+        val audioCover = "https://lh3.googleusercontent.com/song=w500-h500"
+        val track = MusicTrack("yt_abcdefghijk", "Song", "Artist", "Album", 180_000, video, "")
+        val metadata = MediaMetadata.Builder().setArtworkUri(Uri.parse(video)).build()
+        val scope = CoroutineScope(SupervisorJob())
+        val square = Bitmap.createBitmap(192, 192, Bitmap.Config.ARGB_8888)
+        try {
+            val loader = SessionArtworkLoader(ApplicationProvider.getApplicationContext<Application>(), scope,
+                trackForMetadata = { track.takeIf { _ -> it == metadata } },
+                resolveCover = { assertEquals(track, it); audioCover },
+                decodeCover = {
+                    assertEquals("https://lh3.googleusercontent.com/song=w1024-h1024", it.toString())
+                    square
+                })
+            val result = loader.loadBitmapFromMetadata(metadata)
+            assertSame(result, loader.loadBitmapFromMetadata(metadata))
+            assertSame(square, result!!.get(5, TimeUnit.SECONDS))
+        } finally { scope.cancel() }
+    }
+
+    @Test fun mediaSessionKeepsOriginalArtworkIfTheReplacementIsNotSquare() {
+        val video = "https://i.ytimg.com/vi/abcdefghijk/maxresdefault.jpg"
+        val original = Bitmap.createBitmap(192, 108, Bitmap.Config.ARGB_8888)
+        val invalid = Bitmap.createBitmap(108, 192, Bitmap.Config.ARGB_8888)
+        val track = MusicTrack("yt_abcdefghijk", "Song", "Artist", "Album", 180_000, video, "")
+        val metadata = MediaMetadata.Builder().setArtworkUri(Uri.parse(video)).build()
+        val scope = CoroutineScope(SupervisorJob())
+        try {
+            val loader = SessionArtworkLoader(ApplicationProvider.getApplicationContext<Application>(), scope,
+                trackForMetadata = { track }, resolveCover = { "https://lh3.googleusercontent.com/wrong" },
+                decodeCover = { if (it.toString() == video) original else invalid })
+            assertSame(original, loader.loadBitmapFromMetadata(metadata)!!.get(5, TimeUnit.SECONDS))
+        } finally { scope.cancel() }
     }
 }

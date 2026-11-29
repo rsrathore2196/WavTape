@@ -34,8 +34,9 @@ class InitialHomePreparationTest {
     private var clockPump: Job? = null
     private var elapsed = 100_000L
     private val preferences = UserProfile(name = "User", countryCode = "IN", country = "India", languages = listOf("Hindi"))
-    private val track = MusicTrack("yt_abcdefghijk", "Song", "Singer", "Album", 180_000, "", "")
-    private fun shelf(id: String) = ServerHomeShelf(id, id, tracks = listOf(track.copy(id = "yt_$id")))
+    private val track = MusicTrack("yt_abcdefghijk", "Song", "Singer", "Album", 180_000, "", "", primaryArtists = listOf("Singer"))
+    private fun shelf(id: String) = ServerHomeShelf(id, id, tracks = listOf(
+        track.copy(id = "yt_${Integer.toUnsignedString(id.hashCode()).padStart(11, '0')}")))
     private fun page(id: String, cursor: String? = null) = YouTubeHomeParser.ParsedHomeFeed(listOf(shelf(id)), cursor)
     @Before fun setup() = runBlocking {
         Dispatchers.setMain(UnconfinedTestDispatcher())

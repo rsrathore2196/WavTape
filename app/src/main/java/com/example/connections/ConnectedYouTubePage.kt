@@ -8,7 +8,8 @@ import org.json.JSONObject
 internal data class ConnectedYouTubePage(val tracks: List<MusicTrack>, val continuation: String?)
 
 /** Read the selected collection and its continuations for both import entry points. */
-internal fun connectedYouTubePage(root: JSONObject): ConnectedYouTubePage {
+internal fun connectedYouTubePage(root: JSONObject,
+    accepts: (JSONObject?, MusicTrack) -> Boolean = { _, _ -> true }): ConnectedYouTubePage {
     fun find(value: Any?, name: String, depth: Int = 0): JSONObject? {
         if (depth > 64) return null
         when (value) {
@@ -56,7 +57,7 @@ internal fun connectedYouTubePage(root: JSONObject): ConnectedYouTubePage {
         if (row?.optBoolean("isPlayable", true) == false ||
             row?.optString("musicItemRendererDisplayPolicy") == "MUSIC_ITEM_RENDERER_DISPLAY_POLICY_GREY_OUT") return@mapNotNull null
         val track = YouTubeMusicApiService.parseAnyRenderer(item) ?: return@mapNotNull null
-        track.takeUnless { it.fullTitle.equals("Private video", true) || it.fullTitle.equals("Deleted video", true) }
+        track.takeIf { accepts(row, it) && !it.fullTitle.equals("Private video", true) && !it.fullTitle.equals("Deleted video", true) }
     }
     val next = shelf.optJSONArray("continuations")?.let { youtubeContinuation(JSONObject().put("continuations", it)) }
         ?: (0 until items.length()).firstNotNullOfOrNull { index ->
