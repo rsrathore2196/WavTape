@@ -202,7 +202,11 @@ internal fun RecommendationProviderRow(provider: RecommendationProvider, enabled
         modifier = Modifier.fillMaxWidth().testTag("recommendation_provider")) {
         Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            ConnectionServiceIcon(service, Modifier.testTag("recommendation_provider_icon_${service.name.lowercase()}"))
+            ConnectionServiceIcon(
+                service,
+                Modifier.testTag("recommendation_provider_icon_${service.name.lowercase()}"),
+                size = 44.dp
+            )
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(stringResource(R.string.recommendation_provider), color = colors.textPrimary,
                     style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
@@ -262,7 +266,7 @@ private fun ConnectionCard(service: ConnectionService, subtitle: String, content
             modifier = Modifier.fillMaxWidth().testTag("connection_card_${service.name.lowercase()}")) {
             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    ConnectionServiceIcon(service)
+                    ConnectionServiceIcon(service, size = 44.dp)
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(service.title, color = colors.textPrimary, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         Text(subtitle, color = colors.textSecondary, style = MaterialTheme.typography.bodySmall)

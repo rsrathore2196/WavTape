@@ -518,7 +518,7 @@ fun SupportDonationCard(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                SettingsOptionIcon(Icons.Default.Favorite, contentDescription = "Support Development")
+                SettingsOptionIcon(Icons.Default.Favorite, size = 44.dp, contentDescription = "Support Development")
 
                 Spacer(modifier = Modifier.width(14.dp))
 
@@ -839,7 +839,7 @@ fun AboutSocialCommunityButtonsRow(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                SettingsOptionIcon(Icons.Default.Forum, contentDescription = "Community & Source")
+                SettingsOptionIcon(Icons.Default.Forum, size = 44.dp, contentDescription = "Community & Source")
 
                 Spacer(modifier = Modifier.width(12.dp))
 
