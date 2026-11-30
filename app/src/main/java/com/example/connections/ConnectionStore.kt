@@ -28,10 +28,14 @@ internal data class AssistantConnection(
     val revision: String = "",
     val enabled: Boolean = false,
     val voice: AssistantVoice = AssistantVoice.FEMALE,
-    val verified: Boolean = false
+    val verified: Boolean = false,
+    val wakeWordEnabled: Boolean = false,
+    val volumeShortcutEnabled: Boolean = false
 ) {
     val connected get() = key.isNotBlank() && verified && revision.isNotBlank()
     val available get() = enabled && connected
+    val wakeWordRevision get() = revision.takeIf { available && wakeWordEnabled }
+    val volumeShortcutAvailable get() = available && volumeShortcutEnabled
     override fun toString() = "AssistantConnection(connected=$connected, enabled=$enabled)"
 }
 
@@ -109,7 +113,7 @@ internal class ConnectionStore internal constructor(context: Context) {
             val ai = root.optJSONObject("assistant") ?: JSONObject()
             val voice = AssistantVoice.entries.firstOrNull { it.name == ai.optString("voice") } ?: AssistantVoice.FEMALE
             val assistant = AssistantConnection(ai.optString("key"), ai.optString("revision"), ai.optBoolean("enabled"),
-                voice, ai.optBoolean("verified"))
+                voice, ai.optBoolean("verified"), ai.optBoolean("wakeWordEnabled"), ai.optBoolean("volumeShortcutEnabled"))
             publish(ConnectionState(sessions, root.optString("active"), spotify, lastFm, provider, assistant).withAvailableProvider())
             loaded = true
         }
@@ -130,7 +134,8 @@ internal class ConnectionStore internal constructor(context: Context) {
                     .put("min", fm.minDurationSeconds).put("percent", fm.thresholdPercent).put("seconds", fm.thresholdSeconds)
                     .put("pending", fm.pendingToken))
             next.assistant.let { root.put("assistant", JSONObject().put("key", it.key).put("revision", it.revision)
-                .put("enabled", it.enabled).put("verified", it.verified).put("voice", it.voice.name)) }
+                .put("enabled", it.enabled).put("verified", it.verified).put("voice", it.voice.name)
+                .put("wakeWordEnabled", it.wakeWordEnabled).put("volumeShortcutEnabled", it.volumeShortcutEnabled)) }
             next.spotify?.let { root.put("spotify", JSONObject().put("cookie", it.cookie).put("bearer", it.bearer)
                 .put("expires", it.expiresAt).put("name", it.name).put("client", it.clientToken).put("connectionId", it.connectionId)) }
             check(encrypted!!.edit().putString("connections", root.toString()).commit()) { "Could not save connection" }

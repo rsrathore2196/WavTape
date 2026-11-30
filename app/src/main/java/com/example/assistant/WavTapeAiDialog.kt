@@ -55,6 +55,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.util.Locale
 
 private enum class AssistantPhase(val label: Int) {
@@ -64,7 +66,7 @@ private enum class AssistantPhase(val label: Int) {
 
 @Composable
 internal fun WavTapeAiDialog(store: ConnectionStore, connection: AssistantConnection, player: PlayerViewModel,
-    onNavigate: (AssistantDestination) -> Unit, onDismiss: () -> Unit) {
+    microphone: Mutex, onNavigate: (AssistantDestination) -> Unit, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val scope = rememberCoroutineScope()
@@ -107,8 +109,11 @@ internal fun WavTapeAiDialog(store: ConnectionStore, connection: AssistantConnec
                     if (next == null) {
                         if (!microphoneOn) break
                         phase = AssistantPhase.LISTENING
-                        when (val result = speech.listen(duck = !AudioSignalPath.state.value.bitPerfectRequested,
-                            onWords = { caption = it }, onLevel = { level.value = it })) {
+                        val result = microphone.withLock {
+                            speech.listen(duck = !AudioSignalPath.state.value.bitPerfectRequested,
+                                onWords = { caption = it }, onLevel = { level.value = it })
+                        }
+                        when (result) {
                             is SpeechInput.Words -> next = result.text
                             SpeechInput.Silence -> break
                             SpeechInput.PackRequired -> { notice = R.string.assistant_offline_pack_required; break }
@@ -130,8 +135,9 @@ internal fun WavTapeAiDialog(store: ConnectionStore, connection: AssistantConnec
                     caption = answer.text
                     if (!AudioSignalPath.state.value.bitPerfectRequested || !player.playerUiState.value.isPlaying) {
                         phase = AssistantPhase.SPEAKING
-                        speech.speak(answer.text, answer.english, store.state.value.assistant.voice, if (answer.translate) locale else Locale.US) {
-                            level.value = it
+                        microphone.withLock {
+                            speech.speak(answer.text, answer.english, store.state.value.assistant.voice,
+                                if (answer.translate) locale else Locale.US) { level.value = it }
                         }
                     }
                     next = null

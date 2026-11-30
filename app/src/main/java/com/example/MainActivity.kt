@@ -24,6 +24,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.collect
@@ -34,6 +35,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
+import com.example.assistant.AssistantVolumeShortcut
+import com.example.connections.ConnectionStore
 import com.example.ui.components.MainNavigationScaffold
 import com.example.ui.theme.MyApplicationTheme
 import com.example.ui.viewmodel.PlayerViewModel
@@ -54,6 +57,11 @@ class MainActivity : ComponentActivity() {
     private var frameListener: Window.OnFrameMetricsAvailableListener? = null
     @Volatile private var frameBudgetNanos = 16_666_667L
     private var uiResumed = false
+    private val assistantShortcutRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    private val assistantVolumeShortcut = AssistantVolumeShortcut(
+        canOpen = { uiResumed && hasWindowFocus() && ConnectionStore.get(this).state.value.assistant.volumeShortcutAvailable },
+        open = { assistantShortcutRequests.tryEmit(Unit) }
+    )
     private var powerReceiverRegistered = false
     private var displayListenerRegistered = false
     private var lastAppliedLegacyRate = -1f
@@ -88,6 +96,7 @@ class MainActivity : ComponentActivity() {
     @android.annotation.SuppressLint("RestrictedApi") // The framework override must delegate to inherited key handling.
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
         com.example.performance.BackgroundWorkCoordinator.interaction()
+        if (assistantVolumeShortcut.handle(event)) return true
         return super.dispatchKeyEvent(event)
     }
 
@@ -265,7 +274,7 @@ class MainActivity : ComponentActivity() {
                     label = "onboarding_crossfade"
                 ) { completed ->
                     if (completed) {
-                        MainNavigationScaffold(viewModel = playerViewModel)
+                        MainNavigationScaffold(viewModel = playerViewModel, assistantShortcutRequests = assistantShortcutRequests)
                     } else {
                         com.example.ui.screens.OnboardingScreen(
                             onComplete = { name, languages, country, countryCode, flag ->
@@ -328,6 +337,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onPause() {
+        assistantVolumeShortcut.cancel()
         uiResumed = false
         removeFirstDrawListener()
         updateRefreshRate()
@@ -381,6 +391,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) assistantVolumeShortcut.cancel()
         com.example.performance.BackgroundWorkCoordinator.windowFocus(hasFocus)
         updateRefreshRate()
     }

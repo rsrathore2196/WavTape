@@ -1,5 +1,8 @@
 package com.example.ui.screens.settings
 
+import android.Manifest
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -8,20 +11,27 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.assistant.AiFailure
 import com.example.assistant.AssistantApiException
 import com.example.assistant.AssistantSpeechPacks
+import com.example.assistant.AssistantWakeWord
 import com.example.assistant.GeminiAssistant
 import com.example.connections.AssistantConnection
 import com.example.connections.AssistantVoice
@@ -31,6 +41,8 @@ import com.example.ui.theme.LocalAppColors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.util.UUID
+
+private const val AI_LEGAL_DOCS = "https://github.com/rsrathore2196/WavTape/blob/main/docs/"
 
 @Composable
 @OptIn(ExperimentalMaterial3Api::class)
@@ -42,6 +54,8 @@ internal fun WavTapeAiSettings(store: ConnectionStore, state: AssistantConnectio
     var open by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var failure by remember { mutableStateOf<AiFailure?>(null) }
+    var wakePermissionRevision by rememberSaveable { mutableStateOf<String?>(null) }
+    var wakePermissionDenied by remember { mutableStateOf(false) }
     val packs by AssistantSpeechPacks.status.collectAsStateWithLifecycle()
     LaunchedEffect(context, state.connected) {
         if (state.connected) AssistantSpeechPacks.restoreStatus(context)
@@ -57,6 +71,23 @@ internal fun WavTapeAiSettings(store: ConnectionStore, state: AssistantConnectio
             catch (error: AssistantApiException) { failure = error.reason }
             catch (_: Exception) { failure = AiFailure.NETWORK }
             finally { busy = false }
+        }
+    }
+
+    fun setWakeWord(revision: String, enabled: Boolean) = update {
+        store.change { current ->
+            val assistant = current.assistant
+            if (assistant.revision == revision && (!enabled || assistant.available))
+                current.copy(assistant = assistant.copy(wakeWordEnabled = enabled)) else current
+        }
+    }
+
+    val wakePermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val revision = wakePermissionRevision
+        wakePermissionRevision = null
+        if (revision != null) {
+            wakePermissionDenied = !granted
+            if (granted) setWakeWord(revision, true)
         }
     }
 
@@ -80,6 +111,47 @@ internal fun WavTapeAiSettings(store: ConnectionStore, state: AssistantConnectio
                 }
             }, enabled = ready && state.connected && !busy, modifier = Modifier.testTag("assistant_enable"),
                 colors = SwitchDefaults.colors(checkedTrackColor = service.button, checkedThumbColor = Color.White))
+        }
+        if (state.connected) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(R.string.assistant_wake_word), color = colors.textPrimary)
+                    Text(stringResource(R.string.assistant_wake_word_summary), color = colors.textSecondary,
+                        style = MaterialTheme.typography.bodySmall)
+                }
+                Switch(state.wakeWordEnabled, onCheckedChange = { enabled ->
+                    wakePermissionDenied = false
+                    if (!enabled || AssistantWakeWord.hasPermission(context)) setWakeWord(state.revision, enabled)
+                    else {
+                        wakePermissionRevision = state.revision
+                        wakePermission.launch(Manifest.permission.RECORD_AUDIO)
+                    }
+                }, enabled = ready && !busy && wakePermissionRevision == null && (state.available || state.wakeWordEnabled),
+                    modifier = Modifier.testTag("assistant_wake_word"),
+                    colors = SwitchDefaults.colors(checkedTrackColor = service.button, checkedThumbColor = Color.White))
+            }
+            if (wakePermissionDenied) Text(stringResource(R.string.assistant_wake_word_permission),
+                color = colors.textSecondary, style = MaterialTheme.typography.bodySmall)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(R.string.assistant_volume_shortcut), color = colors.textPrimary)
+                    Text(stringResource(R.string.assistant_volume_shortcut_summary), color = colors.textSecondary,
+                        style = MaterialTheme.typography.bodySmall)
+                }
+                Switch(state.volumeShortcutEnabled, onCheckedChange = { enabled ->
+                    update {
+                        store.change { current ->
+                            val assistant = current.assistant
+                            if (assistant.revision == state.revision && assistant.connected)
+                                current.copy(assistant = assistant.copy(volumeShortcutEnabled = enabled)) else current
+                        }
+                    }
+                }, enabled = ready && !busy && (state.available || state.volumeShortcutEnabled),
+                    modifier = Modifier.testTag("assistant_volume_shortcut"),
+                    colors = SwitchDefaults.colors(checkedTrackColor = service.button, checkedThumbColor = Color.White))
+            }
         }
         Text(stringResource(R.string.assistant_voice), color = colors.textSecondary, style = MaterialTheme.typography.labelMedium)
         SingleChoiceSegmentedButtonRow {
@@ -133,6 +205,7 @@ internal fun WavTapeAiSettings(store: ConnectionStore, state: AssistantConnectio
                         Text(stringResource(R.string.assistant_adult), color = colors.textPrimary,
                             style = MaterialTheme.typography.bodySmall)
                     }
+                    AssistantLegalLinks()
                     failure?.let { Text(stringResource(it.messageRes), color = colors.textPrimary) }
                 }
             },
@@ -166,6 +239,28 @@ internal fun WavTapeAiSettings(store: ConnectionStore, state: AssistantConnectio
             }
         )
     }
+}
+
+@Composable
+internal fun AssistantLegalLinks() {
+    val colors = LocalAppColors.current
+    val agreement = stringResource(R.string.assistant_user_agreement)
+    val privacy = stringResource(R.string.assistant_privacy_policy)
+    val notice = stringResource(R.string.assistant_legal_notice, agreement, privacy)
+    val linkStyle = TextLinkStyles(style = SpanStyle(color = colors.primaryAccent, textDecoration = TextDecoration.Underline))
+    val text = remember(notice, agreement, privacy, linkStyle) {
+        buildAnnotatedString {
+            append(notice)
+            val agreementStart = notice.indexOf(agreement)
+            val privacyStart = notice.indexOf(privacy)
+            if (agreementStart >= 0) addLink(LinkAnnotation.Url(AI_LEGAL_DOCS + "user-agreement.md", linkStyle),
+                agreementStart, agreementStart + agreement.length)
+            if (privacyStart >= 0) addLink(LinkAnnotation.Url(AI_LEGAL_DOCS + "privacy-policy.md", linkStyle),
+                privacyStart, privacyStart + privacy.length)
+        }
+    }
+    Text(text, color = colors.textSecondary, style = MaterialTheme.typography.bodySmall,
+        modifier = Modifier.testTag("assistant_legal_links"))
 }
 
 internal val AiFailure.messageRes: Int

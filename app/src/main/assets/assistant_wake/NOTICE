@@ -1,0 +1,5 @@
+Quantized English Zipformer keyword-spotting model and vocabulary from
+sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01, licensed under Apache-2.0.
+Model card: https://modelscope.cn/models/pkufool/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01
+Release archive: https://github.com/k2-fsa/sherpa-onnx/releases/tag/kws-models
+WavTape renames the int8 files for packaging and supplies its own keyword list.

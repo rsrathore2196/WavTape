@@ -10,7 +10,15 @@
     <string name="assistant_connected">Connected</string>
     <string name="assistant_not_connected">Not Connected</string>
     <string name="assistant_adult">I am 18 or older and can use Gemini API in my region.</string>
+    <string name="assistant_user_agreement">User Agreement</string>
+    <string name="assistant_privacy_policy">Privacy Policy</string>
+    <string name="assistant_legal_notice">By connecting, you agree to the %1$s and acknowledge the %2$s.</string>
     <string name="assistant_connection_notice">Use your own Google AI Studio key in an eligible project. Google receives limited music requests and public catalogue data. Speech and listening history stay on your device.</string>
+    <string name="assistant_wake_word">“Hey WavTape”</string>
+    <string name="assistant_wake_word_summary">Open WavTape Ai by voice while the app is in the foreground. Wake phrase audio stays on this device.</string>
+    <string name="assistant_wake_word_permission">Microphone permission is needed to detect “Hey WavTape”.</string>
+    <string name="assistant_volume_shortcut">Volume Down shortcut</string>
+    <string name="assistant_volume_shortcut_summary">Hold Volume Down to open WavTape Ai while using the app.</string>
     <string name="assistant_voice">Assistant voice</string>
     <string name="assistant_female">Female</string>
     <string name="assistant_male">Male</string>

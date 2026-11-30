@@ -110,6 +110,8 @@ import androidx.compose.ui.unit.sp
 import com.example.data.model.MusicTrack
 import com.example.assistant.AssistantDestination
 import com.example.assistant.AssistantLibraryPage
+import com.example.assistant.WavTapeAiHost
+import com.example.connections.ConnectionStore
 import com.example.ui.screens.HomeFeedRoute
 import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.PlaylistDetailScreen
@@ -121,6 +123,7 @@ import com.example.util.AppHaptics
 import com.example.performance.BackgroundWorkCoordinator
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import androidx.compose.ui.semantics.clearAndSetSemantics
 
@@ -135,7 +138,8 @@ enum class NavigationTab(val title: String) {
 @Composable
 fun MainNavigationScaffold(
     viewModel: PlayerViewModel,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    assistantShortcutRequests: kotlinx.coroutines.flow.Flow<Unit> = emptyFlow()
 ) {
     val playerUiState by viewModel.navigationPlayerUiState.collectAsStateWithLifecycle()
     val currentPlayingTrackId = playerUiState.currentTrack?.id
@@ -147,9 +151,19 @@ fun MainNavigationScaffold(
     val liquidGlassProfileSetting by viewModel.liquidGlassProfile.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
+    val assistantStore = remember(context) { ConnectionStore.get(context) }
+    val assistantConnections = remember(assistantStore) { assistantStore.state.map { it.assistant }.distinctUntilChanged() }
+    val assistantConnection by assistantConnections.collectAsStateWithLifecycle(assistantStore.state.value.assistant)
+    var assistantRequested by remember { mutableStateOf(false) }
+    val requestAssistant = remember { { assistantRequested = true } }
     val effectiveGlassProfile = rememberEffectiveLiquidGlassProfile(liquidGlassProfileSetting)
     val isDynamicGlassEnabled = dynamicGlassRequested && effectiveGlassProfile.supportsDynamicGlass
     val messageLifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(assistantStore, assistantShortcutRequests, messageLifecycle) {
+        messageLifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
+            assistantShortcutRequests.collect { if (assistantStore.state.value.assistant.volumeShortcutAvailable) requestAssistant() }
+        }
+    }
     LaunchedEffect(viewModel, context, messageLifecycle) {
         messageLifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
             viewModel.libraryMessages.collect { message ->
@@ -212,10 +226,23 @@ fun MainNavigationScaffold(
     // position/velocity and keep their prepared content across navigation.
     val tabTransition = updateTransition(if (selectedTabIndex == 3) 3 else 0, label = "settings_navigation_transition")
     var isPlayerExpanded by rememberSaveable { mutableStateOf(false) }
+    var isEqualizerOpen by rememberSaveable { mutableStateOf(false) }
+    var isCreatePlaylistOpen by rememberSaveable { mutableStateOf(false) }
+    var trackToAddToPlaylist by remember { mutableStateOf<MusicTrack?>(null) }
     var assistantLibraryRequest by remember { mutableStateOf<AssistantDestination.Library?>(null) }
     var assistantSettingsRequest by remember { mutableStateOf<AssistantDestination.Settings?>(null) }
     val onAssistantNavigate: (AssistantDestination) -> Unit = remember(viewModel, selectTab) {
         { destination ->
+            isEqualizerOpen = false
+            isCreatePlaylistOpen = false
+            trackToAddToPlaylist = null
+            if (viewModel.isImportDialogOpen.value) viewModel.closeImportDialog()
+            if (destination != AssistantDestination.Player) {
+                isPlayerExpanded = false
+                if (viewModel.selectedPlaylistTracks.value != null) viewModel.closePlaylist()
+                if (destination !is AssistantDestination.Catalog && viewModel.catalogBrowser.detail.value != null)
+                    viewModel.catalogBrowser.close()
+            }
             when (destination) {
                 AssistantDestination.Home -> selectTab(0)
                 AssistantDestination.Search -> selectTab(1)
@@ -255,9 +282,6 @@ fun MainNavigationScaffold(
     SideEffect { playerMotion.trackId = playerVisualTrack?.id.orEmpty() }
     var isQueueOpen by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(isPlayerExpanded) { if (!isPlayerExpanded) isQueueOpen = false }
-    var isEqualizerOpen by rememberSaveable { mutableStateOf(false) }
-    var isCreatePlaylistOpen by rememberSaveable { mutableStateOf(false) }
-    var trackToAddToPlaylist by remember { mutableStateOf<MusicTrack?>(null) }
     var isSettingsSubpageOpen by rememberSaveable { mutableStateOf(false) }
     val scrollDock = rememberScrollDockState()
     val dockProgress = rememberScrollDockProgress(scrollDock)
@@ -417,8 +441,7 @@ fun MainNavigationScaffold(
                                 isStartingRadio = viewModel.startingHomeRadio.collectAsStateWithLifecycle().value,
                                 onAddToQueue = onHomeAddToQueue,
                                 prepareCoreTabs = viewModel::prepareStartupTabs,
-                                assistantPlayer = viewModel,
-                                onAssistantNavigate = onAssistantNavigate
+                                onOpenAssistant = requestAssistant.takeIf { assistantConnection.available }
                             )
                             1 -> {
                                 val searchState by viewModel.searchState.collectAsStateWithLifecycle()
@@ -827,6 +850,10 @@ fun MainNavigationScaffold(
 
         // PLAYLIST IMPORT DIALOG (Spotify, YouTube Music, Apple Music, CSV)
         if (importDialogOpen) ImportDialogHost(viewModel, isDarkMode)
+
+        WavTapeAiHost(assistantStore, assistantConnection, viewModel, assistantRequested, requestAssistant, onAssistantNavigate) {
+            assistantRequested = false
+        }
     }
 }
 }
