@@ -170,6 +170,12 @@ android {
     getByName("androidTest").assets.srcDir("$projectDir/schemas")
     getByName("androidTest").assets.srcDir("src/test/resources/audio")
   }
+  packaging {
+    jniLibs {
+      // Compress bundled native libraries (e.g. sherpa-onnx) so universal APKs stay well under 100 MB.
+      useLegacyPackaging = true
+    }
+  }
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true
