@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.util.Locale
@@ -113,22 +114,27 @@ internal class SmartEqualizer(context: Context, scope: CoroutineScope, playback:
             val bitPerfect = OtherSettingsPreferences.observePlayerExperience(app).map { it.bitPerfect }.distinctUntilChanged()
             combine(store.aiToolAvailability(), requested, tracks, bitPerfect) { revision, enabled, selection, bypass ->
                 Request(revision, enabled == true && revision != null, selection, bypass)
+            }.onCompletion {
+                AudioEffectsManager.setSmartAdjustment(false, null)
+                mutableStatus.value = SmartEqStatus.OFF
             }.collectLatest { request ->
                 val revision = request.revision
                 val selection = request.selection
                 val hints = selection?.hints
-                AudioEffectsManager.setSmartAdjustment(request.enabled, null)
+                val key = if (revision != null && hints != null) revision to hints else null
+                val cached = if (key != null && request.enabled && !request.bypass) cache.get(key) else null
+                AudioEffectsManager.setSmartAdjustment(request.enabled, cached)
                 mutableStatus.value = when {
                     !request.enabled || revision == null -> SmartEqStatus.OFF
                     request.bypass -> SmartEqStatus.BIT_PERFECT
                     selection == null -> SmartEqStatus.WAITING
                     hints == null -> SmartEqStatus.UNAVAILABLE
+                    cached != null -> SmartEqStatus.APPLIED
                     else -> SmartEqStatus.LOADING
                 }
-                if (mutableStatus.value != SmartEqStatus.LOADING || selection == null || hints == null || revision == null) return@collectLatest
+                if (mutableStatus.value != SmartEqStatus.LOADING || selection == null || hints == null || key == null) return@collectLatest
                 delay(350L)
-                val key = revision to hints
-                val profile = cache.get(key) ?: store.withAiTool(14_000L) { connection ->
+                val profile = store.withAiTool(14_000L) { connection ->
                     if (connection.revision != revision) return@withAiTool null
                     val number = JSONObject().put("type", "number")
                     val response = GeminiAssistant.structured(connection,
@@ -136,7 +142,7 @@ internal class SmartEqualizer(context: Context, scope: CoroutineScope, playback:
                             "or tempo as unknown. Prefer neutral settings if the recording is unfamiliar. Do not estimate a precise BPM. " +
                             "Bass boost is 0 to 45 percent, treble is -3 to 3 dB, and stereo widening is 0 to 50 percent. " +
                             "Preserve dynamics and vocals. Return only the numeric settings.", hints.json(),
-                        jsonObject("bass_percent" to number, "treble_db" to number, "stereo_width_percent" to number), 768)
+                        jsonObject("bass_percent" to number, "treble_db" to number, "stereo_width_percent" to number), 1_536)
                     SmartEqProfile.decode(response)
                 }?.also { cache.put(key, it) }
                 val current = store.state.value.assistant

@@ -143,6 +143,27 @@ class PlaybackSelectionReadinessTest {
         }
     }
 
+    @Test fun anUnavailableMoodSeedCanAdvanceButAUserSelectedTrackDoesNot() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val manager = PlaybackManager(ApplicationProvider.getApplicationContext<Application>())
+        val first = MusicTrack("first", "First", "Artist", "Album", 180_000, "", "https://audio.example/first.m4a")
+        val second = first.copy(id = "second", title = "Second")
+        val queue = listOf(first, second)
+        try {
+            manager.playMoodRadio(MoodRadio.LOVE, queue)
+            manager.continueAfterUnavailableSelection(first, queue, false, "Unavailable", tryNextMoodTrack = true)
+            assertEquals(second, manager.uiState.value.currentTrack)
+            assertNull(manager.uiState.value.errorMessage)
+            manager.playTrack(first, queue)
+            manager.continueAfterUnavailableSelection(first, queue, false, "Unavailable", tryNextMoodTrack = true)
+            assertEquals(first, manager.uiState.value.currentTrack)
+            assertEquals("Unavailable", manager.uiState.value.errorMessage)
+        } finally {
+            manager.release()
+            Dispatchers.resetMain()
+        }
+    }
+
     @Test fun selectingATrackReleasesAControllerAlreadyWaitingForPassiveRestoration() = runTest {
         // Leave the disk-restore job queued, as it would be while background CPU
         // admission is parked for a gesture or foreground playback resolution.

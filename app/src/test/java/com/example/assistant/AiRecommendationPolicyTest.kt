@@ -14,6 +14,8 @@ import com.example.recommendation.MoodRadio
 import com.example.ui.viewmodel.HomeShelfPresentation
 import com.example.ui.viewmodel.applyAiShelfOrder
 import com.example.ui.viewmodel.insertAiShelves
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.test.runTest
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -31,6 +33,34 @@ class AiRecommendationPolicyTest {
         assertTrue(cached.shouldRefresh(100L + AI_RADIO_RETRY_MS, eligibleCount = 0, requested = 3))
         assertFalse(cached.shouldRefresh(100L + AI_RADIO_RETRY_MS, eligibleCount = 3, requested = 3))
         assertTrue(cached.shouldRefresh(100L + AI_RADIO_TTL_MS, eligibleCount = 3, requested = 3))
+    }
+
+    @Test fun aFailedMoodRefillKeepsVerifiedTracksAvailableToRestartTheStation() {
+        val track = song("yt_abcdefghijk", "Quiet Night", "Example Artist")
+        val seeded = rememberMoodCandidates(null, listOf(track), 100L, emptyRefill = false)
+        val failed = rememberMoodCandidates(seeded, emptyList(), 200L, emptyRefill = true)
+        assertEquals(100L, failed.at)
+        assertEquals(200L, failed.failedRefillAt)
+        assertEquals(emptyList<MusicTrack>(), newMoodRadioRecordings(failed.tracks, listOf(track), emptySet()))
+        assertEquals(listOf(track), newMoodRadioRecordings(failed.tracks, emptyList(), emptySet()))
+    }
+
+    @Test fun radioCatalogueDeadlineKeepsMatchesThatResolveBeforeSlowCandidates() = runTest {
+        val first = song("yt_abcdefghijk", "Quiet Night", "Example Artist")
+        val slow = song("yt_bcdefghijkl", "Long Way", "Different Artist")
+        val queries = listOf(CatalogueQuery(first.title, first.artist), CatalogueQuery(slow.title, slow.artist))
+        val budget = aiCatalogueBudget(1_400)
+        val tracks = AssistantCatalogue.recommendations(queries, "US", "en", searchBudgetMs = budget) { query, _, _ ->
+            if (query.startsWith(first.title)) {
+                delay(200)
+                listOf(first)
+            } else {
+                delay(4_500)
+                listOf(slow)
+            }
+        }
+        assertEquals(listOf(first), tracks)
+        assertEquals(0L, aiCatalogueBudget(350))
     }
 
     @Test fun moodRadioStartsAndRefillsWithTheSameBriefAndOnlyPublicStationTracks() {

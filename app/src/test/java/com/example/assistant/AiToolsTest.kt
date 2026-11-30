@@ -23,6 +23,30 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
 class AiToolsTest {
+    @Test fun geminiQuotaCooldownHonorsRetryAfterAndDoesNotBlockANewKey() {
+        var time = 10_000L
+        val cooldown = GeminiQuotaCooldown { time }
+        assertFalse(cooldown.active("existing"))
+        cooldown.defer("existing", 90)
+        cooldown.defer("existing", 1)
+        assertTrue(cooldown.active("existing"))
+        assertFalse(cooldown.active("replacement"))
+        time += 89_999
+        assertTrue(cooldown.active("existing"))
+        time++
+        assertFalse(cooldown.active("existing"))
+    }
+
+    @Test fun structuredGeminiResponsesRejectTruncationAndTrailingObjects() {
+        fun envelope(text: String, reason: String) = JSONObject().put("candidates", JSONArray().put(
+            JSONObject().put("finishReason", reason).put("content", JSONObject().put("parts", JSONArray()
+                .put(JSONObject().put("thought", true).put("text", "Ignore reasoning"))
+                .put(JSONObject().put("text", text))))))
+        assertEquals("ok", decodeGeminiObject(envelope("""{"value":"ok"}""", "STOP"))?.getString("value"))
+        assertNull(decodeGeminiObject(envelope("""{"value":"ok"} {}""", "STOP")))
+        assertNull(decodeGeminiObject(envelope("""{"value":"ok"}""", "MAX_TOKENS")))
+    }
+
     @Test fun lyricResponseKeepsLineOrderAndRejectsMissingOrDuplicatedPositions() {
         fun lines(vararg indices: Int) = JSONObject().put("lines", JSONArray(indices.map {
             JSONObject().put("index", it).put("text", "Translation $it")
@@ -38,10 +62,11 @@ class AiToolsTest {
             id, title, "Artist", "private-artist-id", "content://cover", 200_000, "private-isrc", 140_000, 1)
         val public = row("yt_abcdefghijk", "Public song")
         val private = row("local-private", "Private song")
-        val week = ListeningSummary(200_000, 1, listOf(public), emptyList())
+        val week = ListeningSummary(36_000, 1, listOf(public), emptyList())
         val month = ListeningSummary(640_000, 3, listOf(public, private), emptyList())
         val input = listeningOverviewInput(week, month, "en-US")
         assertEquals(1L, input.getJSONObject("last_7_days").getLong("song_plays"))
+        assertEquals(.6, input.getJSONObject("last_7_days").getDouble("listening_minutes"), .001)
         val monthly = input.getJSONObject("last_30_days")
         assertEquals(3L, monthly.getLong("song_plays"))
         assertEquals(1, monthly.getJSONArray("top_public_recordings").length())
@@ -106,5 +131,15 @@ class AiToolsTest {
         assertEquals("house", input.getString("genre"))
         assertTrue(input.isNull("title"))
         assertNull(SmartEqMetadata.read(Metadata(VorbisComment("BPM", "4000"))))
+    }
+
+    @Test fun smartEqDoesNotResurrectTempoAfterAnUntaggedSong() {
+        try {
+            SmartEqMetadata.accept("a", Metadata(TextInformationFrame("TBPM", "Tempo", listOf("120"))))
+            assertEquals(120.0, SmartEqMetadata.current.value!!.second.bpm!!, .001)
+            SmartEqMetadata.accept("b", null)
+            SmartEqMetadata.select("a")
+            assertNull(SmartEqMetadata.current.value)
+        } finally { SmartEqMetadata.select(null) }
     }
 }

@@ -97,7 +97,7 @@ fun ListeningStatsScreen(period: ListeningPeriod, onPeriod: (ListeningPeriod) ->
     val connection = remember(context) { ConnectionStore.get(context) }
     val aiRevision by remember(connection) { connection.aiToolAvailability() }
         .collectAsStateWithLifecycle(connection.state.value.assistant.takeIf { it.available }?.revision)
-    var overviewOpen by remember(aiRevision) { mutableStateOf(false) }
+    var overviewOpen by remember { mutableStateOf(false) }
     val overviewLanguage = LocalConfiguration.current.locales[0].toLanguageTag()
     ListeningStatsContent(summary, period, onPeriod, onBack, { track, queue ->
         playback?.cancel()
@@ -110,9 +110,9 @@ fun ListeningStatsScreen(period: ListeningPeriod, onPeriod: (ListeningPeriod) ->
             sharing = ListeningStatsImage.requestForMode(snapshot, selectedPeriod, isDark = colors.isDark)
         }, onOverview = if (aiRevision != null) ({ overviewOpen = true }) else null)
     sharing?.let { request -> ListeningStatsShareDialog(request, onDismiss = { sharing = null }) }
-    if (overviewOpen && aiRevision != null) {
+    if (overviewOpen) {
         ListeningOverviewDialog(load = { listeningOverview(connection, repository, overviewLanguage) },
-            onDismiss = { overviewOpen = false })
+            onDismiss = { overviewOpen = false }, available = aiRevision != null)
     }
 }
 

@@ -16,8 +16,12 @@ internal object SmartEqMetadata {
     private val mutable = MutableStateFlow<Pair<String, SmartEqFeatures>?>(null)
     val current = mutable.asStateFlow()
 
+    fun select(trackId: String?) {
+        mutable.update { it?.takeIf { info -> info.first == trackId } }
+    }
+
     fun accept(trackId: String, metadata: Metadata?) {
-        val features = read(metadata) ?: return
+        val features = read(metadata) ?: run { select(trackId); return }
         mutable.update { prior ->
             val previous = prior?.takeIf { it.first == trackId }?.second
             trackId to SmartEqFeatures(features.genre ?: previous?.genre, features.bpm ?: previous?.bpm,
@@ -32,7 +36,8 @@ internal object SmartEqMetadata {
         var production: String? = null
         for (i in 0 until minOf(metadata.length(), 128)) {
             val (key, value) = when (val entry = metadata[i]) {
-                is TextInformationFrame -> (entry.description ?: entry.id) to entry.values.firstOrNull()
+                is TextInformationFrame -> (if (entry.id == "TXXX" || entry.id == "TXX") entry.description.orEmpty()
+                    else entry.id) to entry.values.firstOrNull()
                 is VorbisComment -> entry.key to entry.value
                 else -> continue
             }

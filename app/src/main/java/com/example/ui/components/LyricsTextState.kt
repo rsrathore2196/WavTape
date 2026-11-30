@@ -37,6 +37,15 @@ internal class LyricsTextController(
     private val prepared = mutableMapOf<LyricsTextTransformer.Mode, TrackLyrics>()
     private var job: Job? = null
     private var generation = 0L
+    private var aiRevision: String? = null
+
+    fun updateAiRevision(revision: String?) {
+        if (aiRevision == revision) return
+        aiRevision = revision
+        // The transformer owns failover for pending requests. Changing its
+        // availability only invalidates the translation saved for the next tap.
+        prepared.remove(LyricsTextTransformer.Mode.TRANSLATE)
+    }
 
     fun toggle(mode: LyricsTextTransformer.Mode) {
         val lyrics = original?.takeIf { it.lines.isNotEmpty() } ?: return
@@ -49,6 +58,7 @@ internal class LyricsTextController(
         prepared[mode]?.let { mutable.value = State(it, active = mode); return }
         mutable.value = State(original, loading = mode)
         val request = generation
+        val requestedAi = aiRevision
         job = scope.launch {
             val result = try { transform(lyrics, mode) }
             catch (cancelled: CancellationException) { throw cancelled }
@@ -57,7 +67,8 @@ internal class LyricsTextController(
             if (generation != request) return@launch
             mutable.value = when (result) {
                 is LyricsTextTransformer.Result.Ready -> {
-                    prepared[mode] = result.lyrics
+                    if (mode != LyricsTextTransformer.Mode.TRANSLATE ||
+                        requestedAi == aiRevision && (requestedAi == null || result.fromAi)) prepared[mode] = result.lyrics
                     State(result.lyrics, active = mode)
                 }
                 LyricsTextTransformer.Result.AlreadyRomanized -> State(original, message = "These lyrics already use Latin script")
@@ -86,13 +97,14 @@ internal fun rememberLyricsTextController(lyrics: TrackLyrics?, visible: Boolean
     val aiRevision by remember(connection) { connection.aiToolAvailability() }
         .collectAsStateWithLifecycle(connection.state.value.assistant.takeIf { it.available }?.revision)
     val scope = rememberCoroutineScope()
-    val controller = remember(lyrics, language, aiRevision) {
+    val controller = remember(lyrics, language, context) {
         LyricsTextController(lyrics, scope) { original, mode ->
             withContext(com.example.performance.AppDispatchers.Io) {
                 LyricsTextTransformer.get(context).transform(original, mode, language)
             }
         }
     }
+    SideEffect { controller.updateAiRevision(aiRevision) }
     val owner = LocalLifecycleOwner.current
     DisposableEffect(controller, owner) {
         val observer = LifecycleEventObserver { _, event ->

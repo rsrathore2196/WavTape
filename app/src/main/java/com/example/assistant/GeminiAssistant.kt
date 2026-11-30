@@ -1,5 +1,7 @@
 package com.example.assistant
 
+import android.os.SystemClock
+import android.util.LruCache
 import com.example.connections.AssistantConnection
 import com.example.connections.ConnectionStore
 import com.example.data.model.MusicTrack
@@ -14,13 +16,15 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
+import org.json.JSONTokener
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 internal enum class AiFailure { KEY, REGION, QUOTA, MODEL, NETWORK, RESPONSE }
-internal class AssistantApiException(val reason: AiFailure, val httpStatus: Int? = null) : IOException()
+internal class AssistantApiException(val reason: AiFailure, val httpStatus: Int? = null,
+    val retryAfterSeconds: Long? = null) : IOException()
 
 internal const val GEMINI_ASSISTANT_MODEL = "gemini-2.5-flash"
 private const val SUCCESSOR_MODEL = "gemini-3.5-flash-lite"
@@ -29,7 +33,19 @@ internal data class CatalogueQuery(val title: String, val artist: String) {
     fun json() = JSONObject().put("song_name", title).put("artist_name", artist)
 }
 
+internal class GeminiQuotaCooldown(private val now: () -> Long = SystemClock::elapsedRealtime) {
+    private val deadlines = LruCache<String, Long>(8)
+    fun active(revision: String): Boolean = deadlines.get(revision)?.let { now() < it } == true
+
+    @Synchronized
+    fun defer(revision: String, retryAfterSeconds: Long?) {
+        val deadline = now() + (retryAfterSeconds ?: 60L).coerceIn(1L, 600L) * 1_000L
+        deadlines.put(revision, maxOf(deadline, deadlines.get(revision) ?: 0L))
+    }
+}
+
 internal object GeminiAssistant {
+    private val quotaCooldown = GeminiQuotaCooldown()
     private val client by lazy {
         OkHttpClient.Builder().followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
             .connectTimeout(5, TimeUnit.SECONDS).callTimeout(12, TimeUnit.SECONDS).build()
@@ -42,15 +58,20 @@ internal object GeminiAssistant {
 
     suspend fun structured(connection: AssistantConnection, instruction: String, input: JSONObject, schema: JSONObject,
         tokens: Int = 768): JSONObject {
-        val response = request(connection.key, geminiPayload(instruction, input, tokens).apply {
+        if (isCoolingDown(connection)) throw AssistantApiException(AiFailure.QUOTA)
+        val payload = geminiPayload(instruction, input, tokens).apply {
             getJSONObject("generationConfig").put("responseMimeType", "application/json").put("responseJsonSchema", schema)
-        })
-        val parts = candidateParts(response)
-        val text = (0 until parts.length()).mapNotNull { index ->
-            parts.optJSONObject(index)?.takeUnless { it.optBoolean("thought") }?.opt("text") as? String
-        }.joinToString("")
-        return runCatching { JSONObject(text) }.getOrElse { throw AssistantApiException(AiFailure.RESPONSE) }
+        }
+        val response = try {
+            request(connection.key, payload)
+        } catch (failure: AssistantApiException) {
+            if (failure.reason == AiFailure.QUOTA) quotaCooldown.defer(connection.revision, failure.retryAfterSeconds)
+            throw failure
+        }
+        return decodeGeminiObject(response) ?: throw AssistantApiException(AiFailure.RESPONSE)
     }
+
+    fun isCoolingDown(connection: AssistantConnection) = quotaCooldown.active(connection.revision)
 
     private suspend fun request(key: String, payload: JSONObject, statusOnly: Boolean = false): JSONObject = try {
         transport(GEMINI_ASSISTANT_MODEL, key, payload, statusOnly)
@@ -76,9 +97,10 @@ internal object GeminiAssistant {
                         response.use {
                             if (statusOnly && it.code == 200) return@use JSONObject()
                             val body = it.body.source()
-                            if (body.request(128 * 1024L + 1L)) throw AssistantApiException(AiFailure.RESPONSE)
-                            val envelope = runCatching { JSONObject(body.readUtf8()) }.getOrNull()
-                            if (!it.isSuccessful) throw AssistantApiException(apiFailure(it.code, envelope), it.code)
+                            val envelope = if (body.request(128 * 1024L + 1L)) null
+                                else runCatching { JSONObject(body.readUtf8()) }.getOrNull()
+                            if (!it.isSuccessful) throw AssistantApiException(apiFailure(it.code, envelope), it.code,
+                                it.header("Retry-After")?.trim()?.toLongOrNull())
                             if (statusOnly) throw AssistantApiException(AiFailure.RESPONSE)
                             envelope ?: throw AssistantApiException(AiFailure.RESPONSE)
                         }
@@ -117,9 +139,20 @@ internal fun keyVerificationPayload(): JSONObject = JSONObject()
     .put("contents", JSONArray().put(textContent("Reply OK.").put("role", "user")))
     .put("generationConfig", JSONObject().put("maxOutputTokens", 1))
 
-private fun candidateParts(envelope: JSONObject): JSONArray =
-    envelope.optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")
-        ?: throw AssistantApiException(AiFailure.RESPONSE)
+internal fun decodeGeminiObject(envelope: JSONObject): JSONObject? {
+    val candidate = envelope.optJSONArray("candidates")?.optJSONObject(0) ?: return null
+    val reason = candidate.optString("finishReason")
+    if (reason.isNotEmpty() && reason != "STOP") return null
+    val parts = candidate.optJSONObject("content")?.optJSONArray("parts") ?: return null
+    val text = (0 until parts.length()).mapNotNull { index ->
+        parts.optJSONObject(index)?.takeUnless { it.optBoolean("thought") }?.opt("text") as? String
+    }.joinToString("")
+    return runCatching {
+        val decoder = JSONTokener(text)
+        val result = decoder.nextValue() as? JSONObject
+        result?.takeIf { decoder.nextClean() == '\u0000' }
+    }.getOrNull()
+}
 
 internal fun apiFailure(status: Int, envelope: JSONObject?): AiFailure {
     val error = envelope?.optJSONObject("error")

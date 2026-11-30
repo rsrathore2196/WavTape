@@ -1201,6 +1201,7 @@ class MusicService : MediaLibraryService() {
                 }
             }
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                com.example.playback.SmartEqMetadata.select(mediaItem?.mediaId)
                 val entry = mediaItem?.mediaMetadata?.extras?.getLong("playlist_entry_id", 0L) ?: 0L
                 val occurrence = mediaItem?.let { "${it.mediaId}:${if (entry > 0L) "entry:$entry" else "index:${player.currentMediaItemIndex}"}" }
                 if (occurrence != currentOccurrenceKey || reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO ||

@@ -1130,11 +1130,12 @@ class PlaybackManager(
                     val nativeItem = player.currentMediaItem
                     if (nativeItem?.mediaId != trackId || nativeItem.playlistOccurrenceId != mediaItem.playlistOccurrenceId) return
                     if (!pendingSelectionMatches(mediaItem)) return
+                    val preparingSelection = pendingSelectionId == trackId
                     if (pendingSelectionId == trackId) pendingSelectionId = null
                     val oldTrack = _uiState.value.currentTrack
                     val sameOccurrence = matchesQueueSelection(oldTrack, mediaItem)
-                    if (!sameOccurrence) {
-                        val extras = mediaItem.mediaMetadata.extras
+                    val extras = mediaItem.mediaMetadata.extras
+                    if (!sameOccurrence || !preparingSelection && moodRadio != extras?.moodRadio()) {
                         updateRadioStation(extras?.artistRadio(), extras?.moodRadio())
                     }
                     if (!sameOccurrence) selectionGeneration++
@@ -1521,10 +1522,19 @@ class PlaybackManager(
         }
     }
 
-    internal suspend fun continueAfterUnavailableSelection(track: MusicTrack, @Suppress("UNUSED_PARAMETER") queue: List<MusicTrack>,
-        @Suppress("UNUSED_PARAMETER") explicit: Boolean, message: String?) {
+    internal suspend fun continueAfterUnavailableSelection(track: MusicTrack, queue: List<MusicTrack>,
+        explicit: Boolean, message: String?, tryNextMoodTrack: Boolean = false) {
         val generation = selectionGeneration
         if (!ownsSelection(track.id, generation)) return
+        val station = moodRadio
+        if (tryNextMoodTrack && !explicit && station != null) {
+            val remaining = queue.filter { it.queueIdentity != track.queueIdentity && it.hasQueueSource() }
+            val next = remaining.firstOrNull()
+            if (next != null) {
+                playTrack(next, remaining, preserveQueue = true, mood = station)
+                return
+            }
+        }
         // Provider fallback must keep the selected recording and queue intact.
         showPlaybackFailure(message ?: "This recording is unavailable from the enabled sources. Please try again.")
     }
@@ -1889,18 +1899,18 @@ class PlaybackManager(
 
     internal fun playMoodRadio(mood: MoodRadio, queue: List<MusicTrack>) {
         val first = queue.firstOrNull() ?: return
-        playTrack(first, queue, preserveQueue = true, mood = mood)
+        playTrack(first, queue, preserveQueue = true, mood = mood, tryNextMoodTrack = true)
         setAutoplayEnabled(true)
     }
 
     fun playTrack(track: MusicTrack, queue: List<MusicTrack> = listOf(track), isExplicitPlaylist: Boolean = false,
         isInfiniteRadio: Boolean = false, collectionLoader: CollectionPlaybackContinuation? = null,
         preserveQueue: Boolean = false, artistRadioName: String? = null, artistRadioShuffle: Boolean = false,
-        mood: MoodRadio? = null) {
+        mood: MoodRadio? = null, tryNextMoodTrack: Boolean = false) {
         if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
             scope.launch {
                 playTrack(track, queue, isExplicitPlaylist, isInfiniteRadio, collectionLoader, preserveQueue,
-                    artistRadioName, artistRadioShuffle, mood)
+                    artistRadioName, artistRadioShuffle, mood, tryNextMoodTrack)
             }
             return
         }
@@ -1961,7 +1971,7 @@ class PlaybackManager(
         val startupTrace = selectionStartupTrace
         pendingPolicyRestart = {
             playTrack(track, queue, isExplicitPlaylist, isInfiniteRadio, collectionLoader, preserveQueue, artistRadioName,
-                artistRadioShuffle, mood)
+                artistRadioShuffle, mood, tryNextMoodTrack)
         }
         val jioDeadline = initialJioDeadlineMs
 
@@ -2002,7 +2012,8 @@ class PlaybackManager(
                 Log.e(TAG, "Track resolution failed: ${e.javaClass.simpleName}")
                 if (ownsSelection(track.id, generation)) {
                     PlaybackDiagnostics.markStartup(startupTrace, PlaybackDiagnostics.StartupStage.FAILED)
-                    continueAfterUnavailableSelection(track, ownedQueue, isExplicitPlaylist, e.message)
+                    continueAfterUnavailableSelection(track, ownedQueue, isExplicitPlaylist, e.message,
+                        tryNextMoodTrack = tryNextMoodTrack && e is TrackUnavailableException)
                 }
             }
         }

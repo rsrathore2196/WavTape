@@ -72,14 +72,15 @@ internal object AssistantCatalogue {
         }
 
     suspend fun recommendations(queries: List<CatalogueQuery>, region: String, language: String,
-        searchBudgetMs: Long? = null): List<MusicTrack> {
+        searchBudgetMs: Long? = null,
+        searchSongs: suspend (String, String, String) -> List<MusicTrack> = ::search): List<MusicTrack> {
         val batch = queries.take(12)
         val matches = arrayOfNulls<MusicTrack>(batch.size)
         suspend fun resolve() = coroutineScope {
             batch.mapIndexed { index, query -> async {
                 val title = assistantSearchTerm(query.title, 130) ?: return@async
                 val artist = assistantSearchTerm(query.artist, 110) ?: return@async
-                matches[index] = matchingRecommendationSongs(query, search("$title $artist", region, language)).singleOrNull()
+                matches[index] = matchingRecommendationSongs(query, searchSongs("$title $artist", region, language)).singleOrNull()
             } }.awaitAll()
         }
         if (searchBudgetMs == null) resolve() else withTimeoutOrNull(searchBudgetMs) { resolve() }

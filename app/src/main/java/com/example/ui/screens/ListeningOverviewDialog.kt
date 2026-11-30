@@ -30,7 +30,8 @@ import com.example.assistant.ListeningOverviewResult
 import com.example.ui.theme.LocalAppColors
 
 @Composable
-internal fun ListeningOverviewDialog(load: suspend () -> ListeningOverviewResult, onDismiss: () -> Unit) {
+internal fun ListeningOverviewDialog(load: suspend () -> ListeningOverviewResult, onDismiss: () -> Unit,
+    available: Boolean = true) {
     val overview by produceState<ListeningOverviewResult?>(null) { value = load() }
     val colors = LocalAppColors.current
     val maxHeight = (LocalConfiguration.current.screenHeightDp * .78f).dp
@@ -43,7 +44,7 @@ internal fun ListeningOverviewDialog(load: suspend () -> ListeningOverviewResult
                 Column(Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState())
                     .padding(vertical = 14.dp).testTag("historic_overview_scroll"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(stringResource(R.string.historic_overview_intro), color = colors.textSecondary, style = MaterialTheme.typography.bodyMedium)
-                    when (val result = overview) {
+                    when (val result = if (available) overview else ListeningOverviewResult.Unavailable) {
                         null -> CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally), color = colors.primaryAccent)
                         ListeningOverviewResult.Empty -> Text(stringResource(R.string.historic_overview_empty), color = colors.textPrimary)
                         ListeningOverviewResult.Unavailable -> Text(stringResource(R.string.historic_overview_error), color = colors.textPrimary)

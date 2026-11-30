@@ -20,7 +20,7 @@ internal sealed interface ListeningOverviewResult {
 }
 
 internal fun listeningOverviewInput(week: ListeningSummary, month: ListeningSummary, language: String): JSONObject {
-    fun ListeningSummary.aggregate() = JSONObject().put("listening_minutes", millis / 60_000)
+    fun ListeningSummary.aggregate() = JSONObject().put("listening_minutes", millis / 60_000.0)
         .put("song_plays", plays).put("distinct_songs", songCount)
         .put("top_public_recordings", JSONArray(songs.take(5).mapNotNull { row ->
             if (!row.trackId.startsWith("yt_") || !YouTubeAudioStreamService.isVideoId(row.trackId.removePrefix("yt_")))

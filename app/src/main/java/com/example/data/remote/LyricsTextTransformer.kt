@@ -33,7 +33,7 @@ internal class LyricsTextTransformer(
 ) {
     enum class Mode { ROMANIZE, TRANSLATE }
     sealed interface Result {
-        data class Ready(val lyrics: TrackLyrics) : Result
+        data class Ready(val lyrics: TrackLyrics, val fromAi: Boolean = false) : Result
         data object AlreadyRomanized : Result
         data object SameLanguage : Result
         data object Unavailable : Result
@@ -67,7 +67,7 @@ internal class LyricsTextTransformer(
                     unchanged(texts, translated) == texts.sumOf(String::length)) return@withLock null
                 Entry(now(), "", translated).also { memory.put(aiKey, it); write(aiKey, it) }
             }
-            if (result != null && aiAvailable()) return@withContext prepare(lyrics, mode, target, texts, result)
+            if (result != null && aiAvailable()) return@withContext prepare(lyrics, mode, target, texts, result, fromAi = true)
         }
         val key = cacheKey(lyrics.trackId, mode.name, if (mode == Mode.ROMANIZE) "Latn" else target, texts)
         keyed(key).withLock {
@@ -125,7 +125,8 @@ internal class LyricsTextTransformer(
             MessageDigest.getInstance("SHA-256").digest(identity.toByteArray()).joinToString("") { "%02x".format(it) }
         }
 
-    private suspend fun prepare(original: TrackLyrics, mode: Mode, target: String, texts: List<String>, entry: Entry): Result =
+    private suspend fun prepare(original: TrackLyrics, mode: Mode, target: String, texts: List<String>, entry: Entry,
+        fromAi: Boolean = false): Result =
         withContext(AppDispatchers.CpuBounded) {
             if (mode == Mode.TRANSLATE && entry.language.isNotEmpty() && sameLanguage(entry.language, target))
                 return@withContext Result.SameLanguage
@@ -134,7 +135,7 @@ internal class LyricsTextTransformer(
                 val addition = mapped[line.text.trim()]?.takeIf { it.isNotBlank() && it != line.text.trim() }
                 if (mode == Mode.ROMANIZE) line.copy(romanization = addition, translation = null)
                 else line.copy(translation = addition, romanization = null)
-            }, hasRomanization = mode == Mode.ROMANIZE, hasTranslation = mode == Mode.TRANSLATE))
+            }, hasRomanization = mode == Mode.ROMANIZE, hasTranslation = mode == Mode.TRANSLATE), fromAi)
         }
 
     private suspend fun fetchBatches(batches: List<List<String>>, target: String, mode: Mode): Answer? = coroutineScope {

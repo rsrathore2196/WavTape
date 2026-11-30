@@ -37,7 +37,7 @@ class AiToolsUiTest {
             if (showing.value) ListeningOverviewDialog(load = {
                 ListeningOverviewResult.Ready(ListeningOverview("Calm music. ".repeat(65), "Monthly listening patterns.",
                     "The selected songs have a mellow sound.", "Listening energy varied."))
-            }, onDismiss = { showing.value = false })
+            }, onDismiss = { showing.value = false }, available = available.value)
         } }
         compose.onNodeWithTag("historic_overview_button").assertDoesNotExist()
         compose.runOnIdle { available.value = true }
@@ -53,6 +53,10 @@ class AiToolsUiTest {
         val before = close.fetchSemanticsNode().boundsInRoot
         compose.onNodeWithTag("historic_overview_scroll").performTouchInput { swipeUp() }
         assertEquals(before, close.fetchSemanticsNode().boundsInRoot)
+        compose.runOnIdle { available.value = false }
+        compose.onNodeWithTag("historic_overview_button").assertDoesNotExist()
+        compose.onNodeWithText("WavTape Ai couldn’t load an overview. Close this window and try again.")
+            .assertIsDisplayed()
         close.performClick()
         compose.onNodeWithTag("historic_overview_dialog").assertDoesNotExist()
     }

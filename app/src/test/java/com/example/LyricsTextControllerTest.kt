@@ -63,6 +63,50 @@ class LyricsTextControllerTest {
             assertSame(source, controller.state.value.lyrics); assertNotNull(controller.state.value.message)
         }
     }
+
+    @Test fun losingTheAiConnectionLeavesPendingFallbackAndRomanizationIntact() = runTest {
+        val fallback = CompletableDeferred<Result>()
+        var romanizations = 0
+        val romanized = source.copy(hasRomanization = true)
+        val translated = source.copy(hasTranslation = true)
+        val controller = LyricsTextController(source, this) { _, mode ->
+            if (mode == Mode.ROMANIZE) {
+                romanizations++
+                Result.Ready(romanized)
+            } else fallback.await()
+        }
+        controller.updateAiRevision("old-key")
+        controller.toggle(Mode.ROMANIZE)
+        testScheduler.runCurrent()
+        controller.updateAiRevision("new-key")
+        assertEquals(Mode.ROMANIZE, controller.state.value.active)
+        controller.toggle(Mode.TRANSLATE)
+        testScheduler.runCurrent()
+        controller.updateAiRevision(null)
+        assertEquals(Mode.TRANSLATE, controller.state.value.loading)
+        fallback.complete(Result.Ready(translated))
+        testScheduler.runCurrent()
+        assertEquals(Mode.TRANSLATE, controller.state.value.active)
+        controller.toggle(Mode.ROMANIZE)
+        assertEquals(romanized, controller.state.value.lyrics)
+        assertEquals(1, romanizations)
+    }
+
+    @Test fun aTemporaryStandardTranslationDoesNotPreventTheTranscriptFromRetryingGemini() = runTest {
+        var translations = 0
+        val controller = LyricsTextController(source, this) { _, _ ->
+            translations++
+            Result.Ready(source.copy(hasTranslation = true), fromAi = translations > 1)
+        }
+        controller.updateAiRevision("connected-key")
+        repeat(3) {
+            controller.toggle(Mode.TRANSLATE)
+            testScheduler.runCurrent()
+            assertEquals(Mode.TRANSLATE, controller.state.value.active)
+            controller.toggle(Mode.TRANSLATE)
+        }
+        assertEquals(2, translations)
+    }
     @Test fun cancellingALoadingToggleLeavesOriginalTextAndNoRunningRequest() = runTest {
         var cancelled = false
         val controller = LyricsTextController(source, this) { _, _ ->
