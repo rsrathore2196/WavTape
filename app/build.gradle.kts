@@ -83,8 +83,18 @@ android {
     }
   }
 
+  val wavtapeReleaseAbi = providers.gradleProperty("wavtapeReleaseAbi").orNull?.trim().orEmpty()
   val wavtapeAbiSplits = providers.gradleProperty("wavtapeAbiSplits").map { it == "true" }.getOrElse(false)
-  if (wavtapeAbiSplits) {
+  if (wavtapeReleaseAbi.isNotEmpty()) {
+    splits {
+      abi {
+        isEnable = true
+        reset()
+        include(wavtapeReleaseAbi)
+        isUniversalApk = false
+      }
+    }
+  } else if (wavtapeAbiSplits) {
     splits {
       abi {
         isEnable = true
@@ -119,8 +129,8 @@ android {
     release {
       isDebuggable = false
       isCrunchPngs = false
-      isMinifyEnabled = true
-      isShrinkResources = true
+      isMinifyEnabled = false
+      isShrinkResources = false
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
     }
     create("benchmark") {
