@@ -7,6 +7,8 @@ import com.example.playback.*
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.*
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Test
@@ -131,6 +133,30 @@ class EqualizerSignalTest {
         assertArrayEquals(render(gaming.copy(virtualizerStrength = 0)), render(gaming))
         PsychoacousticAudioProcessor.spatialEnabled = false
         assertFalse(render(gaming.copy(virtualizerStrength = 0)).contentEquals(render(gaming)))
+    }
+
+    @Test fun smartAutoEqBassAndVirtualizerReachThePcmProcessor() {
+        val profile = SmartEqProfile.decode(JSONObject()
+            .put("band_gains_db", JSONArray(List(EQ_BAND_FREQS_HZ.size) { 0 }))
+            .put("bass_boost_percent", 40).put("virtualizer_percent", 35), channelCount = 2)!!
+        val state = profile.applyTo(AudioEffectsState())
+        assertTrue(gainDb(state, 60.0) - gainDb(state, 1000.0) > 1.2)
+
+        fun rightChannelPeak(effects: AudioEffectsState): Float {
+            PsychoacousticAudioProcessor.settings.set(effects)
+            val eq = processor()
+            eq.queueInput(tone(1000.0, onlyFirstChannel = true))
+            val output = eq.output.order(ByteOrder.LITTLE_ENDIAN)
+            var peak = 0f
+            while (output.remaining() >= 8) {
+                output.float
+                peak = max(peak, abs(output.float))
+            }
+            return peak
+        }
+
+        assertEquals(0f, rightChannelPeak(state.copy(virtualizerStrength = 0)), 0f)
+        assertTrue(rightChannelPeak(state) > .001f)
     }
 
     @Test fun aboveNyquistBandsDoNotMoveIntoTheAudibleMidrange() {

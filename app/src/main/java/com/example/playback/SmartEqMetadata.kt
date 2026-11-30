@@ -9,7 +9,13 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import java.util.Locale
 
-internal data class SmartEqFeatures(val genre: String? = null, val bpm: Double? = null, val production: String? = null)
+internal data class SmartEqFeatures(
+    val genre: String? = null,
+    val bpm: Double? = null,
+    val production: String? = null,
+    val channelCount: Int? = null,
+    val sampleRate: Int? = null
+)
 
 @androidx.annotation.OptIn(UnstableApi::class)
 internal object SmartEqMetadata {
@@ -20,12 +26,15 @@ internal object SmartEqMetadata {
         mutable.update { it?.takeIf { info -> info.first == trackId } }
     }
 
-    fun accept(trackId: String, metadata: Metadata?) {
-        val features = read(metadata) ?: run { select(trackId); return }
+    fun accept(trackId: String, metadata: Metadata?, channelCount: Int = 0, sampleRate: Int = 0) {
+        val features = (read(metadata) ?: SmartEqFeatures()).copy(
+            channelCount = channelCount.takeIf { it > 0 }, sampleRate = sampleRate.takeIf { it > 0 })
         mutable.update { prior ->
             val previous = prior?.takeIf { it.first == trackId }?.second
-            trackId to SmartEqFeatures(features.genre ?: previous?.genre, features.bpm ?: previous?.bpm,
-                features.production ?: previous?.production)
+            val current = SmartEqFeatures(features.genre ?: previous?.genre, features.bpm ?: previous?.bpm,
+                features.production ?: previous?.production, features.channelCount ?: previous?.channelCount,
+                features.sampleRate ?: previous?.sampleRate)
+            current.takeUnless { it == SmartEqFeatures() }?.let { trackId to it }
         }
     }
 

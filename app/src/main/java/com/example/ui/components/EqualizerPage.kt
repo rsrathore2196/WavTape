@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -29,8 +30,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material3.Card
@@ -38,7 +40,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -58,6 +59,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
@@ -68,6 +70,8 @@ import com.example.playback.EQ_MAX_GAIN_DB
 import com.example.playback.EqualizerPresets
 import com.example.playback.MAX_USER_EQ_PRESETS
 import com.example.ui.theme.LiquidGlass
+import com.example.ui.theme.AppThemeColors
+import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.bouncyClickable
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -90,12 +94,13 @@ internal fun EqualizerPage(
     onSavePreset: (String) -> Unit = {},
     onRenamePreset: (String, String) -> Unit = { _, _ -> },
     onDeletePreset: (String) -> Unit = {},
-    onSmartAdjustChanged: ((Boolean) -> Unit)? = null,
+    onSmartAutoEqChanged: ((Boolean) -> Unit)? = null,
     smartStatus: SmartEqStatus = SmartEqStatus.OFF
 ) {
     BackHandler(onBack = onDismiss)
     val manualEnabled = !effectsState.smartAdjustActive
     val bandsEnabled = effectsState.isEnabled && manualEnabled
+    val actionColors = LocalAppColors.current
     val appColors = rememberPlayerPopupColors()
     val haptic = LocalHapticFeedback.current
 
@@ -121,9 +126,12 @@ internal fun EqualizerPage(
 
     Surface(Modifier.fillMaxSize().testTag("equalizer_page"), color = appColors.cardBackground) {
         PlayerPopupTheme(appColors) {
-            EqualizerPageLayout(onDismiss, appColors.textPrimary) {
-                if (onSmartAdjustChanged != null) {
-                    SmartAdjustControl(effectsState.smartAdjustActive, smartStatus, onSmartAdjustChanged)
+            EqualizerPageLayout(appColors.textPrimary, footer = {
+                AccentGradientActionButton(stringResource(R.string.equalizer_apply_close), Icons.Default.Check,
+                    actionColors, onDismiss, Modifier.testTag("equalizer_apply_close"))
+            }) {
+                if (onSmartAutoEqChanged != null) {
+                    SmartAutoEqControl(effectsState.smartAdjustActive, smartStatus, onSmartAutoEqChanged)
                 }
                 // HEADER
                 Row(
@@ -132,23 +140,7 @@ internal fun EqualizerPage(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                        Box(
-                            modifier = Modifier
-                                .size(42.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (effectsState.isEnabled) appColors.primaryAccent.copy(alpha = 0.2f)
-                                    else appColors.cardBackgroundElevated
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.GraphicEq,
-                                contentDescription = null,
-                                tint = if (effectsState.isEnabled) appColors.primaryAccent else appColors.textMuted,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
+                        EqualizerOptionIcon(Icons.Default.GraphicEq, effectsState.isEnabled, appColors)
                         Spacer(modifier = Modifier.width(12.dp))
                         Column {
                             Text(
@@ -475,7 +467,7 @@ internal fun EqualizerPage(
 
                 Text(
                     text = when {
-                        !manualEnabled -> stringResource(R.string.smart_adjust_description)
+                        !manualEnabled -> stringResource(R.string.smart_auto_eq_description)
                         !effectsState.isEnabled -> "Turn on the equalizer to shape playback live"
                         effectsState.selectedPreset.equals(EqualizerPresets.CUSTOM_NAME, ignoreCase = true) ->
                             "Custom profile • drag any band up or down"
@@ -487,18 +479,6 @@ internal fun EqualizerPage(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End
-                ) {
-                    TextButton(onClick = onDismiss) {
-                        Text(
-                            text = "APPLY & CLOSE",
-                            color = appColors.primaryAccent,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
             }
 
             if (manualEnabled) nameDialogFor?.let { renaming ->
@@ -528,18 +508,19 @@ internal fun EqualizerPage(
 }
 
 @Composable
-private fun EqualizerPageLayout(onBack: () -> Unit, titleColor: Color, content: @Composable ColumnScope.() -> Unit) {
+private fun EqualizerPageLayout(titleColor: Color, footer: @Composable () -> Unit,
+    content: @Composable ColumnScope.() -> Unit) {
     Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding(), contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = 640.dp).fillMaxSize().padding(horizontal = 20.dp)) {
-            Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onBack, modifier = Modifier.testTag("equalizer_back")) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.equalizer_back), tint = titleColor)
-                }
+            Box(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 6.dp).heightIn(min = 48.dp),
+                contentAlignment = Alignment.CenterStart) {
                 Text(stringResource(R.string.equalizer_page_title), color = titleColor,
                     style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
             }
-            Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 18.dp),
+            Column(Modifier.fillMaxWidth().weight(1f).testTag("equalizer_scroll")
+                .verticalScroll(rememberScrollState()).padding(bottom = 18.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp), content = content)
+            Box(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 12.dp)) { footer() }
         }
     }
 }
@@ -581,30 +562,35 @@ private fun EqPresetChip(
 }
 
 @Composable
-private fun SmartAdjustControl(enabled: Boolean, status: SmartEqStatus, onChange: (Boolean) -> Unit) {
-    val colors = com.example.ui.theme.LocalAppColors.current
-    Surface(shape = RoundedCornerShape(18.dp), color = colors.cardBackgroundElevated,
-        border = BorderStroke(1.dp, colors.cardBorder), modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f).padding(end = 10.dp)) {
-                    Text(stringResource(R.string.smart_adjust), color = colors.textPrimary,
-                        style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                    Text(stringResource(R.string.smart_adjust_description), color = colors.textSecondary,
-                        style = MaterialTheme.typography.bodySmall)
-                }
-                com.example.ui.theme.AccentSwitch(enabled, onChange, modifier = Modifier.testTag("smart_adjust_switch"),
-                    colors = playerPopupSwitchColors(colors))
-            }
-            val message = when (status) {
-                SmartEqStatus.OFF -> null
-                SmartEqStatus.WAITING -> R.string.smart_adjust_waiting
-                SmartEqStatus.LOADING -> R.string.smart_adjust_loading
-                SmartEqStatus.APPLIED -> R.string.smart_adjust_applied
-                SmartEqStatus.UNAVAILABLE -> R.string.smart_adjust_unavailable
-                SmartEqStatus.BIT_PERFECT -> R.string.smart_adjust_bit_perfect
-            }
-            message?.let { Text(stringResource(it), color = colors.textMuted, style = MaterialTheme.typography.bodySmall) }
+private fun EqualizerOptionIcon(icon: ImageVector, enabled: Boolean, colors: AppThemeColors) {
+    val background = if (enabled) colors.primaryAccent.copy(alpha = .2f) else colors.cardBackgroundElevated
+    Box(Modifier.size(42.dp).clip(CircleShape).background(background), contentAlignment = Alignment.Center) {
+        Icon(icon, contentDescription = null, tint = if (enabled) colors.primaryAccent else colors.textMuted,
+            modifier = Modifier.size(22.dp))
+    }
+}
+
+@Composable
+private fun SmartAutoEqControl(enabled: Boolean, status: SmartEqStatus, onChange: (Boolean) -> Unit) {
+    val colors = LocalAppColors.current
+    val message = when (status) {
+        SmartEqStatus.OFF -> R.string.smart_auto_eq_description
+        SmartEqStatus.WAITING -> R.string.smart_auto_eq_waiting
+        SmartEqStatus.LOADING -> R.string.smart_auto_eq_loading
+        SmartEqStatus.APPLIED -> R.string.smart_auto_eq_applied
+        SmartEqStatus.UNAVAILABLE -> R.string.smart_auto_eq_unavailable
+        SmartEqStatus.BIT_PERFECT -> R.string.smart_auto_eq_bit_perfect
+    }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        EqualizerOptionIcon(Icons.Default.AutoAwesome, enabled, colors)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f).padding(end = 10.dp)) {
+            Text(stringResource(R.string.smart_auto_eq), color = colors.textPrimary,
+                style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text(stringResource(message), color = colors.textSecondary,
+                style = MaterialTheme.typography.bodySmall, fontSize = 11.5.sp)
         }
+        com.example.ui.theme.AccentSwitch(enabled, onChange, modifier = Modifier.testTag("smart_auto_eq_switch"),
+            colors = playerPopupSwitchColors(colors))
     }
 }

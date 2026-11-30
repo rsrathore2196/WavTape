@@ -9,6 +9,7 @@ import com.example.data.model.MusicTrack
 import com.example.data.repository.ListeningSummary
 import com.example.playback.AudioEffectsManager
 import com.example.playback.AudioEffectsState
+import com.example.playback.EQ_BAND_FREQS_HZ
 import com.example.playback.SmartEqProfile
 import com.example.playback.SmartEqMetadata
 import com.example.playback.SmartEqTrack
@@ -82,14 +83,17 @@ class AiToolsTest {
         try {
             val manual = AudioEffectsState(isEnabled = true, bassBoostStrength = 730, virtualizerStrength = 130)
             AudioEffectsManager.restoreConfiguration(manual)
-            val profile = SmartEqProfile.decode(JSONObject().put("bass_percent", 99).put("treble_db", -8)
-                .put("stereo_width_percent", 72))!!
+            val fields = JSONObject().put("bass_boost_percent", 99).put("virtualizer_percent", 72)
+            val gains = EQ_BAND_FREQS_HZ.map { if (it == 16_000) -8 else 2 }
+            val profile = SmartEqProfile.decode(fields.put("band_gains_db", JSONArray(gains)), channelCount = 2)!!
             AudioEffectsManager.setSmartAdjustment(true, profile)
             val effective = AudioEffectsManager.effectsState.value
             assertTrue(effective.smartAdjustActive)
             assertTrue(effective.smartSpatialOverride)
             assertEquals(450, effective.bassBoostStrength)
             assertEquals(500, effective.virtualizerStrength)
+            assertEquals(200.toShort(), effective.bands.first { it.centerFreqHz == 630 }.levelMb)
+            assertEquals(.975f, effective.bands.first { it.centerFreqHz == 63 }.gainDb, .01f)
             assertEquals((-300).toShort(), effective.bands.last().levelMb)
             AudioEffectsManager.setBassBoost(0)
             assertEquals(450, AudioEffectsManager.effectsState.value.bassBoostStrength)
@@ -100,12 +104,24 @@ class AiToolsTest {
             AudioEffectsManager.setSmartAdjustment(false, null)
             assertFalse(AudioEffectsManager.effectsState.value.smartAdjustActive)
             assertEquals(130, AudioEffectsManager.effectsState.value.virtualizerStrength)
-            assertNull(SmartEqProfile.decode(JSONObject().put("bass_percent", "40").put("treble_db", 0)
-                .put("stereo_width_percent", 5)))
+            assertNull(SmartEqProfile.decode(fields.put("bass_boost_percent", "40")))
         } finally {
             AudioEffectsManager.setSmartAdjustment(false, null)
             AudioEffectsManager.restoreConfiguration(before)
         }
+    }
+
+    @Test fun smartEqValidatesEachBandAndDisablesStereoWideningForOtherChannelLayouts() {
+        val gains = JSONArray(List(EQ_BAND_FREQS_HZ.size) { 2 })
+        val response = JSONObject().put("band_gains_db", gains).put("bass_boost_percent", 12)
+            .put("virtualizer_percent", 25)
+        val stereo = SmartEqProfile.decode(response, channelCount = 2, sampleRate = 16_000)!!
+        assertEquals(25, stereo.virtualizerPercent)
+        assertEquals(2f, stereo.gainsDb[EQ_BAND_FREQS_HZ.indexOf(6300)], .001f)
+        assertEquals(0f, stereo.gainsDb[EQ_BAND_FREQS_HZ.indexOf(10_000)], .001f)
+        for (channels in listOf(1, 6)) assertEquals(0, SmartEqProfile.decode(response, channelCount = channels)!!.virtualizerPercent)
+        assertNull(SmartEqProfile.decode(response.put("band_gains_db", JSONArray(List(14) { 2 }))))
+        assertNull(SmartEqProfile.decode(response.put("band_gains_db", gains.put(9, "2"))))
     }
 
     @Test fun smartEqDoesNotInventTempoOrSendPrivateLocalTrackMetadata() {
@@ -123,14 +139,21 @@ class AiToolsTest {
     @Test fun smartEqReadsRealTempoAndProductionFromDecoderMetadataWhenProvided() {
         val tagged = Metadata(TextInformationFrame("TBPM", null, listOf("124.5")),
             VorbisComment("PRODUCTION", "electronic"), VorbisComment("GENRE", "House"))
-        val features = SmartEqMetadata.read(tagged)
-        val track = MusicTrack("local-id", "Title", "Artist", "Album", 0, "", "file:///private")
-        val input = SmartEqTrack.from(track, features)!!.json()
-        assertEquals(124.5, input.getDouble("tempo_bpm"), 0.0)
-        assertEquals("electronic", input.getString("production"))
-        assertEquals("house", input.getString("genre"))
-        assertTrue(input.isNull("title"))
-        assertNull(SmartEqMetadata.read(Metadata(VorbisComment("BPM", "4000"))))
+        try {
+            SmartEqMetadata.accept("local-id", tagged, channelCount = 2, sampleRate = 96_000)
+            val track = MusicTrack("local-id", "Title", "Artist", "Album", 0, "", "file:///private")
+            val input = SmartEqTrack.from(track, SmartEqMetadata.current.value?.second)!!.json()
+            assertEquals(124.5, input.getDouble("tempo_bpm"), 0.0)
+            assertEquals("electronic", input.getString("production"))
+            assertEquals("house", input.getString("genre"))
+            assertEquals(2, input.getInt("channel_count"))
+            assertEquals(96_000, input.getInt("sample_rate_hz"))
+            val bands = input.getJSONArray("band_centers_hz")
+            assertArrayEquals(EQ_BAND_FREQS_HZ, IntArray(bands.length()) { bands.getInt(it) })
+            assertTrue(input.isNull("title"))
+            assertFalse(input.toString().contains("private"))
+            assertNull(SmartEqMetadata.read(Metadata(VorbisComment("BPM", "4000"))))
+        } finally { SmartEqMetadata.select(null) }
     }
 
     @Test fun smartEqDoesNotResurrectTempoAfterAnUntaggedSong() {

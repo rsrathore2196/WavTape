@@ -767,7 +767,7 @@ fun MainNavigationScaffold(
                 onVirtualizerChanged = { viewModel.setVirtualizer(it) },
                 onReset = { viewModel.resetEqualizer() },
                 onDismiss = { isEqualizerOpen = false },
-                onSmartAdjustChanged = if (aiRevision != null && smart != null) smart::setEnabled else null,
+                onSmartAutoEqChanged = if (aiRevision != null && smart != null) smart::setEnabled else null,
                 smartStatus = smart?.status?.collectAsStateWithLifecycle()?.value ?: SmartEqStatus.OFF
             )
         }

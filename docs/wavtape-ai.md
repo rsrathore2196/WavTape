@@ -10,4 +10,4 @@ With WavTape Ai connected and enabled, these tools also work when a different re
 
 - **Lyrics translation** translates the lyrics you select into your chosen language while preserving timing. The standard translator handles requests when Gemini is unavailable or WavTape Ai is off.
 - **Historic Overview** appears below the sharing button in Listening Stats. It looks at the last 7 and 30 days of listening and describes patterns and the mood of the music. Listening history cannot measure your mood or stress.
-- **Smart Adjust** is an optional switch on the Equalizer page. It uses available track metadata to tune bass, treble, and stereo width as songs change. It uses tempo tags when available. Bit Perfect pauses Smart Adjust. Turning off Smart Adjust restores your manual equalizer settings.
+- **Smart Auto EQ** is an optional switch on the Equalizer page. It uses available track and audio format metadata to adjust all 15 EQ bands, Bass Boost, and 3D Virtualizer for each track. Virtualizer widening applies to stereo. Bit Perfect pauses Smart Auto EQ, and turning it off restores your manual equalizer settings.

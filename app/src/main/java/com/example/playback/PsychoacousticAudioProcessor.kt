@@ -258,7 +258,7 @@ class PsychoacousticAudioProcessor : BaseAudioProcessor() {
             }
         }
 
-        targetBassBoostDb = if (state.isEnabled) (state.bassBoostStrength.coerceIn(0, 1000) / 1000f) * 4.5f else 0f
+        targetBassBoostDb = if (state.isEnabled) (state.bassBoostStrength.coerceIn(0, 1000) / 1000f) * EQ_BASS_BOOST_MAX_DB else 0f
         if (snapImmediately) {
             currentBassBoostDb = targetBassBoostDb
             if (currentBassBoostDb >= 0.005f) {
@@ -278,7 +278,7 @@ class PsychoacousticAudioProcessor : BaseAudioProcessor() {
         targetLoudnessDb = if (state.isEnabled) state.loudnessGainMb.coerceIn(0, 800) / 100f else 0f
 
         targetWidth = 1f + if (!spatialRequested && channels == 2) {
-            (state.virtualizerStrength.coerceIn(0, 1000) / 1000f) * 0.30f
+            (state.virtualizerStrength.coerceIn(0, 1000) / 1000f) * EQ_VIRTUALIZER_MAX_WIDTH_INCREASE
         } else 0f
         if (snapImmediately) currentWidth = targetWidth
 

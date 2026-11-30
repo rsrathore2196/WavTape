@@ -39,27 +39,23 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.local.UserProfile
 import com.example.data.model.CountryData
+import com.example.ui.components.AccentGradientActionButton
 import com.example.ui.components.ProfileAvatar
-import com.example.ui.theme.onAccentGradient
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.LiquidGlass
 import com.example.ui.theme.liquidGlassCard
 import com.example.ui.theme.liquidGlassPill
 import com.example.ui.theme.liquidGlassButton
-import com.example.ui.theme.bouncyClickable
 import com.example.ui.theme.contrastingContentColor
-import com.example.util.AppHaptics
 
 /**
  * Clean, view-only Profile Detail screen displaying attributes:
@@ -76,7 +72,6 @@ fun ProfileDetailPage(
     onEditDetailsClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
     val appColors = LocalAppColors.current
     val cardBg = appColors.cardBackground
     val cardBorder = appColors.cardBorder
@@ -285,45 +280,8 @@ fun ProfileDetailPage(
 
         Spacer(modifier = Modifier.height(32.dp))
 
-        // Prominent "Edit Details" Button Below Attributes
-        // Fully dynamic: Adapts to AMOLED and Dark/Light themes with high-contrast icon and text
-        val editButtonBg = appColors.heroGradient
-        val editButtonBorder = BorderStroke(1.dp,
-            if (appColors.isDark) Color.White.copy(alpha = .35f) else LiquidGlass.lightOutlineColor(appColors, true))
-        val editButtonContentColor = appColors.onAccentGradient
-
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(52.dp)
-                .shadow(
-                    elevation = if (appColors.isAmoled) 6.dp else 4.dp,
-                    shape = RoundedCornerShape(16.dp),
-                    spotColor = appColors.primaryAccent.copy(alpha = 0.35f),
-                    ambientColor = if (appColors.isAmoled) appColors.primaryAccent.copy(alpha = 0.15f) else Color.Transparent
-                )
-                .clip(RoundedCornerShape(16.dp))
-                .background(editButtonBg)
-                .border(editButtonBorder, RoundedCornerShape(16.dp))
-                .bouncyClickable {
-                    AppHaptics.performTap(context)
-                    onEditDetailsClick()
-                }
-                .testTag("button_edit_profile_details"),
-            contentAlignment = Alignment.Center
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.Edit, contentDescription = null, tint = editButtonContentColor,
-                    modifier = Modifier.size(15.dp))
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "Edit Details",
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = editButtonContentColor
-                )
-            }
-        }
+        AccentGradientActionButton("Edit Details", Icons.Default.Edit, appColors, onEditDetailsClick,
+            Modifier.testTag("button_edit_profile_details"))
 
         Spacer(modifier = Modifier.height(24.dp))
     }

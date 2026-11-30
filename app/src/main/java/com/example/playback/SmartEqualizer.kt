@@ -17,6 +17,7 @@ import com.example.data.remote.YouTubeAudioStreamService
 import com.example.performance.AppDispatchers
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -27,43 +28,67 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.launch
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
 import kotlin.math.roundToInt
 
-internal data class SmartEqProfile(val bassPercent: Int, val trebleDb: Float, val stereoWidthPercent: Int) {
+private const val SMART_EQ_MAX_GAIN_DB = 3f
+private const val SMART_EQ_MAX_BASS_PERCENT = 45
+private const val SMART_EQ_MAX_VIRTUALIZER_PERCENT = 50
+
+@ConsistentCopyVisibility
+internal data class SmartEqProfile private constructor(val gainsDb: List<Float>, val bassBoostPercent: Int,
+    val virtualizerPercent: Int) {
     fun applyTo(manual: AudioEffectsState): AudioEffectsState = manual.copy(isEnabled = true,
         bands = manual.bands.map { band ->
-            val weight = when {
-                band.centerFreqHz >= 5_000 -> 1f
-                band.centerFreqHz >= 2_500 -> .5f
-                else -> 0f
-            }
-            band.copy(levelMb = EqualizerPresets.gainDbToMb(trebleDb * weight).coerceIn(band.minLevelMb, band.maxLevelMb))
-        }, bassBoostStrength = bassPercent * 10, virtualizerStrength = stereoWidthPercent * 10,
+            val gain = gainsDb.getOrElse(EQ_BAND_FREQS_HZ.indexOf(band.centerFreqHz)) { 0f }
+            band.copy(levelMb = EqualizerPresets.gainDbToMb(gain).coerceIn(band.minLevelMb, band.maxLevelMb))
+        }, bassBoostStrength = bassBoostPercent * 10, virtualizerStrength = virtualizerPercent * 10,
         loudnessGainMb = 0, smartSpatialOverride = true)
 
     companion object {
-        fun decode(json: JSONObject): SmartEqProfile? {
-            fun number(key: String) = (json.opt(key) as? Number)?.toDouble()?.takeIf { it.isFinite() }
-            val bass = number("bass_percent") ?: return null
-            val treble = number("treble_db") ?: return null
-            val width = number("stereo_width_percent") ?: return null
-            return SmartEqProfile(bass.coerceIn(0.0, 45.0).roundToInt(), treble.coerceIn(-3.0, 3.0).toFloat(),
-                width.coerceIn(0.0, 50.0).roundToInt())
+        private fun number(value: Any?) = (value as? Number)?.toDouble()?.takeIf { it.isFinite() }
+
+        fun schema() = jsonObject(
+            "band_gains_db" to JSONObject().put("type", "array").put("minItems", EQ_BAND_FREQS_HZ.size)
+                .put("maxItems", EQ_BAND_FREQS_HZ.size).put("items", JSONObject().put("type", "number")
+                    .put("minimum", -SMART_EQ_MAX_GAIN_DB.toDouble()).put("maximum", SMART_EQ_MAX_GAIN_DB.toDouble())),
+            "bass_boost_percent" to percentSchema(SMART_EQ_MAX_BASS_PERCENT),
+            "virtualizer_percent" to percentSchema(SMART_EQ_MAX_VIRTUALIZER_PERCENT)
+        )
+
+        private fun percentSchema(max: Int) = JSONObject().put("type", "integer").put("minimum", 0).put("maximum", max)
+
+        fun decode(json: JSONObject, channelCount: Int? = null, sampleRate: Int? = null): SmartEqProfile? {
+            val bands = json.optJSONArray("band_gains_db")?.takeIf { it.length() == EQ_BAND_FREQS_HZ.size } ?: return null
+            val bass = number(json.opt("bass_boost_percent"))?.coerceIn(0.0, SMART_EQ_MAX_BASS_PERCENT.toDouble())
+                ?.roundToInt() ?: return null
+            val width = number(json.opt("virtualizer_percent"))?.coerceIn(0.0, SMART_EQ_MAX_VIRTUALIZER_PERCENT.toDouble())
+                ?.roundToInt() ?: return null
+            val bassGain = EQ_BASS_BOOST_MAX_DB * bass / 100f
+            val gains = EQ_BAND_FREQS_HZ.mapIndexed { index, hz ->
+                val gain = number(bands.opt(index)) ?: return null
+                // The 60 Hz boost overlaps these bands. Keep their combined lift within the automatic range.
+                val ceiling = if (hz in 40..100) SMART_EQ_MAX_GAIN_DB - bassGain else SMART_EQ_MAX_GAIN_DB
+                if (sampleRate != null && hz >= sampleRate * .45) 0f
+                else gain.coerceIn(-SMART_EQ_MAX_GAIN_DB.toDouble(), ceiling.toDouble()).toFloat()
+            }
+            return SmartEqProfile(gains, bass, if (channelCount != null && channelCount != 2) 0 else width)
         }
     }
 }
 
 internal data class SmartEqTrack(val id: String, val title: String?, val artist: String?, val genre: String?,
-    val bpm: Double?, val production: String?) {
+    val bpm: Double?, val production: String?, val channelCount: Int?, val sampleRate: Int?) {
     fun json() = JSONObject().put("title", title ?: JSONObject.NULL).put("artist", artist ?: JSONObject.NULL)
         .put("genre", genre ?: JSONObject.NULL).put("tempo_bpm", bpm ?: JSONObject.NULL)
         .put("production", production ?: when (genre) {
             "acoustic", "classical", "folk" -> "acoustic leaning"
             "electronic", "edm", "house", "techno", "synthwave" -> "electronic leaning"
             else -> JSONObject.NULL
-        })
+        }).put("channel_count", channelCount ?: JSONObject.NULL).put("sample_rate_hz", sampleRate ?: JSONObject.NULL)
+        .put("band_centers_hz", JSONArray(EQ_BAND_FREQS_HZ.toList()))
 
     companion object {
         private val genres = setOf("acoustic", "ambient", "classical", "folk", "jazz", "pop", "rock", "metal", "blues",
@@ -80,7 +105,8 @@ internal data class SmartEqTrack(val id: String, val title: String?, val artist:
             val title = if (public) assistantSearchTerm(track.fullTitle, 130) else null
             val artist = if (public) assistantSearchTerm(track.artist, 110) else null
             if (genre == null && features?.bpm == null && features?.production == null && (title == null || artist == null)) return null
-            return SmartEqTrack(track.id, title, artist, genre, features?.bpm, features?.production)
+            return SmartEqTrack(track.id, title, artist, genre, features?.bpm, features?.production,
+                features?.channelCount, features?.sampleRate)
         }
     }
 }
@@ -136,15 +162,21 @@ internal class SmartEqualizer(context: Context, scope: CoroutineScope, playback:
                 delay(350L)
                 val profile = store.withAiTool(14_000L) { connection ->
                     if (connection.revision != revision) return@withAiTool null
-                    val number = JSONObject().put("type", "number")
                     val response = GeminiAssistant.structured(connection,
-                        "Choose a subtle audio equalizer adjustment for the recording. Treat unavailable genre, production, " +
-                            "or tempo as unknown. Prefer neutral settings if the recording is unfamiliar. Do not estimate a precise BPM. " +
-                            "Bass boost is 0 to 45 percent, treble is -3 to 3 dB, and stereo widening is 0 to 50 percent. " +
-                            "Preserve dynamics and vocals. Return only the numeric settings.", hints.json(),
-                        jsonObject("bass_percent" to number, "treble_db" to number, "stereo_width_percent" to number), 1_536)
-                    SmartEqProfile.decode(response)
+                        "Tune WavTape's 15-band peaking EQ for this recording using the supplied metadata. Return one gain " +
+                            "in dB for each band_centers_hz entry, in exactly that order. 0 leaves a band unchanged. Use a smooth " +
+                            "curve of small corrections, favoring cuts for mud or harshness, preserving vocal presence and dynamics. " +
+                            "Bass Boost adds a separate 60 Hz peak (100 percent is $EQ_BASS_BOOST_MAX_DB dB), so avoid stacking it " +
+                            "with boosted 40–100 Hz bands. Use little or no extra bass on already bass-heavy mixes. 3D Virtualizer " +
+                            "widens the stereo side signal (100 percent increases it by " +
+                            "${(EQ_VIRTUALIZER_MAX_WIDTH_INCREASE * 100).roundToInt()} percent). Use 0 for mono or surround " +
+                            "and keep stereo widening subtle to preserve the center image. Leave bands above 45 percent of the " +
+                            "known sample rate at 0. Missing tags are unknown. You are not analyzing the audio waveform. " +
+                            "If you have insufficient information, use a neutral curve and 0 for both effects.", hints.json(),
+                        SmartEqProfile.schema(), 1_536)
+                    SmartEqProfile.decode(response, hints.channelCount, hints.sampleRate)
                 }?.also { cache.put(key, it) }
+                ensureActive()
                 val current = store.state.value.assistant
                 val playing = playback.value.currentTrack
                 val features = SmartEqMetadata.current.value?.takeIf { it.first == selection.id }?.second

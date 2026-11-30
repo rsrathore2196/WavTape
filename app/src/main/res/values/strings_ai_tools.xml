@@ -10,12 +10,12 @@
     <string name="historic_overview_energy">Listening energy and stress context</string>
     <string name="ai_tools_close">Close</string>
     <string name="equalizer_page_title">15-Band Equalizer</string>
-    <string name="equalizer_back">Back</string>
-    <string name="smart_adjust">Smart Adjust</string>
-    <string name="smart_adjust_description">Automatically tunes bass, treble, and stereo width for each track</string>
-    <string name="smart_adjust_waiting">Play a track to start Smart Adjust.</string>
-    <string name="smart_adjust_loading">Finding settings for this track…</string>
-    <string name="smart_adjust_applied">Smart Adjust is tuning this track.</string>
-    <string name="smart_adjust_unavailable">Couldn’t tune this track. Your saved settings are playing.</string>
-    <string name="smart_adjust_bit_perfect">Smart Adjust is paused while Bit Perfect is enabled.</string>
+    <string name="equalizer_apply_close">Apply &amp; Close</string>
+    <string name="smart_auto_eq">Smart Auto EQ</string>
+    <string name="smart_auto_eq_description">Tunes 15 bands, Bass Boost, and 3D Virtualizer for each track</string>
+    <string name="smart_auto_eq_waiting">Play a track to start Smart Auto EQ.</string>
+    <string name="smart_auto_eq_loading">Finding settings for this track…</string>
+    <string name="smart_auto_eq_applied">Applied to this track.</string>
+    <string name="smart_auto_eq_unavailable">Couldn’t tune this track. Your saved settings are playing.</string>
+    <string name="smart_auto_eq_bit_perfect">Smart Auto EQ is paused while Bit Perfect is enabled.</string>
 </resources>

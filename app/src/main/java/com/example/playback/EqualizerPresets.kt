@@ -18,6 +18,8 @@ val EQ_BAND_FREQS_HZ = intArrayOf(
 const val EQ_MAX_GAIN_DB = 8f
 const val EQ_MAX_GAIN_MB: Short = 800
 const val EQ_MIN_GAIN_MB: Short = -800
+internal const val EQ_BASS_BOOST_MAX_DB = 4.5f
+internal const val EQ_VIRTUALIZER_MAX_WIDTH_INCREASE = 0.30f
 
 const val MAX_USER_EQ_PRESETS = 20
 const val MAX_EQ_PRESET_NAME_LENGTH = 30

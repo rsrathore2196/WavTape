@@ -1079,7 +1079,7 @@ class MusicService : MediaLibraryService() {
             ) {
                 val item = currentAudioEventItem(player, eventTime) ?: return
                 markAudioStartup(item, StartupStage.FORMAT_READY)
-                com.example.playback.SmartEqMetadata.accept(item.mediaId, format.metadata)
+                com.example.playback.SmartEqMetadata.accept(item.mediaId, format.metadata, format.channelCount, format.sampleRate)
                 com.example.playback.PsychoacousticAudioProcessor.spatialEnabled = spatialRequested &&
                     !com.example.playback.DolbyAtmosSupport.isAtmosMime(format.sampleMimeType)
                 val uri = item.localConfiguration?.uri ?: return

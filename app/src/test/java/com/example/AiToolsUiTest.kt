@@ -5,6 +5,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.unit.dp
 import com.example.assistant.ListeningOverview
 import com.example.assistant.ListeningOverviewResult
 import com.example.data.local.ListeningPeriod
@@ -61,28 +62,34 @@ class AiToolsUiTest {
         compose.onNodeWithTag("historic_overview_dialog").assertDoesNotExist()
     }
 
-    @Test fun equalizerPageHidesSmartAdjustUntilAvailableAndLocksManualControlsWhenOn() {
+    @Test fun equalizerPageHidesSmartAutoEqUntilAvailableAndLocksManualControlsWhenOn() {
         val available = mutableStateOf(false)
         val active = mutableStateOf(false)
         var exits = 0
         compose.setContent { MaterialTheme {
             EqualizerPage(AudioEffectsState(isEnabled = true, smartAdjustActive = active.value),
                 {}, {}, { _, _ -> }, {}, {}, {}, { exits++ },
-                onSmartAdjustChanged = if (available.value) ({ active.value = it }) else null,
+                onSmartAutoEqChanged = if (available.value) ({ active.value = it }) else null,
                 smartStatus = if (active.value) SmartEqStatus.APPLIED else SmartEqStatus.OFF)
         } }
         compose.onNodeWithTag("equalizer_page").assertIsDisplayed()
-        compose.onNodeWithTag("smart_adjust_switch").assertDoesNotExist()
+        compose.onNodeWithTag("smart_auto_eq_switch").assertDoesNotExist()
+        compose.onNodeWithTag("equalizer_back").assertDoesNotExist()
         compose.onNodeWithTag("equalizer_master_switch").assertIsEnabled()
         compose.runOnIdle { available.value = true }
-        val toggle = compose.onNodeWithTag("smart_adjust_switch").assertIsOff()
+        compose.onNodeWithText("Smart Auto EQ").assertIsDisplayed()
+        val toggle = compose.onNodeWithTag("smart_auto_eq_switch").assertIsOff()
         toggle.performClick()
         toggle.assertIsOn()
         compose.onNodeWithTag("equalizer_master_switch").assertIsNotEnabled()
         compose.onNodeWithTag("equalizer_reset_button").assertIsNotEnabled()
         toggle.performClick()
         compose.onNodeWithTag("equalizer_master_switch").assertIsEnabled()
-        compose.onNodeWithTag("equalizer_back").performClick()
+        val close = compose.onNodeWithTag("equalizer_apply_close").assertIsDisplayed().assertHeightIsEqualTo(52.dp)
+        val before = close.fetchSemanticsNode().boundsInRoot
+        compose.onNodeWithTag("equalizer_scroll").performTouchInput { swipeUp() }
+        assertEquals(before, close.fetchSemanticsNode().boundsInRoot)
+        close.performClick()
         assertEquals(1, exits)
     }
 }
