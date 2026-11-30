@@ -32,10 +32,16 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -46,14 +52,31 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.recommendation.MoodRadio
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 @Composable
 internal fun MoodRadioShelf(listState: LazyListState, inset: Dp, startingMood: MoodRadio?, failed: Boolean,
-    titleColor: Color, secondaryColor: Color, onPlay: (MoodRadio) -> Unit) {
+    titleColor: Color, secondaryColor: Color, onPlay: (MoodRadio) -> Unit,
+    onWarm: (suspend (List<MoodRadio>) -> Unit)? = null) {
+    val warm by rememberUpdatedState(onWarm)
+    LaunchedEffect(listState, onWarm != null, startingMood) {
+        if (warm == null || startingMood != null) return@LaunchedEffect
+        snapshotFlow {
+            listState.layoutInfo.visibleItemsInfo.mapNotNull { MoodRadio.entries.getOrNull(it.index) }.take(3)
+        }.distinctUntilChanged().collectLatest { moods ->
+            if (moods.isNotEmpty()) {
+                delay(500L)
+                warm?.invoke(moods)
+            }
+        }
+    }
     Column(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 10.dp).testTag("home_mood_radio")) {
         Column(Modifier.padding(start = inset, end = inset, bottom = 10.dp)) {
             Text(stringResource(R.string.mood_radio_title), style = MaterialTheme.typography.titleMedium,
@@ -74,46 +97,60 @@ internal fun MoodRadioShelf(listState: LazyListState, inset: Dp, startingMood: M
     }
 }
 
-private val MoodShape = RoundedCornerShape(18.dp)
+private val MoodShape = RoundedCornerShape(20.dp)
 
 @Composable
 private fun MoodRadioCard(mood: MoodRadio, loading: Boolean, onClick: () -> Unit) {
     val visual = remember(mood) { mood.visual() }
     val loadingLabel = stringResource(R.string.mood_radio_loading)
-    Box(Modifier.size(116.dp).clip(MoodShape).background(visual.gradient)
-        .border(1.dp, Color.White.copy(alpha = .18f), MoodShape)
+    Box(Modifier.size(HomeSquareCardSize).clip(MoodShape).background(visual.gradient)
+        .drawWithCache {
+            val sheen = Brush.radialGradient(listOf(Color.White.copy(alpha = .56f), Color.White.copy(alpha = .14f), Color.Transparent),
+                center = Offset(size.width * .16f, -size.height * .16f), radius = size.width * .88f)
+            val glow = Brush.radialGradient(listOf(visual.highlight.copy(alpha = .62f), Color.Transparent),
+                center = Offset(size.width * .94f, size.height * .72f), radius = size.width * .80f)
+            val contrast = Brush.verticalGradient(.48f to Color.Transparent, 1f to Color.Black.copy(alpha = .42f))
+            onDrawBehind { drawRect(glow); drawRect(sheen); drawRect(contrast) }
+        }
+        .border(1.dp, Brush.linearGradient(listOf(Color.White.copy(alpha = .65f), Color.White.copy(alpha = .10f),
+            visual.highlight.copy(alpha = .65f))), MoodShape)
         .clickable(enabled = !loading, role = Role.Button, onClick = onClick)
         .semantics { if (loading) stateDescription = loadingLabel }
         .testTag("mood_radio_${mood.name.lowercase(java.util.Locale.ROOT)}")) {
         if (loading) {
-            CircularProgressIndicator(Modifier.align(Alignment.Center).size(28.dp), color = Color.White, strokeWidth = 2.dp)
+            CircularProgressIndicator(Modifier.align(Alignment.Center).size(42.dp), color = Color.White, strokeWidth = 3.dp)
         } else {
-            Icon(visual.icon, contentDescription = null, tint = Color.White,
-                modifier = Modifier.align(Alignment.Center).size(29.dp))
+            Box(Modifier.align(Alignment.Center).size(80.dp).drawWithCache {
+                val halo = Brush.radialGradient(listOf(Color.Black.copy(alpha = .20f), Color.Transparent))
+                onDrawBehind { drawCircle(halo) }
+            }, contentAlignment = Alignment.Center) {
+                Icon(visual.icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(54.dp))
+            }
         }
         Text(stringResource(mood.titleRes), color = Color.White,
-            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold,
+                shadow = Shadow(Color.Black.copy(alpha = .36f), Offset(0f, 1f), 5f)),
             textAlign = TextAlign.Center, maxLines = 2,
-            modifier = Modifier.align(Alignment.BottomCenter).padding(horizontal = 4.dp, vertical = 9.dp))
+            modifier = Modifier.align(Alignment.BottomCenter).padding(horizontal = 8.dp, vertical = 14.dp))
     }
 }
 
-private data class MoodVisual(val gradient: Brush, val icon: ImageVector)
+private data class MoodVisual(val gradient: Brush, val highlight: Color, val icon: ImageVector)
 
 private fun moodVisual(top: Long, bottom: Long, icon: ImageVector) =
-    MoodVisual(Brush.linearGradient(listOf(Color(top), Color(bottom))), icon)
+    MoodVisual(Brush.linearGradient(listOf(Color(top), Color(bottom))), Color(top), icon)
 
 private fun MoodRadio.visual(): MoodVisual = when (this) {
-    MoodRadio.LOVE -> moodVisual(0xFFBE346C, 0xFF78164D, Icons.Rounded.Favorite)
-    MoodRadio.ENERGETIC -> moodVisual(0xFFBC6310, 0xFF8E310D, Icons.Rounded.Bolt)
-    MoodRadio.SAD -> moodVisual(0xFF526DBC, 0xFF333C78, Icons.Rounded.WaterDrop)
-    MoodRadio.CHEERFUL -> moodVisual(0xFF388658, 0xFF1F5B39, Icons.Rounded.WbSunny)
-    MoodRadio.RELAXED -> moodVisual(0xFF208885, 0xFF175359, Icons.Rounded.Spa)
-    MoodRadio.FOCUSED -> moodVisual(0xFF156C9D, 0xFF163C72, Icons.Rounded.Headphones)
-    MoodRadio.LONG_DRIVE -> moodVisual(0xFFAF5138, 0xFF713743, Icons.Rounded.DirectionsCar)
-    MoodRadio.CHILLING -> moodVisual(0xFF825EB2, 0xFF4F3A81, Icons.Rounded.Coffee)
-    MoodRadio.SLEEP -> moodVisual(0xFF4F4D9B, 0xFF272653, Icons.Rounded.Bedtime)
-    MoodRadio.FITNESS -> moodVisual(0xFFB54133, 0xFF81202A, Icons.Rounded.FitnessCenter)
-    MoodRadio.PARTY -> moodVisual(0xFFA447A7, 0xFF622591, Icons.Rounded.Celebration)
-    MoodRadio.WEEKEND_VIBE -> moodVisual(0xFF417DA4, 0xFF315780, Icons.Rounded.Waves)
+    MoodRadio.LOVE -> moodVisual(0xFFF44587, 0xFF760449, Icons.Rounded.Favorite)
+    MoodRadio.ENERGETIC -> moodVisual(0xFFFFA625, 0xFFA93106, Icons.Rounded.Bolt)
+    MoodRadio.SAD -> moodVisual(0xFF547DFA, 0xFF242269, Icons.Rounded.WaterDrop)
+    MoodRadio.CHEERFUL -> moodVisual(0xFF5DCC7A, 0xFF11734F, Icons.Rounded.WbSunny)
+    MoodRadio.RELAXED -> moodVisual(0xFF23C6AA, 0xFF075960, Icons.Rounded.Spa)
+    MoodRadio.FOCUSED -> moodVisual(0xFF249BF1, 0xFF134387, Icons.Rounded.Headphones)
+    MoodRadio.LONG_DRIVE -> moodVisual(0xFFFF7654, 0xFF8E294D, Icons.Rounded.DirectionsCar)
+    MoodRadio.CHILLING -> moodVisual(0xFFB980FA, 0xFF55338A, Icons.Rounded.Coffee)
+    MoodRadio.SLEEP -> moodVisual(0xFF7865EC, 0xFF282263, Icons.Rounded.Bedtime)
+    MoodRadio.FITNESS -> moodVisual(0xFFF64F49, 0xFF920D32, Icons.Rounded.FitnessCenter)
+    MoodRadio.PARTY -> moodVisual(0xFFE258ED, 0xFF6A179B, Icons.Rounded.Celebration)
+    MoodRadio.WEEKEND_VIBE -> moodVisual(0xFF34BAF2, 0xFF18517D, Icons.Rounded.Waves)
 }

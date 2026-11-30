@@ -47,7 +47,7 @@ internal fun recommendationIdentity(state: ConnectionState): String {
 internal fun isAiIdentity(key: String) = key.startsWith("wavtape-ai|")
 
 internal data class PersonalHomePicks(val quickPicks: List<MusicTrack>, val forYou: List<MusicTrack>,
-    val aiShelves: List<AiShelf> = emptyList()) {
+    val aiShelves: List<AiShelf> = emptyList(), val aiBackfill: List<MusicTrack> = emptyList()) {
     val aiOrder get() = aiShelves.flatMap(AiShelf::tracks)
 }
 
@@ -85,7 +85,7 @@ internal class PersonalRecommendations private constructor(context: Context) {
             val seed = liveTrack?.takeIf { hasYouTubeAlbumCredits(it) && HomeRecommendationPolicy.verified(it) }
             val rankedNative = verifiedAiCandidates(rankFamiliarSongs(native, listOfNotNull(seed) + recent, favorites, emptyList()),
                 native.mapTo(hashSetOf(), MusicTrack::id)).filterNot { it.id in skips }
-            val familiar = assemblePersonalHome(rankedNative, emptyList(), rankedNative)
+            val familiar = assemblePersonalHome(rankedNative, emptyList(), rankedNative).copy(aiBackfill = rankedNative)
             onFamiliar(familiar)
             val shelves = ai.home(preferences, seed)
             if (identity() != key || AppLanguage.catalogTag != language) return@withContext PersonalHomePicks(emptyList(), emptyList())
@@ -94,7 +94,7 @@ internal class PersonalRecommendations private constructor(context: Context) {
             val heard = HomeRecommendationPolicy.Recordings().apply { (recent + favorites).forEach(::add) }
             val discovered = ranked.filterNot(heard::contains)
             val result = PersonalHomePicks(HomeRecommendationPolicy.diversify(ranked, 20),
-                HomeRecommendationPolicy.diversify(discovered.ifEmpty { ranked }, 15), shelves)
+                HomeRecommendationPolicy.diversify(discovered.ifEmpty { ranked }, 15), shelves, aiBackfill = rankedNative)
             homeCache.put(homeKey(key, profile), cached(result, 10 * 60_000L))
             return@withContext result
         }
@@ -207,6 +207,22 @@ internal class PersonalRecommendations private constructor(context: Context) {
             else withTimeoutOrNull(3_000L) { recoverMetadata(youtube) }.orEmpty()
         if (identity != identity()) return emptyList()
         return HomeRecommendationPolicy.originals(found + fallback.filter(::eligible)).take(limit)
+    }
+
+    suspend fun moodStarter(mood: MoodRadio, profile: UserProfile): List<MusicTrack> = withContext(AppDispatchers.Io) {
+        val identity = identity()
+        if (!isAiIdentity(identity)) return@withContext emptyList()
+        val language = AppLanguage.catalogTag
+        val tracks = ai.moodStarter(mood, com.example.assistant.AssistantMusicPreferences.from(profile, language))
+        if (identity == identity() && language == AppLanguage.catalogTag) tracks else emptyList()
+    }
+
+    suspend fun warmMoodStarters(moods: List<MoodRadio>, profile: UserProfile) = withContext(AppDispatchers.Io) {
+        if (!isAiIdentity(identity())) return@withContext
+        val preferences = com.example.assistant.AssistantMusicPreferences.from(profile, AppLanguage.catalogTag)
+        DiscoveryRequestCoordinator.withPriority(kotlinx.coroutines.flow.MutableStateFlow(false)) {
+            ai.warmMoodStarters(moods, preferences)
+        }
     }
 
     suspend fun moodRadio(mood: MoodRadio, queued: List<MusicTrack>, excluded: Set<String>, limit: Int,

@@ -63,29 +63,29 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
     private val _serverShelves = MutableStateFlow<List<ServerHomeShelf>>(emptyList())
     val serverShelves = _serverShelves.asStateFlow()
     private val _serverCards = MutableStateFlow(initialHomeSkeletons())
+    private val _profileShelf = MutableStateFlow<ServerHomeShelf?>(null)
     private val personal = (application as? com.example.XtremeMusicApp)?.let(PersonalRecommendations::get)
     private val personalPicks = MutableStateFlow<Pair<String, PersonalHomePicks>?>(null)
     private val personalRecent = MutableStateFlow<List<MusicTrack>>(emptyList())
     private val personalRefresh = MutableStateFlow(0)
-    val serverCards = personal?.let { service ->
-        combine(_serverCards, personalPicks, service.changes) { cards, picks, identity ->
+    internal val homePresentation = personal?.let { service ->
+        combine(_serverCards, _profileShelf, personalPicks, service.changes) { cards, nativeProfile, picks, identity ->
             val current = picks?.takeIf { it.first == identity }?.second
-            insertAiShelves(applyPersonalQuickPicks(applyAiShelfOrder(cards, current?.aiOrder.orEmpty()),
-                current?.quickPicks.orEmpty()), current?.aiShelves.orEmpty())
-        }.stateIn(owner, SharingStarted.Eagerly, _serverCards.value)
-    } ?: _serverCards.asStateFlow()
+            if (current != null && com.example.recommendation.isAiIdentity(identity)) presentAiHome(cards, nativeProfile, current)
+            else HomeRecommendationsPresentation(applyPersonalQuickPicks(cards, current?.quickPicks.orEmpty()),
+                applyPersonalForYou(nativeProfile, current?.forYou.orEmpty()))
+        }
+    }?.stateIn(owner, SharingStarted.Eagerly, HomeRecommendationsPresentation(_serverCards.value, null))
+    val serverCards = homePresentation?.map { it.cards }?.stateIn(owner, SharingStarted.Eagerly, _serverCards.value)
+        ?: _serverCards.asStateFlow()
     private val _profileStatus = MutableStateFlow(ShelfLoadStatus.EMPTY)
     val profileStatus = _profileStatus.asStateFlow()
     private val _continuationStatus = MutableStateFlow(ShelfLoadStatus.EMPTY)
     val continuationStatus = _continuationStatus.asStateFlow()
     private val _artistStatus = MutableStateFlow(ShelfLoadStatus.LOADING)
     val artistStatus = _artistStatus.asStateFlow()
-    private val _profileShelf = MutableStateFlow<ServerHomeShelf?>(null)
-    val profileShelf = personal?.let { service ->
-        combine(_profileShelf, personalPicks, service.changes) { native, picks, identity ->
-            applyPersonalForYou(native, picks?.takeIf { it.first == identity }?.second?.forYou.orEmpty())
-        }.stateIn(owner, SharingStarted.Eagerly, null)
-    } ?: _profileShelf.asStateFlow()
+    val profileShelf = homePresentation?.map { it.profile }?.stateIn(owner, SharingStarted.Eagerly, null)
+        ?: _profileShelf.asStateFlow()
     private val _revealedShelfCount = MutableStateFlow(3)
     val revealedShelfCount = _revealedShelfCount.asStateFlow()
     private val historyAdmitted = MutableStateFlow(false)

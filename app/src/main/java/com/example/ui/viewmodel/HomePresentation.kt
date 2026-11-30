@@ -11,6 +11,7 @@ import com.example.data.model.nativeKind
 import com.example.data.remote.YOUTUBE_AUDIO_TRACK
 import com.example.data.remote.hasYouTubeAlbumCredits
 import com.example.recommendation.HomeRecommendationPolicy
+import com.example.recommendation.PersonalHomePicks
 
 internal const val RECENTLY_PLAYED_CARD_LIMIT = 4
 enum class ShelfLoadStatus { LOADING, SUCCESS, EMPTY, ERROR }
@@ -121,15 +122,93 @@ internal fun applyAiShelfOrder(cards: List<HomeShelfPresentation>, ranked: List<
     return cards.map { card ->
         val shelf = card.shelf ?: return@map card
         // Server-defined charts, release lists and named collections carry their own ordering.
-        val title = HomeShelfIdentity.title(shelf.title)
-        val personalized = listOf("for you", "recommended", "based on", "listen again", "your mix", "similar to")
-            .any(title::contains)
-        if (!personalized || shelf.nativeKind() == NativeShelfKind.MUSIC_VIDEOS || shelf.tracks.size < 2) return@map card
+        if (!shelf.isAiPersonalized() || shelf.tracks.size < 2) return@map card
         val tracks = shelf.tracks.sortedBy { order[it.id] ?: Int.MAX_VALUE }
         if (tracks == shelf.tracks) return@map card
         val songs = shelf.items.filterIsInstance<ServerHomeItem.Song>().sortedBy { order[it.track.id] ?: Int.MAX_VALUE }.iterator()
         card.copy(shelf = shelf.copy(tracks = tracks, items = shelf.items.map { if (it is ServerHomeItem.Song) songs.next() else it }))
     }
+}
+
+private fun ServerHomeShelf.isAiPersonalized(): Boolean {
+    val title = HomeShelfIdentity.title(title)
+    return nativeKind() != NativeShelfKind.MUSIC_VIDEOS &&
+        listOf("for you", "recommended", "based on", "listen again", "your mix", "similar to").any(title::contains)
+}
+
+internal data class HomeRecommendationsPresentation(val cards: List<HomeShelfPresentation>, val profile: ServerHomeShelf?)
+
+/** Claim a recording once across the rows personalized by this provider, including alternate catalogue IDs. */
+internal fun presentAiHome(cards: List<HomeShelfPresentation>, nativeProfile: ServerHomeShelf?,
+    picks: PersonalHomePicks): HomeRecommendationsPresentation {
+    val recordings = HomeRecommendationPolicy.Recordings()
+    val ids = hashSetOf<String>()
+    fun reserve(track: MusicTrack) {
+        ids.add(track.id)
+        recordings.add(track)
+    }
+    fun ServerHomeShelf.songs() = (tracks + items.filterIsInstance<ServerHomeItem.Song>().map { it.track }).distinctBy { it.id }
+    fun ServerHomeShelf.quickPicks() = nativeKind() == NativeShelfKind.QUICK_PICKS
+    for (card in cards) card.shelf?.takeUnless { it.quickPicks() || it.isAiPersonalized() }?.songs()?.forEach(::reserve)
+
+    fun claim(candidates: List<MusicTrack>, limit: Int, minimum: Int = 1): List<MusicTrack> {
+        val seen = HomeRecommendationPolicy.Recordings()
+        val candidateIds = hashSetOf<String>()
+        val tracks = candidates.asSequence().filter {
+            it.id !in ids && !recordings.contains(it) && candidateIds.add(it.id) && seen.add(it)
+        }.take(limit).toList()
+        if (tracks.size < minimum) return emptyList()
+        tracks.forEach(::reserve)
+        return tracks
+    }
+    fun ServerHomeShelf.withSongs(songs: List<MusicTrack>): ServerHomeShelf {
+        val byId = items.filterIsInstance<ServerHomeItem.Song>().associateBy { it.track.id }
+        val chosen = songs.mapTo(hashSetOf()) { it.id }
+        val nextItems = when {
+            items.isEmpty() -> items
+            items.any { it !is ServerHomeItem.Song } -> items.filter { it !is ServerHomeItem.Song || it.track.id in chosen }
+            else -> songs.map { byId[it.id] ?: ServerHomeItem.Song(it) }
+        }
+        return copy(tracks = songs, items = nextItems)
+    }
+
+    val ordered = applyAiShelfOrder(cards, picks.aiOrder)
+    val nativeQuick = ordered.firstOrNull { it.shelf?.quickPicks() == true }?.shelf
+    val quickCandidates = picks.quickPicks + nativeQuick?.songs().orEmpty() + picks.aiBackfill
+    val forYouCandidates = picks.forYou + nativeProfile?.songs().orEmpty() + picks.aiBackfill
+    // Reserve enough for each row to appear before filling any single row from
+    // the shared pool. A themed shelf needs two recordings to be offered.
+    val themeSeeds = picks.aiShelves.map { claim(it.tracks, 2, minimum = 2) }
+    val quickSeed = claim(quickCandidates, 1)
+    val forYouSeed = claim(forYouCandidates, 1)
+    val nativeSeeds = ordered.mapNotNull { card ->
+        card.shelf?.takeIf { it.isAiPersonalized() }?.let { card.key to claim(it.songs(), 1) }
+    }.toMap()
+    val themed = picks.aiShelves.mapIndexed { index, shelf ->
+        val initial = themeSeeds[index]
+        shelf.copy(tracks = if (initial.isEmpty()) initial else initial + claim(shelf.tracks, shelf.tracks.size - initial.size))
+    }
+    val quick = quickSeed + claim(quickCandidates, 20 - quickSeed.size)
+    val quickCards = if (quick.isEmpty()) ordered.filterNot { it.shelf?.quickPicks() == true }
+        else applyPersonalQuickPicks(ordered, quick).mapNotNull { card ->
+            val shelf = card.shelf ?: return@mapNotNull card
+            when {
+                !shelf.quickPicks() -> card
+                nativeQuick != null && nativeQuick.id != shelf.id -> null
+                else -> card.copy(shelf = (nativeQuick ?: shelf).withSongs(quick))
+            }
+        }
+    val discoveries = forYouSeed + claim(forYouCandidates, 15 - forYouSeed.size)
+    val profile = if (discoveries.isEmpty()) null else applyPersonalForYou(nativeProfile, discoveries)?.withSongs(discoveries)
+    val uniqueCards = quickCards.mapNotNull { card ->
+        val shelf = card.shelf ?: return@mapNotNull card
+        if (!shelf.isAiPersonalized()) return@mapNotNull card
+        val initial = nativeSeeds[card.key].orEmpty()
+        val selected = shelf.songs().let { initial + claim(it, it.size - initial.size) }
+        val updated = shelf.withSongs(selected)
+        card.copy(shelf = updated).takeIf { selected.isNotEmpty() || updated.items.isNotEmpty() }
+    }
+    return HomeRecommendationsPresentation(insertAiShelves(uniqueCards, themed), profile)
 }
 
 internal fun insertAiShelves(cards: List<HomeShelfPresentation>, shelves: List<AiShelf>): List<HomeShelfPresentation> {

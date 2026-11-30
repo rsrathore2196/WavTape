@@ -9,7 +9,9 @@ import com.example.recommendation.HomeRecommendationPolicy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
@@ -55,9 +57,10 @@ internal fun matchingRecommendationSongs(query: CatalogueQuery, catalogue: List<
 
 internal object AssistantCatalogue {
     private val network = Semaphore(2)
+    private val starterNetwork = Semaphore(2)
 
-    private suspend fun search(query: String, region: String, language: String): List<MusicTrack> =
-        network.withPermit {
+    private suspend fun search(query: String, region: String, language: String, starter: Boolean): List<MusicTrack> =
+        (if (starter) starterNetwork else network).withPermit {
             withTimeoutOrNull(4_500L) {
                 try {
                     val page = YouTubeMusicApiService.searchSongsPage(query, useInnerTubeX = true,
@@ -71,16 +74,41 @@ internal object AssistantCatalogue {
             }.orEmpty()
         }
 
+    private suspend fun resolve(query: CatalogueQuery, region: String, language: String,
+        searchSongs: suspend (String, String, String) -> List<MusicTrack>): MusicTrack? {
+        val title = assistantSearchTerm(query.title, 130) ?: return null
+        val artist = assistantSearchTerm(query.artist, 110) ?: return null
+        return matchingRecommendationSongs(query, searchSongs("$title $artist", region, language)).singleOrNull()
+            ?.takeIf(HomeRecommendationPolicy::verified)
+    }
+
+    suspend fun firstRecommendation(queries: List<CatalogueQuery>, region: String, language: String,
+        eligible: (MusicTrack) -> Boolean = { true },
+        searchSongs: suspend (String, String, String) -> List<MusicTrack> = { query, country, locale ->
+            search(query, country, locale, starter = true)
+        }): MusicTrack? = coroutineScope {
+        val batch = queries.take(3)
+        val results = Channel<MusicTrack?>(batch.size)
+        val jobs = batch.map { query -> launch { results.send(resolve(query, region, language, searchSongs)) } }
+        try {
+            repeat(batch.size) { results.receive()?.takeIf(eligible)?.let { return@coroutineScope it } }
+            null
+        } finally {
+            jobs.forEach { it.cancel() }
+            results.cancel()
+        }
+    }
+
     suspend fun recommendations(queries: List<CatalogueQuery>, region: String, language: String,
         searchBudgetMs: Long? = null,
-        searchSongs: suspend (String, String, String) -> List<MusicTrack> = ::search): List<MusicTrack> {
+        searchSongs: suspend (String, String, String) -> List<MusicTrack> = { query, country, locale ->
+            search(query, country, locale, starter = false)
+        }): List<MusicTrack> {
         val batch = queries.take(12)
         val matches = arrayOfNulls<MusicTrack>(batch.size)
         suspend fun resolve() = coroutineScope {
             batch.mapIndexed { index, query -> async {
-                val title = assistantSearchTerm(query.title, 130) ?: return@async
-                val artist = assistantSearchTerm(query.artist, 110) ?: return@async
-                matches[index] = matchingRecommendationSongs(query, searchSongs("$title $artist", region, language)).singleOrNull()
+                matches[index] = resolve(query, region, language, searchSongs)
             } }.awaitAll()
         }
         if (searchBudgetMs == null) resolve() else withTimeoutOrNull(searchBudgetMs) { resolve() }

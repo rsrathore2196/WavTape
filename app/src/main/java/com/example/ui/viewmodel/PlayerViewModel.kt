@@ -1048,6 +1048,11 @@ class PlayerViewModel(
     private val _moodRadioRequest = MutableStateFlow(MoodRadioRequest())
     internal val moodRadioRequest = _moodRadioRequest.asStateFlow()
 
+    internal suspend fun warmMoodRadio(moods: List<MoodRadio>) {
+        if (_moodRadioRequest.value.loading != null || playbackManager.uiState.value.isLoading) return
+        PersonalRecommendations.get(application).warmMoodStarters(moods, _userProfile.value)
+    }
+
     internal fun playMoodRadio(mood: MoodRadio) {
         val store = ConnectionStore.get(application)
         val connection = store.state.value
@@ -1065,7 +1070,7 @@ class PlayerViewModel(
             }
             try {
                 val queue = PersonalRecommendations.get(application)
-                    .moodRadio(mood, emptyList(), emptySet(), limit = 8, profile = profile)
+                    .moodStarter(mood, profile)
                 ensureActive()
                 if (!current()) return@launch
                 if (queue.isEmpty()) _moodRadioRequest.value = MoodRadioRequest(failed = true)

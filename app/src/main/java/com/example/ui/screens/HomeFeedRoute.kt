@@ -51,6 +51,7 @@ internal fun HomeFeedRoute(
     onAddToQueue: (MusicTrack) -> Unit,
     onPlayArtistRadio: (MostListenedArtist) -> Unit,
     onPlayMoodRadio: (MoodRadio) -> Unit,
+    onWarmMoodRadio: suspend (List<MoodRadio>) -> Unit,
     moodRadioRequest: StateFlow<MoodRadioRequest>,
     isStartingRadio: Boolean,
     onOpenCatalog: (com.example.data.repository.CatalogDestination) -> Unit = {},
@@ -63,6 +64,9 @@ internal fun HomeFeedRoute(
     val showMoodRadio by aiAvailability.collectAsStateWithLifecycle(connections.state.value.usesAiRecommendations)
     val moodRequest by moodRadioRequest.collectAsStateWithLifecycle()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val warmVisibleMoods: suspend (List<MoodRadio>) -> Unit = remember(lifecycle, onWarmMoodRadio) {
+        { moods -> lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { onWarmMoodRadio(moods) } }
+    }
     LaunchedEffect(feed, lifecycle, isVisible) {
         if (isVisible) lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             feed.setHomeVisible(true)
@@ -89,6 +93,7 @@ internal fun HomeFeedRoute(
         onPlayMoodRadio = onPlayMoodRadio.takeIf { showMoodRadio },
         startingMood = moodRequest.loading,
         moodRadioFailed = moodRequest.failed,
+        onWarmMoodRadio = warmVisibleMoods.takeIf { isVisible && showMoodRadio },
         isStartingRadio = isStartingRadio
     )
 }

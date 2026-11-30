@@ -390,6 +390,7 @@ fun MainNavigationScaffold(
                                 onPlayInfiniteRadio = onHomePlayInfiniteRadio,
                                 onPlayArtistRadio = viewModel::playArtistRadio,
                                 onPlayMoodRadio = viewModel::playMoodRadio,
+                                onWarmMoodRadio = viewModel::warmMoodRadio,
                                 moodRadioRequest = viewModel.moodRadioRequest,
                                 isStartingRadio = viewModel.startingHomeRadio.collectAsStateWithLifecycle().value,
                                 onAddToQueue = onHomeAddToQueue,

@@ -13,6 +13,7 @@ import com.example.data.model.MusicTrack
 import com.example.data.remote.hasYouTubeAlbumCredits
 import com.example.data.repository.CatalogNames
 import com.example.performance.AppDispatchers
+import com.example.recommendation.DiscoveryRequestCoordinator
 import com.example.recommendation.HomeRecommendationPolicy
 import com.example.recommendation.MoodRadio
 import kotlinx.coroutines.CancellationException
@@ -20,6 +21,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -155,11 +157,14 @@ private class AiHomeShelfCache(context: Context) {
 internal class AiRecommendationAdapter(context: Context, private val store: ConnectionStore) {
     private val app = context.applicationContext
     private val homeCache = AiHomeShelfCache(app)
+    private val moodStarters = AiMoodStarterCache(File(app.cacheDir, "assistant_mood_starters"))
     private val homeSlot = Mutex()
     private val radioSlot = Mutex()
     private val moodSlots = MoodRadio.entries.associateWith { Mutex() }
+    private val moodWarmSlot = Mutex()
+    private val warmAttempts = LruCache<String, Long>(36)
     private val recentSlot = Mutex()
-    private var taste: Pair<Long, AiListeningTaste>? = null
+    @Volatile private var taste: Pair<Long, AiListeningTaste>? = null
     @Volatile private var lastHomeAttempt: Pair<String, Long>? = null
     private val radioCache = LruCache<String, AiRadioResult>(24)
     private val moodCache = LruCache<String, MoodRadioCacheEntry>(12)
@@ -274,6 +279,90 @@ internal class AiRecommendationAdapter(context: Context, private val store: Conn
         }
     }
 
+    private fun moodScope(connection: AssistantConnection, preferences: AssistantMusicPreferences) =
+        "${connection.revision}|${preferences.cacheKey}"
+
+    suspend fun moodStarter(mood: MoodRadio, preferences: AssistantMusicPreferences): List<MusicTrack> {
+        val connection = store.state.value.assistant
+        if (!isCurrent(connection)) return emptyList()
+        return recover(connection) {
+            val scope = moodScope(connection, preferences)
+            val skips = taste?.second?.skipIds.orEmpty()
+            val recent = moodCache.get("$scope|${mood.name}")
+                ?.takeIf { SystemClock.elapsedRealtime() - it.at < AI_RADIO_TTL_MS }?.tracks.orEmpty()
+            val ready = newMoodRadioRecordings(recent, emptyList(), skips).take(8).ifEmpty {
+                listOfNotNull(moodStarters.read(scope)[mood]?.takeUnless { it.id in skips })
+            }
+            if (!isCurrent(connection)) return@recover emptyList()
+            if (ready.isNotEmpty() || GeminiAssistant.isCoolingDown(connection)) return@recover ready
+            val track = currentRequest(connection, 12_000L) {
+                val input = moodRadioInput(taste = taste?.second ?: AiListeningTaste(emptyList(), emptyList(), emptySet()),
+                    mood = mood, preferences = preferences, queued = emptyList())
+                val result = GeminiAssistant.structured(connection,
+                    "Pick three well-known original songs that clearly fit this exact mood and preferred languages. " +
+                        "Give exact recording titles and performing artists that can be found in the music catalogue.",
+                    input, jsonObject("tracks" to jsonArray(catalogueQuerySchema(), 3)), 1_024)
+                DiscoveryRequestCoordinator.withPriority(MutableStateFlow(true), awaitFrameQuiet = false) {
+                    AssistantCatalogue.firstRecommendation(decodeCatalogueQueries(result.optJSONArray("tracks"), 3),
+                        preferences.region, preferences.catalogueLanguage, eligible = { it.id !in skips })
+                }
+            } ?: return@recover emptyList()
+            if (!isCurrent(connection)) return@recover emptyList()
+            val key = "$scope|${mood.name}"
+            moodCache.put(key, rememberMoodCandidates(moodCache.get(key), listOf(track), SystemClock.elapsedRealtime(), false))
+            listOf(track)
+        }
+    }
+
+    /** Prepare only the visible cards in one request, using the optional discovery lane for their catalogue lookups. */
+    suspend fun warmMoodStarters(moods: List<MoodRadio>, preferences: AssistantMusicPreferences) {
+        val connection = store.state.value.assistant
+        if (!isCurrent(connection) || GeminiAssistant.isCoolingDown(connection) || !moodWarmSlot.tryLock()) return
+        try {
+            val scope = moodScope(connection, preferences)
+            val now = SystemClock.elapsedRealtime()
+            val ready = moodStarters.read(scope).keys.toMutableSet()
+            for (mood in moods.distinct().take(3)) {
+                if (mood in ready) continue
+                val found = moodCache.get("$scope|${mood.name}")
+                    ?.takeIf { now - it.at < AI_RADIO_TTL_MS }?.tracks?.firstOrNull() ?: continue
+                moodStarters.save(scope, mood, found) { isCurrent(connection) }
+                ready.add(mood)
+            }
+            val missing = moods.distinct().take(3).filter { mood ->
+                mood !in ready && (warmAttempts.get("$scope|${mood.name}")?.let { now - it >= 60_000L } != false)
+            }
+            if (missing.isEmpty()) return
+            missing.forEach { warmAttempts.put("$scope|${it.name}", now) }
+            recover<MusicTrack>(connection) {
+                currentRequest(connection, 13_000L) {
+                    val input = JSONObject().put("moods", JSONArray(missing.map { mood ->
+                        JSONObject().put("mood_id", mood.name).put("brief", mood.musicBrief)
+                    })).also(preferences::putHints)
+                    val answer = GeminiAssistant.structured(connection,
+                        "Pick one different, widely available original song for each mood. Match that mood closely, " +
+                            "use the preferred music languages when suitable and return the exact requested mood ID, title, and performing artist.",
+                        input, jsonObject("starters" to jsonArray(jsonObject("mood_id" to jsonString(),
+                            "song_name" to jsonString(), "artist_name" to jsonString()), missing.size)), 1_024)
+                    val rows = answer.optJSONArray("starters") ?: return@currentRequest emptyList()
+                    val queries = (0 until minOf(rows.length(), missing.size)).mapNotNull { index ->
+                        val row = rows.optJSONObject(index) ?: return@mapNotNull null
+                        val mood = MoodRadio.fromId(row.optString("mood_id"))?.takeIf(missing::contains) ?: return@mapNotNull null
+                        decodeCatalogueQuery(row)?.let { mood to it }
+                    }.distinctBy { it.first }
+                    coroutineScope {
+                        queries.map { (mood, query) -> async {
+                            val track = AssistantCatalogue.recommendations(listOf(query), preferences.region,
+                                preferences.catalogueLanguage, searchBudgetMs = 4_000L).firstOrNull() ?: return@async null
+                            moodStarters.save(scope, mood, track) { isCurrent(connection) }
+                            track
+                        } }.awaitAll().filterNotNull()
+                    }
+                }.orEmpty()
+            }
+        } finally { moodWarmSlot.unlock() }
+    }
+
     suspend fun moodRadio(mood: MoodRadio, queued: List<MusicTrack>, excluded: Set<String>, limit: Int,
         preferences: AssistantMusicPreferences): List<MusicTrack> {
         val connection = store.state.value.assistant
@@ -281,7 +370,7 @@ internal class AiRecommendationAdapter(context: Context, private val store: Conn
         return recover(connection) {
             val taste = readTaste()
             val avoid = excluded + taste.skipIds + queued.map(MusicTrack::id)
-            val key = "${connection.revision}|${preferences.cacheKey}|${mood.name}"
+            val key = "${moodScope(connection, preferences)}|${mood.name}"
             moodSlots.getValue(mood).withLock {
                 if (!isCurrent(connection)) return@withLock emptyList()
                 val now = SystemClock.elapsedRealtime()
@@ -321,6 +410,8 @@ internal class AiRecommendationAdapter(context: Context, private val store: Conn
         lastHomeAttempt = null
         radioCache.evictAll()
         moodCache.evictAll()
+        warmAttempts.evictAll()
+        withContext(AppDispatchers.Io) { moodStarters.clear() }
         homeCache.clear()
         recentSlot.withLock { taste = null }
     }

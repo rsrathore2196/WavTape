@@ -231,7 +231,8 @@ fun HomeScreen(
     onShuffleQuickPicks: (MusicTrack, List<MusicTrack>) -> Unit = onTrackClick,
     onPlayMoodRadio: ((MoodRadio) -> Unit)? = null,
     startingMood: MoodRadio? = null,
-    moodRadioFailed: Boolean = false
+    moodRadioFailed: Boolean = false,
+    onWarmMoodRadio: (suspend (List<MoodRadio>) -> Unit)? = null
 ) {
     val isRefreshing by homeViewModel.isRefreshing.collectAsStateWithLifecycle()
     val scrollMonitor: (Any, Boolean) -> Unit = remember(homeViewModel) {
@@ -262,6 +263,7 @@ fun HomeScreen(
             onPlayMoodRadio = onPlayMoodRadio,
             startingMood = startingMood,
             moodRadioFailed = moodRadioFailed,
+            onWarmMoodRadio = onWarmMoodRadio,
             onAddToQueue = onAddToQueue,
             modifier = modifier,
             isRefreshing = isRefreshing,
@@ -302,7 +304,8 @@ fun HomeScreenContent(
     onShuffleQuickPicks: (MusicTrack, List<MusicTrack>) -> Unit = onTrackClick,
     onPlayMoodRadio: ((MoodRadio) -> Unit)? = null,
     startingMood: MoodRadio? = null,
-    moodRadioFailed: Boolean = false
+    moodRadioFailed: Boolean = false,
+    onWarmMoodRadio: (suspend (List<MoodRadio>) -> Unit)? = null
 ) {
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     // Only structural visibility is observed by the lazy-list owner. Section
@@ -331,7 +334,8 @@ fun HomeScreenContent(
     val textPrimaryColor = appColors.textPrimary
     val textMutedColor = appColors.textMuted
 
-    val nativeCards = homeViewModel?.serverCards?.collectAsStateWithLifecycle()?.value
+    val presentation = homeViewModel?.homePresentation?.collectAsStateWithLifecycle()?.value
+    val nativeCards = presentation?.cards ?: homeViewModel?.serverCards?.collectAsStateWithLifecycle()?.value
         ?: remember(serverShelves) { serverShelves.map { HomeShelfPresentation("server_shelf_${it.id}", it, ShelfLoadStatus.SUCCESS) } }
     val artworkActive = LocalArtworkRequestsActive.current
     val aiRadioSeed = homeViewModel?.aiRadioSeed?.collectAsStateWithLifecycle(initialValue = null)?.value
@@ -354,7 +358,8 @@ fun HomeScreenContent(
         }
     }
     val profileVisible = homeViewModel?.profileShelfVisible?.collectAsStateWithLifecycle()?.value ?: true
-    val resolvedProfile = (homeViewModel?.profileShelf?.collectAsStateWithLifecycle()?.value ?: profileShelf)
+    val resolvedProfile = (if (presentation != null) presentation.profile
+        else homeViewModel?.profileShelf?.collectAsStateWithLifecycle()?.value ?: profileShelf)
         ?.takeIf { profileVisible }
     val revealedCount = homeViewModel?.revealedShelfCount?.collectAsStateWithLifecycle()?.value ?: retainedWindow.value.visibleCount
 
@@ -363,6 +368,9 @@ fun HomeScreenContent(
         nativeCards.filterIndexed { index, card ->
             card.status == ShelfLoadStatus.LOADING || index < revealedCount
         }
+    }
+    val quickPicksKey = remember(cardsToShow) {
+        cardsToShow.firstOrNull { it.shelf?.nativeKind() == NativeShelfKind.QUICK_PICKS }?.key
     }
 
     ObserveHomeScroll(listState)
@@ -491,15 +499,6 @@ fun HomeScreenContent(
                 }
             }
 
-            if (onPlayMoodRadio != null) {
-                item(key = "mood_radio", contentType = "mood_radio") {
-                    val moodList = rememberLazyListState()
-                    ObserveHomeScroll(moodList)
-                    MoodRadioShelf(moodList, HomeShelfInset, startingMood, moodRadioFailed,
-                        textPrimaryColor, textMutedColor, onPlayMoodRadio)
-                }
-            }
-
             // Placement is independent of the ViewModel's native -> profile -> artist fetch stages.
             // Independent shelf slots keep successful content and scroll anchors stable.
             if (resolvedProfile != null && resolvedProfile.tracks.isNotEmpty()) {
@@ -587,6 +586,12 @@ fun HomeScreenContent(
                         ShelfLoadStatus.EMPTY, ShelfLoadStatus.ERROR -> Unit
                     }
                 }
+                if (card.key == quickPicksKey && onPlayMoodRadio != null) {
+                    moodRadioItem(startingMood, moodRadioFailed, textPrimaryColor, textMutedColor, onPlayMoodRadio, onWarmMoodRadio)
+                }
+            }
+            if (quickPicksKey == null && onPlayMoodRadio != null) {
+                moodRadioItem(startingMood, moodRadioFailed, textPrimaryColor, textMutedColor, onPlayMoodRadio, onWarmMoodRadio)
             }
 
         }
@@ -595,6 +600,14 @@ fun HomeScreenContent(
     }
 }
 
+private fun androidx.compose.foundation.lazy.LazyListScope.moodRadioItem(startingMood: MoodRadio?, failed: Boolean,
+    titleColor: Color, secondaryColor: Color, onPlay: (MoodRadio) -> Unit, onWarm: (suspend (List<MoodRadio>) -> Unit)?) {
+    item(key = "mood_radio", contentType = "mood_radio") {
+        val moodList = rememberLazyListState()
+        ObserveHomeScroll(moodList)
+        MoodRadioShelf(moodList, HomeShelfInset, startingMood, failed, titleColor, secondaryColor, onPlay, onWarm)
+    }
+}
 
 /** Observe user intent without consuming scroll or changing any gesture/animation. */
 @Composable
@@ -784,6 +797,7 @@ private fun HomeShelfSubtitle(text: String, color: Color) {
 }
 
 private val HomeShelfInset = 20.dp
+internal val HomeSquareCardSize = 163.2.dp
 
 @Composable
 private fun RecentTrackGrid(
@@ -1060,7 +1074,7 @@ fun SectionShimmerRow(shimmerBrush: Brush? = null, contentInset: Dp = HomeShelfI
             Column(modifier = Modifier.width(163.2.dp)) {
                 Box(
                     modifier = Modifier
-                        .size(163.2.dp)
+                        .size(HomeSquareCardSize)
                         .clip(RoundedCornerShape(14.dp))
                         .then(background)
                 )
@@ -1116,8 +1130,8 @@ internal fun ShelfContentCard(title: String, subtitle: String, artwork: coil.req
     landscapeCard: Boolean = false, modifier: Modifier = Modifier,
     playTarget: CollectionPlaybackTarget? = null, onClick: () -> Unit) {
     val appColors = LocalAppColors.current
-    val artworkWidth = if (landscapeCard) 224.dp else 163.2.dp
-    val artworkHeight = if (landscapeCard) 126.dp else 163.2.dp
+    val artworkWidth = if (landscapeCard) 224.dp else HomeSquareCardSize
+    val artworkHeight = if (landscapeCard) 126.dp else HomeSquareCardSize
     val displayTitle = localizedCatalogText(title)
     val displayArtworkDescription = if (artworkDescription == title) displayTitle else localizedCatalogText(artworkDescription)
 

@@ -11,15 +11,21 @@ import com.example.data.model.ServerHomeItem
 import com.example.data.model.ServerHomeShelf
 import com.example.recommendation.recommendationIdentity
 import com.example.recommendation.MoodRadio
+import com.example.recommendation.HomeRecommendationPolicy
+import com.example.recommendation.PersonalHomePicks
 import com.example.ui.viewmodel.HomeShelfPresentation
 import com.example.ui.viewmodel.applyAiShelfOrder
 import com.example.ui.viewmodel.insertAiShelves
+import com.example.ui.viewmodel.presentAiHome
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
+import org.junit.Rule
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -27,6 +33,7 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
 class AiRecommendationPolicyTest {
+    @get:Rule val directory = TemporaryFolder()
     @Test fun exhaustedRadioRefillsAfterShortCooldownWithoutReplacingUsableCache() {
         val cached = AiRadioResult(100L, emptyList())
         assertFalse(cached.shouldRefresh(100L + AI_RADIO_RETRY_MS - 1, eligibleCount = 0, requested = 3))
@@ -61,6 +68,61 @@ class AiRecommendationPolicyTest {
         }
         assertEquals(listOf(first), tracks)
         assertEquals(0L, aiCatalogueBudget(350))
+    }
+
+    @Test fun aMoodStarterUsesTheFirstEligibleCatalogueHitAndCancelsTheSlowSearch() = runTest {
+        val slow = song("yt_abcdefghijk", "Slow", "Artist One")
+        val skipped = song("yt_bcdefghijkl", "Skipped", "Artist Two")
+        val fast = song("yt_cdefghijklm", "Fast", "Artist Three")
+        var slowCancelled = false
+        val start = AssistantCatalogue.firstRecommendation(listOf(slow, skipped, fast).map { CatalogueQuery(it.title, it.artist) },
+            "US", "en", eligible = { it.id != skipped.id }) { query, _, _ ->
+            when {
+                query.startsWith("Slow") -> try { awaitCancellation() } finally { slowCancelled = true }
+                query.startsWith("Skipped") -> listOf(skipped)
+                else -> { delay(100); listOf(fast) }
+            }
+        }
+        assertEquals(fast, start)
+        assertTrue(slowCancelled)
+    }
+
+    @Test fun moodStartersRestoreAcrossProcessAndExpireWithinTheirProfileScope() = runTest {
+        val track = song("yt_abcdefghijk", "Quiet Night", "Example Artist").copy(audioUrl = "https://example.test/signed")
+        val root = directory.newFolder("starters")
+        var now = 100L
+        AiMoodStarterCache(root) { now }.save("first-key|US|en", MoodRadio.SLEEP, track) { true }
+        val restarted = AiMoodStarterCache(root) { now }
+        assertEquals(track.copy(audioUrl = ""), restarted.read("first-key|US|en")[MoodRadio.SLEEP])
+        assertTrue(restarted.read("second-key|US|en").isEmpty())
+        now += AI_HOME_TTL_MS
+        assertTrue(restarted.read("first-key|US|en").isEmpty())
+    }
+
+    @Test fun aiHomeAllocatesSeparateRecordingsToEachManagedShelfAndPreservesTheChart() {
+        val tracks = ('a'..'j').map { letter -> song("yt_${letter}0000000000", "Song $letter", "Artist $letter") }
+        val alias = tracks.first().copy(id = "yt_z0000000000")
+        fun shelf(id: String, title: String, songs: List<MusicTrack>) = ServerHomeShelf(id, title, tracks = songs,
+            items = songs.map { ServerHomeItem.Song(it) })
+        val chart = HomeShelfPresentation("chart", shelf("chart", "Trending", listOf(tracks.last())))
+        val quick = HomeShelfPresentation("quick", shelf("quick", "Quick picks", tracks.drop(2)))
+        val native = HomeShelfPresentation("native", shelf("native", "Based on this song", listOf(alias, tracks[8])))
+        val picks = PersonalHomePicks(tracks.take(5), tracks.take(6),
+            listOf(AiShelf("Quiet songs", listOf(tracks[0], tracks[1], tracks[2])),
+                AiShelf("Night drive", listOf(alias, tracks[3], tracks[4], tracks[5]))))
+        val presentation = presentAiHome(listOf(quick, native, chart), shelf("profile", "Music for You", tracks.take(6)), picks)
+        val projectedQuick = presentation.cards.first { it.key == "quick" }.shelf!!
+        val themed = presentation.cards.filter { it.key.startsWith("wavtape_ai_shelf_") }
+        assertEquals(2, themed.size)
+        assertTrue(projectedQuick.tracks.isNotEmpty())
+        assertNotNull(presentation.profile)
+        assertEquals(listOf(tracks[8]), presentation.cards.first { it.key == "native" }.shelf!!.tracks)
+        assertSame(chart, presentation.cards.first { it.key == "chart" })
+        val recordings = HomeRecommendationPolicy.Recordings()
+        val projected = presentation.cards.flatMap { it.shelf?.tracks.orEmpty() } + presentation.profile!!.tracks
+        assertEquals(projected.size, projected.map { it.id }.distinct().size)
+        assertTrue(projected.all(recordings::add))
+        assertEquals(projectedQuick.tracks, projectedQuick.items.filterIsInstance<ServerHomeItem.Song>().map { it.track })
     }
 
     @Test fun moodRadioStartsAndRefillsWithTheSameBriefAndOnlyPublicStationTracks() {

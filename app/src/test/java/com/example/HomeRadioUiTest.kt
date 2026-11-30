@@ -2,11 +2,11 @@ package com.example
 
 import android.app.Application
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.unit.dp
 import com.example.connections.AssistantConnection
 import com.example.connections.ConnectionState
 import com.example.connections.RecommendationProvider
@@ -16,6 +16,7 @@ import com.example.recommendation.MoodRadio
 import com.example.ui.components.LocalDynamicGlassEnabled
 import com.example.ui.components.LocalVisualEffectsActive
 import com.example.ui.screens.HomeScreenContent
+import com.example.ui.screens.HomeSquareCardSize
 import com.example.ui.util.LocalArtworkRequestsActive
 import com.example.ui.viewmodel.MostListenedArtist
 import org.junit.Assert.assertEquals
@@ -79,11 +80,34 @@ class HomeRadioUiTest {
         MoodRadio.entries.forEachIndexed { i, mood ->
             compose.onNodeWithTag("mood_radio_row").performScrollToIndex(i)
             compose.onNodeWithTag("mood_radio_${mood.name.lowercase(java.util.Locale.ROOT)}")
-                .assertIsDisplayed().assertWidthIsEqualTo(116.dp).assertHeightIsEqualTo(116.dp).performClick()
+                .assertIsDisplayed().assertWidthIsEqualTo(HomeSquareCardSize).assertHeightIsEqualTo(HomeSquareCardSize).performClick()
             assertEquals(mood, selected)
         }
         compose.runOnIdle { connection.value = connection.value.copy(assistant = assistant.copy(enabled = false)) }
         compose.onNodeWithTag("home_mood_radio").assertDoesNotExist()
+    }
+
+    @Test fun moodRadioSitsImmediatelyBelowTheQuickPicksRow() {
+        val state = LazyListState()
+        compose.setContent { MaterialTheme {
+            CompositionLocalProvider(LocalDynamicGlassEnabled provides false,
+                LocalVisualEffectsActive provides false, LocalArtworkRequestsActive provides false) {
+                HomeScreenContent(heroSeedTrack = song, listState = state, onTrackClick = { _, _ -> }, onToggleFavorite = {},
+                    serverShelves = listOf(ServerHomeShelf("quick", "Quick picks", tracks = listOf(song)),
+                        ServerHomeShelf("next", "New Releases", tracks = listOf(song.copy(id = "yt_bcdefghijkl")))),
+                    onPlayMoodRadio = {})
+            }
+        } }
+        val home = compose.onNodeWithTag("home_screen")
+        fun itemIndex(key: String): Int {
+            home.performScrollToKey(key)
+            return compose.runOnIdle { state.layoutInfo.visibleItemsInfo.single { it.key == key }.index }
+        }
+        val quick = itemIndex("server_shelf_quick")
+        val mood = itemIndex("mood_radio")
+        val next = itemIndex("server_shelf_next")
+        assertEquals(quick + 1, mood)
+        assertEquals(mood + 1, next)
     }
 
     @Test fun mostListenedArtistsScrollWithSeparateRadioAndArtistPageActions() {
