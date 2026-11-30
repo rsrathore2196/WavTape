@@ -14,7 +14,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.XtremeMusicApp
-import com.example.BuildConfig
 import com.example.assistant.AssistantDestination
 import com.example.assistant.WavTapeAiDialog
 import com.example.connections.ConnectionStore
@@ -67,7 +66,7 @@ internal fun HomeFeedRoute(
     }
     val context = LocalContext.current
     var openAssistant: (() -> Unit)? = null
-    if (BuildConfig.WAVTAPE_AI_BETA && assistantPlayer != null) {
+    if (assistantPlayer != null) {
         val store = remember(context) { ConnectionStore.get(context) }
         val state by store.state.collectAsStateWithLifecycle()
         var requested by remember { mutableStateOf(false) }

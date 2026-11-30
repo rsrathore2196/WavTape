@@ -10,7 +10,7 @@
     <string name="assistant_connected">Connected</string>
     <string name="assistant_not_connected">Not Connected</string>
     <string name="assistant_adult">I am 18 or older and can use Gemini API in my region.</string>
-    <string name="assistant_beta_notice">Use your own Google AI Studio key in an eligible project. Google receives limited music requests and public catalogue data. Speech and listening history stay on your device.</string>
+    <string name="assistant_connection_notice">Use your own Google AI Studio key in an eligible project. Google receives limited music requests and public catalogue data. Speech and listening history stay on your device.</string>
     <string name="assistant_voice">Assistant voice</string>
     <string name="assistant_female">Female</string>
     <string name="assistant_male">Male</string>

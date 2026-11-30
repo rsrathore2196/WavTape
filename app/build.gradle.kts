@@ -19,7 +19,6 @@ plugins {
 }
 
 val wavtapeSpeechRuntime = layout.buildDirectory.file("assistant/dependencies/sherpa-onnx-1.12.40.aar")
-val wavtapeAiReleaseEnabled = providers.gradleProperty("wavtapeAiBeta").map { it.toBoolean() }.orElse(false)
 val prepareWavTapeSpeechRuntime by tasks.registering {
   val source = "https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.12.40/sherpa-onnx-static-link-onnxruntime-1.12.40.aar"
   val checksum = "f6c225258b8528ab7537ff92fbb452df4c68d31632c19f45c8ddb9b56eea238d"
@@ -77,7 +76,6 @@ android {
     targetSdk = 36
     versionCode = 13
     versionName = "2.3"
-    buildConfigField("boolean", "WAVTAPE_AI_BETA", wavtapeAiReleaseEnabled.get().toString())
 
     // Optional authenticated lyrics routes; public providers work without these values.
     for (keyName in listOf("PAXSENIX_API_KEY", "MUSIXMATCH_API_KEY")) {
@@ -134,9 +132,6 @@ android {
   }
 
   buildTypes {
-    debug {
-      buildConfigField("boolean", "WAVTAPE_AI_BETA", "true")
-    }
     release {
       isDebuggable = false
       isCrunchPngs = false
@@ -210,16 +205,6 @@ secrets {
 }
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
-
-// Some unused dependencies are commented out below instead of being removed.
-// This makes it easy to add them back in the future if needed.
-androidComponents {
-  onVariants(selector().all()) { variant ->
-    if (variant.buildType != "debug" && !wavtapeAiReleaseEnabled.get()) {
-      variant.packaging.jniLibs.excludes.addAll("**/libsherpa-onnx-jni.so", "**/libonnxruntime.so")
-    }
-  }
-}
 
 dependencies {
   implementation(files(wavtapeSpeechRuntime).builtBy(prepareWavTapeSpeechRuntime))

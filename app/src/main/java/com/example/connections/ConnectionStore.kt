@@ -1,7 +1,6 @@
 package com.example.connections
 
 import android.content.Context
-import com.example.BuildConfig
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import com.example.data.remote.YouTubeAudioStreamService
@@ -32,7 +31,7 @@ internal data class AssistantConnection(
     val verified: Boolean = false
 ) {
     val connected get() = key.isNotBlank() && verified && revision.isNotBlank()
-    val available get() = BuildConfig.WAVTAPE_AI_BETA && enabled && connected
+    val available get() = enabled && connected
     override fun toString() = "AssistantConnection(connected=$connected, enabled=$enabled)"
 }
 

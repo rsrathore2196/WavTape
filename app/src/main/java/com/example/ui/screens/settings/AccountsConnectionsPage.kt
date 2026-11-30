@@ -38,7 +38,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.connections.*
 import com.example.R
-import com.example.BuildConfig
 import com.example.ui.theme.LocalAppColors
 import kotlinx.coroutines.*
 
@@ -94,7 +93,7 @@ fun AccountsConnectionsPage(modifier: Modifier = Modifier) {
         item {
             RecommendationProviderRow(state.recommendationProvider, ready) { recommendationDialog = true }
         }
-        if (BuildConfig.WAVTAPE_AI_BETA) item { WavTapeAiSettings(store, state.assistant, ready) }
+        item { WavTapeAiSettings(store, state.assistant, ready) }
         item { ConnectionCard(ConnectionService.YouTube, "Your playlists, saved albums and liked songs") {
             if (state.youtube.isEmpty()) Text("Not connected", color = colors.textSecondary)
             state.youtube.forEach { account ->
@@ -232,7 +231,7 @@ internal fun RecommendationProviderDialog(selected: RecommendationProvider, spot
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(R.string.recommendation_provider_summary), color = colors.textSecondary)
-                RecommendationProvider.entries.filter { it != RecommendationProvider.WAVTAPE_AI || BuildConfig.WAVTAPE_AI_BETA }.forEach { provider ->
+                RecommendationProvider.entries.forEach { provider ->
                     val service = provider.service()
                     val enabled = when (provider) {
                         RecommendationProvider.YOUTUBE_MUSIC -> true

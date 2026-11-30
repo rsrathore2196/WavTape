@@ -120,7 +120,7 @@ internal fun WavTapeAiSettings(store: ConnectionStore, state: AssistantConnectio
             title = { Text(stringResource(R.string.assistant_configure), color = colors.textPrimary) },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(stringResource(R.string.assistant_beta_notice), color = colors.textSecondary)
+                    Text(stringResource(R.string.assistant_connection_notice), color = colors.textSecondary)
                     OutlinedTextField(key, { key = it.take(512) },
                         label = { Text(stringResource(R.string.assistant_key)) },
                         visualTransformation = PasswordVisualTransformation(),

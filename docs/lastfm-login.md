@@ -1,17 +1,5 @@
 # Last.fm account login
 
-Listeners connect with their Last.fm username and password. The app exchanges
-these over HTTPS using `auth.getMobileSession`, then saves the returned session
-in encrypted device storage. Passwords are held only by the login dialog and
-are never stored. Existing scrobbling preferences and saved sessions are retained.
+Listeners sign in from **Accounts & Connections** with their Last.fm username and password. WavTape exchanges them over HTTPS for a mobile session, stores the session in encrypted device storage, and discards the password. [Last.fm mobile-session API](https://www.last.fm/api/show/auth.getMobileSession)
 
-Release builders must supply the application's own `LASTFM_API_KEY` and
-`LASTFM_SECRET`. Set both as build environment variables, Gradle properties,
-or entries in untracked `local.properties`. Environment variables work with
-CI release secrets. Never commit credential values. Developer credentials are
-created at https://www.last.fm/api/account/create.
-
-A build without credentials displays a configuration message instead of asking
-listeners to create an API account. Existing installations with encrypted saved
-credentials can still reconnect. Authentication and error handling are tested
-with protocol fixtures; a live sign-in requires configured release credentials.
+Builds need their own `LASTFM_API_KEY` and `LASTFM_SECRET`. Supply them in the untracked root `.env` file, as Gradle properties, or as environment variables. A build with neither valid build credentials nor a saved configuration displays a setup message. [Register a Last.fm API account](https://www.last.fm/api/account/create)
