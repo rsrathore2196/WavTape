@@ -1,5 +1,12 @@
 package com.example.ui.viewmodel
 
+import com.example.assistant.AssistantMusicPreferences
+import com.example.connections.ConnectionStore
+import com.example.data.local.AppLanguage
+import com.example.recommendation.MoodRadio
+import com.example.recommendation.MoodRadioRequest
+import com.example.recommendation.PersonalRecommendations
+
 import com.example.performance.AppDispatchers
 import com.example.downloads.playableSavedTracks
 import com.example.downloads.playableQueue
@@ -1038,6 +1045,40 @@ class PlayerViewModel(
     private val _startingHomeRadio = MutableStateFlow(false)
     internal val startingHomeRadio = _startingHomeRadio.asStateFlow()
     private var homeRadioRequest: Any? = null
+    private val _moodRadioRequest = MutableStateFlow(MoodRadioRequest())
+    internal val moodRadioRequest = _moodRadioRequest.asStateFlow()
+
+    internal fun playMoodRadio(mood: MoodRadio) {
+        val store = ConnectionStore.get(application)
+        val connection = store.state.value
+        if (!connection.usesAiRecommendations || _moodRadioRequest.value.loading == mood) return
+        activePlaybackLaunchJob?.cancel()
+        val request = MoodRadioRequest(loading = mood)
+        _moodRadioRequest.value = request
+        activePlaybackLaunchJob = viewModelScope.launch(Dispatchers.Main.immediate) {
+            val profile = _userProfile.value
+            val preferences = AssistantMusicPreferences.from(profile, AppLanguage.catalogTag)
+            fun current(): Boolean = store.state.value.let {
+                _moodRadioRequest.value === request && it.usesAiRecommendations &&
+                    it.assistant.revision == connection.assistant.revision &&
+                    preferences == AssistantMusicPreferences.from(_userProfile.value, AppLanguage.catalogTag)
+            }
+            try {
+                val queue = PersonalRecommendations.get(application)
+                    .moodRadio(mood, emptyList(), emptySet(), limit = 8, profile = profile)
+                ensureActive()
+                if (!current()) return@launch
+                if (queue.isEmpty()) _moodRadioRequest.value = MoodRadioRequest(failed = true)
+                else playbackManager.playMoodRadio(mood, queue)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (current()) _moodRadioRequest.value = MoodRadioRequest(failed = true)
+            } finally {
+                if (_moodRadioRequest.value === request) _moodRadioRequest.value = MoodRadioRequest()
+            }
+        }
+    }
 
     fun playInfiniteRadio(seedTrack: MusicTrack? = null) {
         val state = playbackManager.uiState.value

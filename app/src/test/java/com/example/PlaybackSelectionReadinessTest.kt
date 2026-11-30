@@ -1,5 +1,7 @@
 package com.example
 
+import com.example.recommendation.MoodRadio
+
 import android.app.Application
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.model.MusicTrack
@@ -93,17 +95,48 @@ class PlaybackSelectionReadinessTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val manager = PlaybackManager(ApplicationProvider.getApplicationContext<Application>())
         val beforeRefill = PlaybackManager::class.java.getDeclaredField("queueGeneration").apply { isAccessible = true }
-        val updateStation = PlaybackManager::class.java.getDeclaredMethod("updateArtistRadio", ArtistRadio::class.java)
+        val updateStation = PlaybackManager::class.java.getDeclaredMethod("updateRadioStation", ArtistRadio::class.java,
+            MoodRadio::class.java)
             .apply { isAccessible = true }
         try {
             val initial = beforeRefill.getLong(manager)
-            updateStation.invoke(manager, null)
+            updateStation.invoke(manager, null, null)
             assertEquals(initial, beforeRefill.getLong(manager))
-            updateStation.invoke(manager, ArtistRadio("Artist", shuffle = true))
+            updateStation.invoke(manager, ArtistRadio("Artist", shuffle = true), null)
             val artist = beforeRefill.getLong(manager)
             assertTrue(artist > initial)
-            updateStation.invoke(manager, ArtistRadio("Artist", shuffle = true))
+            updateStation.invoke(manager, ArtistRadio("Artist", shuffle = true), null)
             assertEquals(artist, beforeRefill.getLong(manager))
+            updateStation.invoke(manager, null, MoodRadio.LONG_DRIVE)
+            val mood = beforeRefill.getLong(manager)
+            assertTrue(mood > artist)
+            updateStation.invoke(manager, null, MoodRadio.LONG_DRIVE)
+            assertEquals(mood, beforeRefill.getLong(manager))
+        } finally {
+            manager.release()
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test fun moodRadioKeepsItsStationForQueuedSongsAndRetryUntilARegularSelection() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val manager = PlaybackManager(ApplicationProvider.getApplicationContext<Application>())
+        val first = MusicTrack("first", "First", "Artist", "Album", 180_000, "", "https://audio.example/first.m4a")
+        val second = first.copy(id = "second", title = "Second")
+        val station = PlaybackManager::class.java.getDeclaredField("moodRadio").apply { isAccessible = true }
+        try {
+            manager.setAutoplayEnabled(false)
+            manager.playMoodRadio(MoodRadio.LOVE, listOf(first, second))
+            assertEquals(first, manager.uiState.value.currentTrack)
+            assertEquals(MoodRadio.LOVE, station.get(manager))
+            assertTrue(manager.uiState.value.isAutoplayEnabled)
+            assertFalse(manager.uiState.value.isInfiniteRadio)
+            manager.playQueuedTrack(second)
+            assertEquals(MoodRadio.LOVE, station.get(manager))
+            manager.retryPlayback()
+            assertEquals(MoodRadio.LOVE, station.get(manager))
+            manager.playTrack(second)
+            assertNull(station.get(manager))
         } finally {
             manager.release()
             Dispatchers.resetMain()

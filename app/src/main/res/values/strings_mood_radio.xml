@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="mood_radio_title">Mood Radio</string>
+    <string name="mood_radio_subtitle">Pick a mood and let WavTape Ai choose the music</string>
+    <string name="mood_radio_loading">Finding songs for this mood</string>
+    <string name="mood_radio_empty">Couldn’t load songs for this mood. Try again.</string>
+    <string name="mood_radio_manual_queue">Mood Radio queues songs for the selected mood.</string>
+    <string name="mood_radio_love">Love</string>
+    <string name="mood_radio_energetic">Energetic</string>
+    <string name="mood_radio_sad">Sad</string>
+    <string name="mood_radio_cheerful">Cheerful</string>
+    <string name="mood_radio_relaxed">Relaxed</string>
+    <string name="mood_radio_focused">Focused</string>
+    <string name="mood_radio_long_drive">Long Drive</string>
+    <string name="mood_radio_chilling">Chilling</string>
+    <string name="mood_radio_sleep">Sleep</string>
+    <string name="mood_radio_fitness">Fitness</string>
+    <string name="mood_radio_party">Party</string>
+    <string name="mood_radio_weekend_vibe">Weekend Vibe</string>
+</resources>

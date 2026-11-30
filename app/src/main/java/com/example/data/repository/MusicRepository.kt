@@ -331,6 +331,13 @@ class MusicRepository private constructor(
         }
     }
 
+    internal suspend fun moodRadioCandidates(mood: com.example.recommendation.MoodRadio, queued: List<MusicTrack>,
+        excluded: Set<String>, limit: Int): List<MusicTrack> {
+        val app = context?.applicationContext as? com.example.XtremeMusicApp ?: return emptyList()
+        return com.example.recommendation.PersonalRecommendations.get(app)
+            .moodRadio(mood, queued, excluded, limit, homeProfile())
+    }
+
     suspend fun recommendationRadio(seed: MusicTrack, alreadyQueued: List<MusicTrack>, limit: Int,
         @Suppress("UNUSED_PARAMETER") taste: Any? = null): List<MusicTrack> =
         recommendationCandidates(seed, alreadyQueued.map { it.id }.toSet(), limit)

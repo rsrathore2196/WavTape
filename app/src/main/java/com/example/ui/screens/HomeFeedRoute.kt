@@ -3,19 +3,27 @@ package com.example.ui.screens
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.XtremeMusicApp
+import com.example.connections.ConnectionStore
 import com.example.data.model.MusicTrack
 import com.example.data.repository.CatalogArtist
 import com.example.playback.PlayerUiState
+import com.example.recommendation.MoodRadio
+import com.example.recommendation.MoodRadioRequest
 import com.example.ui.viewmodel.HomeViewModel
 import com.example.ui.viewmodel.MostListenedArtist
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 @Composable
 private fun retainedHomeFeed(prepareCoreTabs: suspend () -> Unit): HomeViewModel {
@@ -42,11 +50,18 @@ internal fun HomeFeedRoute(
     onPlayInfiniteRadio: (MusicTrack?) -> Unit,
     onAddToQueue: (MusicTrack) -> Unit,
     onPlayArtistRadio: (MostListenedArtist) -> Unit,
+    onPlayMoodRadio: (MoodRadio) -> Unit,
+    moodRadioRequest: StateFlow<MoodRadioRequest>,
     isStartingRadio: Boolean,
     onOpenCatalog: (com.example.data.repository.CatalogDestination) -> Unit = {},
     prepareCoreTabs: suspend () -> Unit = {}
 ) {
     val feed = retainedHomeFeed(prepareCoreTabs)
+    val context = LocalContext.current
+    val connections = remember(context) { ConnectionStore.get(context) }
+    val aiAvailability = remember(connections) { connections.state.map { it.usesAiRecommendations }.distinctUntilChanged() }
+    val showMoodRadio by aiAvailability.collectAsStateWithLifecycle(connections.state.value.usesAiRecommendations)
+    val moodRequest by moodRadioRequest.collectAsStateWithLifecycle()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(feed, lifecycle, isVisible) {
         if (isVisible) lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
@@ -71,6 +86,9 @@ internal fun HomeFeedRoute(
         onPlayInfiniteRadio = onPlayInfiniteRadio,
         onAddToQueue = onAddToQueue,
         onPlayArtistRadio = onPlayArtistRadio,
+        onPlayMoodRadio = onPlayMoodRadio.takeIf { showMoodRadio },
+        startingMood = moodRequest.loading,
+        moodRadioFailed = moodRequest.failed,
         isStartingRadio = isStartingRadio
     )
 }

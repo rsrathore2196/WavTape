@@ -385,6 +385,8 @@ fun MainNavigationScaffold(
                                 onOpenSettings = onHomeOpenSettings,
                                 onPlayInfiniteRadio = onHomePlayInfiniteRadio,
                                 onPlayArtistRadio = viewModel::playArtistRadio,
+                                onPlayMoodRadio = viewModel::playMoodRadio,
+                                moodRadioRequest = viewModel.moodRadioRequest,
                                 isStartingRadio = viewModel.startingHomeRadio.collectAsStateWithLifecycle().value,
                                 onAddToQueue = onHomeAddToQueue,
                                 prepareCoreTabs = viewModel::prepareStartupTabs

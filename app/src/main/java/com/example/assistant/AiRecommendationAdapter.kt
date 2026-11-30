@@ -6,7 +6,6 @@ import android.util.AtomicFile
 import android.util.LruCache
 import com.example.connections.AssistantConnection
 import com.example.connections.ConnectionStore
-import com.example.connections.RecommendationProvider
 import com.example.data.cache.RecommendationTrackCodec
 import com.example.data.local.ListeningEventEntity
 import com.example.data.local.MusicDatabase
@@ -15,6 +14,7 @@ import com.example.data.remote.hasYouTubeAlbumCredits
 import com.example.data.repository.CatalogNames
 import com.example.performance.AppDispatchers
 import com.example.recommendation.HomeRecommendationPolicy
+import com.example.recommendation.MoodRadio
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -77,6 +77,20 @@ internal fun aiListeningTaste(events: List<ListeningEventEntity>): AiListeningTa
 
 private fun ListeningEventEntity.skippedToAvoid() = skipped && !completed && !liked
 
+internal fun moodRadioInput(mood: MoodRadio, preferences: AssistantMusicPreferences, taste: AiListeningTaste,
+    queued: List<MusicTrack>) = JSONObject().put("mood", mood.musicBrief).apply {
+    preferences.putHints(this)
+    taste.putHints(this)
+    // Send only public catalogue references from this station so the next batch can avoid repeats.
+    val known = queued.takeLast(12).filter(::publicAssistantRecording).map(::publicRecording)
+    if (known.isNotEmpty()) put("already_in_station", JSONArray(known))
+}
+
+internal fun newMoodRadioRecordings(candidates: List<MusicTrack>, queued: List<MusicTrack>, excluded: Set<String>): List<MusicTrack> {
+    val seen = HomeRecommendationPolicy.Recordings().apply { queued.forEach(::add) }
+    return candidates.filter { it.id !in excluded && HomeRecommendationPolicy.verified(it) && seen.add(it) }
+}
+
 private class AiHomeShelfCache(context: Context) {
     private val folder = File(context.noBackupFilesDir, "assistant_home_shelves")
     private val lock = Mutex()
@@ -133,18 +147,19 @@ internal class AiRecommendationAdapter(context: Context, private val store: Conn
     private val homeCache = AiHomeShelfCache(app)
     private val homeSlot = Mutex()
     private val radioSlot = Mutex()
+    private val moodSlots = MoodRadio.entries.associateWith { Mutex() }
     private val recentSlot = Mutex()
     private var taste: Pair<Long, AiListeningTaste>? = null
     @Volatile private var lastHomeAttempt: Pair<String, Long>? = null
     @Volatile private var quotaBackoff: Pair<String, Long>? = null
     private val radioCache = LruCache<String, AiRadioResult>(24)
+    private val moodCache = LruCache<String, AiRadioResult>(12)
 
     private fun isRateLimited(connection: AssistantConnection, now: Long) =
         quotaBackoff?.let { it.first == connection.revision && now < it.second } == true
 
     private fun isCurrent(snapshot: AssistantConnection): Boolean = store.state.value.let {
-        it.assistant.available && it.assistant.revision == snapshot.revision &&
-            it.recommendationProvider == RecommendationProvider.WAVTAPE_AI
+        it.usesAiRecommendations && it.assistant.revision == snapshot.revision
     }
 
     private suspend fun readTaste(): AiListeningTaste = recentSlot.withLock {
@@ -248,10 +263,53 @@ internal class AiRecommendationAdapter(context: Context, private val store: Conn
         }
     }
 
+    suspend fun moodRadio(mood: MoodRadio, queued: List<MusicTrack>, excluded: Set<String>, limit: Int,
+        preferences: AssistantMusicPreferences): List<MusicTrack> {
+        val connection = store.state.value.assistant
+        if (limit <= 0 || !isCurrent(connection)) return emptyList()
+        return recover(connection) {
+            val taste = readTaste()
+            val avoid = excluded + taste.skipIds + queued.map(MusicTrack::id)
+            val key = "${connection.revision}|${preferences.cacheKey}|${mood.name}"
+            moodSlots.getValue(mood).withLock {
+                if (!isCurrent(connection)) return@withLock emptyList()
+                val now = SystemClock.elapsedRealtime()
+                val previous = moodCache.get(key)?.takeIf { now - it.at < AI_RADIO_TTL_MS }
+                val available = newMoodRadioRecordings(previous?.tracks.orEmpty(), queued, avoid)
+                val coolingDown = queued.isNotEmpty() && previous?.let {
+                    it.tracks.isEmpty() && now - it.at < AI_RADIO_RETRY_MS
+                } == true
+                if (available.size >= limit || isRateLimited(connection, now) || coolingDown) {
+                    return@withLock available.take(limit)
+                }
+
+                val fresh = recover(connection) {
+                    currentRequest(connection, 19_000L) {
+                        val count = (limit - available.size + 5).coerceIn(6, 12)
+                        val response = GeminiAssistant.structured(connection,
+                            "Program a radio station for the requested mood. Choose up to $count distinct real tracks. " +
+                                "Every track must clearly fit the mood, which takes precedence over genre preferences. " +
+                                "Prefer the requested music languages when suitable. Exclude recordings already in the station. " +
+                                "Choose standalone original recordings. Return exact recording titles and performing artists in playback order.",
+                            moodRadioInput(mood, preferences, taste, queued + available),
+                            jsonObject("tracks" to jsonArray(catalogueQuerySchema(), count)), 2_048)
+                        AssistantCatalogue.recommendations(decodeCatalogueQueries(response.optJSONArray("tracks"), count),
+                            preferences.region, preferences.catalogueLanguage, searchBudgetMs = 7_000L)
+                    }.orEmpty()
+                }
+                if (!isCurrent(connection)) return@withLock emptyList()
+                val tracks = newMoodRadioRecordings(available + fresh, queued, avoid)
+                moodCache.put(key, AiRadioResult(SystemClock.elapsedRealtime(), tracks))
+                tracks.take(limit)
+            }
+        }
+    }
+
     suspend fun clear() {
         quotaBackoff = null
         lastHomeAttempt = null
         radioCache.evictAll()
+        moodCache.evictAll()
         homeCache.clear()
         recentSlot.withLock { taste = null }
     }

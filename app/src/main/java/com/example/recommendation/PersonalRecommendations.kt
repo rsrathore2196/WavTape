@@ -37,7 +37,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 internal fun recommendationIdentity(state: ConnectionState): String {
-    if (state.recommendationProvider == RecommendationProvider.WAVTAPE_AI && state.assistant.available) {
+    if (state.usesAiRecommendations) {
         return "wavtape-ai|${state.assistant.revision}|${state.activeYouTube?.id.orEmpty()}"
     }
     val spotify = state.spotify?.connectionId.takeIf { state.recommendationProvider == RecommendationProvider.SPOTIFY }
@@ -207,6 +207,16 @@ internal class PersonalRecommendations private constructor(context: Context) {
             else withTimeoutOrNull(3_000L) { recoverMetadata(youtube) }.orEmpty()
         if (identity != identity()) return emptyList()
         return HomeRecommendationPolicy.originals(found + fallback.filter(::eligible)).take(limit)
+    }
+
+    suspend fun moodRadio(mood: MoodRadio, queued: List<MusicTrack>, excluded: Set<String>, limit: Int,
+        profile: UserProfile): List<MusicTrack> = withContext(AppDispatchers.Io) {
+        val identity = identity()
+        if (!isAiIdentity(identity)) return@withContext emptyList()
+        val language = AppLanguage.catalogTag
+        val preferences = com.example.assistant.AssistantMusicPreferences.from(profile, language)
+        val tracks = ai.moodRadio(mood, queued, excluded, limit, preferences)
+        if (identity == identity() && language == AppLanguage.catalogTag) tracks else emptyList()
     }
 
     suspend fun clearAssistantRecommendations() {

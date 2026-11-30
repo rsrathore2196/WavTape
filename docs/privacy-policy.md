@@ -8,7 +8,7 @@ WavTape stores the profile and preferences you set, your library, listening hist
 
 ## WavTape Ai recommendations
 
-Your Google AI Studio key is sent to Google to authenticate requests. When WavTape Ai is the selected recommendation provider, Gemini can receive the public title and artist of the track playing or used to start radio, interface language, music region, preferred music languages, and coarse genre summaries. WavTape keeps your profile name, individual listening history and stats, add-on URLs, and other account credentials on your device. Google processes API requests under the terms for your project and region. [Gemini API terms](https://ai.google.dev/gemini-api/docs/terms) · [Google Privacy Policy](https://policies.google.com/privacy)
+Your Google AI Studio key is sent to Google to authenticate requests. When WavTape Ai is the selected recommendation provider, Gemini can receive the public title and artist of the track playing or used to start radio, interface language, music region, preferred music languages, and coarse genre summaries. Mood Radio also sends the mood you choose and public catalogue references from that station to avoid repeats. WavTape keeps your profile name, individual listening history and stats, add-on URLs, and other account credentials on your device. Google processes API requests under the terms for your project and region. [Gemini API terms](https://ai.google.dev/gemini-api/docs/terms) · [Google Privacy Policy](https://policies.google.com/privacy)
 
 ## Other network services
 

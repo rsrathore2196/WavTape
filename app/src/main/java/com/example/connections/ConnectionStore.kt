@@ -61,6 +61,7 @@ internal data class ConnectionState(val youtube: List<YouTubeConnection> = empty
     val recommendationProvider: RecommendationProvider = RecommendationProvider.YOUTUBE_MUSIC,
     val assistant: AssistantConnection = AssistantConnection()) {
     val activeYouTube get() = youtube.firstOrNull { it.id == selectedYouTube }
+    val usesAiRecommendations get() = recommendationProvider == RecommendationProvider.WAVTAPE_AI && assistant.available
 
     fun withAvailableProvider(): ConnectionState {
         val available = when (recommendationProvider) {

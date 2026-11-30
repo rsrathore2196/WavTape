@@ -10,6 +10,9 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.test.core.app.ApplicationProvider
 import com.example.playback.SleepTimerManager
+import com.example.playback.moodRadio
+import com.example.playback.putMoodRadio
+import com.example.recommendation.MoodRadio
 import com.example.service.PlaybackSessionStore
 import kotlinx.coroutines.*
 import org.junit.Assert.*
@@ -78,5 +81,25 @@ class PlaybackPersistenceLaneTest {
         assertEquals(42_000L, restored.positionMs)
         assertEquals(items.map { it.mediaId }, restored.items.map { it.mediaId })
         assertTrue(restored.items.all { it.mediaMetadata.extras!!.getBoolean("queue_collection") })
+        assertTrue(restored.items.all { it.mediaMetadata.extras!!.moodRadio() == null })
+    }
+
+    @Test fun moodRadioCheckpointRestoresTheSameStationForCurrentAndUpcomingSongs() = runBlocking {
+        val items = listOf("mood_first", "mood_next").map { id ->
+            MediaItem.Builder().setMediaId(id).setUri("https://audio.example/$id.m4a")
+                .setMediaMetadata(MediaMetadata.Builder().setTitle(id).setArtist("Artist")
+                    .setExtras(android.os.Bundle().apply { putMoodRadio(MoodRadio.SLEEP) }).build()).build()
+        }
+        PlaybackSessionStore.checkpoint(context, PlaybackSessionStore.Snapshot(items, 0, 8_000))
+        val restored = withTimeout(5_000) {
+            var latest: PlaybackSessionStore.Snapshot?
+            do {
+                latest = PlaybackSessionStore.restore(context)
+                if (latest?.positionMs != 8_000L) delay(10)
+            } while (latest?.positionMs != 8_000L)
+            latest
+        }
+        assertEquals(items.map { it.mediaId }, restored.items.map { it.mediaId })
+        assertEquals(listOf(MoodRadio.SLEEP, MoodRadio.SLEEP), restored.items.map { it.mediaMetadata.extras?.moodRadio() })
     }
 }

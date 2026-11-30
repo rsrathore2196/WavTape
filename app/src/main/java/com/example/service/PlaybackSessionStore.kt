@@ -13,8 +13,11 @@ import com.example.playback.ARTIST_RADIO_EXTRA
 import com.example.playback.ARTIST_RADIO_SHUFFLE_EXTRA
 import com.example.playback.PlaybackMode
 import com.example.playback.playbackMode
+import com.example.playback.moodRadio
 import com.example.playback.putArtistRadio
+import com.example.playback.putMoodRadio
 import com.example.playback.putPlaybackMode
+import com.example.recommendation.MoodRadio
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.sync.Mutex
@@ -122,6 +125,7 @@ internal object PlaybackSessionStore {
                     put("recommendationOnly", extras?.getBoolean("recommendation_only", false) ?: false)
                     put("queueCollection", extras?.getBoolean("queue_collection", false) ?: false)
                     item.playbackMode?.let { put("playbackMode", it.name) }
+                    extras?.moodRadio()?.let { put("moodRadio", it.name) }
                     extras?.getString(ARTIST_RADIO_EXTRA)?.let { name ->
                         put("artistRadio", name)
                         if (extras.getBoolean(ARTIST_RADIO_SHUFFLE_EXTRA)) put("artistRadioShuffle", true)
@@ -215,6 +219,7 @@ internal object PlaybackSessionStore {
                                 putBoolean("queue_collection", entry.optBoolean("queueCollection"))
                                 val mode = entry.optString("playbackMode")
                                 putPlaybackMode(PlaybackMode.entries.firstOrNull { it.name == mode })
+                                MoodRadio.fromId(entry.optString("moodRadio"))?.let { putMoodRadio(it) }
                                 entry.optString("artistRadio").takeIf(String::isNotBlank)?.let { artist ->
                                     putArtistRadio(artist, shuffle = entry.optBoolean("artistRadioShuffle"))
                                 }

@@ -1,5 +1,8 @@
 package com.example.playback
 
+import com.example.R
+import com.example.recommendation.MoodRadio
+
 import com.example.performance.BackgroundWorkCoordinator
 import com.example.performance.AppDispatchers
 import androidx.compose.runtime.mutableStateListOf
@@ -323,11 +326,13 @@ class PlaybackManager(
     private var collectionContinuation: CollectionPlaybackContinuation? = null
     private var artistRadio: ArtistRadio? = null
     private var artistRadioCursor = ArtistRadioCursor()
+    private var moodRadio: MoodRadio? = null
 
-    private fun updateArtistRadio(station: ArtistRadio?) {
-        if (artistRadio == station) return
-        artistRadio = station
-        artistRadioCursor = ArtistRadioCursor()
+    private fun updateRadioStation(artist: ArtistRadio?, mood: MoodRadio?) {
+        if (artistRadio == artist && moodRadio == mood) return
+        if (artistRadio != artist) artistRadioCursor = ArtistRadioCursor()
+        artistRadio = artist
+        moodRadio = mood
         cancelQueueRefill()
     }
 
@@ -362,7 +367,7 @@ class PlaybackManager(
                     pendingRestoredSession = saved
                     val extras = saved.items[saved.index].mediaMetadata.extras
                     isCurrentSessionExplicitPlaylist = extras?.getBoolean("queue_collection") == true
-                    updateArtistRadio(extras?.artistRadio())
+                    updateRadioStation(extras?.artistRadio(), extras?.moodRadio())
                     activeQueue = tracks
                     val current = tracks[saved.index]
                     positionClock.sample(saved.positionMs, false)
@@ -971,7 +976,8 @@ class PlaybackManager(
         publishPlaybackModes(player)
         player.currentMediaItem?.takeIf { pendingSelectionId == null }?.let { item ->
             isCurrentSessionExplicitPlaylist = item.mediaMetadata.extras?.getBoolean("queue_collection") == true
-            updateArtistRadio(item.mediaMetadata.extras?.artistRadio())
+            val extras = item.mediaMetadata.extras
+            updateRadioStation(extras?.artistRadio(), extras?.moodRadio())
             val track = activeQueue.getOrNull(player.currentMediaItemIndex) ?: controllerTrack(item)
             recoveryGuard.select(track.id)
             _uiState.update { it.copy(currentTrack = track, queue = queueSnapshot(), currentIndex = player.currentMediaItemIndex,
@@ -1124,7 +1130,10 @@ class PlaybackManager(
                     if (pendingSelectionId == trackId) pendingSelectionId = null
                     val oldTrack = _uiState.value.currentTrack
                     val sameOccurrence = matchesQueueSelection(oldTrack, mediaItem)
-                    if (!sameOccurrence) updateArtistRadio(mediaItem.mediaMetadata.extras?.artistRadio())
+                    if (!sameOccurrence) {
+                        val extras = mediaItem.mediaMetadata.extras
+                        updateRadioStation(extras?.artistRadio(), extras?.moodRadio())
+                    }
                     if (!sameOccurrence) selectionGeneration++
                     if (oldTrack?.id != trackId || !sameOccurrence || reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) {
                         fastStartUpgrade.reset()
@@ -1875,11 +1884,21 @@ class PlaybackManager(
         )
     }
 
+    internal fun playMoodRadio(mood: MoodRadio, queue: List<MusicTrack>) {
+        val first = queue.firstOrNull() ?: return
+        playTrack(first, queue, preserveQueue = true, mood = mood)
+        setAutoplayEnabled(true)
+    }
+
     fun playTrack(track: MusicTrack, queue: List<MusicTrack> = listOf(track), isExplicitPlaylist: Boolean = false,
         isInfiniteRadio: Boolean = false, collectionLoader: CollectionPlaybackContinuation? = null,
-        preserveQueue: Boolean = false, artistRadioName: String? = null, artistRadioShuffle: Boolean = false) {
+        preserveQueue: Boolean = false, artistRadioName: String? = null, artistRadioShuffle: Boolean = false,
+        mood: MoodRadio? = null) {
         if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
-            scope.launch { playTrack(track, queue, isExplicitPlaylist, isInfiniteRadio, collectionLoader, preserveQueue, artistRadioName, artistRadioShuffle) }
+            scope.launch {
+                playTrack(track, queue, isExplicitPlaylist, isInfiniteRadio, collectionLoader, preserveQueue,
+                    artistRadioName, artistRadioShuffle, mood)
+            }
             return
         }
         val now = android.os.SystemClock.elapsedRealtime()
@@ -1890,7 +1909,7 @@ class PlaybackManager(
         val station = artistRadioName?.takeIf(String::isNotBlank)?.let { ArtistRadio(it, shuffle = artistRadioShuffle) }
         // A different occurrence or queue is a new selection even if it starts on the audible recording.
         val debounceSelection = sinceLastRequest < 450L && lastRequestedQueueIdentity == requestedIdentity &&
-            !isInfiniteRadio && artistRadio == null && station == null &&
+            !isInfiniteRadio && artistRadio == null && station == null && moodRadio == null && mood == null &&
             isExplicitPlaylist == isCurrentSessionExplicitPlaylist &&
             (!isExplicitPlaylist || queue == lastRequestedCollection)
 
@@ -1934,10 +1953,13 @@ class PlaybackManager(
         // Cancel previous unresolved network/stream resolution job and search queue jobs
         activeSearchPlayJob?.cancel()
         playResolutionJob?.cancel()
-        if (artistRadio == station) cancelQueueRefill() else updateArtistRadio(station)
+        if (artistRadio == station && moodRadio == mood) cancelQueueRefill() else updateRadioStation(station, mood)
         val generation = beginSelection(track)
         val startupTrace = selectionStartupTrace
-        pendingPolicyRestart = { playTrack(track, queue, isExplicitPlaylist, isInfiniteRadio, collectionLoader, preserveQueue, artistRadioName, artistRadioShuffle) }
+        pendingPolicyRestart = {
+            playTrack(track, queue, isExplicitPlaylist, isInfiniteRadio, collectionLoader, preserveQueue, artistRadioName,
+                artistRadioShuffle, mood)
+        }
         val jioDeadline = initialJioDeadlineMs
 
         val repo = repository
@@ -2163,6 +2185,7 @@ class PlaybackManager(
         if (remaining > refillThreshold) return
         val generation = queueGeneration
         val station = artistRadio
+        val mood = moodRadio
         val recommendationIdentity = recommendationPreferences?.identity()
         fun identityStillCurrent() = station != null || recommendationIdentity == recommendationPreferences?.identity()
         val artistCursor = artistRadioCursor
@@ -2199,8 +2222,11 @@ class PlaybackManager(
                 val artistBatch = if (station != null && repo != null) withContext(AppDispatchers.Io) {
                     station.loadSongs(artistCursor, queuedIds, needed, repo::searchArtistRadioSongs)
                 } else null
-                val radioTracks = if (station != null) artistBatch?.tracks.orEmpty()
-                    else repo?.recommendationCandidates(seed, queuedIds, needed).orEmpty()
+                val radioTracks = when {
+                    station != null -> artistBatch?.tracks.orEmpty()
+                    mood != null -> repo?.moodRadioCandidates(mood, nativeSnapshot, queuedIds, needed).orEmpty()
+                    else -> repo?.recommendationCandidates(seed, queuedIds, needed).orEmpty()
+                }
 
                 // Capture immutable snapshots on the controller Looper. Filtering,
                 // virtual URI/metadata preparation never reads the live snapshot list.
@@ -2282,10 +2308,9 @@ class PlaybackManager(
                     if (advanceWhenQueueReady) {
                         advanceWhenQueueReady = false
                         _uiState.update {
-                            it.copy(
-                                isLoading = false,
-                                errorMessage = "No playable recommendations are available. Tap next to try again."
-                            )
+                            val message = if (mood != null) context.getString(R.string.mood_radio_empty)
+                                else "No playable recommendations are available. Tap next to try again."
+                            it.copy(isLoading = false, errorMessage = message)
                         }
                     }
                     publishQueueState()
@@ -2301,7 +2326,7 @@ class PlaybackManager(
     fun playQueuedTrack(track: MusicTrack) {
         playTrack(track, _uiState.value.queue.ifEmpty { listOf(track) }, isExplicitPlaylist = isCurrentSessionExplicitPlaylist,
             isInfiniteRadio = _uiState.value.isInfiniteRadio, collectionLoader = collectionContinuation, preserveQueue = true,
-            artistRadioName = artistRadio?.name, artistRadioShuffle = artistRadio?.shuffle == true)
+            artistRadioName = artistRadio?.name, artistRadioShuffle = artistRadio?.shuffle == true, mood = moodRadio)
     }
 
     fun playFromSearch(track: MusicTrack, @Suppress("UNUSED_PARAMETER") searchContextPool: List<MusicTrack>) {
@@ -2315,7 +2340,7 @@ class PlaybackManager(
         recoveryGuard.select(current.id, newRequest = true)
         playTrack(current, activeQueue.ifEmpty { selectionContext }, isCurrentSessionExplicitPlaylist,
             _uiState.value.isInfiniteRadio, collectionContinuation, preserveQueue = true,
-            artistRadioName = artistRadio?.name, artistRadioShuffle = artistRadio?.shuffle == true)
+            artistRadioName = artistRadio?.name, artistRadioShuffle = artistRadio?.shuffle == true, mood = moodRadio)
     }
 
     fun setAutoplayEnabled(enabled: Boolean) {
@@ -2357,7 +2382,7 @@ class PlaybackManager(
         if (selected != null && player.currentMediaItem?.mediaId != selected.id) {
             playTrack(selected, _uiState.value.queue.ifEmpty { selectionContext.ifEmpty { listOf(selected) } },
                 isCurrentSessionExplicitPlaylist, _uiState.value.isInfiniteRadio, collectionContinuation, preserveQueue = true,
-                artistRadioName = artistRadio?.name, artistRadioShuffle = artistRadio?.shuffle == true)
+                artistRadioName = artistRadio?.name, artistRadioShuffle = artistRadio?.shuffle == true, mood = moodRadio)
             return
         }
 
@@ -2524,7 +2549,7 @@ class PlaybackManager(
                     player.seekToPreviousMediaItem()
                     player.play()
                     Log.d(TAG, "Second press: skipped to previous media item in queue")
-                } else if (playbackHistory.isNotEmpty() && !isCurrentSessionExplicitPlaylist && artistRadio == null) {
+                } else if (playbackHistory.isNotEmpty() && !isCurrentSessionExplicitPlaylist && artistRadio == null && moodRadio == null) {
                     val prevTrack = playbackHistory.removeAt(playbackHistory.lastIndex)
                     Log.d(TAG, "Second press: playing previous song from history: ${prevTrack.title}")
                     playTrack(prevTrack, activeQueue.ifEmpty { listOf(prevTrack) }, isExplicitPlaylist = isCurrentSessionExplicitPlaylist,
@@ -2637,6 +2662,10 @@ class PlaybackManager(
      * Appends a selected track into the next-up playback queue and the Infinite Autoplay pool.
      */
     fun addToQueue(track: MusicTrack) {
+        if (moodRadio != null) {
+            reportPlaybackLookupFailure(context.getString(R.string.mood_radio_manual_queue))
+            return
+        }
         val generation = queueGeneration
         val station = artistRadio
         scope.launch {
@@ -2750,9 +2779,9 @@ class PlaybackManager(
         }).build()).build()
 
     private data class QueueMetadata(val collection: Boolean, val currentId: String?, val deadline: Long,
-        val origin: SourceTransitionOrigin?, val maxBitrate: Int, val artistRadio: ArtistRadio?)
+        val origin: SourceTransitionOrigin?, val maxBitrate: Int, val artistRadio: ArtistRadio?, val moodRadio: MoodRadio?)
     private fun queueMetadata() = QueueMetadata(isCurrentSessionExplicitPlaylist, _uiState.value.currentTrack?.id,
-        initialJioDeadlineMs, enhancerOrigin, NetworkQualityMonitor.getInstance(context).currentMaxBitrateBps, artistRadio)
+        initialJioDeadlineMs, enhancerOrigin, NetworkQualityMonitor.getInstance(context).currentMaxBitrateBps, artistRadio, moodRadio)
     private fun MusicTrack.toMediaItem(targetQuality: AudioQuality = _uiState.value.selectedQuality,
         preparedPolicy: PlaybackSourcePolicy? = null, startupTrace: Long = 0L,
         metadata: QueueMetadata = queueMetadata(), playbackMode: PlaybackMode? = null): MediaItem {
@@ -2796,6 +2825,7 @@ class PlaybackManager(
                         putBoolean("recommendation_only", recommendationOnly)
                         putBoolean("queue_collection", metadata.collection)
                         metadata.artistRadio?.let { putArtistRadio(it.name, it.shuffle) }
+                        metadata.moodRadio?.let { putMoodRadio(it) }
                         putLong("jio_start_deadline", if (id == metadata.currentId) metadata.deadline else 0L)
                         putLong("duration", durationMs)
                         putBoolean("isLiked", isLiked)

@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import com.example.recommendation.MoodRadio
+
 import com.example.R
 
 import androidx.compose.ui.res.stringResource
@@ -226,7 +228,10 @@ fun HomeScreen(
     onOpenCatalog: (CatalogDestination) -> Unit = {},
     onPlayArtistRadio: ((MostListenedArtist) -> Unit)? = null,
     isStartingRadio: Boolean = false,
-    onShuffleQuickPicks: (MusicTrack, List<MusicTrack>) -> Unit = onTrackClick
+    onShuffleQuickPicks: (MusicTrack, List<MusicTrack>) -> Unit = onTrackClick,
+    onPlayMoodRadio: ((MoodRadio) -> Unit)? = null,
+    startingMood: MoodRadio? = null,
+    moodRadioFailed: Boolean = false
 ) {
     val isRefreshing by homeViewModel.isRefreshing.collectAsStateWithLifecycle()
     val scrollMonitor: (Any, Boolean) -> Unit = remember(homeViewModel) {
@@ -254,6 +259,9 @@ fun HomeScreen(
             onOpenSettings = onOpenSettings,
             onPlayInfiniteRadio = onPlayInfiniteRadio,
             onPlayArtistRadio = onPlayArtistRadio,
+            onPlayMoodRadio = onPlayMoodRadio,
+            startingMood = startingMood,
+            moodRadioFailed = moodRadioFailed,
             onAddToQueue = onAddToQueue,
             modifier = modifier,
             isRefreshing = isRefreshing,
@@ -291,7 +299,10 @@ fun HomeScreenContent(
     isRefreshing: Boolean = false,
     onRefresh: () -> Unit = {},
     onPlayArtistRadio: ((MostListenedArtist) -> Unit)? = null,
-    onShuffleQuickPicks: (MusicTrack, List<MusicTrack>) -> Unit = onTrackClick
+    onShuffleQuickPicks: (MusicTrack, List<MusicTrack>) -> Unit = onTrackClick,
+    onPlayMoodRadio: ((MoodRadio) -> Unit)? = null,
+    startingMood: MoodRadio? = null,
+    moodRadioFailed: Boolean = false
 ) {
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     // Only structural visibility is observed by the lazy-list owner. Section
@@ -477,6 +488,15 @@ fun HomeScreenContent(
                         RecentTrackGrid(pillsTracks, 2, currentPlayingId, cardBorderColor,
                             textPrimaryColor, textMutedColor, onTrackClick)
                     }
+                }
+            }
+
+            if (onPlayMoodRadio != null) {
+                item(key = "mood_radio", contentType = "mood_radio") {
+                    val moodList = rememberLazyListState()
+                    ObserveHomeScroll(moodList)
+                    MoodRadioShelf(moodList, HomeShelfInset, startingMood, moodRadioFailed,
+                        textPrimaryColor, textMutedColor, onPlayMoodRadio)
                 }
             }
 

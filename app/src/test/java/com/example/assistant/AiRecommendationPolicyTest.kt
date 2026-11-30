@@ -10,6 +10,7 @@ import com.example.data.model.MusicTrack
 import com.example.data.model.ServerHomeItem
 import com.example.data.model.ServerHomeShelf
 import com.example.recommendation.recommendationIdentity
+import com.example.recommendation.MoodRadio
 import com.example.ui.viewmodel.HomeShelfPresentation
 import com.example.ui.viewmodel.applyAiShelfOrder
 import com.example.ui.viewmodel.insertAiShelves
@@ -30,6 +31,36 @@ class AiRecommendationPolicyTest {
         assertTrue(cached.shouldRefresh(100L + AI_RADIO_RETRY_MS, eligibleCount = 0, requested = 3))
         assertFalse(cached.shouldRefresh(100L + AI_RADIO_RETRY_MS, eligibleCount = 3, requested = 3))
         assertTrue(cached.shouldRefresh(100L + AI_RADIO_TTL_MS, eligibleCount = 3, requested = 3))
+    }
+
+    @Test fun moodRadioStartsAndRefillsWithTheSameBriefAndOnlyPublicStationTracks() {
+        val preferences = AssistantMusicPreferences.from(UserProfile(name = "Private name"), "en")
+        val taste = AiListeningTaste(listOf("ambient"), emptyList(), setOf("private-skip-id"))
+        val queued = song("yt_abcdefghijk", "Quiet Night", "Example Artist")
+        val privateTrack = song("local-id", "Private recording", "Home artist")
+        val start = moodRadioInput(MoodRadio.SLEEP, preferences, taste, emptyList())
+        val refill = moodRadioInput(MoodRadio.SLEEP, preferences, taste, listOf(privateTrack, queued))
+        assertEquals(start.getString("mood"), refill.getString("mood"))
+        assertNotEquals(start.getString("mood"), moodRadioInput(MoodRadio.PARTY, preferences, taste, emptyList()).getString("mood"))
+        assertFalse(start.has("already_in_station"))
+        val stations = refill.getJSONArray("already_in_station")
+        assertEquals(1, stations.length())
+        assertEquals(queued.title, stations.getJSONObject(0).getString("song_name"))
+        assertFalse(refill.toString().contains("Private"))
+        assertFalse(refill.toString().contains("private-skip-id"))
+        assertFalse(refill.toString().contains(queued.id))
+        assertEquals(12, MoodRadio.entries.map { it.musicBrief }.toSet().size)
+    }
+
+    @Test fun moodRadioRefillAdmitsOnlyNewVerifiedRecordingsInOrder() {
+        val queued = song("yt_abcdefghijk", "Quiet Night", "Example Artist")
+        val alias = queued.copy(id = "yt_bcdefghijkl")
+        val skipped = song("yt_cdefghijklm", "Skipped song", "Example Artist")
+        val first = song("yt_defghijklmn", "Portrait", "Another Artist")
+        val second = song("yt_efghijklmno", "Moonbeam", "Another Artist")
+        val video = song("yt_fghijklmnop", "Podcast interview", "Example Artist")
+        assertEquals(listOf(first, second), newMoodRadioRecordings(
+            listOf(alias, skipped, first, video, first, second), listOf(queued), setOf(skipped.id)))
     }
 
     @Test fun profileHintsContainOnlyMusicPreferences() {

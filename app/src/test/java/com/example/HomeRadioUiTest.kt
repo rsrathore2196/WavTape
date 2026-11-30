@@ -3,10 +3,16 @@ package com.example
 import android.app.Application
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.unit.dp
+import com.example.connections.AssistantConnection
+import com.example.connections.ConnectionState
+import com.example.connections.RecommendationProvider
 import com.example.data.model.MusicTrack
 import com.example.data.model.ServerHomeShelf
+import com.example.recommendation.MoodRadio
 import com.example.ui.components.LocalDynamicGlassEnabled
 import com.example.ui.components.LocalVisualEffectsActive
 import com.example.ui.screens.HomeScreenContent
@@ -46,6 +52,38 @@ class HomeRadioUiTest {
         compose.onNodeWithTag("native_quick_picks_shelf").assertIsDisplayed()
         compose.onNodeWithTag("most_listened_artist_row").assertDoesNotExist()
         compose.onNodeWithTag("artist_radio_shelf").assertDoesNotExist()
+    }
+
+    @Test fun moodShelfRequiresActiveAiAndAllTwelveSquareCardsStartTheirOwnStation() {
+        val assistant = AssistantConnection("test-key", "test-revision", enabled = true, verified = true)
+        val connection = mutableStateOf(ConnectionState(assistant = assistant))
+        var selected: MoodRadio? = null
+        val play: (MoodRadio) -> Unit = { selected = it }
+        compose.setContent { MaterialTheme {
+            CompositionLocalProvider(LocalDynamicGlassEnabled provides false,
+                LocalVisualEffectsActive provides false, LocalArtworkRequestsActive provides false) {
+                HomeScreenContent(heroSeedTrack = song, onTrackClick = { _, _ -> }, onToggleFavorite = {},
+                    onPlayMoodRadio = play.takeIf { connection.value.usesAiRecommendations })
+            }
+        } }
+        compose.onNodeWithTag("home_mood_radio").assertDoesNotExist()
+        compose.runOnIdle {
+            connection.value = ConnectionState(recommendationProvider = RecommendationProvider.WAVTAPE_AI,
+                assistant = assistant.copy(verified = false))
+        }
+        compose.onNodeWithTag("home_mood_radio").assertDoesNotExist()
+        compose.runOnIdle { connection.value = connection.value.copy(assistant = assistant) }
+        compose.onNodeWithTag("home_screen").performScrollToKey("mood_radio")
+        compose.onNodeWithText("Mood Radio").assertIsDisplayed()
+        assertEquals(12, MoodRadio.entries.size)
+        MoodRadio.entries.forEachIndexed { i, mood ->
+            compose.onNodeWithTag("mood_radio_row").performScrollToIndex(i)
+            compose.onNodeWithTag("mood_radio_${mood.name.lowercase(java.util.Locale.ROOT)}")
+                .assertIsDisplayed().assertWidthIsEqualTo(116.dp).assertHeightIsEqualTo(116.dp).performClick()
+            assertEquals(mood, selected)
+        }
+        compose.runOnIdle { connection.value = connection.value.copy(assistant = assistant.copy(enabled = false)) }
+        compose.onNodeWithTag("home_mood_radio").assertDoesNotExist()
     }
 
     @Test fun mostListenedArtistsScrollWithSeparateRadioAndArtistPageActions() {
