@@ -446,7 +446,11 @@ fun MainNavigationScaffold(
                                     onOpenPlaylist = { id -> viewModel.openPlaylist(id) },
                                     onCreatePlaylistClick = { isCreatePlaylistOpen = true },
                                     onOpenArtist = { viewModel.catalogBrowser.open(com.example.data.repository.CatalogDestination.Artist(it)) },
-                                    onImportPlaylistClick = { viewModel.openImportDialog() }
+                                    onImportPlaylistClick = { viewModel.openImportDialog() },
+                                    pulseProfile = viewModel.userProfile,
+                                    pulseVisible = selectedTabIndex == 2 && !isPlayerExpanded && catalogDetail == null && currentPlaylist == null,
+                                    onPlayPulse = viewModel::playPlaylistTrack,
+                                    onSavePulsePlaylist = viewModel::savePulsePlaylist
                                 )
                             }
                             3 -> {

@@ -31,6 +31,10 @@ data class ListeningIdentityMigration(val origin: String, val bucket: String, va
 interface ListeningStatsDao {
     @Query("SELECT '' AS origin, '' AS bucket, kind, identity, trackId, title, artist, artistId, coverUrl, durationMs, isrc, SUM(listenedMs) AS listenedMs, SUM(plays) AS plays FROM listening_totals WHERE kind = :kind AND length(bucket) = :length AND bucket >= :start AND bucket < :end GROUP BY identity")
     suspend fun range(kind: String, length: Int, start: String, end: String): List<ListeningTotal>
+    @Query("SELECT DISTINCT identity FROM listening_totals WHERE kind = 'artist' AND length(bucket) = 10 AND bucket < :before AND listenedMs > 0")
+    suspend fun artistsHeardBefore(before: String): List<String>
+    @Query("SELECT identity, MAX(bucket) AS lastDay FROM listening_totals WHERE kind = 'song' AND length(bucket) = 10 AND listenedMs > 0 GROUP BY identity")
+    suspend fun lastSongDays(): List<ListeningSongDay>
     @Query("SELECT '' AS origin, '' AS bucket, kind, identity, trackId, title, artist, artistId, coverUrl, durationMs, isrc, SUM(listenedMs) AS listenedMs, SUM(plays) AS plays FROM listening_totals WHERE kind = 'artist' AND length(bucket) = 7 AND bucket >= '0000-01' AND bucket < '9999-12' GROUP BY identity")
     fun observeLifetimeArtists(): Flow<List<ListeningTotal>>
     @Query("SELECT EXISTS(SELECT 1 FROM listening_totals WHERE kind = 'artist' AND length(bucket) = 7 AND bucket >= '0000-01' AND bucket < '9999-12' AND listenedMs > 0) AND NOT EXISTS(SELECT 1 FROM listening_events WHERE eventType = 'ACTUAL_PLAY' AND playedDurationMs > 0)")
@@ -55,6 +59,8 @@ interface ListeningStatsDao {
     suspend fun identityMigration(origin: String, bucket: String, catalog: String): ListeningIdentityMigration?
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putMigration(row: ListeningIdentityMigration)
 }
+
+data class ListeningSongDay(val identity: String, val lastDay: String)
 
 /** Caller owns the Room transaction. Apply only a contribution not previously included in its ISRC total. */
 internal suspend fun ListeningStatsDao.migrateSongIdentity(row: ListeningTotal, canonical: String): Boolean {

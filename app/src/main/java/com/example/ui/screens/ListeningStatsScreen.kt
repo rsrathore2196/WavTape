@@ -1,12 +1,7 @@
 package com.example.ui.screens
 
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.R
 import com.example.assistant.aiToolAvailability
-import com.example.assistant.listeningOverview
 import com.example.connections.ConnectionStore
 
 import androidx.activity.compose.BackHandler
@@ -75,7 +70,8 @@ internal fun listeningTime(millis: Long): Pair<String, String> {
 @Composable
 fun ListeningStatsScreen(period: ListeningPeriod, onPeriod: (ListeningPeriod) -> Unit, onBack: () -> Unit,
     onTrack: (MusicTrack, List<MusicTrack>) -> Unit, onArtist: (CatalogArtist) -> Unit,
-    listState: LazyListState = rememberLazyListState(), embedded: Boolean = false, modifier: Modifier = Modifier) {
+    listState: LazyListState = rememberLazyListState(), embedded: Boolean = false, modifier: Modifier = Modifier,
+    onOpenPulse: (() -> Unit)? = null) {
     val context = LocalContext.current.applicationContext
     val repository = remember(context) { ListeningStatsRepository.get(context) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -97,8 +93,6 @@ fun ListeningStatsScreen(period: ListeningPeriod, onPeriod: (ListeningPeriod) ->
     val connection = remember(context) { ConnectionStore.get(context) }
     val aiRevision by remember(connection) { connection.aiToolAvailability() }
         .collectAsStateWithLifecycle(connection.state.value.assistant.takeIf { it.available }?.revision)
-    var overviewOpen by remember { mutableStateOf(false) }
-    val overviewLanguage = LocalConfiguration.current.locales[0].toLanguageTag()
     ListeningStatsContent(summary, period, onPeriod, onBack, { track, queue ->
         playback?.cancel()
         playback = scope.launch {
@@ -108,12 +102,8 @@ fun ListeningStatsScreen(period: ListeningPeriod, onPeriod: (ListeningPeriod) ->
     }, onArtist, listState, failure, { reloadRevision++ }, embedded, modifier,
         onShare = { snapshot, selectedPeriod ->
             sharing = ListeningStatsImage.requestForMode(snapshot, selectedPeriod, isDark = colors.isDark)
-        }, onOverview = if (aiRevision != null) ({ overviewOpen = true }) else null)
+        }, onOpenPulse = onOpenPulse.takeIf { aiRevision != null })
     sharing?.let { request -> ListeningStatsShareDialog(request, onDismiss = { sharing = null }) }
-    if (overviewOpen) {
-        ListeningOverviewDialog(load = { listeningOverview(connection, repository, overviewLanguage) },
-            onDismiss = { overviewOpen = false }, available = aiRevision != null)
-    }
 }
 
 @Composable
@@ -122,7 +112,7 @@ internal fun ListeningStatsContent(summary: ListeningSummary?, period: Listening
     onTrack: (MusicTrack, List<MusicTrack>) -> Unit, onArtist: (CatalogArtist) -> Unit,
     listState: LazyListState = rememberLazyListState(), failure: String? = null, onRetry: () -> Unit = {},
     embedded: Boolean = false, modifier: Modifier = Modifier,
-    onOverview: (() -> Unit)? = null,
+    onOpenPulse: (() -> Unit)? = null,
     onShare: (ListeningSummary, ListeningPeriod) -> Unit = { _, _ -> }) {
     val colors = LocalAppColors.current
     BackHandler(onBack = onBack)
@@ -135,7 +125,7 @@ internal fun ListeningStatsContent(summary: ListeningSummary?, period: Listening
         if (!embedded) item { Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Listening Stats", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = colors.textPrimary)
         } }
-        item { Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        item(key = "stats_periods") { Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             ListeningPeriod.entries.forEach { choice ->
                 val fill by animateColorAsState(if (choice == period) colors.primaryAccent else colors.cardBackground, label = "stats_period")
                 val end by animateColorAsState(if (choice == period) colors.secondaryAccent else colors.cardBackground, label = "stats_period_end")
@@ -146,7 +136,8 @@ internal fun ListeningStatsContent(summary: ListeningSummary?, period: Listening
                 }
             }
         } }
-        item {
+        if (onOpenPulse != null) item(key = "ai_pulse") { AiPulseEntryCard(onOpenPulse) }
+        item(key = "stats_squares") {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     val time = listeningTime(summary?.millis ?: 0)
@@ -182,16 +173,6 @@ internal fun ListeningStatsContent(summary: ListeningSummary?, period: Listening
                 Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(10.dp))
                 Text("Share the stats", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(vertical = 8.dp))
-            }
-        }
-        if (onOverview != null) item(key = "historic_overview") {
-            OutlinedButton(onClick = onOverview, modifier = Modifier.fillMaxWidth().testTag("historic_overview_button"),
-                shape = RoundedCornerShape(18.dp), border = BorderStroke(1.dp, colors.primaryAccent.copy(alpha = .55f)),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.textPrimary)) {
-                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(10.dp))
-                Text(stringResource(R.string.historic_overview), fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(vertical = 8.dp))
             }
         }
     }

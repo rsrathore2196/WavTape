@@ -76,11 +76,13 @@ private val publicGenres = setOf("punjabi pop", "hip hop", "classical", "jazz", 
     "reggae", "folk", "bollywood", "country", "r b", "electronic", "disco", "dance", "ambient", "lo fi", "pop",
     "indie", "soul", "instrumental", "synthwave", "house", "ghazal", "qawwali")
 
+internal fun publicMusicGenre(tag: String) = CatalogNames.normalize(tag).takeIf { it in publicGenres }
+
 /** Convert local listening events to non-identifying genres, keeping skipped recordings local. */
 internal fun aiListeningTaste(events: List<ListeningEventEntity>): AiListeningTaste {
     val recent = events.take(48).distinctBy(ListeningEventEntity::trackId)
     fun genres(included: (ListeningEventEntity) -> Boolean): List<String> = recent.asSequence().filter(included)
-        .map { CatalogNames.normalize(it.genre) }.filter { it in publicGenres }
+        .mapNotNull { publicMusicGenre(it.genre) }
         .groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.map { it.key }.take(3)
     val preferred = genres { !it.skipped && HomeRecommendationPolicy.meaningful(it) }
     val avoided = genres { it.skipped }.filterNot(preferred::contains)

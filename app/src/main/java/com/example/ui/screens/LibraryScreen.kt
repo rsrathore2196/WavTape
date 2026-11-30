@@ -163,7 +163,11 @@ internal fun LibraryScreen(
         track != null
     },
     downloadStore: OfflineDownloads = OfflineDownloads.get(LocalContext.current),
-    onPrepareDownloads: (suspend (OfflineDownloads) -> Boolean)? = null
+    onPrepareDownloads: (suspend (OfflineDownloads) -> Boolean)? = null,
+    pulseProfile: kotlinx.coroutines.flow.StateFlow<com.example.data.local.UserProfile>? = null,
+    pulseVisible: Boolean = true,
+    onPlayPulse: (MusicTrack, List<MusicTrack>) -> Unit = onTrackClick,
+    onSavePulsePlaylist: (suspend (String, String, List<MusicTrack>) -> Long)? = null
 ) {
     var selectedTab by androidx.compose.runtime.saveable.rememberSaveable { mutableIntStateOf(0) }
     val tabs = listOf("Playlists", "Listening Stats")
@@ -172,10 +176,15 @@ internal fun LibraryScreen(
     val downloadsScroll = rememberLazyListState()
     var period by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(com.example.data.local.ListeningPeriod.WEEKLY) }
     val statsScroll = rememberLazyListState()
+    var pulseOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     val likedScroll = rememberLazyListState()
     val playScope = rememberCoroutineScope()
     val context = LocalContext.current
     var preparingDownloads by remember { mutableStateOf(false) }
+    if (pulseOpen && onSavePulsePlaylist != null) {
+        AiPulseRoute(period, pulseVisible, pulseProfile, onPlayPulse, onSavePulsePlaylist, onClose = { pulseOpen = false })
+        return
+    }
     if (downloadsOpen) {
         androidx.activity.compose.BackHandler { downloadsOpen = false }
         val openedFavorites = favoriteTracksState?.collectAsStateWithLifecycle()?.value ?: favoriteTracks
@@ -297,7 +306,8 @@ internal fun LibraryScreen(
                 .padding(top = headerInsets.calculateTopPadding()).testTag("library_screen")) {
                 libraryHeader()
                 ListeningStatsScreen(period, { period = it }, { selectedTab = 0 }, onTrackClick, onOpenArtist,
-                    statsScroll, embedded = true, modifier = Modifier.weight(1f))
+                    statsScroll, embedded = true, modifier = Modifier.weight(1f),
+                    onOpenPulse = if (onSavePulsePlaylist != null) ({ pulseOpen = true }) else null)
             }
         } else {
         LazyColumn(

@@ -1,13 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="historic_overview">Historic Overview</string>
-    <string name="historic_overview_intro">An AI summary of your last 7 and 30 days of listening. The mood of the music can offer an impression of your listening habits, but it cannot measure your mood or stress.</string>
-    <string name="historic_overview_empty">There’s no listening activity to summarize yet.</string>
-    <string name="historic_overview_error">WavTape Ai couldn’t load an overview. Close this window and try again.</string>
-    <string name="historic_overview_week">Last 7 days</string>
-    <string name="historic_overview_month">Last 30 days</string>
-    <string name="historic_overview_mood">Mood of the music</string>
-    <string name="historic_overview_energy">Listening energy and stress context</string>
     <string name="ai_tools_close">Close</string>
     <string name="equalizer_page_title">15-Band Equalizer</string>
     <string name="equalizer_apply_close">Apply &amp; Close</string>

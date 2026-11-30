@@ -336,6 +336,44 @@ class ListeningStatsRepository internal constructor(context: Context, suppliedDa
             rows.map { byId[it.id]?.toMusicTrack() ?: it }
         }
     }
+
+    internal suspend fun pulseHistory(period: ListeningPeriod): PulseHistory = withContext(AppDispatchers.Database) {
+        val today = dateProvider()
+        val zone = java.time.ZoneId.systemDefault()
+        val (start, end) = period.bounds(today)
+        val selected = PulseWindow(start, end)
+        val current = if (period == ListeningPeriod.LIFETIME) {
+            PulseWindow(today.minusDays(90).toString(), today.toString())
+        } else selected
+        val days = java.time.temporal.ChronoUnit.DAYS.between(LocalDate.parse(current.start), LocalDate.parse(current.end))
+        val previous = PulseWindow(LocalDate.parse(current.start).minusDays(days).toString(), current.start)
+        database.withTransaction {
+            val dao = database.listeningStatsDao()
+            suspend fun read(window: PulseWindow): PulseRows {
+                val first = if (window.start.length == 10) LocalDate.parse(window.start).atStartOfDay(zone).toInstant().toEpochMilli() else 0L
+                val last = if (window.end.length == 10) LocalDate.parse(window.end).atStartOfDay(zone).toInstant().toEpochMilli() else Long.MAX_VALUE
+                return PulseRows(window, dao.range("song", window.start.length, window.start, window.end),
+                    dao.range("artist", window.start.length, window.start, window.end),
+                    database.listeningEventDao().getPulseOccurrences(first, last))
+            }
+            val totals = read(selected)
+            val latest = if (current == selected) totals else read(current)
+            val earlier = read(previous)
+            val earlierArtists = if (latest.songs.sumOf { it.plays } >= 3 && earlier.songs.sumOf { it.plays } >= 3)
+                dao.artistsHeardBefore(current.start).toHashSet() else emptySet()
+            PulseHistory(period, totals, latest, earlier, earlierArtists)
+        }
+    }
+
+    internal suspend fun pulseDiscoveryHistory(): PulseDiscoveryHistory = withContext(AppDispatchers.Database) {
+        database.withTransaction {
+            val dao = database.listeningStatsDao()
+            val (start, end) = ListeningPeriod.LIFETIME.bounds(dateProvider())
+            PulseDiscoveryHistory(dao.range("song", start.length, start, end), dao.lastSongDays().associate { it.identity to it.lastDay },
+                database.musicDao().getAllFavoriteTracksSync().map(TrackEntity::toMusicTrack),
+                database.listeningEventDao().getPulseOccurrences(0L, Long.MAX_VALUE))
+        }
+    }
     fun invalidate() = synchronized(summaries) { summaries.evictAll(); revisions.update { it + 1 } }
     private fun key(period: ListeningPeriod, date: LocalDate) = period.bounds(date).let { "${period.name}|${it.first}|${it.second}" }
     companion object {
@@ -414,6 +452,14 @@ class ListeningStatsRepository internal constructor(context: Context, suppliedDa
         }
     }
 }
+
+internal data class PulseWindow(val start: String, val end: String)
+internal data class PulseRows(val window: PulseWindow, val songs: List<ListeningTotal>, val artists: List<ListeningTotal>,
+    val occurrences: List<ListeningEventEntity>)
+internal data class PulseHistory(val period: ListeningPeriod, val selected: PulseRows, val current: PulseRows,
+    val previous: PulseRows, val earlierArtistIds: Set<String>)
+internal data class PulseDiscoveryHistory(val songs: List<ListeningTotal>, val lastDays: Map<String, String>,
+    val likes: List<com.example.data.model.MusicTrack>, val occurrences: List<ListeningEventEntity>)
 
 data class ListeningSummary(val millis: Long, val plays: Long, val songs: List<ListeningTotal>, val artists: List<ListeningTotal>,
     val songCount: Int = songs.size, val artistCount: Int = artists.size) {

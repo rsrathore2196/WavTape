@@ -45,6 +45,8 @@ internal data class ListeningStatsImageRequest(
 
 internal data class ListeningStatsPosterText(val subtitle: String, val value: String, val unit: String, val totals: String)
 
+internal data class PulsePoster(val section: String, val headline: String, val summary: String, val facts: List<String>)
+
 internal fun listeningStatsPosterText(request: ListeningStatsImageRequest, name: String): ListeningStatsPosterText {
     val summary = request.summary
     val time = listeningTime(summary.millis)
@@ -141,13 +143,75 @@ internal object ListeningStatsImage {
         finally { bitmap?.recycle() } // Artwork bitmaps belong to Coil and are never recycled here.
     }
 
-    fun shareIntent(context: Context, file: File): Intent {
+    fun shareIntent(context: Context, file: File, label: String = "Listening Stats"): Intent {
         val uri = FileProvider.getUriForFile(context, context.packageName + ".provider", file)
         return Intent(Intent.ACTION_SEND).apply {
             type = "image/png"
             putExtra(Intent.EXTRA_STREAM, uri)
-            clipData = ClipData.newUri(context.contentResolver, "Listening Stats", uri)
+            clipData = ClipData.newUri(context.contentResolver, label, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+    }
+
+    suspend fun createPulse(context: Context, poster: PulsePoster, isDark: Boolean): File = withContext(AppDispatchers.Io) {
+        val directory = File(context.cacheDir, "listening-stats").apply { check(isDirectory || mkdirs()) }
+        val expiry = System.currentTimeMillis() - 86_400_000L
+        directory.listFiles()?.filter { it.isFile && it.lastModified() < expiry }?.forEach { it.delete() }
+        var bitmap: Bitmap? = null
+        var file: File? = null
+        try {
+            withContext(AppDispatchers.CpuBounded) { bitmap = renderPulse(poster, isDark) }
+            file = File.createTempFile("WavTape-AI-Pulse-", ".png", directory)
+            file.outputStream().use { check(checkNotNull(bitmap).compress(Bitmap.CompressFormat.PNG, 100, it)) }
+            ensureActive()
+            file
+        } catch (error: Exception) {
+            file?.delete()
+            throw error
+        } finally { bitmap?.recycle() }
+    }
+
+    private fun renderPulse(poster: PulsePoster, isDark: Boolean): Bitmap {
+        val (accent, surface) = tideglassPalette(isDark)
+        val foreground = if (isDark) Color.WHITE else LIGHT_PRIMARY_TEXT
+        val quiet = if (isDark) SECONDARY else LIGHT_SECONDARY_TEXT
+        val bitmap = Bitmap.createBitmap(1080, 1350, Bitmap.Config.ARGB_8888)
+        try {
+            val canvas = Canvas(bitmap)
+            val ink = Paint(Paint.ANTI_ALIAS_FLAG)
+            canvas.drawColor(surface)
+            ink.shader = RadialGradient(895f, 100f, 760f, ColorUtils.setAlphaComponent(accent, 100), Color.TRANSPARENT,
+                Shader.TileMode.CLAMP)
+            canvas.drawRect(0f, 0f, 1080f, 1350f, ink)
+            ink.shader = null
+            ink.strokeCap = Paint.Cap.ROUND
+            repeat(33) { index ->
+                val x = 72f + index * 29f
+                val length = (12 + 56 * kotlin.math.abs(kotlin.math.sin(index * .62))).toFloat()
+                ink.color = ColorUtils.setAlphaComponent(accent, if (isDark) 180 else 220)
+                ink.strokeWidth = 5f
+                canvas.drawLine(x, 205f - length, x, 205f + length, ink)
+            }
+            fun draw(text: String, top: Int, size: Float, color: Int, maxLines: Int, emphasis: Boolean = false): Int {
+                val style = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                    textSize = size
+                    this.color = color
+                    typeface = if (emphasis) bold else regular
+                }
+                val layout = StaticLayout.Builder.obtain(text, 0, text.length, style, 936)
+                    .setMaxLines(maxLines).setEllipsize(TextUtils.TruncateAt.END).build()
+                canvas.save(); canvas.translate(72f, top.toFloat()); layout.draw(canvas); canvas.restore()
+                return top + layout.height
+            }
+            draw("WavTape AI Pulse", 64, 40f, foreground, 1, true)
+            var top = draw(poster.section, 320, 36f, quiet, 2, true) + 18
+            top = draw(poster.headline, top, 66f, foreground, 3, true) + 24
+            top = draw(poster.summary, top, 40f, quiet, 4) + 47
+            poster.facts.take(3).forEach { fact -> top = draw(fact, top, 36f, foreground, 1, true) + 20 }
+            return bitmap
+        } catch (error: Exception) {
+            bitmap.recycle()
+            throw error
         }
     }
 

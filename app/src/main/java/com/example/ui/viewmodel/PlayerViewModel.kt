@@ -1496,6 +1496,9 @@ class PlayerViewModel(
         }
     }
 
+    internal suspend fun savePulsePlaylist(title: String, description: String, tracks: List<MusicTrack>): Long =
+        repository.createPlaylistWithTracks(title.trim(), description, tracks.first().coverUrl, tracks)
+
     fun createPlaylist(title: String, description: String, onCreated: ((Long) -> Unit)? = null) {
         libraryCommand("create playlist") {
             val id = withContext(AppDispatchers.Io) { repository.createPlaylist(title, description) }

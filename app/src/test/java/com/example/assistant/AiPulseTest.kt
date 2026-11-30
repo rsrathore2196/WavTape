@@ -1,0 +1,184 @@
+package com.example.assistant
+
+import android.app.Application
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import com.example.connections.ConnectionStore
+import com.example.data.local.*
+import com.example.data.model.MusicTrack
+import com.example.data.repository.*
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runTest
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.time.LocalDate
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class)
+class AiPulseTest {
+    private val today = LocalDate.parse("2026-11-30")
+    private val before = PulseWindow("2026-11-17", "2026-11-24")
+    private val now = PulseWindow("2026-11-24", "2026-12-01")
+    private val song = music("yt_abcdefghijk", "Quiet Night", "Known Artist")
+    private val other = music("yt_bcdefghijkl", "Late Rain", "New Artist")
+    private fun music(id: String, title: String, artist: String) =
+        MusicTrack(id, title, artist, "An Album", 180_000L, "", "", primaryArtists = listOf(artist))
+    private fun row(track: MusicTrack, plays: Long, time: Long = 180_000L * plays) =
+        ListeningTotal("private-origin", "", "song", track.id, track.id, track.title, track.artist, "private-artist-id",
+            "content://private/art", track.durationMs, track.isrc, time, plays)
+    private fun artist(track: MusicTrack) = row(track, 1).copy(kind = "artist", identity = track.artist, title = "")
+    private fun event(track: MusicTrack, genre: String, completed: Boolean = true, skipped: Boolean = false) =
+        ListeningEventEntity.fromTrack(track.copy(genre = genre), "private-session", if (skipped) 1_000 else 167_000,
+            180_000, "ACTUAL_PLAY", completed, skipped)
+
+    @Test fun highlightsUseRealCountsAndKeepPrivateRowsOutOfGeminiInput() {
+        val private = music("local-id", "The private title", "Private musician")
+        val old = PulseRows(before, listOf(row(song, 3)), listOf(artist(song)), listOf(event(song, "Rock")))
+        val latest = PulseRows(now, listOf(row(song, 5), row(other, 1), row(private, 1)),
+            listOf(artist(song), artist(other), artist(private)),
+            List(4) { event(song, "Jazz") } + event(other, "Not a public genre", completed = false, skipped = true))
+        val facts = pulseFacts(PulseHistory(ListeningPeriod.WEEKLY, latest, latest, old, setOf(song.artist, private.artist)))
+        assertEquals(7L, facts.summary.plays)
+        assertEquals(4L, facts.repeatPlays)
+        assertEquals(80, facts.completionPercent)
+        assertEquals(20, facts.skipPercent)
+        assertEquals(PulseIdentity.REPEAT, facts.identity)
+        assertEquals(listOf(other.artist), facts.evolution!!.firstHeard)
+        assertEquals(listOf(song.artist), facts.evolution.returning)
+        assertEquals("rock", facts.evolution.previousGenre)
+        assertEquals("jazz", facts.evolution.currentGenre)
+        val input = facts.insightInput("en-US")
+        assertEquals(2, input.getJSONArray("top_public_recordings").length())
+        assertTrue(input.toString().contains(song.title))
+        for (secret in listOf("private", "unrecognized", "Not a public genre", song.id, other.id)) {
+            assertFalse(input.toString().contains(secret))
+        }
+    }
+
+    @Test fun sparseOrEmptyHistoryNeverShowsAnInventedTrend() {
+        val empty = PulseRows(before, emptyList(), emptyList(), emptyList())
+        val newest = PulseRows(now, listOf(row(song, 1)), listOf(artist(song)), emptyList())
+        val facts = pulseFacts(PulseHistory(ListeningPeriod.WEEKLY, newest, newest, empty, emptySet()))
+        assertFalse(facts.canInterpret)
+        assertNull(facts.evolution)
+        assertEquals(PulseIdentity.DEVELOPING, facts.identity)
+        assertNull(facts.completionPercent)
+        assertFalse(pulseFacts(PulseHistory(ListeningPeriod.WEEKLY, empty, empty, empty, emptySet())).hasHistory)
+        assertFalse(facts.insightInput("en").has("comparison"))
+    }
+
+    @Test fun roomComparisonUsesNonoverlappingWindowsAndSavedPlaylistUsesExistingOrder() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = MusicDatabase.createInMemoryDatabase(context)
+        val file = java.io.File.createTempFile("pulse-test-", ".json", context.cacheDir).apply { delete() }
+        val repository = ListeningStatsRepository(context, db, pendingFile = file, dateProvider = { today })
+        try {
+            val totals = db.listeningStatsDao()
+            totals.put(row(song, 4).copy(bucket = "2026-11-23"))
+            totals.put(row(other, 5).copy(bucket = "2026-11-24"))
+            totals.put(row(song, 9).copy(bucket = "2026-11"))
+            val weekly = repository.pulseHistory(ListeningPeriod.WEEKLY)
+            assertEquals(before, weekly.previous.window)
+            assertEquals(now, weekly.current.window)
+            assertEquals(4L, weekly.previous.songs.single().plays)
+            assertEquals(5L, weekly.selected.songs.single().plays)
+            val lifetime = repository.pulseHistory(ListeningPeriod.LIFETIME)
+            assertEquals(lifetime.previous.window.end, lifetime.current.window.start)
+            assertEquals(90, java.time.temporal.ChronoUnit.DAYS.between(
+                LocalDate.parse(lifetime.current.window.start), LocalDate.parse(lifetime.current.window.end)).toInt())
+            assertEquals(9L, lifetime.selected.songs.single().plays)
+            val music = MusicRepository(db.musicDao())
+            val id = music.createPlaylistWithTracks("Discovery", "Pulse", tracks = listOf(other, song))
+            assertTrue(id > 0)
+            val saved = music.getPlaylistWithTracks(id).first()
+            assertEquals(listOf(other.id, song.id), saved?.musicTracks?.map { it.id })
+        } finally {
+            repository.close(); db.close(); file.delete()
+        }
+    }
+
+    @Test fun eachModeUsesItsOwnEligibilityAndRediscoverRequiresRealOlderFavorites() {
+        val cut = "2026-08-01"
+        val old = song.copy(album = "Old Favorite")
+        val private = music("private-id", "Private seed", "Private artist")
+        val blocked = music("yt_fghijklmnop", "Skipped", "Known Artist")
+        val taste = PulseTaste(PulseDiscoveryHistory(listOf(row(old, 3), row(other, 8)),
+            mapOf(old.id to cut, other.id to today.toString()), listOf(old, private),
+            listOf(event(old, "Jazz"), event(blocked, "Jazz", completed = false, skipped = true))), today)
+        val favoriteAlbumCut = music("yt_cdefghijklm", "New title", old.artist).copy(album = old.album)
+        val deepCut = music("yt_defghijklmn", "Another title", old.artist).copy(album = "Another record")
+        val unfamiliar = music("yt_efghijklmno", "New title", "An Unheard Artist")
+        assertTrue(taste.accepts(favoriteAlbumCut, PulseMode.COMFORT))
+        assertFalse(taste.accepts(favoriteAlbumCut, PulseMode.GEMS))
+        assertTrue(taste.accepts(deepCut, PulseMode.GEMS))
+        assertFalse(taste.accepts(deepCut, PulseMode.BEYOND))
+        assertTrue(taste.accepts(unfamiliar, PulseMode.BEYOND))
+        assertFalse(taste.accepts(blocked, PulseMode.COMFORT))
+        assertFalse(taste.accepts(old.copy(id = "yt_zzzzzzzzzzz"), PulseMode.COMFORT))
+        assertTrue(taste.accepts(old, PulseMode.REDISCOVER))
+        assertFalse(taste.accepts(other, PulseMode.REDISCOVER))
+        val preferences = AssistantMusicPreferences.from(UserProfile(name = "Private name", languages = listOf("Hindi")), "en")
+        val input = taste.input(PulseMode.REDISCOVER, preferences, "en").toString()
+        assertTrue(input.contains("Hindi"))
+        assertTrue(input.contains(old.title))
+        assertFalse(input.contains("Private"))
+        assertFalse(input.contains(blocked.id))
+    }
+
+    @Test fun rejectsUnmatchedAmbiguousAndAlreadySuggestedRecordings() = runTest {
+        val ambiguous = other.copy(id = "yt_cdefghijklm", album = "Different release", durationMs = 210_000)
+        val live = song.copy(title = "Quiet Night (Live)")
+        val candidates = listOf(PulseCandidate(CatalogueQuery(song.title, song.artist), "Similar vocals"),
+            PulseCandidate(CatalogueQuery(other.title, other.artist), "A neighboring style"),
+            PulseCandidate(CatalogueQuery("Missing", "Another Artist"), "A similar arrangement"))
+        val catalogue = AssistantCatalogue.recommendations(candidates.map { it.query }, "US", "en") { query, _, _ ->
+            when {
+                query.startsWith(song.title) -> listOf(live, song)
+                query.startsWith(other.title) -> listOf(other, ambiguous)
+                else -> emptyList()
+            }
+        }
+        assertEquals(listOf(song), catalogue)
+        assertEquals(listOf(PulseSuggestion(song, "Similar vocals")), verifiedPulseSuggestions(candidates, catalogue, { true }))
+        assertTrue(verifiedPulseSuggestions(candidates, catalogue, { true }, listOf(song)).isEmpty())
+    }
+
+    @Test fun aRecordingWithARecentlyHeardCatalogueAliasIsNotAnOlderFavorite() {
+        val alias = song.copy(id = "yt_cdefghijklm", album = "Another Release")
+        val taste = PulseTaste(PulseDiscoveryHistory(listOf(row(song, 3), row(alias, 1)),
+            mapOf(song.id to "2026-08-01", alias.id to today.toString()), listOf(song), emptyList()), today)
+        assertFalse(taste.hasOlder)
+        assertFalse(taste.accepts(song, PulseMode.REDISCOVER))
+    }
+
+    @Test fun invalidResponseTextIsRejectedAndCacheExpiresByScope() {
+        val response = JSONObject().put("headline", "Your acoustic rotation").put("summary", "You kept returning to folk recordings.")
+            .put("identity", "Folk is prominent.").put("evolution", "A quieter sound.")
+        assertNull(decodePulseInsight(response, hasEvolution = false, hasIdentity = true)!!.evolution)
+        assertNull(decodePulseInsight(response.put("summary", "See https://untrusted.example"), true, true))
+        val rows = JSONArray().put(JSONObject().put("song_name", "Night").put("artist_name", "Artist").put("why", "<script>"))
+            .put(JSONObject().put("song_name", "Day").put("artist_name", "Artist").put("why", "A viral hit"))
+        assertTrue(decodePulseCandidates(JSONObject().put("recordings", rows)).isEmpty())
+        var elapsed = 0L
+        val cache = PulseCache<String>(2, 100L) { elapsed }
+        cache.put("key1-period1", "cached")
+        assertNull(cache.get("key2-period1"))
+        assertEquals("cached", cache.get("key1-period1"))
+        elapsed = 100
+        assertNull(cache.get("key1-period1"))
+    }
+
+    @Test fun disconnectedAiReturnsWithoutNetworkOrHistoryRequests() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = ConnectionStore(context)
+        val empty = PulseRows(now, emptyList(), emptyList(), emptyList())
+        val facts = pulseFacts(PulseHistory(ListeningPeriod.WEEKLY, empty, empty, empty, emptySet()))
+        assertEquals(PulseResult.Unavailable, AiPulse.insight(store, facts, "en", refresh = false))
+    }
+}

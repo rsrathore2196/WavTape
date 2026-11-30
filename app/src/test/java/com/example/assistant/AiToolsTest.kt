@@ -4,9 +4,7 @@ import android.app.Application
 import androidx.media3.common.Metadata
 import androidx.media3.extractor.metadata.id3.TextInformationFrame
 import androidx.media3.extractor.metadata.vorbis.VorbisComment
-import com.example.data.local.ListeningTotal
 import com.example.data.model.MusicTrack
-import com.example.data.repository.ListeningSummary
 import com.example.playback.AudioEffectsManager
 import com.example.playback.AudioEffectsState
 import com.example.playback.EQ_BAND_FREQS_HZ
@@ -56,26 +54,6 @@ class AiToolsTest {
         assertNull(decodeAiLyricLines(lines(1, 1), 2))
         assertNull(decodeAiLyricLines(lines(0), 2))
         assertNull(decodeAiLyricLines(lines(-1, 0), 2))
-    }
-
-    @Test fun listeningOverviewReceivesOnlyAggregatesAndPublicTrackNames() {
-        fun row(id: String, title: String) = ListeningTotal("device-origin", "2026-11-30", "song", "private-identity",
-            id, title, "Artist", "private-artist-id", "content://cover", 200_000, "private-isrc", 140_000, 1)
-        val public = row("yt_abcdefghijk", "Public song")
-        val private = row("local-private", "Private song")
-        val week = ListeningSummary(36_000, 1, listOf(public), emptyList())
-        val month = ListeningSummary(640_000, 3, listOf(public, private), emptyList())
-        val input = listeningOverviewInput(week, month, "en-US")
-        assertEquals(1L, input.getJSONObject("last_7_days").getLong("song_plays"))
-        assertEquals(.6, input.getJSONObject("last_7_days").getDouble("listening_minutes"), .001)
-        val monthly = input.getJSONObject("last_30_days")
-        assertEquals(3L, monthly.getLong("song_plays"))
-        assertEquals(1, monthly.getJSONArray("top_public_recordings").length())
-        assertTrue(input.toString().contains("Public song"))
-        assertFalse(input.toString().contains("Private song"))
-        assertFalse(input.toString().contains("private-"))
-        assertFalse(input.toString().contains("device-origin"))
-        assertNull(decodeListeningOverview(JSONObject().put("week", "Incomplete")))
     }
 
     @Test fun smartEqUsesRealDspControlsAndRestoresManualSettingsWhenTurnedOff() {

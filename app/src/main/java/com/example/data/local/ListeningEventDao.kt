@@ -125,6 +125,9 @@ interface ListeningEventDao {
     @Query("SELECT * FROM listening_events ORDER BY timestamp DESC LIMIT :limit")
     suspend fun getRecentEvents(limit: Int): List<ListeningEventEntity>
 
+    @Query("SELECT * FROM listening_events WHERE eventType = 'ACTUAL_PLAY' AND timestamp >= :fromMs AND timestamp < :untilMs ORDER BY timestamp DESC, id DESC LIMIT :limit")
+    suspend fun getPulseOccurrences(fromMs: Long, untilMs: Long, limit: Int = 800): List<ListeningEventEntity>
+
     @Query("SELECT * FROM listening_events WHERE timestamp >= :sinceTimestamp ORDER BY timestamp DESC")
     suspend fun getEventsSince(sinceTimestamp: Long): List<ListeningEventEntity>
 
