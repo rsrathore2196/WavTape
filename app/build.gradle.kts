@@ -117,6 +117,24 @@ android {
     }
   }
 
+  val wavtapeAbiSplits = providers.gradleProperty("wavtapeAbiSplits").map { it == "true" }.getOrElse(false)
+  if (wavtapeAbiSplits) {
+    splits {
+      abi {
+        isEnable = true
+        reset()
+        include("arm64-v8a", "armeabi-v7a")
+        isUniversalApk = true
+      }
+    }
+    packaging {
+      jniLibs {
+        // Keep ARM universal (arm64-v8a + armeabi-v7a) under workspace sync limits; debug/AAB builds retain x86/x86_64.
+        excludes += listOf("lib/x86/**", "lib/x86_64/**")
+      }
+    }
+  }
+
   signingConfigs {
     getByName("debug") {
       // Preserve existing local debug signatures; fresh checkouts use the
@@ -135,8 +153,8 @@ android {
     release {
       isDebuggable = false
       isCrunchPngs = false
-      isMinifyEnabled = false
-      isShrinkResources = false
+      isMinifyEnabled = true
+      isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
     }
     create("benchmark") {
