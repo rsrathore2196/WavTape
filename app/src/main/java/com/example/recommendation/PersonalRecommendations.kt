@@ -5,7 +5,6 @@ import android.os.SystemClock
 import android.util.LruCache
 import com.example.assistant.AiRecommendationAdapter
 import com.example.assistant.AiShelf
-import com.example.assistant.AssistantMood
 import com.example.assistant.verifiedAiCandidates
 import com.example.connections.ConnectionState
 import com.example.connections.ConnectionStore
@@ -27,7 +26,6 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
@@ -69,8 +67,6 @@ internal class PersonalRecommendations private constructor(context: Context) {
     private fun <T> cached(value: T, duration: Long) = Cached(value, SystemClock.elapsedRealtime() + duration)
 
     val changes = store.state.map(::recommendationIdentity).distinctUntilChanged()
-    val homeChanges = combine(changes, AssistantMood.changes) { key, mood -> key to mood.takeIf { isAiIdentity(key) } }
-        .distinctUntilChanged()
     fun identity() = recommendationIdentity(store.state.value)
     private fun homeKey(identity: String, profile: UserProfile) =
         "$identity|${HomeCacheIdentity.region(profile)}|${AppLanguage.catalogTag}|${profile.languages.joinToString(",")}"

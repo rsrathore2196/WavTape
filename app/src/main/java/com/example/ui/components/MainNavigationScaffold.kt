@@ -108,10 +108,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.MusicTrack
-import com.example.assistant.AssistantDestination
-import com.example.assistant.AssistantLibraryPage
-import com.example.assistant.WavTapeAiHost
-import com.example.connections.ConnectionStore
 import com.example.ui.screens.HomeFeedRoute
 import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.PlaylistDetailScreen
@@ -121,9 +117,6 @@ import com.example.ui.theme.LocalAppColors
 import com.example.ui.viewmodel.PlayerViewModel
 import com.example.util.AppHaptics
 import com.example.performance.BackgroundWorkCoordinator
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import androidx.compose.ui.semantics.clearAndSetSemantics
 
@@ -138,8 +131,7 @@ enum class NavigationTab(val title: String) {
 @Composable
 fun MainNavigationScaffold(
     viewModel: PlayerViewModel,
-    modifier: Modifier = Modifier,
-    assistantShortcutRequests: kotlinx.coroutines.flow.Flow<Unit> = emptyFlow()
+    modifier: Modifier = Modifier
 ) {
     val playerUiState by viewModel.navigationPlayerUiState.collectAsStateWithLifecycle()
     val currentPlayingTrackId = playerUiState.currentTrack?.id
@@ -151,19 +143,9 @@ fun MainNavigationScaffold(
     val liquidGlassProfileSetting by viewModel.liquidGlassProfile.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
-    val assistantStore = remember(context) { ConnectionStore.get(context) }
-    val assistantConnections = remember(assistantStore) { assistantStore.state.map { it.assistant }.distinctUntilChanged() }
-    val assistantConnection by assistantConnections.collectAsStateWithLifecycle(assistantStore.state.value.assistant)
-    var assistantRequested by remember { mutableStateOf(false) }
-    val requestAssistant = remember { { assistantRequested = true } }
     val effectiveGlassProfile = rememberEffectiveLiquidGlassProfile(liquidGlassProfileSetting)
     val isDynamicGlassEnabled = dynamicGlassRequested && effectiveGlassProfile.supportsDynamicGlass
     val messageLifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(assistantStore, assistantShortcutRequests, messageLifecycle) {
-        messageLifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
-            assistantShortcutRequests.collect { if (assistantStore.state.value.assistant.volumeShortcutAvailable) requestAssistant() }
-        }
-    }
     LaunchedEffect(viewModel, context, messageLifecycle) {
         messageLifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
             viewModel.libraryMessages.collect { message ->
@@ -229,41 +211,6 @@ fun MainNavigationScaffold(
     var isEqualizerOpen by rememberSaveable { mutableStateOf(false) }
     var isCreatePlaylistOpen by rememberSaveable { mutableStateOf(false) }
     var trackToAddToPlaylist by remember { mutableStateOf<MusicTrack?>(null) }
-    var assistantLibraryRequest by remember { mutableStateOf<AssistantDestination.Library?>(null) }
-    var assistantSettingsRequest by remember { mutableStateOf<AssistantDestination.Settings?>(null) }
-    val onAssistantNavigate: (AssistantDestination) -> Unit = remember(viewModel, selectTab) {
-        { destination ->
-            isEqualizerOpen = false
-            isCreatePlaylistOpen = false
-            trackToAddToPlaylist = null
-            if (viewModel.isImportDialogOpen.value) viewModel.closeImportDialog()
-            if (destination != AssistantDestination.Player) {
-                isPlayerExpanded = false
-                if (viewModel.selectedPlaylistTracks.value != null) viewModel.closePlaylist()
-                if (destination !is AssistantDestination.Catalog && viewModel.catalogBrowser.detail.value != null)
-                    viewModel.catalogBrowser.close()
-            }
-            when (destination) {
-                AssistantDestination.Home -> selectTab(0)
-                AssistantDestination.Search -> selectTab(1)
-                is AssistantDestination.Settings -> {
-                    assistantSettingsRequest = destination
-                    selectTab(3)
-                }
-                AssistantDestination.Player -> isPlayerExpanded = true
-                is AssistantDestination.Library -> {
-                    assistantLibraryRequest = destination
-                    selectTab(2)
-                }
-                is AssistantDestination.SavedPlaylist -> {
-                    assistantLibraryRequest = AssistantDestination.Library(AssistantLibraryPage.PLAYLISTS)
-                    selectTab(2)
-                    viewModel.openPlaylist(destination.id)
-                }
-                is AssistantDestination.Catalog -> viewModel.catalogBrowser.open(destination.destination)
-            }
-        }
-    }
     LaunchedEffect(viewModel, selectedTabIndex, catalogDetail != null, isPlayerExpanded) {
         viewModel.prepareCatalogUi(searchVisible = selectedTabIndex == 1 && !isPlayerExpanded && catalogDetail == null,
             detailVisible = catalogDetail != null && !isPlayerExpanded,
@@ -440,8 +387,7 @@ fun MainNavigationScaffold(
                                 onPlayArtistRadio = viewModel::playArtistRadio,
                                 isStartingRadio = viewModel.startingHomeRadio.collectAsStateWithLifecycle().value,
                                 onAddToQueue = onHomeAddToQueue,
-                                prepareCoreTabs = viewModel::prepareStartupTabs,
-                                onOpenAssistant = requestAssistant.takeIf { assistantConnection.available }
+                                prepareCoreTabs = viewModel::prepareStartupTabs
                             )
                             1 -> {
                                 val searchState by viewModel.searchState.collectAsStateWithLifecycle()
@@ -493,9 +439,7 @@ fun MainNavigationScaffold(
                                     onOpenPlaylist = { id -> viewModel.openPlaylist(id) },
                                     onCreatePlaylistClick = { isCreatePlaylistOpen = true },
                                     onOpenArtist = { viewModel.catalogBrowser.open(com.example.data.repository.CatalogDestination.Artist(it)) },
-                                    onImportPlaylistClick = { viewModel.openImportDialog() },
-                                    assistantRequest = assistantLibraryRequest,
-                                    onAssistantRequestHandled = { assistantLibraryRequest = null }
+                                    onImportPlaylistClick = { viewModel.openImportDialog() }
                                 )
                             }
                             3 -> {
@@ -527,9 +471,7 @@ fun MainNavigationScaffold(
                                     onUpdateCustomThemeState = { updatedState -> viewModel.updateCustomThemeState(updatedState) },
                                     onApplyPreset = { preset -> viewModel.applyThemePreset(preset) },
                                     onTextScaleChanged = { index -> viewModel.setTextScaleIndex(index) },
-                                    onUiScaleChanged = { index -> viewModel.setUiScaleIndex(index) },
-                                    assistantRequest = assistantSettingsRequest,
-                                    onAssistantRequestHandled = { assistantSettingsRequest = null }
+                                    onUiScaleChanged = { index -> viewModel.setUiScaleIndex(index) }
                                 )
                             }
                         }
@@ -851,9 +793,6 @@ fun MainNavigationScaffold(
         // PLAYLIST IMPORT DIALOG (Spotify, YouTube Music, Apple Music, CSV)
         if (importDialogOpen) ImportDialogHost(viewModel, isDarkMode)
 
-        WavTapeAiHost(assistantStore, assistantConnection, viewModel, assistantRequested, requestAssistant, onAssistantNavigate) {
-            assistantRequested = false
-        }
     }
 }
 }

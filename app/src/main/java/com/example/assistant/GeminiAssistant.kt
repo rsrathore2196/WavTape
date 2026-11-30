@@ -22,39 +22,12 @@ import kotlin.coroutines.resumeWithException
 internal enum class AiFailure { KEY, REGION, QUOTA, MODEL, NETWORK, RESPONSE }
 internal class AssistantApiException(val reason: AiFailure, val httpStatus: Int? = null) : IOException()
 
-internal enum class MusicMood(val prompt: String) {
-    CALM("calm and soothing"), SAD("reflective and gentle"), HAPPY("bright and upbeat"),
-    ENERGY("energetic and lively"), ROMANTIC("romantic"), FOCUS("unobtrusive and focused"),
-    DISCOVER("varied and discovering related music")
-}
-
-internal enum class ChatTopic(val prompt: String) {
-    GREETING("Return a friendly short greeting and offer to play music."),
-    THANKS("Acknowledge thanks warmly."),
-    HELP("Explain that this assistant can play matching songs and artists, pick music for a mood, and control the queue."),
-    JOKE("Tell one short light music joke."),
-    PUNJABI("Explain one musical characteristic of Punjabi pop."),
-    HIP_HOP("Explain one musical characteristic of hip-hop."),
-    CLASSICAL("Explain one musical characteristic of classical music."),
-    MUSIC("Share one short interesting fact about music."),
-    FOLLOW_UP("Continue the previous public topic with one additional detail.")
-}
-
 internal const val GEMINI_ASSISTANT_MODEL = "gemini-2.5-flash"
 private const val SUCCESSOR_MODEL = "gemini-3.5-flash-lite"
-
-internal enum class GeminiTool(val wireName: String, val description: String) {
-    PLAY("play_specific_track", "Play one exact public catalogue recording."),
-    MOOD("play_by_mood_or_genre", "Suggest public catalogue searches for a mood or genre."),
-    CONTROL("control_playback", "Control current music playback."),
-    QUEUE("queue_tracks", "Add verified public catalogue recordings to the queue.")
-}
 
 internal data class CatalogueQuery(val title: String, val artist: String) {
     fun json() = JSONObject().put("song_name", title).put("artist_name", artist)
 }
-
-internal data class PublicChatTurn(val question: String, val answer: String)
 
 internal object GeminiAssistant {
     private val client by lazy {
@@ -66,26 +39,6 @@ internal object GeminiAssistant {
         if (key.length !in 8..512 || key.any { it <= ' ' || it > '~' }) throw AssistantApiException(AiFailure.KEY)
         request(key, keyVerificationPayload(), statusOnly = true)
     }
-
-    suspend fun chat(connection: AssistantConnection, question: String, history: List<PublicChatTurn>, language: String,
-        playing: CatalogueQuery?): SpokenAssistantReply {
-        val previous = JSONArray(history.takeLast(4).map { JSONObject().put("question", it.question).put("answer", it.answer) })
-        val locale = language.filter { it.isLetter() || it == '-' }.take(24)
-        val context = JSONObject().put("discussion", previous).put("question", question)
-        playing?.let { context.put("public_recording", it.json()) }
-        val result = structured(connection,
-            "Write one or two friendly sentences in $locale in reply and a matching English version in english. " +
-                "Use {listener} if a form of address sounds natural. Discuss public topics and music. Never claim a player action ran.",
-            context, jsonObject("reply" to jsonString(), "english" to jsonString()), 384)
-        val reply = result.optString("reply").trim().take(480).takeIf(String::isNotBlank)
-            ?: throw AssistantApiException(AiFailure.RESPONSE)
-        return SpokenAssistantReply(reply, result.optString("english").trim().take(480).ifBlank { reply }, translate = true)
-    }
-
-    suspend fun tool(connection: AssistantConnection, tool: GeminiTool, request: JSONObject,
-        playing: CatalogueQuery?): JSONObject = decodeGeminiTool(
-            candidateParts(request(connection.key, geminiToolPayload(tool, request, playing))), tool
-        ) ?: throw AssistantApiException(AiFailure.RESPONSE)
 
     suspend fun structured(connection: AssistantConnection, instruction: String, input: JSONObject, schema: JSONObject,
         tokens: Int = 768): JSONObject {
@@ -164,34 +117,9 @@ internal fun keyVerificationPayload(): JSONObject = JSONObject()
     .put("contents", JSONArray().put(textContent("Reply OK.").put("role", "user")))
     .put("generationConfig", JSONObject().put("maxOutputTokens", 1))
 
-internal fun geminiToolPayload(tool: GeminiTool, request: JSONObject, playing: CatalogueQuery?): JSONObject {
-    val parameters = when (tool) {
-        GeminiTool.PLAY -> catalogueQuerySchema()
-        GeminiTool.MOOD -> jsonObject("mood" to jsonString(), "search_queries" to jsonArray(jsonString(), 4))
-        GeminiTool.CONTROL -> jsonObject("action" to jsonString().put("enum",
-            JSONArray(listOf("pause", "resume", "next", "previous", "shuffle"))))
-        GeminiTool.QUEUE -> jsonObject("song_queries" to jsonArray(catalogueQuerySchema(), 6))
-    }
-    // Each turn authorizes exactly one tool. Free conversation has no playback tools.
-    val context = JSONObject().put("intent", request)
-    playing?.let { context.put("public_recording", it.json()) }
-    return geminiPayload("Call ${tool.wireName} for the given request. Preserve verified song or artist names and the requested action. " +
-        "For a mood or genre, suggest up to four short public catalogue searches that reflect the preferred music languages when provided.", context, 384)
-        .put("tools", JSONArray().put(JSONObject().put("functionDeclarations", JSONArray()
-            .put(JSONObject().put("name", tool.wireName).put("description", tool.description).put("parametersJsonSchema", parameters)))))
-        .put("toolConfig", JSONObject().put("functionCallingConfig", JSONObject().put("mode", "ANY")
-            .put("allowedFunctionNames", JSONArray().put(tool.wireName))))
-}
-
 private fun candidateParts(envelope: JSONObject): JSONArray =
     envelope.optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")
         ?: throw AssistantApiException(AiFailure.RESPONSE)
-
-internal fun decodeGeminiTool(parts: JSONArray, expected: GeminiTool): JSONObject? {
-    val calls = (0 until parts.length()).mapNotNull { parts.optJSONObject(it)?.optJSONObject("functionCall") }
-    val call = calls.singleOrNull()?.takeIf { it.optString("name") == expected.wireName } ?: return null
-    return call.optJSONObject("args")
-}
 
 internal fun apiFailure(status: Int, envelope: JSONObject?): AiFailure {
     val error = envelope?.optJSONObject("error")

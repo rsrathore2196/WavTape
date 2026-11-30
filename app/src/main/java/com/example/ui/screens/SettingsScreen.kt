@@ -119,9 +119,7 @@ internal fun SettingsScreen(
     onSelectAppFontStyle: (com.example.ui.theme.AppFontStyle) -> Unit = {},
     onSubpageStateChanged: (Boolean) -> Unit = {},
     onNavigateBackToHome: () -> Unit = {},
-    modifier: Modifier = Modifier,
-    assistantRequest: com.example.assistant.AssistantDestination.Settings? = null,
-    onAssistantRequestHandled: () -> Unit = {}
+    modifier: Modifier = Modifier
 ) {
     var selectedCategory by remember { mutableStateOf<SettingsCategory?>(null) }
     var isViewingProfileDetail by remember { mutableStateOf(false) }
@@ -135,14 +133,6 @@ internal fun SettingsScreen(
     val pageState = rememberSaveableStateHolder()
 
     var showEditProfileSheet by remember { mutableStateOf(false) }
-
-    LaunchedEffect(assistantRequest) {
-        if (assistantRequest != null) {
-            selectedCategory = assistantRequest.category
-            isViewingProfileDetail = assistantRequest.profile
-            onAssistantRequestHandled()
-        }
-    }
 
     // Reset subpage state and notify parent when category or profile detail changes
     LaunchedEffect(selectedCategory, isViewingProfileDetail) {

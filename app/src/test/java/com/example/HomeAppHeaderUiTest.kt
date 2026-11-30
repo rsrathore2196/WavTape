@@ -46,8 +46,6 @@ class HomeAppHeaderUiTest {
     private lateinit var list: LazyListState
     private lateinit var scope: CoroutineScope
     private var settingsOpened = 0
-    private var assistantOpened = 0
-    private var assistantAvailable by mutableStateOf(false)
     private lateinit var renderedPalette: AppThemeColors
     private var refreshes = 0
     private var refreshing by mutableStateOf(false)
@@ -73,7 +71,6 @@ class HomeAppHeaderUiTest {
                                 MusicTrack("song$it", "Song $it", "Artist", "Album", 180_000, "", ""))) },
                             onTrackClick = { _, _ -> }, onToggleFavorite = {},
                             onOpenSettings = { settingsOpened++ },
-                            onOpenAssistant = if (assistantAvailable) ({ assistantOpened++ }) else null,
                             isRefreshing = refreshing,
                             onRefresh = { refreshes++; refreshing = true })
                     }
@@ -82,15 +79,12 @@ class HomeAppHeaderUiTest {
         }
     }
 
-    @Test fun assistantButtonUsesTheSettingsTouchTargetAndStaysHiddenUntilAvailable() {
+
+    @Test fun homeHeaderKeepsSettingsAsItsOnlyAction() {
         show()
         compose.onNodeWithTag("top_assistant_button").assertDoesNotExist()
-        compose.runOnIdle { assistantAvailable = true }
-        compose.onNodeWithTag("top_assistant_button").assertIsDisplayed().assertWidthIsEqualTo(48.dp).performClick()
-        assertEquals(1, assistantOpened)
-        assertTrue(bounds("top_assistant_button").right < bounds("top_settings_button").left)
-        compose.runOnIdle { assistantAvailable = false }
-        compose.onNodeWithTag("top_assistant_button").assertDoesNotExist()
+        compose.onNodeWithTag("top_settings_button").assertWidthIsEqualTo(48.dp).performClick()
+        assertEquals(1, settingsOpened)
     }
 
     @Test fun headerStaysFixedWhileGreetingScrollsAndSettingsRemainsReachable() {

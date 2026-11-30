@@ -1,0 +1,138 @@
+package com.example.assistant
+
+import android.app.Application
+import com.example.connections.AssistantConnection
+import com.example.connections.ConnectionState
+import com.example.connections.RecommendationProvider
+import com.example.data.local.ListeningEventEntity
+import com.example.data.local.UserProfile
+import com.example.data.model.MusicTrack
+import com.example.data.model.ServerHomeItem
+import com.example.data.model.ServerHomeShelf
+import com.example.recommendation.recommendationIdentity
+import com.example.ui.viewmodel.HomeShelfPresentation
+import com.example.ui.viewmodel.applyAiShelfOrder
+import com.example.ui.viewmodel.insertAiShelves
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class)
+class AiRecommendationPolicyTest {
+    @Test fun exhaustedRadioRefillsAfterShortCooldownWithoutReplacingUsableCache() {
+        val cached = AiRadioResult(100L, emptyList())
+        assertFalse(cached.shouldRefresh(100L + AI_RADIO_RETRY_MS - 1, eligibleCount = 0, requested = 3))
+        assertTrue(cached.shouldRefresh(100L + AI_RADIO_RETRY_MS, eligibleCount = 0, requested = 3))
+        assertFalse(cached.shouldRefresh(100L + AI_RADIO_RETRY_MS, eligibleCount = 3, requested = 3))
+        assertTrue(cached.shouldRefresh(100L + AI_RADIO_TTL_MS, eligibleCount = 3, requested = 3))
+    }
+
+    @Test fun profileHintsContainOnlyMusicPreferences() {
+        val profile = UserProfile(name = "Ravinder Singh", languages = listOf("pa", " Hindi ", "Punjabi", "private-value"),
+            country = "India", countryCode = "in", avatarUri = "content://private/avatar")
+        val preferences = AssistantMusicPreferences.from(profile, "en")
+        val hints = JSONObject().also(preferences::putHints)
+        assertEquals("IN", hints.getString("region"))
+        assertEquals("en", hints.getString("language"))
+        assertEquals(listOf("Punjabi", "Hindi"), preferences.musicLanguages)
+        assertFalse(hints.toString().contains("Ravinder"))
+        assertFalse(hints.toString().contains("avatar"))
+        assertFalse(hints.toString().contains("private-value"))
+        assertEquals(preferences.cacheKey, AssistantMusicPreferences.from(profile.copy(name = "New Name"), "en").cacheKey)
+        assertNotEquals(preferences.cacheKey, AssistantMusicPreferences.from(profile.copy(languages = listOf("English")), "en").cacheKey)
+    }
+
+    @Test fun exactMatcherRejectsOtherArtistsAndVersionsAndPreservesAmbiguity() {
+        val original = song("yt_abcdefghijk", "On Top", "Karan Aujla")
+        val reverb = song("yt_bcdefghijkl", "On Top (Slowed + Reverb)", "Karan Aujla")
+        val otherArtist = song("yt_cdefghijklm", "On Top", "Different Artist")
+        val request = CatalogueQuery("On Top", "Karan Aujla")
+        assertEquals(listOf(original), matchingRecommendationSongs(request, listOf(reverb, otherArtist, original)))
+        val alternative = original.copy(id = "yt_defghijklmn", album = "Another album")
+        assertNull(matchingRecommendationSongs(request, listOf(original, alternative)).singleOrNull())
+        assertEquals(listOf(reverb), matchingRecommendationSongs(request.copy(title = "On Top (Slowed + Reverb)"),
+            listOf(original, reverb)))
+    }
+
+    @Test fun savedConnectionsRetainRecommendationAccessAfterUpgrade() {
+        val legacy = JSONObject().put("key", "example-test-key").put("revision", "generation-1")
+            .put("enabled", true).put("verified", true).put("voice", "MALE")
+            .put("wakeWordEnabled", true).put("volumeShortcutEnabled", true)
+        val connection = AssistantConnection.fromJson(legacy)
+        assertTrue(connection.available)
+        assertEquals("example-test-key", connection.key)
+        assertEquals("generation-1", connection.revision)
+        assertEquals(setOf("key", "revision", "enabled", "verified"), connection.toJson().keys().asSequence().toSet())
+        assertEquals(connection, AssistantConnection.fromJson(connection.toJson()))
+    }
+
+    @Test fun credentialVerificationIsAOneTokenProbe() {
+        assertEquals("gemini-2.5-flash", GEMINI_ASSISTANT_MODEL)
+        val probe = keyVerificationPayload()
+        assertEquals(1, probe.getJSONObject("generationConfig").getInt("maxOutputTokens"))
+        assertFalse(probe.has("tools"))
+    }
+
+    @Test fun aiProviderRequiresVerifiedEnabledConnectionAndPartitionsCachesWithoutKey() {
+        val key = "private-test-key"
+        val connected = AssistantConnection(key, "generation-1", enabled = true, verified = true)
+        val selected = ConnectionState(recommendationProvider = RecommendationProvider.WAVTAPE_AI, assistant = connected)
+        assertEquals(RecommendationProvider.WAVTAPE_AI, selected.withAvailableProvider().recommendationProvider)
+        assertEquals(RecommendationProvider.YOUTUBE_MUSIC, selected.copy(assistant = connected.copy(enabled = false))
+            .withAvailableProvider().recommendationProvider)
+        assertEquals(RecommendationProvider.YOUTUBE_MUSIC, selected.copy(assistant = connected.copy(verified = false))
+            .withAvailableProvider().recommendationProvider)
+        assertNotEquals(recommendationIdentity(selected), recommendationIdentity(selected.copy(assistant = connected.copy(revision = "generation-2"))))
+        assertFalse(recommendationIdentity(selected).contains(key))
+        assertFalse(selected.toString().contains(key))
+    }
+
+    @Test fun googleErrorsAreClassified() {
+        assertEquals(AiFailure.QUOTA, apiFailure(429, null))
+        assertEquals(AiFailure.KEY, apiFailure(400, JSONObject("""{"error":{"details":[{"reason":"API_KEY_INVALID"}]}}""")))
+        assertEquals(AiFailure.REGION, apiFailure(400, JSONObject("""{"error":{"message":"User location is not supported"}}""")))
+        assertEquals(AiFailure.MODEL, apiFailure(404, null))
+        assertEquals(AiFailure.NETWORK, apiFailure(503, null))
+    }
+
+    @Test fun aiShelvesUseVerifiedCatalogueQueriesAndSkipHintsContainNoRecordingIdentifiers() {
+        val shelfResponse = JSONArray().put(JSONObject().put("title", "Late-night jazz").put("tracks", JSONArray()
+            .put(CatalogueQuery("Blue in Green", "Miles Davis").json())
+            .put(CatalogueQuery("Blue in Green", "Miles Davis").json())
+            .put(CatalogueQuery("Record@example.com", "Artist").json())))
+        assertEquals(listOf(AiShelfPlan("Late-night jazz", listOf(CatalogueQuery("Blue in Green", "Miles Davis")))),
+            decodeAiShelfPlans(shelfResponse))
+        val taste = aiListeningTaste(listOf(ListeningEventEntity(trackId = "skipped-id", artistName = "Private name", genre = "rock", skipped = true),
+            ListeningEventEntity(trackId = "public-id", genre = "jazz", liked = true, playedDurationMs = 60_000L, eventType = "ACTUAL_PLAY")))
+        assertEquals(setOf("skipped-id"), taste.skipIds)
+        val hints = JSONObject().also(taste::putHints).toString()
+        assertTrue(hints.contains("rock"))
+        assertTrue(hints.contains("jazz"))
+        assertFalse(hints.contains("skipped-id"))
+        assertFalse(hints.contains("Private name"))
+        assertEquals(18_000_000L, AI_HOME_TTL_MS)
+    }
+
+    @Test fun aiShelfOrderReordersOnlyPersonalizedSongs() {
+        val a = song("yt_abcdefghijk", "One", "Artist A")
+        val b = song("yt_bcdefghijkl", "Two", "Artist B")
+        fun shelf(title: String) = HomeShelfPresentation(title, ServerHomeShelf(title, title, "", listOf(a, b),
+            items = listOf(ServerHomeItem.Song(a), ServerHomeItem.Song(b))))
+        val factual = shelf("New Releases")
+        val cards = applyAiShelfOrder(listOf(shelf("Recommended for you"), factual), listOf(b, a))
+        assertEquals(listOf(b, a), cards[0].shelf?.tracks)
+        assertEquals(listOf(b, a), cards[0].shelf?.items?.filterIsInstance<ServerHomeItem.Song>()?.map { it.track })
+        assertSame(factual, cards[1])
+        val themed = insertAiShelves(cards, listOf(AiShelf("Late nights", listOf(b, a))))
+        assertEquals("Late nights", themed.first().shelf?.title)
+        assertSame(factual, themed.last())
+    }
+
+    private fun song(id: String, title: String, artist: String) =
+        MusicTrack(id, title, artist, title, 190_000L, "", "", primaryArtists = listOf(artist))
+}

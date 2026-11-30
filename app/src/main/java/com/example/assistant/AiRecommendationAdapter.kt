@@ -19,8 +19,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
@@ -30,19 +28,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-
-internal object AssistantMood {
-    data class Selection(val mood: MusicMood, val genre: String?, val expiresAt: Long)
-    private val mutable = MutableStateFlow<Selection?>(null)
-    val changes = mutable.asStateFlow()
-
-    fun choose(mood: MusicMood, genre: String? = null) {
-        mutable.value = Selection(mood, genre, SystemClock.elapsedRealtime() + 30 * 60_000)
-    }
-
-    fun current(): Selection? = mutable.value?.takeIf { it.expiresAt > SystemClock.elapsedRealtime() }
-    fun clear() { mutable.value = null }
-}
 
 internal fun verifiedAiCandidates(tracks: List<MusicTrack>, evidence: Set<String> = emptySet()): List<MusicTrack> =
     HomeRecommendationPolicy.originals(tracks.filter { HomeRecommendationPolicy.verified(it) &&
@@ -74,6 +59,10 @@ internal data class AiListeningTaste(val genres: List<String>, val fewerGenres: 
         input.put("genres_to_use_less", JSONArray(fewerGenres))
     }
 }
+
+private val publicGenres = setOf("punjabi pop", "hip hop", "classical", "jazz", "blues", "rock", "metal",
+    "reggae", "folk", "bollywood", "country", "r b", "electronic", "disco", "dance", "ambient", "lo fi", "pop",
+    "indie", "soul", "instrumental", "synthwave", "house", "ghazal", "qawwali")
 
 /** Convert local listening events to non-identifying genres, keeping skipped recordings local. */
 internal fun aiListeningTaste(events: List<ListeningEventEntity>): AiListeningTaste {
@@ -175,12 +164,10 @@ internal class AiRecommendationAdapter(context: Context, private val store: Conn
 
     private fun nowPlaying(track: MusicTrack?) = track?.takeIf(::publicAssistantRecording)?.let(::publicRecording)
 
-    private fun recommendationInput(taste: AiListeningTaste, seed: MusicTrack?, preferences: AssistantMusicPreferences,
-        mood: AssistantMood.Selection?): JSONObject = JSONObject()
-            .put("mood", mood?.mood?.prompt ?: MusicMood.DISCOVER.prompt)
+    private fun recommendationInput(taste: AiListeningTaste, seed: MusicTrack?, preferences: AssistantMusicPreferences): JSONObject = JSONObject()
+            .put("mood", "varied and discovering related music")
             .apply {
                 preferences.putHints(this)
-                mood?.genre?.let { put("requested_genre", it) }
                 nowPlaying(seed)?.let { put("reference_recording", it) }
                 taste.putHints(this)
             }
@@ -190,8 +177,8 @@ internal class AiRecommendationAdapter(context: Context, private val store: Conn
         if (!isCurrent(connection)) return emptyList()
         return recover(connection) {
             val taste = readTaste()
-            val mood = AssistantMood.current()
-            val key = ConnectionStore.digest("v3|${connection.revision}|${preferences.cacheKey}|${mood?.mood}|${mood?.genre}")
+            // Preserve the cache key used for general recommendations on earlier versions.
+            val key = ConnectionStore.digest("v3|${connection.revision}|${preferences.cacheKey}|null|null")
             fun withoutSkips(shelves: List<AiShelf>) = shelves.mapNotNull { shelf ->
                 val tracks = shelf.tracks.filterNot { it.id in taste.skipIds }
                 shelf.copy(tracks = tracks).takeIf { tracks.size >= 2 }
@@ -208,7 +195,7 @@ internal class AiRecommendationAdapter(context: Context, private val store: Conn
                     val result = GeminiAssistant.structured(connection,
                         "Design two distinct themed music shelves, each with its own short title and up to eight exact " +
                             "song and performing artist pairs. Include real public recordings that reflect the preferred music languages when provided.",
-                        recommendationInput(taste, seed, preferences, mood),
+                        recommendationInput(taste, seed, preferences),
                         jsonObject("shelves" to jsonArray(jsonObject("title" to jsonString(),
                             "tracks" to jsonArray(catalogueQuerySchema(), 8)), 2)), 1024)
                     val plans = decodeAiShelfPlans(result.optJSONArray("shelves"))
@@ -233,8 +220,7 @@ internal class AiRecommendationAdapter(context: Context, private val store: Conn
             val avoid = excluded + taste.skipIds + seed.id
             val seen = HomeRecommendationPolicy.Recordings().apply { add(seed) }
             fun eligible(found: List<MusicTrack>) = found.filterNot { it.id in avoid || seen.contains(it) }.take(limit)
-            val mood = AssistantMood.current()
-            val key = "${connection.revision}|${preferences.cacheKey}|${seed.id}|${mood?.mood}|${mood?.genre}"
+            val key = "${connection.revision}|${preferences.cacheKey}|${seed.id}"
             val now = SystemClock.elapsedRealtime()
             val previous = radioCache.get(key)?.takeIf { now - it.at < AI_RADIO_TTL_MS }
             val available = eligible(previous?.tracks.orEmpty())
@@ -248,7 +234,7 @@ internal class AiRecommendationAdapter(context: Context, private val store: Conn
                         val response = GeminiAssistant.structured(connection,
                             "Recommend up to $count distinct real public tracks in next-play order. Return exact titles " +
                                 "and their performing artists. Reflect the preferred music languages when provided and omit the reference recording.",
-                            recommendationInput(taste, seed, preferences, mood),
+                            recommendationInput(taste, seed, preferences),
                             jsonObject("tracks" to jsonArray(catalogueQuerySchema(), count)), 768)
                         AssistantCatalogue.recommendations(decodeCatalogueQueries(response.optJSONArray("tracks"), count),
                             preferences.region, preferences.catalogueLanguage)
@@ -268,7 +254,6 @@ internal class AiRecommendationAdapter(context: Context, private val store: Conn
         radioCache.evictAll()
         homeCache.clear()
         recentSlot.withLock { taste = null }
-        AssistantMood.clear()
     }
 
     private suspend fun <T> currentRequest(connection: AssistantConnection, timeout: Long, block: suspend () -> T): T? =

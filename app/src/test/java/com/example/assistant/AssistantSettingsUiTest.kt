@@ -4,10 +4,12 @@ import android.app.Application
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsEnabled
-import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.test.core.app.ApplicationProvider
 import com.example.connections.AssistantConnection
@@ -36,12 +38,19 @@ class AssistantSettingsUiTest {
         assertEquals(mapOf("User Agreement" to "${base}user-agreement.md", "Privacy Policy" to "${base}privacy-policy.md"), documents)
     }
 
-    @Test fun wakeAndVolumeSwitchesShowIndependentStatesInTheAssistantCard() {
+    @Test fun recommendationSetupKeepsConnectionStatusAndEnableSwitch() {
         val context = ApplicationProvider.getApplicationContext<Application>()
         val store = ConnectionStore.get(context)
-        val connection = AssistantConnection("key", "revision", enabled = true, verified = true, wakeWordEnabled = true)
+        val connection = AssistantConnection("key", "revision", enabled = true, verified = true)
         compose.setContent { MaterialTheme { WavTapeAiSettings(store, connection, ready = true) } }
-        compose.onNodeWithTag("assistant_wake_word").assertIsEnabled().assertIsOn()
-        compose.onNodeWithTag("assistant_volume_shortcut").assertIsEnabled().assertIsOff()
+        compose.onNodeWithTag("assistant_connection_status", useUnmergedTree = true).assertTextEquals("Connected")
+        compose.onNodeWithTag("assistant_enable").assertIsEnabled().assertIsOn()
+        compose.onNodeWithTag("assistant_wake_word").assertDoesNotExist()
+        compose.onNodeWithTag("assistant_volume_shortcut").assertDoesNotExist()
+        compose.onNodeWithTag("assistant_voice_male").assertDoesNotExist()
+        compose.onNodeWithText("Download speech packs").assertDoesNotExist()
+        compose.onNodeWithTag("connection_card_wavtapeai").performClick()
+        compose.onNodeWithTag("assistant_key").assertExists()
+        compose.onNodeWithTag("assistant_legal_links").assertExists()
     }
 }

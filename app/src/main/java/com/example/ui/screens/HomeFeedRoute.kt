@@ -44,8 +44,7 @@ internal fun HomeFeedRoute(
     onPlayArtistRadio: (MostListenedArtist) -> Unit,
     isStartingRadio: Boolean,
     onOpenCatalog: (com.example.data.repository.CatalogDestination) -> Unit = {},
-    prepareCoreTabs: suspend () -> Unit = {},
-    onOpenAssistant: (() -> Unit)? = null
+    prepareCoreTabs: suspend () -> Unit = {}
 ) {
     val feed = retainedHomeFeed(prepareCoreTabs)
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -69,7 +68,6 @@ internal fun HomeFeedRoute(
         onShuffleQuickPicks = onShuffleQuickPicks,
         onToggleFavorite = onToggleFavorite,
         onOpenSettings = onOpenSettings,
-        onOpenAssistant = onOpenAssistant,
         onPlayInfiniteRadio = onPlayInfiniteRadio,
         onAddToQueue = onAddToQueue,
         onPlayArtistRadio = onPlayArtistRadio,

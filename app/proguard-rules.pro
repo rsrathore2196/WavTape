@@ -10,8 +10,7 @@
     @android.webkit.JavascriptInterface <methods>;
 }
 
-# JNI native bindings (sherpa-onnx ships an empty proguard.txt; QuickJS uses JNI FindClass).
--keep class com.k2fsa.sherpa.onnx.** { *; }
+# QuickJS uses JNI FindClass.
 -keep class com.dokar.quickjs.** { *; }
 
 # InnerTubeX & kotlinx.serialization models used by Ktor JSON serialization.
@@ -32,14 +31,8 @@
 # Reflected Compose adaptive refresh-rate flag in DisplayRefreshRatePolicy.
 -keep class androidx.compose.ui.ComposeUiFlags { *; }
 
-# Apache Commons Compress for speech pack tar.bz2 extraction.
--keep class org.apache.commons.compress.** { *; }
-
-# Suppress harmless warnings for optional JVM-only / compile-time dependencies in Ktor, OkHttp, Commons Compress.
+# Suppress harmless warnings for optional JVM-only / compile-time dependencies in Ktor and OkHttp.
 -dontwarn org.slf4j.**
--dontwarn org.apache.commons.compress.**
--dontwarn org.tukaani.**
--dontwarn com.github.luben.**
 -dontwarn org.brotli.**
 -dontwarn javax.naming.**
 -dontwarn java.lang.instrument.**

@@ -234,7 +234,7 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
                             .flatMap { it.tracks.asSequence() }.distinctBy(MusicTrack::id).take(40).toList()
                     }.distinctUntilChanged()
                     var lastRefresh = personalRefresh.value
-                    service.homeChanges.collectLatest { (identity, _) ->
+                    service.changes.collectLatest { identity ->
                         if (personalPicks.value?.first != identity) personalPicks.value = null
                         val aiSelected = com.example.recommendation.isAiIdentity(identity)
                         val liveTracks = if (aiSelected)

@@ -4,6 +4,7 @@ import com.example.data.model.MusicTrack
 import com.example.data.remote.YouTubeMusicApiService
 import com.example.data.remote.hasYouTubeAlbumCredits
 import com.example.data.repository.CatalogNames
+import com.example.data.repository.RecordingIdentity
 import com.example.recommendation.HomeRecommendationPolicy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
@@ -14,17 +15,6 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
-
-internal fun trackQuery(track: MusicTrack) = CatalogueQuery(track.fullTitle.take(130),
-    (track.primaryArtists.firstOrNull() ?: track.artist).take(110))
-
-internal fun matchesQuery(a: CatalogueQuery, b: CatalogueQuery): Boolean =
-    CatalogNames.same(a.title, b.title) && CatalogNames.same(a.artist, b.artist)
-
-internal fun authorizesAssistantQueue(offered: List<CatalogueQuery>, selected: List<CatalogueQuery>): Boolean =
-    offered.isNotEmpty() && offered.size == selected.size &&
-        offered.all { expected -> selected.count { matchesQuery(it, expected) } == 1 } &&
-        selected.all { approved -> offered.count { matchesQuery(it, approved) } == 1 }
 
 internal fun publicAssistantRecording(track: MusicTrack) =
     HomeRecommendationPolicy.verified(track) && hasYouTubeAlbumCredits(track)
@@ -47,15 +37,26 @@ internal fun decodeCatalogueQueries(rows: JSONArray?, max: Int): List<CatalogueQ
         .mapNotNull { decodeCatalogueQuery(rows.optJSONObject(it)) }
         .distinctBy { CatalogNames.normalize(it.title) to CatalogNames.normalize(it.artist) }
 
-internal fun decodeMoodSearches(rows: JSONArray?): List<String> =
-    if (rows == null) emptyList() else (0 until minOf(rows.length(), 4))
-        .mapNotNull { assistantSearchTerm(rows.opt(it) as? String ?: "", 70) }.distinct()
+internal fun matchingRecommendationSongs(query: CatalogueQuery, catalogue: List<MusicTrack>): List<MusicTrack> {
+    val sample = MusicTrack("", query.title, query.artist, "", 0L, "", "")
+    val wanted = RecordingIdentity.signature(sample)
+    val matches = catalogue.filter { candidate ->
+        val found = RecordingIdentity.signature(candidate)
+        wanted.title.isNotBlank() && wanted.versions == found.versions && wanted.title == found.title &&
+            found.artists.firstOrNull() in wanted.artists
+    }
+    val recordings = mutableListOf<MusicTrack>()
+    for (track in matches) {
+        if (recordings.none { RecordingIdentity.same(it, track, requireAlbum = true) }) recordings.add(track)
+        if (recordings.size == 4) break
+    }
+    return recordings
+}
 
 internal object AssistantCatalogue {
-    private val network = Semaphore(3)
-    private val recommendationSearches = Semaphore(2)
+    private val network = Semaphore(2)
 
-    suspend fun search(query: String, region: String, language: String): List<MusicTrack> =
+    private suspend fun search(query: String, region: String, language: String): List<MusicTrack> =
         network.withPermit {
             withTimeoutOrNull(4_500L) {
                 try {
@@ -70,27 +71,13 @@ internal object AssistantCatalogue {
             }.orEmpty()
         }
 
-    suspend fun match(song: AssistantCommand.Song, region: String, language: String): List<MusicTrack> {
-        val title = assistantSearchTerm(song.title, 130) ?: return emptyList()
-        val artist = song.artist?.let { assistantSearchTerm(it, 110) ?: return emptyList() }
-        return matchingAssistantSongs(song, search(listOfNotNull(title, artist).joinToString(" "), region, language))
-    }
-
-    suspend fun resolveRequests(songs: List<AssistantCommand.Song>, region: String, language: String, background: Boolean = false): List<MusicTrack> =
-        coroutineScope {
-            songs.take(12).map { song -> async {
-                if (background) recommendationSearches.withPermit { match(song, region, language).singleOrNull() }
-                else match(song, region, language).singleOrNull()
-            } }.awaitAll().filterNotNull().distinctBy(MusicTrack::id)
-        }
-
     suspend fun recommendations(queries: List<CatalogueQuery>, region: String, language: String): List<MusicTrack> =
-        HomeRecommendationPolicy.originals(resolveRequests(queries.map { AssistantCommand.Song(it.title, it.artist, false) },
-            region, language, background = true)).filter(HomeRecommendationPolicy::verified)
-
-    suspend fun mood(queries: List<String>, region: String, language: String): List<MusicTrack> {
-        val results = coroutineScope { queries.take(4).map { query -> async { search(query, region, language) } }.awaitAll() }
-        return HomeRecommendationPolicy.diversify(HomeRecommendationPolicy.originals(HomeRecommendationPolicy.interleave(results))
-            .filter(HomeRecommendationPolicy::verified), 10)
-    }
+        coroutineScope {
+            val matches = queries.take(12).map { query -> async {
+                val title = assistantSearchTerm(query.title, 130) ?: return@async null
+                val artist = assistantSearchTerm(query.artist, 110) ?: return@async null
+                matchingRecommendationSongs(query, search("$title $artist", region, language)).singleOrNull()
+            } }.awaitAll().filterNotNull().distinctBy(MusicTrack::id)
+            HomeRecommendationPolicy.originals(matches).filter(HomeRecommendationPolicy::verified)
+        }
 }

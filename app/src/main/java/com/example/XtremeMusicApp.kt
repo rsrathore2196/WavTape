@@ -148,6 +148,13 @@ class XtremeMusicApp : Application(), ImageLoaderFactory, androidx.work.Configur
             com.example.performance.BackgroundWorkCoordinator.maintenance {
                 com.example.performance.BackgroundWorkCoordinator.awaitMaintenanceIdle()
                 runCatching { com.example.connections.ScrobbleOutbox.get(this@XtremeMusicApp).resumeIfPending() }
+                runCatching {
+                    // Previous versions downloaded up to two large speech packs into this directory.
+                    val legacySpeech = noBackupFilesDir.resolve("assistant_speech")
+                    if (legacySpeech.exists() && legacySpeech.canonicalFile == noBackupFilesDir.canonicalFile.resolve("assistant_speech")) {
+                        legacySpeech.deleteRecursively()
+                    }
+                }
             }
         }
 

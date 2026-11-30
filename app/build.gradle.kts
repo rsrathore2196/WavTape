@@ -1,12 +1,6 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
 import java.io.StringReader
-import java.net.URI
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
-import java.security.DigestInputStream
-import java.security.MessageDigest
 import java.util.Properties
-import java.util.HexFormat
 
 plugins {
   alias(libs.plugins.android.application)
@@ -16,34 +10,6 @@ plugins {
   alias(libs.plugins.roborazzi)
   alias(libs.plugins.secrets)
   alias(libs.plugins.google.services)
-}
-
-val wavtapeSpeechRuntime = layout.buildDirectory.file("assistant/dependencies/sherpa-onnx-1.12.40.aar")
-val prepareWavTapeSpeechRuntime by tasks.registering {
-  val source = "https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.12.40/sherpa-onnx-static-link-onnxruntime-1.12.40.aar"
-  val checksum = "f6c225258b8528ab7537ff92fbb452df4c68d31632c19f45c8ddb9b56eea238d"
-  inputs.property("source", source)
-  inputs.property("checksum", checksum)
-  outputs.file(wavtapeSpeechRuntime)
-  doLast {
-    val target = outputs.files.singleFile
-    target.parentFile.mkdirs()
-    val temporary = target.resolveSibling("${target.name}.partial")
-    try {
-      val digest = MessageDigest.getInstance("SHA-256")
-      val connection = URI(source).toURL().openConnection().apply {
-        connectTimeout = 15_000
-        readTimeout = 30_000
-      }
-      DigestInputStream(connection.getInputStream(), digest).use { input ->
-        temporary.outputStream().use { input.copyTo(it) }
-      }
-      check(HexFormat.of().formatHex(digest.digest()) == checksum) { "Could not verify the speech runtime" }
-      Files.move(temporary.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
-    } finally {
-      temporary.delete()
-    }
-  }
 }
 
 // The release workflow signs on a separate runner that never executes Gradle.
@@ -190,7 +156,7 @@ android {
   }
   packaging {
     jniLibs {
-      // Compress bundled native libraries (e.g. sherpa-onnx) so universal APKs stay well under 100 MB.
+      // Compress bundled native libraries to keep universal APKs smaller.
       useLegacyPackaging = true
     }
   }
@@ -231,8 +197,6 @@ secrets {
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
 
 dependencies {
-  implementation(files(wavtapeSpeechRuntime).builtBy(prepareWavTapeSpeechRuntime))
-  implementation("org.apache.commons:commons-compress:1.27.1")
   coreLibraryDesugaring(libs.desugar.jdk.libs)
   baselineProfile(project(":benchmark"))
   implementation(platform(libs.androidx.compose.bom))

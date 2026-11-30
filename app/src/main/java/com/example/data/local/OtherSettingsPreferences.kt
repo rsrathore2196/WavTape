@@ -507,9 +507,6 @@ object OtherSettingsPreferences {
             .commit()
     }
 
-    internal fun setSavedProxyEnabled(context: Context, enabled: Boolean): Boolean =
-        saveProxySettings(context, readPersistedProxySettings(context).copy(enabled = enabled))
-
     // Default haptic feedback is OFF for new users (false)
     fun isHapticsEnabled(context: Context): Boolean {
         return getPrefs(context).getBoolean(KEY_HAPTICS_ENABLED, false)

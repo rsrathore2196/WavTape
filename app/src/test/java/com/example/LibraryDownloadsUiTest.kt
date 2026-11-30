@@ -19,9 +19,6 @@ import androidx.work.Configuration
 import androidx.work.testing.SynchronousExecutor
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.example.data.local.PlaylistEntity
-import com.example.data.local.ListeningPeriod
-import com.example.assistant.AssistantDestination
-import com.example.assistant.AssistantLibraryPage
 import com.example.data.model.MusicTrack
 import com.example.data.model.CollectionPlaybackTarget
 import com.example.ui.components.CollectionPlaybackActions
@@ -114,20 +111,6 @@ class LibraryDownloadsUiTest {
     @Test fun pinnedCardsMatchPlaylistSquaresWithImportAboveThemInDarkMode() = checkLayout(DarkAppColors, "dark")
     @Test fun pinnedCardsMatchPlaylistSquaresWithImportAboveThemInLightMode() = checkLayout(LightAppColors, "light")
 
-    @Test fun voiceRequestOpensListeningStatsWithTheRequestedPeriod() {
-        var handled = false
-        compose.setContent {
-            MaterialTheme {
-                LibraryScreen(emptyList(), emptyList(), onTrackClick = { _, _ -> }, onToggleFavorite = {}, onOpenPlaylist = {},
-                    onCreatePlaylistClick = {}, downloadStore = store,
-                    assistantRequest = AssistantDestination.Library(AssistantLibraryPage.STATS, ListeningPeriod.MONTHLY),
-                    onAssistantRequestHandled = { handled = true })
-            }
-        }
-        compose.onNodeWithTag("listening_stats_page").assertExists()
-        compose.onNodeWithText("Monthly").assertIsSelected()
-        compose.runOnIdle { assertTrue(handled) }
-    }
 
     @Test @Config(qualifiers = "w740dp-h600dp-land")
     fun landscapePinnedCardsRetainTheCustomPlaylistTileSize() = checkLayout(DarkAppColors, "landscape")

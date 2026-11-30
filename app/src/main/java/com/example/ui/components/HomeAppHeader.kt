@@ -13,7 +13,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.AbsoluteRoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
@@ -67,10 +66,9 @@ internal fun TabHeaderScaffold(
 }
 
 @Composable
-internal fun HomeAppHeader(onOpenSettings: (() -> Unit)?, modifier: Modifier = Modifier, headerTag: String = "home_fixed_header",
-    onOpenAssistant: (() -> Unit)? = null) {
+internal fun HomeAppHeader(onOpenSettings: (() -> Unit)?, modifier: Modifier = Modifier, headerTag: String = "home_fixed_header") {
     GlassHeaderSurface(modifier, headerTag) {
-        HomeHeaderContent(onOpenSettings, onOpenAssistant)
+        HomeHeaderContent(onOpenSettings)
     }
 }
 
@@ -106,7 +104,7 @@ private fun GlassHeaderSurface(modifier: Modifier = Modifier, headerTag: String,
 }
 
 @Composable
-private fun HomeHeaderContent(onOpenSettings: (() -> Unit)?, onOpenAssistant: (() -> Unit)?) {
+private fun HomeHeaderContent(onOpenSettings: (() -> Unit)?) {
     val colors = LocalAppColors.current
     Row(Modifier.widthIn(max = 640.dp).fillMaxWidth().statusBarsPadding()
         .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 8.dp),
@@ -126,8 +124,6 @@ private fun HomeHeaderContent(onOpenSettings: (() -> Unit)?, onOpenAssistant: ((
                 adaptForLightSurface = !colors.isDark
             )
         }
-        if (onOpenAssistant != null) HomeHeaderAction(Icons.Default.AutoAwesome, stringResource(R.string.assistant_name),
-            "top_assistant_button", onOpenAssistant)
         HomeHeaderAction(Icons.Outlined.Settings, stringResource(R.string.nav_settings), "top_settings_button") { onOpenSettings?.invoke() }
     }
 }
