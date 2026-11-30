@@ -286,7 +286,7 @@ class PlayerPopupThemeUiTest {
                             track.copy(id = "queue-$it", title = "Queued track $it")
                         }, track, {}, { _, _ -> }, { dismissed++ }, isAutoplayEnabled = true)
                         2 -> SleepTimerDialog { dismissed++ }
-                        3 -> EqualizerDialog(AudioEffectsState(isEnabled = enabled,
+                        3 -> EqualizerPage(AudioEffectsState(isEnabled = enabled,
                             availablePresets = listOf("Flat", "Rock & Metal")), { enabled = it }, {}, { _, _ -> },
                             {}, {}, {}, { dismissed++ })
                         4 -> LyricsOffsetBottomSheet(track, { dismissed++ })
@@ -306,7 +306,7 @@ class PlayerPopupThemeUiTest {
             compose.mainClock.autoAdvance = false
         }
         val tags = listOf("sound_output_devices_dialog", "queue_bottom_sheet", "sleep_timer_popup",
-            "equalizer_dialog", "lyrics_offset_sheet", "add_to_playlist_popup", "signal_path_popup",
+            "equalizer_page", "lyrics_offset_sheet", "add_to_playlist_popup", "signal_path_popup",
             "lyrics_text_size_popup", "lyrics_provider_popup")
         val background = if (source.isDark) Color.Black else Color.White
         tags.forEachIndexed { index, tag ->

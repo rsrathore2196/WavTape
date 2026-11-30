@@ -10,7 +10,7 @@ WavTape is an independent, open-source Android music player. It connects to thir
 
 You must be at least 18 and eligible to use Gemini API in your region to connect WavTape Ai. You supply and manage your own Google AI Studio key. You are responsible for the key, the project it belongs to, and any quota or charges on that project. Review the applicable Google conditions. [Gemini API terms](https://ai.google.dev/gemini-api/docs/terms)
 
-WavTape Ai is an optional recommendation provider for Home, radio, and autoplay. It can suggest recordings that do not suit your preferences. You can change providers, turn off WavTape Ai, or remove your saved key in **Accounts & Connections**.
+WavTape Ai can recommend music, translate lyrics, summarize listening patterns, and suggest equalizer settings. Its output can be inaccurate. Historic Overview describes your listening activity and the music’s atmosphere. It cannot assess personal mood, stress, or health. You can change providers, turn off WavTape Ai, or remove your saved key in **Accounts & Connections**.
 
 ## Availability and questions
 

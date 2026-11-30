@@ -2,7 +2,7 @@
 <resources>
     <string name="assistant_name">WavTape Ai</string>
     <string name="assistant_configure">Configure WavTape Ai</string>
-    <string name="assistant_description">Connect Google AI Studio for personalized music recommendations.</string>
+    <string name="assistant_description">Connect Google AI Studio for recommendations, lyrics translation, listening insights, and Smart Adjust.</string>
     <string name="assistant_key">Google AI Studio API key</string>
     <string name="assistant_connect">Connect</string>
     <string name="assistant_replace">Replace key</string>
@@ -13,7 +13,7 @@
     <string name="assistant_user_agreement">User Agreement</string>
     <string name="assistant_privacy_policy">Privacy Policy</string>
     <string name="assistant_legal_notice">By connecting, you agree to the %1$s and acknowledge the %2$s.</string>
-    <string name="assistant_connection_notice">Use your own Google AI Studio key in an eligible project. Gemini receives public catalogue data and limited music preferences. Your listening history stays on your device.</string>
+    <string name="assistant_connection_notice">Use your own Google AI Studio key in an eligible project. Gemini receives the data needed for the features you use, such as lyrics you translate or a listening summary you request. Your raw listening history stays on your device.</string>
     <string name="assistant_provider_summary">Picks music for Home, radio and upcoming tracks.</string>
     <string name="assistant_provider_disabled">Connect and turn on WavTape Ai first.</string>
     <string name="assistant_key_failure">Google rejected this API key. Check or replace your key in Accounts &amp; Connections.</string>

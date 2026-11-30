@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -9,11 +10,14 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -25,6 +29,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.RestartAlt
@@ -33,11 +38,10 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -51,10 +55,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
+import com.example.playback.SmartEqStatus
 import com.example.playback.AudioEffectsState
 import com.example.playback.EQ_BAND_FREQS_HZ
 import com.example.playback.EQ_MAX_GAIN_DB
@@ -65,7 +72,7 @@ import com.example.ui.theme.bouncyClickable
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun EqualizerDialog(
+internal fun EqualizerPage(
     effectsState: AudioEffectsState,
     onEnableChanged: (Boolean) -> Unit,
     onPresetSelected: (String) -> Unit,
@@ -82,9 +89,13 @@ fun EqualizerDialog(
     },
     onSavePreset: (String) -> Unit = {},
     onRenamePreset: (String, String) -> Unit = { _, _ -> },
-    onDeletePreset: (String) -> Unit = {}
+    onDeletePreset: (String) -> Unit = {},
+    onSmartAdjustChanged: ((Boolean) -> Unit)? = null,
+    smartStatus: SmartEqStatus = SmartEqStatus.OFF
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    BackHandler(onBack = onDismiss)
+    val manualEnabled = !effectsState.smartAdjustActive
+    val bandsEnabled = effectsState.isEnabled && manualEnabled
     val appColors = rememberPlayerPopupColors()
     val haptic = LocalHapticFeedback.current
 
@@ -103,39 +114,17 @@ fun EqualizerDialog(
     }
 
     val faderAlpha by animateFloatAsState(
-        targetValue = if (effectsState.isEnabled) 1f else 0.42f,
+        targetValue = if (bandsEnabled) 1f else 0.42f,
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "eqFaderAlpha"
     )
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        containerColor = appColors.cardBackground,
-        dragHandle = {
-            Surface(
-                shape = RoundedCornerShape(50),
-                color = appColors.textMuted.copy(alpha = 0.4f),
-                modifier = Modifier
-                    .padding(top = 12.dp, bottom = 6.dp)
-                    .size(width = 38.dp, height = 4.dp)
-            ) {}
-        }
-    ) {
+    Surface(Modifier.fillMaxSize().testTag("equalizer_page"), color = appColors.cardBackground) {
         PlayerPopupTheme(appColors) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .widthIn(max = 640.dp)
-                    .align(Alignment.CenterHorizontally)
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp)
-                    .padding(bottom = 18.dp)
-                    .navigationBarsPadding()
-                    .testTag("equalizer_dialog"),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
+            EqualizerPageLayout(onDismiss, appColors.textPrimary) {
+                if (onSmartAdjustChanged != null) {
+                    SmartAdjustControl(effectsState.smartAdjustActive, smartStatus, onSmartAdjustChanged)
+                }
                 // HEADER
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -163,7 +152,7 @@ fun EqualizerDialog(
                         Spacer(modifier = Modifier.width(12.dp))
                         Column {
                             Text(
-                                text = "15-Band Equalizer",
+                                text = "Equalizer & DSP",
                                 style = MaterialTheme.typography.titleMedium.copy(
                                     fontWeight = FontWeight.Bold,
                                     color = appColors.textPrimary
@@ -185,13 +174,13 @@ fun EqualizerDialog(
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onReset()
                             },
-                            enabled = effectsState.isEnabled,
+                            enabled = bandsEnabled,
                             modifier = Modifier.testTag("equalizer_reset_button")
                         ) {
                             Icon(
                                 imageVector = Icons.Default.RestartAlt,
                                 contentDescription = "Reset to Default",
-                                tint = if (effectsState.isEnabled) appColors.textSecondary else appColors.textMuted.copy(alpha = 0.4f),
+                                tint = if (bandsEnabled) appColors.textSecondary else appColors.textMuted.copy(alpha = 0.4f),
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(Modifier.width(4.dp))
@@ -199,7 +188,7 @@ fun EqualizerDialog(
                                 text = "Reset",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = if (effectsState.isEnabled) appColors.textSecondary else appColors.textMuted.copy(alpha = 0.4f)
+                                color = if (bandsEnabled) appColors.textSecondary else appColors.textMuted.copy(alpha = 0.4f)
                             )
                         }
                         com.example.ui.theme.AccentSwitch(
@@ -208,6 +197,7 @@ fun EqualizerDialog(
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onEnableChanged(enabled)
                             },
+                            enabled = manualEnabled,
                             colors = playerPopupSwitchColors(appColors),
                             modifier = Modifier.testTag("equalizer_master_switch")
                         )
@@ -275,7 +265,7 @@ fun EqualizerDialog(
                                 EqHardwareFader(
                                     gainDb = gains[index],
                                     hz = hz,
-                                    enabled = effectsState.isEnabled,
+                                    enabled = bandsEnabled,
                                     onGainChange = { value ->
                                         gains = gains.copyOf().also { it[index] = value }
                                         onBandPreview(index, value)
@@ -309,7 +299,8 @@ fun EqualizerDialog(
                         EqPresetChip(
                             label = preset,
                             selected = isSelected,
-                            eqEnabled = effectsState.isEnabled,
+                            eqEnabled = bandsEnabled,
+                            enabled = manualEnabled,
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 if (!effectsState.isEnabled) onEnableChanged(true)
@@ -321,14 +312,15 @@ fun EqualizerDialog(
                         EqPresetChip(
                             label = EqualizerPresets.CUSTOM_NAME,
                             selected = true,
-                            eqEnabled = effectsState.isEnabled,
+                            eqEnabled = bandsEnabled,
+                            enabled = manualEnabled,
                             onClick = {}
                         )
                     }
                 }
 
                 // SAVED USER PRESETS
-                val canSaveMore = effectsState.userPresets.size < MAX_USER_EQ_PRESETS
+                val canSaveMore = manualEnabled && effectsState.userPresets.size < MAX_USER_EQ_PRESETS
                 val activeIsUserPreset = effectsState.isUserPreset(effectsState.selectedPreset)
 
                 Row(
@@ -346,10 +338,10 @@ fun EqualizerDialog(
                     )
                     if (activeIsUserPreset) {
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            TextButton(onClick = { nameDialogFor = effectsState.selectedPreset }) {
+                            TextButton(onClick = { nameDialogFor = effectsState.selectedPreset }, enabled = manualEnabled) {
                                 Text("Rename", fontSize = 11.5.sp, color = appColors.primaryAccent, fontWeight = FontWeight.SemiBold)
                             }
-                            TextButton(onClick = { deleteConfirmFor = effectsState.selectedPreset }) {
+                            TextButton(onClick = { deleteConfirmFor = effectsState.selectedPreset }, enabled = manualEnabled) {
                                 Text("Delete", fontSize = 11.5.sp, color = Color(0xFFEF4444), fontWeight = FontWeight.SemiBold)
                             }
                         }
@@ -366,7 +358,8 @@ fun EqualizerDialog(
                         EqPresetChip(
                             label = preset.name,
                             selected = isSelected,
-                            eqEnabled = effectsState.isEnabled,
+                            eqEnabled = bandsEnabled,
+                            enabled = manualEnabled,
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 if (!effectsState.isEnabled) onEnableChanged(true)
@@ -377,9 +370,7 @@ fun EqualizerDialog(
                     Surface(
                         modifier = Modifier
                             .clip(RoundedCornerShape(16.dp))
-                            .bouncyClickable {
-                                if (canSaveMore) nameDialogFor = ""
-                            }
+                            .bouncyClickable(enabled = canSaveMore) { nameDialogFor = "" }
                             .testTag("equalizer_save_preset_chip"),
                         color = appColors.cardBackgroundElevated.copy(alpha = if (canSaveMore) 0.9f else 0.45f),
                         border = BorderStroke(1.dp, appColors.primaryAccent.copy(alpha = if (canSaveMore) 0.5f else 0.2f)),
@@ -439,7 +430,7 @@ fun EqualizerDialog(
                             AppSlider(
                                 value = effectsState.bassBoostStrength / 1000f,
                                 onValueChange = { onBassBoostChanged((it * 1000).toInt()) },
-                                enabled = effectsState.isEnabled,
+                                enabled = bandsEnabled,
                                 accent = appColors.primaryAccent,
                                 modifier = Modifier.fillMaxWidth()
                             )
@@ -474,7 +465,7 @@ fun EqualizerDialog(
                             AppSlider(
                                 value = effectsState.virtualizerStrength / 1000f,
                                 onValueChange = { onVirtualizerChanged((it * 1000).toInt()) },
-                                enabled = effectsState.isEnabled,
+                                enabled = bandsEnabled,
                                 accent = appColors.secondaryAccent,
                                 modifier = Modifier.fillMaxWidth()
                             )
@@ -484,6 +475,7 @@ fun EqualizerDialog(
 
                 Text(
                     text = when {
+                        !manualEnabled -> stringResource(R.string.smart_adjust_description)
                         !effectsState.isEnabled -> "Turn on the equalizer to shape playback live"
                         effectsState.selectedPreset.equals(EqualizerPresets.CUSTOM_NAME, ignoreCase = true) ->
                             "Custom profile • drag any band up or down"
@@ -509,7 +501,7 @@ fun EqualizerDialog(
                 }
             }
 
-            nameDialogFor?.let { renaming ->
+            if (manualEnabled) nameDialogFor?.let { renaming ->
                 EqPresetNameDialog(
                     userPresets = effectsState.userPresets,
                     renaming = renaming.ifEmpty { null },
@@ -521,7 +513,7 @@ fun EqualizerDialog(
                 )
             }
 
-            deleteConfirmFor?.let { name ->
+            if (manualEnabled) deleteConfirmFor?.let { name ->
                 EqDeletePresetDialog(
                     presetName = name,
                     onDismiss = { deleteConfirmFor = null },
@@ -536,17 +528,36 @@ fun EqualizerDialog(
 }
 
 @Composable
+private fun EqualizerPageLayout(onBack: () -> Unit, titleColor: Color, content: @Composable ColumnScope.() -> Unit) {
+    Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding(), contentAlignment = Alignment.TopCenter) {
+        Column(Modifier.widthIn(max = 640.dp).fillMaxSize().padding(horizontal = 20.dp)) {
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onBack, modifier = Modifier.testTag("equalizer_back")) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.equalizer_back), tint = titleColor)
+                }
+                Text(stringResource(R.string.equalizer_page_title), color = titleColor,
+                    style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            }
+            Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp), content = content)
+        }
+    }
+}
+
+@Composable
 private fun EqPresetChip(
     label: String,
     selected: Boolean,
     eqEnabled: Boolean,
+    enabled: Boolean,
     onClick: () -> Unit
 ) {
     val appColors = com.example.ui.theme.LocalAppColors.current
     Surface(
         modifier = Modifier
             .clip(RoundedCornerShape(16.dp))
-            .bouncyClickable(onClick = onClick),
+            .alpha(if (enabled) 1f else .45f)
+            .bouncyClickable(enabled = enabled, onClick = onClick),
         color = when {
             selected && eqEnabled -> appColors.primaryAccent
             selected -> appColors.primaryAccent.copy(alpha = 0.22f)
@@ -566,5 +577,34 @@ private fun EqPresetChip(
             fontSize = 12.sp,
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
         )
+    }
+}
+
+@Composable
+private fun SmartAdjustControl(enabled: Boolean, status: SmartEqStatus, onChange: (Boolean) -> Unit) {
+    val colors = com.example.ui.theme.LocalAppColors.current
+    Surface(shape = RoundedCornerShape(18.dp), color = colors.cardBackgroundElevated,
+        border = BorderStroke(1.dp, colors.cardBorder), modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f).padding(end = 10.dp)) {
+                    Text(stringResource(R.string.smart_adjust), color = colors.textPrimary,
+                        style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text(stringResource(R.string.smart_adjust_description), color = colors.textSecondary,
+                        style = MaterialTheme.typography.bodySmall)
+                }
+                com.example.ui.theme.AccentSwitch(enabled, onChange, modifier = Modifier.testTag("smart_adjust_switch"),
+                    colors = playerPopupSwitchColors(colors))
+            }
+            val message = when (status) {
+                SmartEqStatus.OFF -> null
+                SmartEqStatus.WAITING -> R.string.smart_adjust_waiting
+                SmartEqStatus.LOADING -> R.string.smart_adjust_loading
+                SmartEqStatus.APPLIED -> R.string.smart_adjust_applied
+                SmartEqStatus.UNAVAILABLE -> R.string.smart_adjust_unavailable
+                SmartEqStatus.BIT_PERFECT -> R.string.smart_adjust_bit_perfect
+            }
+            message?.let { Text(stringResource(it), color = colors.textMuted, style = MaterialTheme.typography.bodySmall) }
+        }
     }
 }

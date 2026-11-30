@@ -6,9 +6,11 @@ Effective November 30, 2026.
 
 WavTape stores the profile and preferences you set, your library, listening history and stats, selected lyrics and offsets, downloads, and cache files. If you connect an account or add an AI key, WavTape stores the necessary credentials and session data in encrypted storage. Saved connection credentials are excluded from Android backups and WavTape backup exports. A library or settings backup you create can contain listening activity and other preferences. You control where that file is saved and who receives it.
 
-## WavTape Ai recommendations
+## WavTape Ai
 
-Your Google AI Studio key is sent to Google to authenticate requests. When WavTape Ai is the selected recommendation provider, Gemini can receive the public title and artist of the track playing or used to start radio, interface language, music region, preferred music languages, and coarse genre summaries. Mood Radio also sends the mood you choose and public catalogue references from that station to avoid repeats. WavTape keeps your profile name, individual listening history and stats, add-on URLs, and other account credentials on your device. Google processes API requests under the terms for your project and region. [Gemini API terms](https://ai.google.dev/gemini-api/docs/terms) · [Google Privacy Policy](https://policies.google.com/privacy)
+Your Google AI Studio key is sent to Google to authenticate requests. When WavTape Ai is the selected recommendation provider, Gemini can receive the public title and artist of the track playing or used to start radio, interface language, music region, preferred music languages, and coarse genre summaries. Mood Radio also sends the mood you choose and public catalogue references from that station to avoid repeats. WavTape keeps your profile name, raw listening events, add-on URLs, and other account credentials on your device. Google processes API requests under the terms for your project and region. [Gemini API terms](https://ai.google.dev/gemini-api/docs/terms) · [Google Privacy Policy](https://policies.google.com/privacy)
+
+When you translate lyrics with WavTape Ai on, Gemini receives the lyric lines and target language. Opening Historic Overview sends listening totals for the last 7 and 30 days and a limited set of top public catalogue recordings. Smart Adjust sends supported genre, tempo, and production metadata when available, plus the title and artist for recognized public recordings. Private file paths, track identifiers, raw listening events, and local track titles stay on your device.
 
 ## Other network services
 

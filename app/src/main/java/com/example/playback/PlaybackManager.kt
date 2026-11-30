@@ -270,6 +270,9 @@ class PlaybackManager(
         )
     )
     val uiState: StateFlow<PlayerUiState> = _uiState.asStateFlow()
+    internal val smartEqualizer = (context.applicationContext as? com.example.XtremeMusicApp)?.let {
+        SmartEqualizer(it, scope, uiState)
+    }
     private val _listeningState = MutableStateFlow(ListeningPlaybackState())
     val listeningState: StateFlow<ListeningPlaybackState> = _listeningState.asStateFlow()
     private var uiForeground = com.example.performance.BackgroundWorkCoordinator.uiForeground.value

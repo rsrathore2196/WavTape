@@ -1,5 +1,14 @@
 package com.example.ui.screens
 
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.res.stringResource
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.R
+import com.example.assistant.aiToolAvailability
+import com.example.assistant.listeningOverview
+import com.example.connections.ConnectionStore
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.*
@@ -85,6 +94,11 @@ fun ListeningStatsScreen(period: ListeningPeriod, onPeriod: (ListeningPeriod) ->
     var playback by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val colors = LocalAppColors.current
     var sharing by remember { mutableStateOf<ListeningStatsImageRequest?>(null) }
+    val connection = remember(context) { ConnectionStore.get(context) }
+    val aiRevision by remember(connection) { connection.aiToolAvailability() }
+        .collectAsStateWithLifecycle(connection.state.value.assistant.takeIf { it.available }?.revision)
+    var overviewOpen by remember(aiRevision) { mutableStateOf(false) }
+    val overviewLanguage = LocalConfiguration.current.locales[0].toLanguageTag()
     ListeningStatsContent(summary, period, onPeriod, onBack, { track, queue ->
         playback?.cancel()
         playback = scope.launch {
@@ -94,8 +108,12 @@ fun ListeningStatsScreen(period: ListeningPeriod, onPeriod: (ListeningPeriod) ->
     }, onArtist, listState, failure, { reloadRevision++ }, embedded, modifier,
         onShare = { snapshot, selectedPeriod ->
             sharing = ListeningStatsImage.requestForMode(snapshot, selectedPeriod, isDark = colors.isDark)
-        })
+        }, onOverview = if (aiRevision != null) ({ overviewOpen = true }) else null)
     sharing?.let { request -> ListeningStatsShareDialog(request, onDismiss = { sharing = null }) }
+    if (overviewOpen && aiRevision != null) {
+        ListeningOverviewDialog(load = { listeningOverview(connection, repository, overviewLanguage) },
+            onDismiss = { overviewOpen = false })
+    }
 }
 
 @Composable
@@ -104,6 +122,7 @@ internal fun ListeningStatsContent(summary: ListeningSummary?, period: Listening
     onTrack: (MusicTrack, List<MusicTrack>) -> Unit, onArtist: (CatalogArtist) -> Unit,
     listState: LazyListState = rememberLazyListState(), failure: String? = null, onRetry: () -> Unit = {},
     embedded: Boolean = false, modifier: Modifier = Modifier,
+    onOverview: (() -> Unit)? = null,
     onShare: (ListeningSummary, ListeningPeriod) -> Unit = { _, _ -> }) {
     val colors = LocalAppColors.current
     BackHandler(onBack = onBack)
@@ -163,6 +182,16 @@ internal fun ListeningStatsContent(summary: ListeningSummary?, period: Listening
                 Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(10.dp))
                 Text("Share the stats", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(vertical = 8.dp))
+            }
+        }
+        if (onOverview != null) item(key = "historic_overview") {
+            OutlinedButton(onClick = onOverview, modifier = Modifier.fillMaxWidth().testTag("historic_overview_button"),
+                shape = RoundedCornerShape(18.dp), border = BorderStroke(1.dp, colors.primaryAccent.copy(alpha = .55f)),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.textPrimary)) {
+                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(10.dp))
+                Text(stringResource(R.string.historic_overview), fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(vertical = 8.dp))
             }
         }
     }

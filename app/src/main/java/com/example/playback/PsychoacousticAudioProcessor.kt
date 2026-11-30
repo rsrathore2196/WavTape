@@ -32,6 +32,7 @@ class PsychoacousticAudioProcessor : BaseAudioProcessor() {
     companion object {
         internal val settings = AtomicReference(AudioEffectsState())
         @Volatile internal var spatialEnabled = false
+        internal fun fullSpatialEnabled(state: AudioEffectsState = settings.get()) = spatialEnabled && !state.smartSpatialOverride
 
         // Optimal Q = sqrt(2) eliminates resonant ripple between 2/3-octave ISO bands.
         private const val EQ_Q = 1.4142135623730951
@@ -203,7 +204,7 @@ class PsychoacousticAudioProcessor : BaseAudioProcessor() {
     }
 
     private fun synchronize(state: AudioEffectsState): Boolean {
-        val spatialRequested = spatialEnabled
+        val spatialRequested = fullSpatialEnabled(state)
         spatial.setEnabled(spatialRequested)
         val rate = inputAudioFormat.sampleRate.coerceAtLeast(8000)
         val nyquistLimit = rate * 0.45

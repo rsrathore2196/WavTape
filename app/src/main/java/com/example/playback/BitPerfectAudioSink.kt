@@ -121,7 +121,7 @@ class BitPerfectAudioSink private constructor(
         val eligible = bypass && !DolbyAtmosSupport.isAtmosMime(source.sampleMimeType) ||
             !bypass && outputPrecision() == OutputPrecision.PCM_16 && source.pcmEncoding == C.ENCODING_PCM_16BIT &&
                 parameters == PlaybackParameters.DEFAULT && !skipSilence &&
-                !PsychoacousticAudioProcessor.settings.get().isEnabled && !PsychoacousticAudioProcessor.spatialEnabled
+                !PsychoacousticAudioProcessor.settings.get().isEnabled && !PsychoacousticAudioProcessor.fullSpatialEnabled()
         return if (eligible && allowDirect() && Build.VERSION.SDK_INT >= 34 && volume == 1f)
             NativeUsb.preferredEncoding(context, source, nativeSourceEncoding(source, bypass), attributes, preferred)
                 // A 32-bit USB profile does not imply that the compressed decoder
@@ -264,7 +264,7 @@ class BitPerfectAudioSink private constructor(
             allowDirect() && Build.VERSION.SDK_INT >= 34 && failedDirectFormat != nativeKey && identityChannels &&
             (sourceEncoding == C.ENCODING_INVALID || sourceEncoding == nativeFormat.pcmEncoding) &&
             volume == 1f && effectiveParameters == PlaybackParameters.DEFAULT && !skipSilence &&
-            (bitPerfect || !PsychoacousticAudioProcessor.settings.get().isEnabled && !PsychoacousticAudioProcessor.spatialEnabled) &&
+            (bitPerfect || !PsychoacousticAudioProcessor.settings.get().isEnabled && !PsychoacousticAudioProcessor.fullSpatialEnabled()) &&
             inputFormat.encoderDelay == 0 && inputFormat.encoderPadding == 0)
             NativeUsb.open(context, nativeFormat, attributes, preferred, sessionId, specifiedBufferSize) else null
         native?.let { lease ->
@@ -286,7 +286,7 @@ class BitPerfectAudioSink private constructor(
             skipSilence && sharedProcessingChannels != inputFormat.channelCount)) replaceSharedSink()
         sharedEncoding = encoding
         sharedConfigured = true
-        val spatial = !bitPerfect && PsychoacousticAudioProcessor.spatialEnabled && inputFormat.channelCount == 2
+        val spatial = !bitPerfect && PsychoacousticAudioProcessor.fullSpatialEnabled() && inputFormat.channelCount == 2
         val effects = AudioEffectsManager.effectsState.value
         val eq = !bitPerfect && effects.isEnabled
         publishSignal { it.copy(inputRateHz = inputFormat.sampleRate, bitPerfect = false,
@@ -382,7 +382,7 @@ class BitPerfectAudioSink private constructor(
         // then continue at the next unconsumed PCM buffer without a queue/source reset.
         if (native != null && (!allowDirect() || directUnavailable ||
             !bitPerfect && (PsychoacousticAudioProcessor.settings.get().isEnabled ||
-                PsychoacousticAudioProcessor.spatialEnabled || desiredEncoding() != native?.encoding)) && nativeInput == null) {
+                PsychoacousticAudioProcessor.fullSpatialEnabled() || desiredEncoding() != native?.encoding)) && nativeInput == null) {
             if (hasPendingData()) return false
             val position = getCurrentPositionUs(false)
             closeNative(); directUnavailable = false
@@ -559,7 +559,7 @@ class BitPerfectAudioSink private constructor(
     private var lastProcessingState = -1
     private fun publishProcessingState() {
         val eq = !bitPerfect && PsychoacousticAudioProcessor.settings.get().isEnabled
-        val spatial = !bitPerfect && PsychoacousticAudioProcessor.spatialEnabled && format.channelCount == 2
+        val spatial = !bitPerfect && PsychoacousticAudioProcessor.fullSpatialEnabled() && format.channelCount == 2
         val key = (if (eq) 1 else 0) or (if (spatial) 2 else 0) or (if (sharedSkipSilence) 4 else 0)
         if (lastProcessingState == key) return
         lastProcessingState = key
@@ -709,10 +709,10 @@ class BitPerfectAudioSink private constructor(
                     outputRouteVerified = route != null,
                     mode = if (approved) "Direct" else if (Build.VERSION.SDK_INT >= 29 && audio.isOffloadedPlayback) "Offload" else "Shared",
                     eqActive = !direct && !bypass && AudioEffectsManager.effectsState.value.isEnabled,
-                    spatialActive = !direct && !bypass && audio.channelCount == 2 && PsychoacousticAudioProcessor.spatialEnabled,
+                    spatialActive = !direct && !bypass && audio.channelCount == 2 && PsychoacousticAudioProcessor.fullSpatialEnabled(),
                     skipSilenceActive = !direct && !bypass && it.skipSilenceActive,
                     dspActive = !direct && !bypass && (AudioEffectsManager.effectsState.value.isEnabled ||
-                        audio.channelCount == 2 && PsychoacousticAudioProcessor.spatialEnabled || it.skipSilenceActive)) }
+                        audio.channelCount == 2 && PsychoacousticAudioProcessor.fullSpatialEnabled() || it.skipSilenceActive)) }
             }
         }
         fun health() {

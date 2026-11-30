@@ -4,6 +4,8 @@ import android.content.Context
 import android.util.AtomicFile
 import android.util.LruCache
 import com.example.BuildConfig
+import com.example.assistant.AiLyricsTranslation
+import com.example.connections.ConnectionStore
 import com.example.data.model.TrackLyrics
 import com.example.performance.AppDispatchers
 import kotlinx.coroutines.*
@@ -25,7 +27,9 @@ import kotlin.coroutines.resumeWithException
 internal class LyricsTextTransformer(
     private val directory: () -> File?,
     client: OkHttpClient? = null,
-    private val now: () -> Long = System::currentTimeMillis
+    private val now: () -> Long = System::currentTimeMillis,
+    private val aiAvailable: () -> Boolean = { false },
+    private val translateAi: suspend (List<List<String>>, String) -> List<String>? = { _, _ -> null }
 ) {
     enum class Mode { ROMANIZE, TRANSLATE }
     sealed interface Result {
@@ -51,15 +55,24 @@ internal class LyricsTextTransformer(
             texts.any { it.length > BATCH_SIZE || '\uE100' in it || '\uE101' in it }) return@withContext Result.Unavailable
         if (mode == Mode.ROMANIZE && !withContext(AppDispatchers.CpuBounded) { hasNonLatin(texts) })
             return@withContext Result.AlreadyRomanized
-        val key = withContext(AppDispatchers.CpuBounded) {
-            val identity = JSONArray().put(lyrics.trackId).put(mode.name).put(if (mode == Mode.ROMANIZE) "Latn" else target)
-                .put(JSONArray(texts)).toString()
-            MessageDigest.getInstance("SHA-256").digest(identity.toByteArray()).joinToString("") { "%02x".format(it) }
+        if (mode == Mode.TRANSLATE && aiAvailable() && texts.size <= 240 && texts.sumOf(String::length) <= 15_000) {
+            val aiLanguage = Locale.forLanguageTag(languageTag.replace('_', '-')).toLanguageTag()
+            val aiKey = cacheKey(lyrics.trackId, "GEMINI-TRANSLATE-1", aiLanguage, texts)
+            val result = keyed(aiKey).withLock {
+                val saved = saved(aiKey, texts)
+                if (saved != null) return@withLock saved
+                val batches = batch(texts).flatMap { it.chunked(48) }
+                val translated = translateAi(batches, aiLanguage) ?: return@withLock null
+                if (!aiAvailable() || translated.size != texts.size ||
+                    unchanged(texts, translated) == texts.sumOf(String::length)) return@withLock null
+                Entry(now(), "", translated).also { memory.put(aiKey, it); write(aiKey, it) }
+            }
+            if (result != null && aiAvailable()) return@withContext prepare(lyrics, mode, target, texts, result)
         }
-        flights[(key.hashCode() and Int.MAX_VALUE) % flights.size].withLock {
-            val saved = (memory.get(key) ?: read(key))?.takeIf { now() - it.at in 0..CACHE_TTL && it.texts.size == texts.size }
+        val key = cacheKey(lyrics.trackId, mode.name, if (mode == Mode.ROMANIZE) "Latn" else target, texts)
+        keyed(key).withLock {
+            val saved = saved(key, texts)
             if (saved != null) {
-                memory.put(key, saved)
                 return@withLock prepare(lyrics, mode, target, texts, saved)
             }
             val answer = withTimeoutOrNull(40_000L) {
@@ -100,9 +113,22 @@ internal class LyricsTextTransformer(
         }
     }
 
+    private fun keyed(key: String) = flights[(key.hashCode() and Int.MAX_VALUE) % flights.size]
+
+    private suspend fun saved(key: String, texts: List<String>): Entry? = (memory.get(key) ?: read(key))
+        ?.takeIf { now() - it.at in 0..CACHE_TTL && it.texts.size == texts.size }
+        ?.also { memory.put(key, it) }
+
+    private suspend fun cacheKey(id: String, mode: String, language: String, texts: List<String>) =
+        withContext(AppDispatchers.CpuBounded) {
+            val identity = JSONArray().put(id).put(mode).put(language).put(JSONArray(texts)).toString()
+            MessageDigest.getInstance("SHA-256").digest(identity.toByteArray()).joinToString("") { "%02x".format(it) }
+        }
+
     private suspend fun prepare(original: TrackLyrics, mode: Mode, target: String, texts: List<String>, entry: Entry): Result =
         withContext(AppDispatchers.CpuBounded) {
-            if (mode == Mode.TRANSLATE && sameLanguage(entry.language, target)) return@withContext Result.SameLanguage
+            if (mode == Mode.TRANSLATE && entry.language.isNotEmpty() && sameLanguage(entry.language, target))
+                return@withContext Result.SameLanguage
             val mapped = texts.zip(entry.texts).toMap()
             Result.Ready(original.copy(lines = original.lines.map { line ->
                 val addition = mapped[line.text.trim()]?.takeIf { it.isNotBlank() && it != line.text.trim() }
@@ -250,7 +276,10 @@ internal class LyricsTextTransformer(
         @Volatile private var shared: LyricsTextTransformer? = null
         fun get(context: Context): LyricsTextTransformer = shared ?: synchronized(this) {
             val app = context.applicationContext
-            shared ?: LyricsTextTransformer({ File(app.cacheDir, "lyrics_text_v1") }).also { shared = it }
+            shared ?: AiLyricsTranslation(ConnectionStore.get(app)).let { ai ->
+                LyricsTextTransformer({ File(app.cacheDir, "lyrics_text_v1") }, aiAvailable = { ai.available },
+                    translateAi = ai::translate).also { shared = it }
+            }
         }
         internal fun targetLanguage(tag: String): String {
             val locale = Locale.forLanguageTag(tag.replace('_', '-'))

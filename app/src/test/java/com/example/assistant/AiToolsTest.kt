@@ -1,0 +1,110 @@
+package com.example.assistant
+
+import android.app.Application
+import androidx.media3.common.Metadata
+import androidx.media3.extractor.metadata.id3.TextInformationFrame
+import androidx.media3.extractor.metadata.vorbis.VorbisComment
+import com.example.data.local.ListeningTotal
+import com.example.data.model.MusicTrack
+import com.example.data.repository.ListeningSummary
+import com.example.playback.AudioEffectsManager
+import com.example.playback.AudioEffectsState
+import com.example.playback.SmartEqProfile
+import com.example.playback.SmartEqMetadata
+import com.example.playback.SmartEqTrack
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class)
+class AiToolsTest {
+    @Test fun lyricResponseKeepsLineOrderAndRejectsMissingOrDuplicatedPositions() {
+        fun lines(vararg indices: Int) = JSONObject().put("lines", JSONArray(indices.map {
+            JSONObject().put("index", it).put("text", "Translation $it")
+        }))
+        assertEquals(listOf("Translation 0", "Translation 1"), decodeAiLyricLines(lines(1, 0), 2))
+        assertNull(decodeAiLyricLines(lines(1, 1), 2))
+        assertNull(decodeAiLyricLines(lines(0), 2))
+        assertNull(decodeAiLyricLines(lines(-1, 0), 2))
+    }
+
+    @Test fun listeningOverviewReceivesOnlyAggregatesAndPublicTrackNames() {
+        fun row(id: String, title: String) = ListeningTotal("device-origin", "2026-11-30", "song", "private-identity",
+            id, title, "Artist", "private-artist-id", "content://cover", 200_000, "private-isrc", 140_000, 1)
+        val public = row("yt_abcdefghijk", "Public song")
+        val private = row("local-private", "Private song")
+        val week = ListeningSummary(200_000, 1, listOf(public), emptyList())
+        val month = ListeningSummary(640_000, 3, listOf(public, private), emptyList())
+        val input = listeningOverviewInput(week, month, "en-US")
+        assertEquals(1L, input.getJSONObject("last_7_days").getLong("song_plays"))
+        val monthly = input.getJSONObject("last_30_days")
+        assertEquals(3L, monthly.getLong("song_plays"))
+        assertEquals(1, monthly.getJSONArray("top_public_recordings").length())
+        assertTrue(input.toString().contains("Public song"))
+        assertFalse(input.toString().contains("Private song"))
+        assertFalse(input.toString().contains("private-"))
+        assertFalse(input.toString().contains("device-origin"))
+        assertNull(decodeListeningOverview(JSONObject().put("week", "Incomplete")))
+    }
+
+    @Test fun smartEqUsesRealDspControlsAndRestoresManualSettingsWhenTurnedOff() {
+        val before = AudioEffectsManager.manualConfiguration()
+        try {
+            val manual = AudioEffectsState(isEnabled = true, bassBoostStrength = 730, virtualizerStrength = 130)
+            AudioEffectsManager.restoreConfiguration(manual)
+            val profile = SmartEqProfile.decode(JSONObject().put("bass_percent", 99).put("treble_db", -8)
+                .put("stereo_width_percent", 72))!!
+            AudioEffectsManager.setSmartAdjustment(true, profile)
+            val effective = AudioEffectsManager.effectsState.value
+            assertTrue(effective.smartAdjustActive)
+            assertTrue(effective.smartSpatialOverride)
+            assertEquals(450, effective.bassBoostStrength)
+            assertEquals(500, effective.virtualizerStrength)
+            assertEquals((-300).toShort(), effective.bands.last().levelMb)
+            AudioEffectsManager.setBassBoost(0)
+            assertEquals(450, AudioEffectsManager.effectsState.value.bassBoostStrength)
+            assertEquals(730, AudioEffectsManager.manualConfiguration().bassBoostStrength)
+            AudioEffectsManager.setSmartAdjustment(true, null)
+            assertEquals(730, AudioEffectsManager.effectsState.value.bassBoostStrength)
+            assertFalse(AudioEffectsManager.effectsState.value.smartSpatialOverride)
+            AudioEffectsManager.setSmartAdjustment(false, null)
+            assertFalse(AudioEffectsManager.effectsState.value.smartAdjustActive)
+            assertEquals(130, AudioEffectsManager.effectsState.value.virtualizerStrength)
+            assertNull(SmartEqProfile.decode(JSONObject().put("bass_percent", "40").put("treble_db", 0)
+                .put("stereo_width_percent", 5)))
+        } finally {
+            AudioEffectsManager.setSmartAdjustment(false, null)
+            AudioEffectsManager.restoreConfiguration(before)
+        }
+    }
+
+    @Test fun smartEqDoesNotInventTempoOrSendPrivateLocalTrackMetadata() {
+        val privateTrack = MusicTrack("local-id", "Private title", "Personal artist", "Private album", 100_000,
+            "", "content://private/path", genre = "acoustic")
+        val input = SmartEqTrack.from(privateTrack)!!.json()
+        assertTrue(input.isNull("title"))
+        assertTrue(input.isNull("artist"))
+        assertTrue(input.isNull("tempo_bpm"))
+        assertEquals("acoustic leaning", input.getString("production"))
+        assertFalse(input.toString().contains("local-id"))
+        assertNull(SmartEqTrack.from(privateTrack.copy(genre = "Unknown")))
+    }
+
+    @Test fun smartEqReadsRealTempoAndProductionFromDecoderMetadataWhenProvided() {
+        val tagged = Metadata(TextInformationFrame("TBPM", null, listOf("124.5")),
+            VorbisComment("PRODUCTION", "electronic"), VorbisComment("GENRE", "House"))
+        val features = SmartEqMetadata.read(tagged)
+        val track = MusicTrack("local-id", "Title", "Artist", "Album", 0, "", "file:///private")
+        val input = SmartEqTrack.from(track, features)!!.json()
+        assertEquals(124.5, input.getDouble("tempo_bpm"), 0.0)
+        assertEquals("electronic", input.getString("production"))
+        assertEquals("house", input.getString("genre"))
+        assertTrue(input.isNull("title"))
+        assertNull(SmartEqMetadata.read(Metadata(VorbisComment("BPM", "4000"))))
+    }
+}

@@ -37,6 +37,41 @@ class LyricsTextTransformerTest {
     private fun FormBody.value(key: String) = (0 until size).first { name(it) == key }.let(::value)
     private fun translated(text: String) = text.replace("दिल मेरा", "My heart").replace("तेरे लिए", "For you")
 
+    @Test fun aiTranslationUsesTheSelectedLanguageAndDoesNotReplaceTheFallbackCache() = runBlocking {
+        var enabled = false
+        var aiCalls = 0
+        var standardCalls = 0
+        val service = LyricsTextTransformer({ temporary.root }, client { _, body ->
+            standardCalls++
+            200 to reply(translated(body.value("q")))
+        }, aiAvailable = { enabled }, translateAi = { groups, language ->
+            aiCalls++
+            assertEquals("en-GB", language)
+            assertEquals(listOf("दिल मेरा", "तेरे लिए"), groups.flatten())
+            listOf("My own heart", "All for you")
+        })
+        suspend fun translate() = (service.transform(lyrics, LyricsTextTransformer.Mode.TRANSLATE, "en-GB")
+            as LyricsTextTransformer.Result.Ready).lyrics
+        assertEquals("My heart", translate().lines.first().translation)
+        enabled = true
+        val result = translate()
+        assertEquals(listOf("My own heart", "All for you", "My own heart"), result.lines.map { it.translation })
+        assertEquals(lyrics.lines.map { it.timestampMs }, result.lines.map { it.timestampMs })
+        assertEquals(result, translate())
+        enabled = false
+        assertEquals("My heart", translate().lines.first().translation)
+        assertEquals(1, aiCalls)
+        assertEquals(1, standardCalls)
+    }
+
+    @Test fun incompleteAiTranslationFallsBackToTheStandardTranslator() = runBlocking {
+        val service = LyricsTextTransformer({ temporary.root }, client { _, body ->
+            200 to reply(translated(body.value("q")))
+        }, aiAvailable = { true }, translateAi = { _, _ -> listOf("Incomplete") })
+        val result = service.transform(lyrics, LyricsTextTransformer.Mode.TRANSLATE, "en") as LyricsTextTransformer.Result.Ready
+        assertEquals(listOf("My heart", "For you", "My heart"), result.lyrics.lines.map { it.translation })
+    }
+
     @Test fun translationsAreSubtitlesAndRetainTheOriginalTimingWordsAndProvider() = runBlocking {
         var calls = 0
         val service = LyricsTextTransformer({ temporary.root }, client { request, body ->

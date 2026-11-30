@@ -1,5 +1,9 @@
 package com.example.ui.components
 
+import com.example.assistant.aiToolAvailability
+import com.example.connections.ConnectionStore
+import com.example.playback.SmartEqStatus
+
 import com.example.R
 
 import androidx.compose.ui.res.stringResource
@@ -741,10 +745,14 @@ fun MainNavigationScaffold(
             )
         }
 
-        // EQUALIZER DIALOG
+        // A full-page destination above the retained player or settings screen.
         if (isEqualizerOpen) {
             val effectsState by viewModel.effectsState.collectAsStateWithLifecycle()
-            EqualizerDialog(
+            val connection = remember(context) { ConnectionStore.get(context) }
+            val aiRevision by remember(connection) { connection.aiToolAvailability() }
+                .collectAsStateWithLifecycle(connection.state.value.assistant.takeIf { it.available }?.revision)
+            val smart = viewModel.smartEqualizer
+            EqualizerPage(
                 effectsState = effectsState,
                 onEnableChanged = { viewModel.setEqualizerEnabled(it) },
                 onPresetSelected = { viewModel.setEqualizerPreset(it) },
@@ -757,7 +765,9 @@ fun MainNavigationScaffold(
                 onBassBoostChanged = { viewModel.setBassBoost(it) },
                 onVirtualizerChanged = { viewModel.setVirtualizer(it) },
                 onReset = { viewModel.resetEqualizer() },
-                onDismiss = { isEqualizerOpen = false }
+                onDismiss = { isEqualizerOpen = false },
+                onSmartAdjustChanged = if (aiRevision != null && smart != null) smart::setEnabled else null,
+                smartStatus = smart?.status?.collectAsStateWithLifecycle()?.value ?: SmartEqStatus.OFF
             )
         }
 

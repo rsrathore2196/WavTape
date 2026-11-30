@@ -1,5 +1,7 @@
 package com.example.ui.screens.settings
 
+import androidx.compose.ui.draw.alpha
+
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -145,6 +147,7 @@ fun MusicPlaybackPage(
                     com.example.ui.theme.AccentSwitch(
                         checked = effectsState.isEnabled,
                         onCheckedChange = { onToggleEqualizer(it) },
+                        enabled = !effectsState.smartAdjustActive,
                         colors = liquidGlassSwitchColors(appColors),
                         modifier = Modifier.testTag("switch_equalizer_master")
                     )
@@ -176,7 +179,8 @@ fun MusicPlaybackPage(
                                     isActive = isSelected,
                                     elevation = if (isSelected) 4.dp else 2.dp
                                 )
-                                .bouncyClickable {
+                                .alpha(if (effectsState.smartAdjustActive) .45f else 1f)
+                                .bouncyClickable(enabled = !effectsState.smartAdjustActive) {
                                     if (!effectsState.isEnabled) onToggleEqualizer(true)
                                     onSelectPreset(preset)
                                 }

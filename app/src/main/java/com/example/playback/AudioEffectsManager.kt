@@ -56,7 +56,9 @@ data class AudioEffectsState(
     val selectedPreset: String = EqualizerPresets.DEFAULT.name,
     val availablePresets: List<String> = EqualizerPresets.ALL.map { it.name },
     val userPresets: List<EqPreset> = emptyList(),
-    val audioSessionId: Int = 0
+    val audioSessionId: Int = 0,
+    val smartAdjustActive: Boolean = false,
+    internal val smartSpatialOverride: Boolean = false
 ) {
     fun isUserPreset(name: String): Boolean =
         userPresets.any { it.name.equals(name, ignoreCase = true) }
@@ -83,15 +85,18 @@ object AudioEffectsManager {
     @Volatile private var preferencesInitialized = false
     private var pendingSettings = false
     private var revision = 0L
-    private data class Request(val revision: Long, val state: AudioEffectsState, val persist: Boolean)
+    private var manual = AudioEffectsState()
+    private var smartEnabled = false
+    private var smartProfile: SmartEqProfile? = null
+    private data class Request(val revision: Long, val state: AudioEffectsState, val save: AudioEffectsState?)
     private val commands = Channel<Unit>(Channel.CONFLATED)
     private val effectsScope = CoroutineScope(SupervisorJob() + Dispatchers.IO).also { scope ->
         scope.launch {
             for (ignored in commands) {
-                val request = synchronized(stateLock) { Request(revision, _effectsState.value, pendingSettings) }
+                val request = synchronized(stateLock) { Request(revision, _effectsState.value, manual.takeIf { pendingSettings }) }
                 try {
-                    if (reconcile(request) && request.persist) preferences?.let { store ->
-                        val encoded = com.example.data.local.AudioEffectsPreferences.encode(request.state)
+                    if (reconcile(request) && request.save != null) preferences?.let { store ->
+                        val encoded = com.example.data.local.AudioEffectsPreferences.encode(request.save)
                         synchronized(stateLock) {
                             if (revision == request.revision) {
                                 store.edit().putString(com.example.data.local.AudioEffectsPreferences.KEY, encoded).apply()
@@ -108,9 +113,27 @@ object AudioEffectsManager {
         }
     }
 
-    private fun updateDesired(persistSettings: Boolean = true, transform: (AudioEffectsState) -> AudioEffectsState) {
+    private fun publishDesired() {
+        revision++
+        _effectsState.value = (smartProfile?.applyTo(manual) ?: manual).copy(smartAdjustActive = smartEnabled)
+        commands.trySend(Unit)
+    }
+
+    internal fun manualConfiguration() = synchronized(stateLock) { manual }
+
+    internal fun setSmartAdjustment(enabled: Boolean, profile: SmartEqProfile?) = synchronized(stateLock) {
+        val next = profile.takeIf { enabled }
+        if (smartEnabled == enabled && smartProfile == next) return@synchronized
+        smartEnabled = enabled
+        smartProfile = next
+        publishDesired()
+    }
+
+    private fun updateDesired(persistSettings: Boolean = true, allowWhileSmart: Boolean = false,
+        transform: (AudioEffectsState) -> AudioEffectsState) {
         synchronized(stateLock) {
-            val previous = _effectsState.value
+            if (smartEnabled && !allowWhileSmart) return
+            val previous = manual
             val next = transform(previous)
             if (next == previous && (!persistSettings || !pendingSettings)) {
                 if (persistSettings && next == previous) {
@@ -119,19 +142,18 @@ object AudioEffectsManager {
                 }
                 return
             }
-            revision++
             pendingSettings = pendingSettings || persistSettings
-            _effectsState.value = next
-            commands.trySend(Unit)
+            manual = next
+            publishDesired()
         }
     }
 
     fun attachAudioSession(sessionId: Int) {
-        if (sessionId > 0) updateDesired(persistSettings = false) { it.copy(audioSessionId = sessionId) }
+        if (sessionId > 0) updateDesired(persistSettings = false, allowWhileSmart = true) { it.copy(audioSessionId = sessionId) }
     }
 
     fun detachAudioSession() {
-        updateDesired(persistSettings = false) { it.copy(audioSessionId = 0) }
+        updateDesired(persistSettings = false, allowWhileSmart = true) { it.copy(audioSessionId = 0) }
     }
 
     /** Joins the existing IO settings load, without another worker or a main-thread read. */
@@ -139,7 +161,7 @@ object AudioEffectsManager {
         if (preferencesInitialized) return
         synchronized(preferencesLock) {
             if (preferencesInitialized) return
-            val started = synchronized(stateLock) { revision }
+            val started = manualConfiguration()
             val store = com.example.data.local.ReactiveSettingsRepository.preferences(
                 context,
                 com.example.data.local.AudioEffectsPreferences.STORE
@@ -147,11 +169,11 @@ object AudioEffectsManager {
             val raw = store.getString(com.example.data.local.AudioEffectsPreferences.KEY, null)
             val restored = raw?.let {
                 runCatching {
-                    com.example.data.local.AudioEffectsPreferences.decode(it, _effectsState.value)
+                    com.example.data.local.AudioEffectsPreferences.decode(it, started)
                 }.getOrNull()
             }
             synchronized(stateLock) {
-                if (restored != null && revision == started && !pendingSettings) restoreConfiguration(restored)
+                if (restored != null && manual === started && !pendingSettings) restoreConfiguration(restored)
             }
             preferences = store
             preferencesInitialized = true
@@ -160,7 +182,9 @@ object AudioEffectsManager {
     }
 
     internal fun restoreConfiguration(configuration: AudioEffectsState) {
-        updateDesired(persistSettings = false) { configuration.copy(audioSessionId = it.audioSessionId) }
+        updateDesired(persistSettings = false, allowWhileSmart = true) {
+            configuration.copy(audioSessionId = it.audioSessionId, smartAdjustActive = false, smartSpatialOverride = false)
+        }
     }
 
     fun setEnabled(enabled: Boolean) {
@@ -291,7 +315,7 @@ object AudioEffectsManager {
     }
 
     fun setCrystalClarityEnabled(enabled: Boolean) {
-        updateDesired {
+        updateDesired(allowWhileSmart = true) {
             if (it.crystalClarityEnabled == enabled) it
             else it.copy(crystalClarityEnabled = enabled, isEnabled = it.isEnabled || enabled)
         }

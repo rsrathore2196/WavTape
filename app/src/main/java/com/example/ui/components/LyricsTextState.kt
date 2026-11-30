@@ -8,6 +8,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.assistant.aiToolAvailability
+import com.example.connections.ConnectionStore
 import com.example.data.model.TrackLyrics
 import com.example.data.model.MusicTrack
 import com.example.data.remote.LyricsTextTransformer
@@ -80,8 +82,11 @@ internal fun rememberLyricsTextController(lyrics: TrackLyrics?, visible: Boolean
     val settings by preferences.collectAsStateWithLifecycle()
     val language = com.example.data.local.LyricsTranslationLanguages.effectiveTag(
         settings.translationLanguageTag, config.locales[0].toLanguageTag())
+    val connection = remember(context) { ConnectionStore.get(context) }
+    val aiRevision by remember(connection) { connection.aiToolAvailability() }
+        .collectAsStateWithLifecycle(connection.state.value.assistant.takeIf { it.available }?.revision)
     val scope = rememberCoroutineScope()
-    val controller = remember(lyrics, language) {
+    val controller = remember(lyrics, language, aiRevision) {
         LyricsTextController(lyrics, scope) { original, mode ->
             withContext(com.example.performance.AppDispatchers.Io) {
                 LyricsTextTransformer.get(context).transform(original, mode, language)

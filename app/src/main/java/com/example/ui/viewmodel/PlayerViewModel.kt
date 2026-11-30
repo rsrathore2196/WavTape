@@ -1546,6 +1546,7 @@ class PlayerViewModel(
 
     val effectsState: StateFlow<com.example.playback.AudioEffectsState> =
         com.example.playback.AudioEffectsManager.effectsState
+    internal val smartEqualizer get() = playbackManager.smartEqualizer
 
     fun setEqualizerEnabled(enabled: Boolean) {
         com.example.playback.AudioEffectsManager.setEnabled(enabled)
@@ -1588,6 +1589,7 @@ class PlayerViewModel(
     }
 
     fun setEqualizerPreset(preset: String) {
+        if (effectsState.value.smartAdjustActive) return
         playbackManager.setEqualizerPreset(preset)
         com.example.playback.AudioEffectsManager.applyPreset(preset)
     }

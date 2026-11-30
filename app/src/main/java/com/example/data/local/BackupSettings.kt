@@ -102,13 +102,13 @@ internal object BackupSettings {
     suspend fun capture(context: Context): Map<String, Map<String, Any>> = withContext(AppDispatchers.Io) {
         AudioEffectsManager.initializePreferences(context)
         read(context) + (AudioEffectsPreferences.STORE to mapOf(AudioEffectsPreferences.KEY to
-            AudioEffectsPreferences.encode(AudioEffectsManager.effectsState.value)))
+            AudioEffectsPreferences.encode(AudioEffectsManager.manualConfiguration())))
     }
 
     fun publish(context: Context, settings: Map<String, Map<String, Any>>) {
         val raw = settings[AudioEffectsPreferences.STORE]?.get(AudioEffectsPreferences.KEY) as? String
         if (raw != null) {
-            val configuration = AudioEffectsPreferences.decode(raw, com.example.playback.AudioEffectsManager.effectsState.value)
+            val configuration = AudioEffectsPreferences.decode(raw, com.example.playback.AudioEffectsManager.manualConfiguration())
             com.example.playback.AudioEffectsManager.restoreConfiguration(configuration)
             // A durable barrier after the in-memory revision supersedes any queued pre-restore edits.
             AudioEffectsPreferences.write(context, configuration)
@@ -159,7 +159,7 @@ internal object BackupSettings {
                             if (store == DOWNLOADS) require(DownloadQuality.entries.any { it.name == raw }) { "Invalid download quality" }
                             if (store == LANGUAGE) require(raw.isEmpty() || raw in AppLanguage.tags) { "Invalid app language" }
                             if (store == AudioEffectsPreferences.STORE) AudioEffectsPreferences.decode(raw,
-                                com.example.playback.AudioEffectsManager.effectsState.value)
+                                com.example.playback.AudioEffectsManager.manualConfiguration())
                             raw
                         }
                         "int" -> {
