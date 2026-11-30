@@ -2,7 +2,7 @@ package com.example.ui.components
 
 import com.example.assistant.aiToolAvailability
 import com.example.connections.ConnectionStore
-import com.example.playback.SmartEqStatus
+import com.example.playback.AdaptiveSoundState
 
 import com.example.R
 
@@ -757,6 +757,8 @@ fun MainNavigationScaffold(
             val aiRevision by remember(connection) { connection.aiToolAvailability() }
                 .collectAsStateWithLifecycle(connection.state.value.assistant.takeIf { it.available }?.revision)
             val smart = viewModel.smartEqualizer
+            val adaptive = smart?.takeIf { aiRevision != null }
+            DisposableEffect(adaptive) { onDispose { adaptive?.setOriginal(false) } }
             EqualizerPage(
                 effectsState = effectsState,
                 onEnableChanged = { viewModel.setEqualizerEnabled(it) },
@@ -771,8 +773,10 @@ fun MainNavigationScaffold(
                 onVirtualizerChanged = { viewModel.setVirtualizer(it) },
                 onReset = { viewModel.resetEqualizer() },
                 onDismiss = { isEqualizerOpen = false },
-                onSmartAutoEqChanged = if (aiRevision != null && smart != null) smart::setEnabled else null,
-                smartStatus = smart?.status?.collectAsStateWithLifecycle()?.value ?: SmartEqStatus.OFF
+                adaptiveActions = remember(adaptive) { adaptive?.let {
+                    AdaptiveSoundActions(it::setEnabled, it::setPreference, it::setOriginal, it::feedback, it::resetPreferences)
+                } },
+                adaptiveState = adaptive?.state?.collectAsStateWithLifecycle()?.value ?: AdaptiveSoundState()
             )
         }
 

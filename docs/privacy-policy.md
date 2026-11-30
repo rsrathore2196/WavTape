@@ -12,7 +12,7 @@ Your Google AI Studio key is sent to Google to authenticate requests. When WavTa
 
 When you translate lyrics with WavTape Ai on, Gemini receives the lyric lines and target language. WavTape AI Pulse sends aggregate counts and listening time for the selected period, recognized genre categories, and a limited set of public catalogue title and artist pairs. Pulse discovery also sends your preferred music languages and region, selected discovery mode, and selected public recording names derived from favorites, previous listening, or prior suggestions. Raw plays, skip and completion records, liked-track identifiers, local track names, personal profile details, and private file paths stay on the device. Suggested public titles and artists are searched in the music catalogue to verify recordings. Sharing a Pulse image sends the displayed information to the destination you choose.
 
-Smart Auto EQ sends supported genre, tempo, production, channel count, and sample rate when available, plus the title and artist for recognized public recordings. Audio itself stays on your device.
+When WavTape AI Adaptive Sound requests a Gemini strategy for a recognized public recording, it can send the public title and artist, the selected sound profile, supported genre and production tags, tempo, channel count, and sample rate. It can also send rounded pre-EQ measurements such as frequency-energy proportions, levels, peak risk, and stereo correlation. Analysis of private or local audio, raw samples, paths, device identifiers, and your tuning feedback stay on the device. Cached strategies use hashed keys and are stored outside Android backups.
 
 ## Other network services
 

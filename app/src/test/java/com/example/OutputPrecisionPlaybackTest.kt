@@ -38,6 +38,46 @@ class OutputPrecisionPlaybackTest {
         PsychoacousticAudioProcessor.settings.set(AudioEffectsState())
         PsychoacousticAudioProcessor.spatialEnabled = false
         AudioSignalPath.reset()
+        AdaptiveAudioInput.select(null, null)
+    }
+
+    @Test fun adaptiveTapReadsOnlyTheSelectedDecodedPeriodAndNeverReadsBitPerfectPcm() {
+        var bypass = false
+        val output = Probe()
+        val sink = BitPerfectAudioSink(app, output.sink, bitPerfectRequested = { bypass }, reportSignalPath = true)
+        val selectedPeriod = Any()
+        AdaptiveAudioInput.select("recording", selectedPeriod)
+        val target = AdaptiveAudioInput.current.value!!
+        AdaptiveAudioInput.capture = target
+        AdaptiveAudioInput.effectOwner = target
+        sink.configure(format(C.ENCODING_PCM_16BIT), 0, null)
+        fun feed() {
+            repeat(12) { index ->
+                val block = ByteBuffer.allocateDirect(4096 * 4).order(ByteOrder.LITTLE_ENDIAN).apply {
+                    repeat(8192) { putShort((15_000 * kotlin.math.sin(it * .015)).toInt().toShort()) }
+                    flip()
+                }
+                output.partial = true
+                assertFalse(sink.handleBuffer(block, index * 85_333L, 1))
+                assertTrue(sink.handleBuffer(block, index * 85_333L, 1))
+                output.data.clear()
+            }
+        }
+        try {
+            sink.setAdaptivePeriod(Any())
+            feed()
+            assertNull(AdaptiveAudioInput.latest?.snapshot(target))
+            sink.setAdaptivePeriod(selectedPeriod)
+            assertNull(AdaptiveAudioInput.latest?.snapshot(target))
+            feed()
+            val analyzed = AdaptiveAudioInput.latest?.snapshot(target)!!
+            assertTrue(analyzed.usable)
+            assertEquals(12 * (672 - 128), analyzed.frames)
+            bypass = true
+            feed()
+            assertNull(AdaptiveAudioInput.latest?.snapshot(target))
+            assertTrue(AudioSignalPath.state.value.bitPerfectBypassActive)
+        } finally { sink.release() }
     }
 
     @Test fun pcm16IsDefaultAndUnknownStoredValuesAreSafe() {

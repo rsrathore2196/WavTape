@@ -5,6 +5,7 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -31,7 +32,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.RestartAlt
@@ -63,7 +63,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
-import com.example.playback.SmartEqStatus
+import com.example.playback.AdaptiveSoundState
 import com.example.playback.AudioEffectsState
 import com.example.playback.EQ_BAND_FREQS_HZ
 import com.example.playback.EQ_MAX_GAIN_DB
@@ -73,8 +73,12 @@ import com.example.ui.theme.LiquidGlass
 import com.example.ui.theme.AppThemeColors
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.bouncyClickable
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 internal fun EqualizerPage(
     effectsState: AudioEffectsState,
@@ -94,8 +98,8 @@ internal fun EqualizerPage(
     onSavePreset: (String) -> Unit = {},
     onRenamePreset: (String, String) -> Unit = { _, _ -> },
     onDeletePreset: (String) -> Unit = {},
-    onSmartAutoEqChanged: ((Boolean) -> Unit)? = null,
-    smartStatus: SmartEqStatus = SmartEqStatus.OFF
+    adaptiveActions: AdaptiveSoundActions? = null,
+    adaptiveState: AdaptiveSoundState = AdaptiveSoundState()
 ) {
     BackHandler(onBack = onDismiss)
     val manualEnabled = !effectsState.smartAdjustActive
@@ -103,14 +107,19 @@ internal fun EqualizerPage(
     val actionColors = LocalAppColors.current
     val appColors = rememberPlayerPopupColors()
     val haptic = LocalHapticFeedback.current
+    val curve = remember { BringIntoViewRequester() }
+    val scope = rememberCoroutineScope()
+    val compare = adaptiveActions != null && adaptiveState.original
+    val bass = if (compare) 0 else effectsState.bassBoostStrength
+    val width = if (compare) 0 else effectsState.virtualizerStrength
 
     var nameDialogFor by remember { mutableStateOf<String?>(null) }
     var deleteConfirmFor by remember { mutableStateOf<String?>(null) }
 
-    var gains by remember(effectsState.bands) {
+    var gains by remember(effectsState.bands, compare) {
         mutableStateOf(
             FloatArray(EQ_BAND_FREQS_HZ.size) { index ->
-                effectsState.bands.getOrNull(index)?.gainDb
+                effectsState.bands.getOrNull(index)?.gainDb?.takeUnless { compare }
                     ?.takeIf { it.isFinite() }
                     ?.coerceIn(-EQ_MAX_GAIN_DB, EQ_MAX_GAIN_DB)
                     ?: 0f
@@ -130,8 +139,8 @@ internal fun EqualizerPage(
                 AccentGradientActionButton(stringResource(R.string.equalizer_apply_close), Icons.Default.Check,
                     actionColors, onDismiss, Modifier.testTag("equalizer_apply_close"))
             }) {
-                if (onSmartAutoEqChanged != null) {
-                    SmartAutoEqControl(effectsState.smartAdjustActive, smartStatus, onSmartAutoEqChanged)
+                if (adaptiveActions != null) {
+                    AdaptiveSoundPanel(adaptiveState, adaptiveActions, actionColors) { scope.launch { curve.bringIntoView() } }
                 }
                 // HEADER
                 Row(
@@ -199,7 +208,8 @@ internal fun EqualizerPage(
                 // LIVE DYNAMIC FREQUENCY RESPONSE CURVE
                 EqualizerCurveGraph(
                     gains = gains,
-                    enabled = effectsState.isEnabled
+                    enabled = effectsState.isEnabled && !compare,
+                    modifier = Modifier.bringIntoViewRequester(curve).testTag("equalizer_curve")
                 )
 
                 // 15-BAND HARDWARE ACOUSTIC FADER BOARD
@@ -413,14 +423,14 @@ internal fun EqualizerPage(
                                     fontWeight = FontWeight.SemiBold
                                 )
                                 Text(
-                                    text = "${effectsState.bassBoostStrength / 10}%",
+                                    text = "${bass / 10}%",
                                     color = appColors.primaryAccent,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold
                                 )
                             }
                             AppSlider(
-                                value = effectsState.bassBoostStrength / 1000f,
+                                value = bass / 1000f,
                                 onValueChange = { onBassBoostChanged((it * 1000).toInt()) },
                                 enabled = bandsEnabled,
                                 accent = appColors.primaryAccent,
@@ -448,14 +458,14 @@ internal fun EqualizerPage(
                                     fontWeight = FontWeight.SemiBold
                                 )
                                 Text(
-                                    text = "${effectsState.virtualizerStrength / 10}%",
+                                    text = "${width / 10}%",
                                     color = appColors.secondaryAccent,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold
                                 )
                             }
                             AppSlider(
-                                value = effectsState.virtualizerStrength / 1000f,
+                                value = width / 1000f,
                                 onValueChange = { onVirtualizerChanged((it * 1000).toInt()) },
                                 enabled = bandsEnabled,
                                 accent = appColors.secondaryAccent,
@@ -467,7 +477,7 @@ internal fun EqualizerPage(
 
                 Text(
                     text = when {
-                        !manualEnabled -> stringResource(R.string.smart_auto_eq_description)
+                        !manualEnabled -> stringResource(R.string.adaptive_sound_intro)
                         !effectsState.isEnabled -> "Turn on the equalizer to shape playback live"
                         effectsState.selectedPreset.equals(EqualizerPresets.CUSTOM_NAME, ignoreCase = true) ->
                             "Custom profile • drag any band up or down"
@@ -567,30 +577,5 @@ private fun EqualizerOptionIcon(icon: ImageVector, enabled: Boolean, colors: App
     Box(Modifier.size(42.dp).clip(CircleShape).background(background), contentAlignment = Alignment.Center) {
         Icon(icon, contentDescription = null, tint = if (enabled) colors.primaryAccent else colors.textMuted,
             modifier = Modifier.size(22.dp))
-    }
-}
-
-@Composable
-private fun SmartAutoEqControl(enabled: Boolean, status: SmartEqStatus, onChange: (Boolean) -> Unit) {
-    val colors = LocalAppColors.current
-    val message = when (status) {
-        SmartEqStatus.OFF -> R.string.smart_auto_eq_description
-        SmartEqStatus.WAITING -> R.string.smart_auto_eq_waiting
-        SmartEqStatus.LOADING -> R.string.smart_auto_eq_loading
-        SmartEqStatus.APPLIED -> R.string.smart_auto_eq_applied
-        SmartEqStatus.UNAVAILABLE -> R.string.smart_auto_eq_unavailable
-        SmartEqStatus.BIT_PERFECT -> R.string.smart_auto_eq_bit_perfect
-    }
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        EqualizerOptionIcon(Icons.Default.AutoAwesome, enabled, colors)
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f).padding(end = 10.dp)) {
-            Text(stringResource(R.string.smart_auto_eq), color = colors.textPrimary,
-                style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            Text(stringResource(message), color = colors.textSecondary,
-                style = MaterialTheme.typography.bodySmall, fontSize = 11.5.sp)
-        }
-        com.example.ui.theme.AccentSwitch(enabled, onChange, modifier = Modifier.testTag("smart_auto_eq_switch"),
-            colors = playerPopupSwitchColors(colors))
     }
 }

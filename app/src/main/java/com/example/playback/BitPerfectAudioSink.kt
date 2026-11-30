@@ -45,8 +45,9 @@ class BitPerfectAudioSink private constructor(
     internal constructor(context: Context, shared: AudioSink,
         outputPrecision: () -> OutputPrecision = { OutputPrecision.PCM_16 },
         floatRouteSupported: (() -> Boolean)? = null, bitPerfectRequested: () -> Boolean = { false },
+        reportSignalPath: Boolean = false,
         sharedFactory: ((Boolean, Int) -> AudioSink)? = null) :
-        this(context.applicationContext, shared, TrackObservation(false), { false }, outputPrecision, floatRouteSupported,
+        this(context.applicationContext, shared, TrackObservation(reportSignalPath), { false }, outputPrecision, floatRouteSupported,
             bitPerfectRequested, sharedFactory)
     private constructor(context: Context, observation: TrackObservation, allowDirect: () -> Boolean,
         outputPrecision: () -> OutputPrecision, bitPerfectRequested: () -> Boolean) : this(context,
@@ -107,6 +108,34 @@ class BitPerfectAudioSink private constructor(
         observation.usbRouteChanged = { if (bitPerfectRequested()) retryDirect = true }
     }
     private val processor = PsychoacousticAudioProcessor()
+    private val adaptiveMeter = if (observation.reportSignalPath) AdaptivePcmMeter() else null
+    private var adaptivePeriod: Any? = null
+    private var capturedInput: AdaptiveInput? = null
+
+    internal fun setAdaptivePeriod(period: Any?) {
+        if (adaptivePeriod != period) adaptiveMeter?.reset()
+        adaptivePeriod = period
+    }
+
+    private fun analyzePcm(buffer: ByteBuffer) {
+        val meter = adaptiveMeter ?: return
+        val target = AdaptiveAudioInput.capture?.takeIf { adaptivePeriod == it.periodUid && !tunneling }
+        if (target != capturedInput) {
+            if (target == null) meter.reset()
+            capturedInput = target
+        }
+        if (target == null) return
+        meter.capture(target, buffer, format.sampleRate, format.channelCount, format.pcmEncoding)
+        if (AdaptiveAudioInput.capture == target) AdaptiveAudioInput.latest = meter
+    }
+
+    private fun renderEffects(): AudioEffectsState {
+        val requested = PsychoacousticAudioProcessor.settings.get()
+        val adaptive = requested.adaptiveRender ?: return requested
+        return if (adaptiveMeter != null && !tunneling && adaptivePeriod == adaptive.input.periodUid &&
+            AdaptiveAudioInput.effectOwner == adaptive.input && AdaptiveAudioInput.current.value == adaptive.input) requested
+        else adaptive.manual
+    }
     private var format = Format.Builder().build()
     private var sourceFormat: Format? = null
     private var failedDirectFormat: String? = null
@@ -230,6 +259,8 @@ class BitPerfectAudioSink private constructor(
     }
 
     private fun applyConfiguration(inputFormat: Format, specifiedBufferSize: Int, outputChannels: IntArray?) {
+        adaptiveMeter?.reset()
+        capturedInput = null
         closeNative()
         directUnavailable = false
         retryDirect = false
@@ -381,8 +412,8 @@ class BitPerfectAudioSink private constructor(
         // Route loss changes only the sink. Drain the already-written native audio,
         // then continue at the next unconsumed PCM buffer without a queue/source reset.
         if (native != null && (!allowDirect() || directUnavailable ||
-            !bitPerfect && (PsychoacousticAudioProcessor.settings.get().isEnabled ||
-                PsychoacousticAudioProcessor.fullSpatialEnabled() || desiredEncoding() != native?.encoding)) && nativeInput == null) {
+            !bitPerfect && renderEffects().let { it.isEnabled ||
+                PsychoacousticAudioProcessor.fullSpatialEnabled(it) || desiredEncoding() != native?.encoding }) && nativeInput == null) {
             if (hasPendingData()) return false
             val position = getCurrentPositionUs(false)
             closeNative(); directUnavailable = false
@@ -403,9 +434,13 @@ class BitPerfectAudioSink private constructor(
             if (pending != null) {
                 check(pendingInput === buffer)
             } else {
-                val processed = if (!bitPerfect && processor.isProcessing && buffer.hasRemaining()) {
-                    processor.queueInput(buffer)
-                    processor.output
+                val processed = if (!bitPerfect && !bitPerfectRequested() && buffer.hasRemaining()) {
+                    analyzePcm(buffer)
+                    val effects = renderEffects()
+                    if (processor.isProcessingFor(effects)) {
+                        processor.queueInputFor(buffer, effects)
+                        processor.output
+                    } else buffer
                 } else buffer
                 pending = outputConverter.convert(processed, format.pcmEncoding, sharedEncoding)
                 pendingEncoding = sharedEncoding
@@ -429,6 +464,7 @@ class BitPerfectAudioSink private constructor(
         }
         val frameSize = Util.getPcmFrameSize(lease.encoding, format.channelCount)
         if (nativeInput == null) {
+            if (!bitPerfect && !bitPerfectRequested()) analyzePcm(buffer)
             nativeInput = buffer
             if (startUs == C.TIME_UNSET) startUs = presentationTimeUs.coerceAtLeast(0L)
             val expectedUs = startUs + bytesWritten / frameSize * 1_000_000L / format.sampleRate
@@ -537,6 +573,7 @@ class BitPerfectAudioSink private constructor(
     }
     override fun getSkipSilenceEnabled() = if (native != null) false else shared.getSkipSilenceEnabled()
     override fun flush() {
+        adaptiveMeter?.reset()
         native?.track?.let { it.pause(); it.flush() }
         val configuration = pendingConfiguration
         pendingConfiguration = null
@@ -558,8 +595,9 @@ class BitPerfectAudioSink private constructor(
     }
     private var lastProcessingState = -1
     private fun publishProcessingState() {
-        val eq = !bitPerfect && PsychoacousticAudioProcessor.settings.get().isEnabled
-        val spatial = !bitPerfect && PsychoacousticAudioProcessor.fullSpatialEnabled() && format.channelCount == 2
+        val state = renderEffects()
+        val eq = !bitPerfect && state.isEnabled && state.adaptiveRender?.original != true
+        val spatial = !bitPerfect && PsychoacousticAudioProcessor.fullSpatialEnabled(state) && format.channelCount == 2
         val key = (if (eq) 1 else 0) or (if (spatial) 2 else 0) or (if (sharedSkipSilence) 4 else 0)
         if (lastProcessingState == key) return
         lastProcessingState = key
@@ -577,10 +615,11 @@ class BitPerfectAudioSink private constructor(
         native = null
     }
     override fun reset() {
+        setAdaptivePeriod(null)
         pendingConfiguration = null; closeNative(); observation.detach(); processor.reset(); resetCounters()
         shared.reset(); sharedConfigured = false; sharedDraining = false
     }
-    override fun release() { pendingConfiguration = null; closeNative(); observation.detach(); processor.reset(); shared.release() }
+    override fun release() { setAdaptivePeriod(null); pendingConfiguration = null; closeNative(); observation.detach(); processor.reset(); shared.release() }
 
     private data class DirectLease(val track: AudioTrack, val bufferBytes: Int, val encoding: Int,
         val clear: () -> Unit, val approved: () -> Boolean)

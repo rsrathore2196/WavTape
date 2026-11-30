@@ -14,7 +14,8 @@ internal data class SmartEqFeatures(
     val bpm: Double? = null,
     val production: String? = null,
     val channelCount: Int? = null,
-    val sampleRate: Int? = null
+    val sampleRate: Int? = null,
+    val codec: String? = null
 )
 
 @androidx.annotation.OptIn(UnstableApi::class)
@@ -26,14 +27,15 @@ internal object SmartEqMetadata {
         mutable.update { it?.takeIf { info -> info.first == trackId } }
     }
 
-    fun accept(trackId: String, metadata: Metadata?, channelCount: Int = 0, sampleRate: Int = 0) {
+    fun accept(trackId: String, metadata: Metadata?, channelCount: Int = 0, sampleRate: Int = 0, codec: String? = null) {
         val features = (read(metadata) ?: SmartEqFeatures()).copy(
-            channelCount = channelCount.takeIf { it > 0 }, sampleRate = sampleRate.takeIf { it > 0 })
+            channelCount = channelCount.takeIf { it > 0 }, sampleRate = sampleRate.takeIf { it > 0 },
+            codec = codec?.takeIf { it.matches(Regex("audio/[a-z0-9.+-]{1,36}")) })
         mutable.update { prior ->
             val previous = prior?.takeIf { it.first == trackId }?.second
             val current = SmartEqFeatures(features.genre ?: previous?.genre, features.bpm ?: previous?.bpm,
                 features.production ?: previous?.production, features.channelCount ?: previous?.channelCount,
-                features.sampleRate ?: previous?.sampleRate)
+                features.sampleRate ?: previous?.sampleRate, features.codec ?: previous?.codec)
             current.takeUnless { it == SmartEqFeatures() }?.let { trackId to it }
         }
     }

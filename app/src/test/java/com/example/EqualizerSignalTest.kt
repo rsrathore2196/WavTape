@@ -22,7 +22,7 @@ import org.robolectric.annotation.Config
 class EqualizerSignalTest {
     private fun base() = AudioEffectsState(isEnabled = true,
         bands = listOf(60, 230, 910, 3600, 14000).mapIndexed { i, f -> BandState(i.toShort(), f, 0) })
-    private fun preset(name: String) = AudioEffectsManager.presetState(base(), name)
+    private fun preset(name: String) = AudioEffectsManager.presetState(AudioEffectsState(isEnabled = true), name)
     @After fun reset() { PsychoacousticAudioProcessor.settings.set(AudioEffectsState()); PsychoacousticAudioProcessor.spatialEnabled = false }
     private fun processor(rate: Int = 48000, channels: Int = 2, encoding: Int = C.ENCODING_PCM_FLOAT) =
         PsychoacousticAudioProcessor().apply { configure(AudioProcessor.AudioFormat(rate, channels, encoding)); flush() }
@@ -66,16 +66,24 @@ class EqualizerSignalTest {
     }
 
     @Test fun enablingABoostDoesNotIntroduceAnAbruptPreampVolumeStep() {
-        PsychoacousticAudioProcessor.settings.set(preset("Bass Booster"))
-        val eq = processor()
-        val input = ByteBuffer.allocateDirect(4096 * 8).order(ByteOrder.LITTLE_ENDIAN).apply {
-            repeat(4096 * 2) { putFloat(.4f) }; flip()
+        val steady = AudioEffectsState(isEnabled = true).let { state ->
+            state.copy(bands = state.bands.map { if (it.centerFreqHz == 160) it.copy(levelMb = -15) else it })
         }
-        eq.queueInput(input)
-        val output = eq.output.order(ByteOrder.LITTLE_ENDIAN)
-        val left = output.float; val right = output.float
-        assertEquals("Start the gain transition smoothly at the buffer boundary", .4f, left, .02f)
-        assertEquals(left, right, 0f)
+        fun firstSample(next: AudioEffectsState): Float {
+            PsychoacousticAudioProcessor.settings.set(steady)
+            val eq = processor()
+            eq.queueInput(tone(1000.0, amplitude = .4)); eq.output
+            PsychoacousticAudioProcessor.settings.set(next)
+            eq.queueInput(ByteBuffer.allocateDirect(8).order(ByteOrder.LITTLE_ENDIAN).apply {
+                putFloat(.4f); putFloat(.4f); flip()
+            })
+            val output = eq.output.order(ByteOrder.LITTLE_ENDIAN)
+            val left = output.float
+            assertEquals(left, output.float, 0f)
+            return left
+        }
+        assertEquals("A preset change on an active EQ should ramp the gain", firstSample(steady),
+            firstSample(preset(EqualizerPresets.DEEP_BASS_CLEAN.name)), .03f)
     }
 
     private fun gainDb(state: AudioEffectsState, frequency: Double): Double {
@@ -92,11 +100,15 @@ class EqualizerSignalTest {
     }
 
     @Test fun presetsHaveAudibleIntendedContoursWithoutTheOldSummedBoostVolumePenalty() {
-        assertTrue(gainDb(preset("Bass Booster"), 60.0) - gainDb(preset("Bass Booster"), 910.0) > 3)
-        assertTrue(gainDb(preset("Vocal & Podcast"), 3600.0) - gainDb(preset("Vocal & Podcast"), 60.0) > 3)
-        assertTrue(gainDb(preset("Treble Reducer"), 14000.0) - gainDb(preset("Treble Reducer"), 910.0) < -2)
-        assertTrue("EDM bass must not be unnecessarily attenuated by unrelated treble boosts",
-            gainDb(preset("Electronic / EDM"), 60.0) in -1.0..0.1)
+        val deep = preset(EqualizerPresets.DEEP_BASS_CLEAN.name)
+        val voice = preset(EqualizerPresets.VOCAL_CLARITY.name)
+        val air = preset(EqualizerPresets.TREBLE_AIR.name)
+        val electronic = preset(EqualizerPresets.ELECTRONIC.name)
+        assertTrue(gainDb(deep, 63.0) - gainDb(deep, 1000.0) > 3)
+        assertTrue(gainDb(voice, 1600.0) - gainDb(voice, 63.0) > 3)
+        assertTrue(gainDb(air, 10000.0) - gainDb(air, 630.0) > 2)
+        assertTrue("The electronic preset should retain low-end emphasis against the lower midrange",
+            gainDb(electronic, 63.0) - gainDb(electronic, 400.0) > 1)
     }
 
     @Test fun everyPresetIsFiniteAndBoundedAcrossSourceRatesAndSurroundChannelsRemainIsolated() {
@@ -129,7 +141,7 @@ class EqualizerSignalTest {
             return bytes(eq.output)
         }
         assertArrayEquals(render(base().copy(isEnabled = false)), render(preset("Crystal Clarity").copy(isEnabled = false)))
-        val gaming = preset("Gaming & Spatial")
+        val gaming = preset(EqualizerPresets.TREBLE_AIR.name).copy(virtualizerStrength = 420)
         assertArrayEquals(render(gaming.copy(virtualizerStrength = 0)), render(gaming))
         PsychoacousticAudioProcessor.spatialEnabled = false
         assertFalse(render(gaming.copy(virtualizerStrength = 0)).contentEquals(render(gaming)))

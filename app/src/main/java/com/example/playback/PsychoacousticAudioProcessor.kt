@@ -60,6 +60,9 @@ class PsychoacousticAudioProcessor : BaseAudioProcessor() {
     private var lastState: AudioEffectsState? = null
     private var lastSpatialEnabled = false
     private var equalizing = false
+    private var adaptiveWet = 1f
+    private var mixTarget = 1f
+    private var adaptiveMixing = false
 
     // 15-band (or dynamic band count) EQ biquads + smooth control-rate targets
     private var eqFilters = emptyArray<Biquad>()
@@ -110,6 +113,7 @@ class PsychoacousticAudioProcessor : BaseAudioProcessor() {
     // The sink may skip queueInput during bypass. Synchronize & clear history here
     // so re-enabling cannot resurrect stale samples.
     internal val isProcessing: Boolean get() = synchronize(settings.get())
+    internal fun isProcessingFor(state: AudioEffectsState) = synchronize(state)
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
         if (inputAudioFormat.encoding !in intArrayOf(
@@ -152,6 +156,9 @@ class PsychoacousticAudioProcessor : BaseAudioProcessor() {
         lastState = null
         lastSpatialEnabled = false
         equalizing = false
+        adaptiveWet = 1f
+        mixTarget = 1f
+        adaptiveMixing = false
         spatial.configure(inputAudioFormat.sampleRate, channels)
     }
 
@@ -203,18 +210,38 @@ class PsychoacousticAudioProcessor : BaseAudioProcessor() {
         dcYPrev.fill(0.0)
     }
 
-    private fun synchronize(state: AudioEffectsState): Boolean {
-        val spatialRequested = fullSpatialEnabled(state)
-        spatial.setEnabled(spatialRequested)
+    private fun synchronize(requested: AudioEffectsState): Boolean {
         val rate = inputAudioFormat.sampleRate.coerceAtLeast(8000)
         val nyquistLimit = rate * 0.45
-        val active = state.isEnabled && (
+        fun hasEffects(state: AudioEffectsState, spatialRequested: Boolean) = state.isEnabled && (
             state.bands.any { it.levelMb.toInt() != 0 && it.centerFreqHz > 0 && it.centerFreqHz < nyquistLimit } ||
                 state.crystalClarityEnabled ||
                 state.bassBoostStrength > 0 ||
                 state.loudnessGainMb > 0 ||
                 (state.virtualizerStrength > 0 && !spatialRequested && inputAudioFormat.channelCount == 2)
             )
+        val previous = lastState
+        val requestedSpatial = fullSpatialEnabled(requested)
+        val requestedActive = hasEffects(requested, requestedSpatial)
+        val oldOwner = previous?.adaptiveRender?.input
+        val newOwner = requested.adaptiveRender?.input
+        val stale = oldOwner != null && oldOwner != AdaptiveAudioInput.current.value
+        // Never carry filter history or a blend from a previous recording/seek into this one.
+        if (stale) {
+            resetDspState()
+            equalizing = false
+            adaptiveWet = if (newOwner == null) 1f else 0f
+        } else if (!equalizing && newOwner != null && previous?.adaptiveRender == null) {
+            adaptiveWet = 0f
+        }
+        val fadingOut = !stale && oldOwner != null && newOwner == null && !requestedActive &&
+            !requestedSpatial && adaptiveWet > 0f
+        val state = if (fadingOut) requireNotNull(previous) else requested
+        val spatialRequested = fullSpatialEnabled(state)
+        spatial.setEnabled(spatialRequested)
+        mixTarget = if (fadingOut || state.adaptiveRender?.original == true) 0f else 1f
+        adaptiveMixing = fadingOut || newOwner != null || (!stale && adaptiveWet < 1f && requestedActive)
+        val active = if (state === requested) requestedActive else hasEffects(state, spatialRequested)
         if (!active) {
             if (equalizing) {
                 resetDspState()
@@ -401,8 +428,9 @@ class PsychoacousticAudioProcessor : BaseAudioProcessor() {
         return maxBoostDb
     }
 
-    override fun queueInput(inputBuffer: ByteBuffer) {
-        val state = settings.get()
+    override fun queueInput(inputBuffer: ByteBuffer) = queueInputFor(inputBuffer, settings.get())
+
+    internal fun queueInputFor(inputBuffer: ByteBuffer, state: AudioEffectsState) {
         val processing = synchronize(state)
         val frameBytes = inputAudioFormat.bytesPerFrame
         val frames = inputBuffer.remaining() / frameBytes
@@ -429,6 +457,11 @@ class PsychoacousticAudioProcessor : BaseAudioProcessor() {
         val rate = inputAudioFormat.sampleRate.coerceAtLeast(8000).toDouble()
 
         repeat(frames) {
+            if (adaptiveMixing && adaptiveWet != mixTarget) {
+                val step = rampPerFrame * .4f
+                adaptiveWet = if (adaptiveWet < mixTarget) minOf(mixTarget, adaptiveWet + step)
+                    else maxOf(mixTarget, adaptiveWet - step)
+            }
             if (equalizing) {
                 if (currentClarityWet < targetClarityWet) {
                     currentClarityWet = min(targetClarityWet, currentClarityWet + rampPerFrame)
@@ -445,7 +478,9 @@ class PsychoacousticAudioProcessor : BaseAudioProcessor() {
             }
 
             if (channels == 2) {
-                spatial.process(read(inputBuffer), read(inputBuffer))
+                val inputLeft = read(inputBuffer)
+                val inputRight = read(inputBuffer)
+                spatial.process(inputLeft, inputRight)
                 var left = spatial.left
                 var right = spatial.right
                 if (equalizing) {
@@ -528,12 +563,13 @@ class PsychoacousticAudioProcessor : BaseAudioProcessor() {
                     left = softSaturate(left)
                     right = softSaturate(right)
                 }
-                write(output, left)
-                write(output, right)
+                write(output, if (adaptiveMixing) inputLeft + (left - inputLeft) * adaptiveWet else left)
+                write(output, if (adaptiveMixing) inputRight + (right - inputRight) * adaptiveWet else right)
             } else {
                 var peak = 0f
                 for (ch in 0 until channels) {
-                    var sample = read(inputBuffer)
+                    val input = read(inputBuffer)
+                    var sample = input
                     if (equalizing) {
                         val dc = sample.toDouble() - dcXPrev[ch] + dcBlockerR * dcYPrev[ch]
                         dcXPrev[ch] = sample.toDouble()
@@ -570,7 +606,7 @@ class PsychoacousticAudioProcessor : BaseAudioProcessor() {
                     } else {
                         sample = softSaturate(sample)
                     }
-                    write(output, sample)
+                    write(output, if (adaptiveMixing) input + (sample - input) * adaptiveWet else sample)
                 }
             }
         }

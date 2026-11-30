@@ -58,11 +58,16 @@ data class AudioEffectsState(
     val userPresets: List<EqPreset> = emptyList(),
     val audioSessionId: Int = 0,
     val smartAdjustActive: Boolean = false,
-    internal val smartSpatialOverride: Boolean = false
+    internal val smartSpatialOverride: Boolean = false,
+    internal val adaptiveRender: AdaptiveRender? = null
 ) {
     fun isUserPreset(name: String): Boolean =
         userPresets.any { it.name.equals(name, ignoreCase = true) }
 }
+
+@ConsistentCopyVisibility
+data class AdaptiveRender internal constructor(internal val input: AdaptiveInput, internal val manual: AudioEffectsState,
+    internal val original: Boolean)
 
 internal fun defaultEqBands(): List<BandState> = EQ_BAND_FREQS_HZ.mapIndexed { index, freq ->
     BandState(
@@ -88,6 +93,8 @@ object AudioEffectsManager {
     private var manual = AudioEffectsState()
     private var smartEnabled = false
     private var smartProfile: SmartEqProfile? = null
+    private var smartInput: AdaptiveInput? = null
+    private var smartOriginal = false
     private data class Request(val revision: Long, val state: AudioEffectsState, val save: AudioEffectsState?)
     private val commands = Channel<Unit>(Channel.CONFLATED)
     private val effectsScope = CoroutineScope(SupervisorJob() + Dispatchers.IO).also { scope ->
@@ -115,17 +122,24 @@ object AudioEffectsManager {
 
     private fun publishDesired() {
         revision++
-        _effectsState.value = (smartProfile?.applyTo(manual) ?: manual).copy(smartAdjustActive = smartEnabled)
+        val adaptive = smartInput?.takeIf { smartProfile != null }?.let { AdaptiveRender(it, manual, smartOriginal) }
+        val effective = smartProfile?.applyTo(manual) ?: manual
+        _effectsState.value = effective.copy(smartAdjustActive = smartEnabled, adaptiveRender = adaptive,
+            smartSpatialOverride = adaptive?.original ?: effective.smartSpatialOverride)
         commands.trySend(Unit)
     }
 
     internal fun manualConfiguration() = synchronized(stateLock) { manual }
 
-    internal fun setSmartAdjustment(enabled: Boolean, profile: SmartEqProfile?) = synchronized(stateLock) {
+    internal fun setSmartAdjustment(enabled: Boolean, profile: SmartEqProfile?, input: AdaptiveInput? = null,
+        original: Boolean = false) = synchronized(stateLock) {
         val next = profile.takeIf { enabled }
-        if (smartEnabled == enabled && smartProfile == next) return@synchronized
+        val target = input.takeIf { next != null }
+        if (smartEnabled == enabled && smartProfile == next && smartInput == target && smartOriginal == original) return@synchronized
         smartEnabled = enabled
         smartProfile = next
+        smartInput = target
+        smartOriginal = original
         publishDesired()
     }
 
@@ -183,7 +197,8 @@ object AudioEffectsManager {
 
     internal fun restoreConfiguration(configuration: AudioEffectsState) {
         updateDesired(persistSettings = false, allowWhileSmart = true) {
-            configuration.copy(audioSessionId = it.audioSessionId, smartAdjustActive = false, smartSpatialOverride = false)
+            configuration.copy(audioSessionId = it.audioSessionId, smartAdjustActive = false, smartSpatialOverride = false,
+                adaptiveRender = null)
         }
     }
 
@@ -343,8 +358,9 @@ object AudioEffectsManager {
                 val processing = !it.directApproved && !it.bitPerfectBypassActive
                 it.copy(
                     clarityEnabled = request.state.crystalClarityEnabled && processing,
-                    eqActive = request.state.isEnabled && processing,
-                    dspActive = processing && (request.state.isEnabled || it.spatialActive || it.skipSilenceActive)
+                    eqActive = request.state.isEnabled && processing && request.state.adaptiveRender?.original != true,
+                    dspActive = processing && (request.state.isEnabled && request.state.adaptiveRender?.original != true ||
+                        it.spatialActive || it.skipSilenceActive)
                 )
             }
             return true

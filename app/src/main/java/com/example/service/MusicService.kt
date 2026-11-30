@@ -880,6 +880,30 @@ class MusicService : MediaLibraryService() {
                 // precision, allowing live changes without recreating the decoder.
                 out.add(object : androidx.media3.exoplayer.audio.MediaCodecAudioRenderer(context, codecAdapterFactory,
                     mediaCodecSelector, enableDecoderFallback, eventHandler, eventListener, audioSink) {
+                    private val analysisPeriods = LinkedHashMap<Pair<Long, Long>, Any>()
+
+                    override fun onStreamChanged(formats: Array<Format>, startPositionUs: Long, offsetUs: Long,
+                        mediaPeriodId: androidx.media3.exoplayer.source.MediaSource.MediaPeriodId) {
+                        if (reportSignalPath) {
+                            analysisPeriods[offsetUs to startPositionUs] = mediaPeriodId.periodUid
+                            if (analysisPeriods.size > 12) analysisPeriods.remove(analysisPeriods.keys.first())
+                        }
+                        super.onStreamChanged(formats, startPositionUs, offsetUs, mediaPeriodId)
+                    }
+
+                    override fun onOutputStreamOffsetUsChanged(offsetUs: Long) {
+                        super.onOutputStreamOffsetUsChanged(offsetUs)
+                        if (reportSignalPath) {
+                            val period = analysisPeriods[offsetUs to getOutputStreamStartPositionUs()]
+                            (audioSink as? com.example.playback.BitPerfectAudioSink)?.setAdaptivePeriod(period)
+                        }
+                    }
+
+                    override fun onDisabled() {
+                        analysisPeriods.clear()
+                        (audioSink as? com.example.playback.BitPerfectAudioSink)?.setAdaptivePeriod(null)
+                        super.onDisabled()
+                    }
                     override fun getMediaFormat(format: Format, codecMimeType: String, codecMaxInputSize: Int,
                         codecOperatingRate: Float): android.media.MediaFormat =
                         super.getMediaFormat(format, codecMimeType, codecMaxInputSize, codecOperatingRate).apply {
@@ -1063,6 +1087,12 @@ class MusicService : MediaLibraryService() {
         com.example.playback.SleepTimerManager.attach(this, player)
 
         // 4. Audio Effects & Equalizer real-time pipeline (attached on active playback session)
+        fun selectAdaptiveInput(discontinuity: Boolean = false) {
+            val period = player.currentPeriodIndex
+            val timeline = player.currentTimeline
+            val uid = if (period in 0 until timeline.periodCount) timeline.getUidOfPeriod(period) else null
+            com.example.playback.AdaptiveAudioInput.select(player.currentMediaItem?.mediaId, uid, discontinuity)
+        }
         player.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
             override fun onLoadStarted(
                 eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime,
@@ -1079,7 +1109,9 @@ class MusicService : MediaLibraryService() {
             ) {
                 val item = currentAudioEventItem(player, eventTime) ?: return
                 markAudioStartup(item, StartupStage.FORMAT_READY)
-                com.example.playback.SmartEqMetadata.accept(item.mediaId, format.metadata, format.channelCount, format.sampleRate)
+                selectAdaptiveInput()
+                com.example.playback.SmartEqMetadata.accept(item.mediaId, format.metadata, format.channelCount, format.sampleRate,
+                    format.sampleMimeType)
                 com.example.playback.PsychoacousticAudioProcessor.spatialEnabled = spatialRequested &&
                     !com.example.playback.DolbyAtmosSupport.isAtmosMime(format.sampleMimeType)
                 val uri = item.localConfiguration?.uri ?: return
@@ -1201,6 +1233,7 @@ class MusicService : MediaLibraryService() {
                 }
             }
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                selectAdaptiveInput()
                 com.example.playback.SmartEqMetadata.select(mediaItem?.mediaId)
                 val entry = mediaItem?.mediaMetadata?.extras?.getLong("playlist_entry_id", 0L) ?: 0L
                 val occurrence = mediaItem?.let { "${it.mediaId}:${if (entry > 0L) "entry:$entry" else "index:${player.currentMediaItemIndex}"}" }
@@ -1318,6 +1351,8 @@ class MusicService : MediaLibraryService() {
             }
 
             override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+                selectAdaptiveInput(reason == Player.DISCONTINUITY_REASON_SEEK || reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT ||
+                    reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION)
                 if (listeningBeforeDiscontinuity == null) listeningBeforeDiscontinuity = oldPosition
                 if (reason == Player.DISCONTINUITY_REASON_SEEK && headlessTransition == null &&
                     oldPosition.mediaItem?.mediaId == newPosition.mediaItem?.mediaId &&
@@ -1531,6 +1566,7 @@ class MusicService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
+        com.example.playback.AdaptiveAudioInput.select(null, null)
         exoPlayer?.currentMediaItem?.mediaId?.let { app.repository.cancelLosslessDiscovery(it, archiveSelectionVersion) }
         PlaybackDiagnostics.markStartup(audioStartupTrace, StartupStage.CANCELLED)
         volumeObserver?.let(contentResolver::unregisterContentObserver)

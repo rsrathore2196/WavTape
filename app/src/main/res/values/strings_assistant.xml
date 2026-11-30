@@ -2,7 +2,7 @@
 <resources>
     <string name="assistant_name">WavTape Ai</string>
     <string name="assistant_configure">Configure WavTape Ai</string>
-    <string name="assistant_description">Connect Google AI Studio for recommendations, lyrics translation, listening insights, and Smart Auto EQ.</string>
+    <string name="assistant_description">Connect Google AI Studio for recommendations, lyrics translation, listening insights, and Adaptive Sound.</string>
     <string name="assistant_key">Google AI Studio API key</string>
     <string name="assistant_connect">Connect</string>
     <string name="assistant_replace">Replace key</string>
