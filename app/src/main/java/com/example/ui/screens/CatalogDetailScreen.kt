@@ -13,6 +13,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import com.example.R
 import com.example.ui.util.landscapeContentBounds
+import com.example.ui.util.landscapeSafeHorizontalPadding
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
@@ -167,9 +168,10 @@ fun CatalogDetailScreen(state: CatalogDetailState, player: PlayerUiState, onBack
         is CatalogDestination.Genre -> target.genre
     }
     LazyColumn(state = list, modifier = Modifier.fillMaxSize().testTag("catalog_detail_list").background(colors.scaffoldBackground)
-        .then(if (state.destination is CatalogDestination.Artist || state.destination is CatalogDestination.Album) Modifier
+        .then(if (state.destination is CatalogDestination.Artist) Modifier
+            else if (state.destination is CatalogDestination.Album) Modifier.landscapeSafeHorizontalPadding(landscape)
             else Modifier.landscapeContentBounds(landscape).statusBarsPadding()).bouncyOverscroll(),
-        contentPadding = PaddingValues(bottom = if (landscape) 192.dp else 180.dp)) {
+        contentPadding = PaddingValues(bottom = if (landscape) 140.dp else 180.dp)) {
         item("header") {
             when (val dest = state.destination) {
                 is CatalogDestination.Artist -> {
@@ -237,7 +239,7 @@ fun CatalogDetailScreen(state: CatalogDetailState, player: PlayerUiState, onBack
         }
         state.artistProfile?.let { profile ->
             item("artist_stats") {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
+                Row(Modifier.fillMaxWidth().landscapeSafeHorizontalPadding(landscape).padding(horizontal = 20.dp, vertical = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     ArtistStatistic("Subscribers", profile.subscriberCount, Modifier.weight(1f))
                     ArtistStatistic(if (profile.monthlyListeners.contains("audience", true)) "Monthly audience" else "Monthly listeners",
@@ -246,7 +248,7 @@ fun CatalogDetailScreen(state: CatalogDetailState, player: PlayerUiState, onBack
             }
             if (profile.description.isNotBlank()) item("artist_about") {
                 var expanded by remember(profile.artist.id) { mutableStateOf(false) }
-                Column(Modifier.fillMaxWidth().padding(20.dp)) {
+                Column(Modifier.fillMaxWidth().landscapeSafeHorizontalPadding(landscape).padding(20.dp)) {
                     Text("About", color = colors.textPrimary, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(8.dp))
                     Text(profile.description, color = colors.textSecondary, maxLines = if (expanded) Int.MAX_VALUE else 5,
@@ -305,7 +307,9 @@ fun CatalogDetailScreen(state: CatalogDetailState, player: PlayerUiState, onBack
                         )
                     }
                 } else null,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
+                modifier = Modifier
+                    .then(if (state.destination is CatalogDestination.Artist) Modifier.landscapeSafeHorizontalPadding(landscape) else Modifier)
+                    .padding(horizontal = 20.dp, vertical = 4.dp)
             )
         }
         if (state.loading) item("loading") { Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) {
@@ -336,7 +340,7 @@ private fun ArtistProfileHeader(artist: CatalogArtist) {
     Box(Modifier.fillMaxWidth().height(height).testTag("artist_profile_header")) {
         ArtistPortrait(artist, Modifier.matchParentSize().playerArtworkEdgeBlend(true), targetSize = 1200,
             backgroundColor = colors.scaffoldBackground)
-        Column(Modifier.align(Alignment.BottomStart).padding(horizontal = 24.dp, vertical = 12.dp)) {
+        Column(Modifier.align(Alignment.BottomStart).landscapeSafeHorizontalPadding(landscape).padding(horizontal = 24.dp, vertical = 12.dp)) {
             Text("ARTIST", color = colors.textMuted, style = MaterialTheme.typography.labelMedium)
             Text(localizedCatalogText(artist.name), color = colors.textPrimary, style = MaterialTheme.typography.headlineLarge,
                 fontWeight = FontWeight.ExtraBold, maxLines = 2, overflow = TextOverflow.Ellipsis,
@@ -484,14 +488,58 @@ private fun ArtistStatistic(label: String, rawValue: String, modifier: Modifier)
     }
 }
 
-/** Full-bleed official album artwork; alpha edges reveal the same page canvas. */
+/** Full-bleed official album artwork in portrait; compact horizontal banner in landscape. */
 @Composable
 private fun AlbumProfileHeader(album: CatalogAlbum,
     tracks: List<MusicTrack>, collectionComplete: Boolean) {
     val colors = LocalAppColors.current
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val title = remember(album.title) { CollectionPageMetadata.title(album.title, "Untitled album") }
     val subtitle = remember(album) { CollectionPageMetadata.albumSubtitle(album) }
     val summary = remember(tracks, collectionComplete) { CollectionPageMetadata.trackSummary(tracks, collectionComplete) }
+    if (landscape) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(horizontal = 24.dp, vertical = 14.dp)
+                .testTag("album_profile_header"),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            AsyncImage(
+                model = rememberOptimizedImageRequest(album.image, targetSize = 600),
+                contentDescription = title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(132.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(colors.cardBackgroundElevated)
+                    .testTag("album_profile_artwork")
+            )
+            Spacer(Modifier.width(20.dp))
+            Column(Modifier.weight(1f)) {
+                Text("ALBUM", color = colors.textMuted, style = MaterialTheme.typography.labelMedium)
+                CollectionTitleRow(title, MaterialTheme.typography.headlineMedium, "album_profile_name")
+                if (subtitle.isNotBlank()) {
+                    Text(
+                        subtitle,
+                        color = colors.textSecondary,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Text(
+                    summary,
+                    color = colors.primaryAccent,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
+            }
+        }
+        return
+    }
     Column(Modifier.fillMaxWidth()) {
         Box(
             Modifier

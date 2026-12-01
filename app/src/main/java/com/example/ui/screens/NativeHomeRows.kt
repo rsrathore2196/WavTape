@@ -21,7 +21,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import android.content.res.Configuration
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -53,10 +55,12 @@ internal val HomeShelfTrackHeight = 62.4.dp
 @Composable
 internal fun QuickPicksRow(tracks: List<MusicTrack>, state: LazyListState, playing: String?, artworkPlaceholder: Color,
     foreground: Color, muted: Color, contentInset: Dp, play: (MusicTrack, List<MusicTrack>) -> Unit) {
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val pages = remember(tracks) { tracks.take(QUICK_PICKS_TRACK_LIMIT).chunked(QUICK_PICKS_ROWS) }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val nextPagePeek = if (pages.size > 1) 20.dp else 0.dp
-        val pageWidth = (maxWidth - contentInset * 2 - nextPagePeek).coerceAtLeast(0.dp)
+        val baseWidth = (maxWidth - contentInset * 2 - nextPagePeek).coerceAtLeast(0.dp)
+        val pageWidth = if (landscape) minOf(baseWidth, 420.dp) else baseWidth
         LazyRow(state = state, flingBehavior = rememberSnapFlingBehavior(state, SnapPosition.Start),
             modifier = Modifier.testTag("native_quick_picks_grid"),
             contentPadding = PaddingValues(start = contentInset, end = contentInset + nextPagePeek),

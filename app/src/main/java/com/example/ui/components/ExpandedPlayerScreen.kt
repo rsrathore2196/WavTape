@@ -70,6 +70,8 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -77,12 +79,16 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import com.example.ui.util.landscapeSafeHorizontalPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -803,12 +809,17 @@ fun ExpandedPlayerScreen(
                 // LANDSCAPE DEDICATED TWO-PANE LAYOUT
                 LandscapeLyricsExpansion(
                     expansion = lyricsExpansion,
+                    fullScreenArt = isFullScreenArt,
                     modifier = Modifier
                         .fillMaxSize()
-                        .statusBarsPadding()
-                        .navigationBarsPadding()
-                        .padding(start = if (isFullScreenArt) 0.dp else 24.dp, end = 24.dp,
-                            top = if (isFullScreenArt) 0.dp else 6.dp, bottom = if (isFullScreenArt) 0.dp else 6.dp)
+                        .then(
+                            if (isFullScreenArt) Modifier
+                            else Modifier
+                                .statusBarsPadding()
+                                .navigationBarsPadding()
+                                .landscapeSafeHorizontalPadding(true)
+                                .padding(start = 24.dp, end = 24.dp, top = 6.dp, bottom = 6.dp)
+                        )
                 ) {
                     // LEFT PANE: Full-screen or square artwork, and lyrics.
                     SharedTransitionLayout(
@@ -822,7 +833,17 @@ fun ExpandedPlayerScreen(
                                 .graphicsLayer { clip = false }
                         ) { isLyricsActive ->
                             if (isLyricsActive) {
-                                Column(Modifier.fillMaxSize().padding(horizontal = if (isFullScreenArt) 24.dp else 0.dp)) {
+                                val lyricsHorizontalInsets = if (isFullScreenArt) {
+                                    Modifier
+                                        .statusBarsPadding()
+                                        .windowInsetsPadding(
+                                            WindowInsets.safeDrawing.only(
+                                                if (lyricsExpanded) WindowInsetsSides.Horizontal else WindowInsetsSides.Start
+                                            )
+                                        )
+                                        .padding(start = 24.dp, end = if (lyricsExpanded) 24.dp else 16.dp)
+                                } else Modifier
+                                Column(Modifier.fillMaxSize().then(lyricsHorizontalInsets)) {
                                     Row(Modifier.fillMaxWidth().onSizeChanged { lyricsHeaderHeight = it.height }.padding(vertical = 8.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -861,16 +882,17 @@ fun ExpandedPlayerScreen(
                                 Spacer(Modifier.weight(1f))
                                 }
                             } else {
-                                Box(
+                                BoxWithConstraints(
                                     modifier = Modifier.fillMaxSize(),
                                     contentAlignment = Alignment.Center
                                 ) {
+                                    val squareCardSize = minOf(maxHeight * 0.92f, maxWidth)
                                     // Preserve the square card when full-screen artwork is disabled.
                                     PlayerArtworkFlipCard(
                                         reflectionBounds = artworkBlendBounds.takeUnless { keepArtworkReflection },
                                         modifier = Modifier
                                             .then(if (isFullScreenArt) Modifier.fillMaxSize()
-                                                else Modifier.fillMaxHeight(0.92f).aspectRatio(1f))
+                                                else Modifier.size(squareCardSize))
                                             .sharedElement(rememberSharedContentState("lyrics_artwork_${track.id}"),
                                                 animatedVisibilityScope = this@AnimatedContent,
                                                 boundsTransform = { _, _ -> tween(lyricsArtworkDurationMs, easing = LyricsSharedEasing) })
@@ -911,7 +933,14 @@ fun ExpandedPlayerScreen(
                                                 modifier = Modifier
                                                     .fillMaxSize()
                                                     .graphicsLayer { rotationY = 180f }
-                                                    .padding(14.dp),
+                                                    .then(
+                                                        if (isFullScreenArt) Modifier
+                                                            .statusBarsPadding()
+                                                            .navigationBarsPadding()
+                                                            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Start))
+                                                            .padding(horizontal = 24.dp, vertical = 14.dp)
+                                                        else Modifier.padding(14.dp)
+                                                    ),
                                                 contentAlignment = Alignment.Center
                                             ) {
                                                 Column(
@@ -1024,7 +1053,21 @@ fun ExpandedPlayerScreen(
                             showTranslation = lyricsTextState.active == com.example.data.remote.LyricsTextTransformer.Mode.TRANSLATE,
                             viewportAnimating = lyricsPresentationAnimating,
                             lyricsOffsetMs = lyricsOffsetMs,
-                            modifier = Modifier.fillMaxSize().padding(horizontal = if (isFullScreenArt) 24.dp else 0.dp).padding(top = lyricsHeaderInset),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .then(
+                                    if (isFullScreenArt) Modifier
+                                        .statusBarsPadding()
+                                        .then(if (expandedLyricsVisible) Modifier else Modifier.navigationBarsPadding())
+                                        .windowInsetsPadding(
+                                            WindowInsets.safeDrawing.only(
+                                                if (lyricsExpanded) WindowInsetsSides.Horizontal else WindowInsetsSides.Start
+                                            )
+                                        )
+                                        .padding(start = 24.dp, end = if (lyricsExpanded) 24.dp else 16.dp)
+                                    else Modifier
+                                )
+                                .padding(top = lyricsHeaderInset),
                             visible = showLyrics, contentAnimating = lyricsContentAnimating, active = isScreenVisible
                         )
                     }
@@ -1033,7 +1076,14 @@ fun ExpandedPlayerScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxHeight()
-                            .padding(vertical = if (isFullScreenArt) 6.dp else 0.dp)
+                            .then(
+                                if (isFullScreenArt) Modifier
+                                    .statusBarsPadding()
+                                    .navigationBarsPadding()
+                                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.End))
+                                    .padding(start = 12.dp, end = 24.dp, top = 6.dp, bottom = 6.dp)
+                                else Modifier
+                            )
                             .playerMorphExpandedControls()
                             .graphicsLayer {
                                 alpha = 1f - lyricsExpansion.value
@@ -1539,7 +1589,15 @@ fun ExpandedPlayerScreen(
                         }
                     }
                     if (expandedLyricsVisible) Column(
-                        modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(
+                                if (isFullScreenArt) Modifier
+                                    .navigationBarsPadding()
+                                    .landscapeSafeHorizontalPadding(true)
+                                    .padding(start = 24.dp, end = 24.dp, bottom = 12.dp)
+                                else Modifier.padding(bottom = 12.dp)
+                            )
                             .graphicsLayer { alpha = lyricsExpansion.value }
                             .then(if (!lyricsExpanded) Modifier.clearAndSetSemantics { } else Modifier)
                     ) {
@@ -2568,6 +2626,7 @@ private fun Modifier.swipeDownToMinimizePlayer(enabled: () -> Boolean, onMinimiz
 @Composable
 private fun LandscapeLyricsExpansion(
     expansion: State<Float>,
+    fullScreenArt: Boolean = false,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
@@ -2575,8 +2634,9 @@ private fun LandscapeLyricsExpansion(
         val width = constraints.maxWidth
         val height = constraints.maxHeight
         val fraction = expansion.value.coerceIn(0f, 1f)
-        val gap = 24.dp.roundToPx()
-        val normalLeft = ((width - gap).coerceAtLeast(0) / 2.15f).roundToInt()
+        val gap = if (fullScreenArt) 0 else 24.dp.roundToPx()
+        val normalLeft = if (fullScreenArt) (width * 0.50f).roundToInt()
+            else ((width - gap).coerceAtLeast(0) / 2.15f).roundToInt()
         val normalRight = (width - gap - normalLeft).coerceAtLeast(0)
         val footer = measurables[2].measure(Constraints(maxWidth = width, maxHeight = height))
         val footerHeight = (footer.height * fraction).roundToInt()
@@ -2862,36 +2922,51 @@ internal fun PlayerCoverArtwork(request: ImageRequest, modifier: Modifier = Modi
 internal fun Modifier.playerArtworkEdgeBlend(enabled: Boolean, imageAspectRatio: Float? = null, fadeRightEdge: Boolean = false): Modifier = if (!enabled) this else
     graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
         .drawWithCache {
-            // Alpha only: preserve the center's original pixels, without a black,
-            // white or theme-colored overlay. Cache one mask for the image bounds.
-            // Leave a transparent margin at each actual image boundary, then
-            // use a smooth ramp with zero slope at both ends. Linear fades ended
-            // abruptly against contrasting artwork and exposed a horizontal seam.
-            val stops = ArrayList<Pair<Float, Color>>(52)
-            val rectangular = imageAspectRatio != null
-            val fade = if (rectangular) 0.06f else 0.22f
-            val margin = if (rectangular) 0f else 0.02f
-            for (i in 0..24) {
-                val t = i / 24f
-                val alpha = t * t * (3f - 2f * t)
-                stops += (margin + t * fade) to Color.White.copy(alpha = alpha)
-            }
-            for (i in 0..24) {
-                val t = i / 24f
-                val alpha = 1f - t * t * (3f - 2f * t)
-                stops += (1f - margin - fade + t * fade) to Color.White.copy(alpha = alpha)
-            }
-            // Fit bounds can be much shorter than the square/fullscreen host.
-            // Apply the fade at the actual rectangle, not at the host's margins.
-            val imageHeight = imageAspectRatio?.let { minOf(size.height, size.width / it) } ?: size.height
-            val top = (size.height - imageHeight) / 2f
-            val edges = Brush.verticalGradient(*stops.toTypedArray(), startY = top, endY = top + imageHeight)
-            val rightEdge = if (fadeRightEdge) Brush.horizontalGradient(
-                0f to Color.White, 0.78f to Color.White, 1f to Color.Transparent) else null
-            onDrawWithContent {
-                drawContent()
-                drawRect(edges, blendMode = BlendMode.DstIn)
-                rightEdge?.let { drawRect(it, blendMode = BlendMode.DstIn) }
+            // In landscape full-screen mode (fadeRightEdge == true), keep top, bottom, and left
+            // edges 100% full-bleed with zero gaps and blend smoothly only along the right seam.
+            if (fadeRightEdge) {
+                val rightStops = ArrayList<Pair<Float, Color>>(28)
+                rightStops += 0f to Color.White
+                rightStops += 0.78f to Color.White
+                for (i in 0..24) {
+                    val t = i / 24f
+                    val alpha = 1f - t * t * (3f - 2f * t)
+                    rightStops += (0.78f + t * 0.22f) to Color.White.copy(alpha = alpha)
+                }
+                val rightEdge = Brush.horizontalGradient(*rightStops.toTypedArray(), startX = 0f, endX = size.width)
+                onDrawWithContent {
+                    drawContent()
+                    drawRect(rightEdge, blendMode = BlendMode.DstIn)
+                }
+            } else {
+                // Alpha only: preserve the center's original pixels, without a black,
+                // white or theme-colored overlay. Cache one mask for the image bounds.
+                // Leave a transparent margin at each actual image boundary, then
+                // use a smooth ramp with zero slope at both ends. Linear fades ended
+                // abruptly against contrasting artwork and exposed a horizontal seam.
+                val stops = ArrayList<Pair<Float, Color>>(52)
+                val rectangular = imageAspectRatio != null
+                val fade = if (rectangular) 0.06f else 0.22f
+                val margin = if (rectangular) 0f else 0.02f
+                for (i in 0..24) {
+                    val t = i / 24f
+                    val alpha = t * t * (3f - 2f * t)
+                    stops += (margin + t * fade) to Color.White.copy(alpha = alpha)
+                }
+                for (i in 0..24) {
+                    val t = i / 24f
+                    val alpha = 1f - t * t * (3f - 2f * t)
+                    stops += (1f - margin - fade + t * fade) to Color.White.copy(alpha = alpha)
+                }
+                // Fit bounds can be much shorter than the square/fullscreen host.
+                // Apply the fade at the actual rectangle, not at the host's margins.
+                val imageHeight = imageAspectRatio?.let { minOf(size.height, size.width / it) } ?: size.height
+                val top = (size.height - imageHeight) / 2f
+                val edges = Brush.verticalGradient(*stops.toTypedArray(), startY = top, endY = top + imageHeight)
+                onDrawWithContent {
+                    drawContent()
+                    drawRect(edges, blendMode = BlendMode.DstIn)
+                }
             }
         }
 

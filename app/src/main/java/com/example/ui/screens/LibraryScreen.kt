@@ -14,6 +14,7 @@ import androidx.compose.ui.platform.LocalDensity
 import com.example.ui.util.landscapeContentBounds
 import com.example.ui.util.landscapePlaylistColumns
 import com.example.ui.util.landscapePlaylistTileWidth
+import com.example.ui.util.landscapeSafeHorizontalPadding
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -247,7 +248,10 @@ internal fun LibraryScreen(
             }
         }
     }) { headerInsets ->
-    BoxWithConstraints(Modifier.fillMaxSize().clipToBounds(), contentAlignment = Alignment.TopCenter) {
+    BoxWithConstraints(
+        Modifier.fillMaxSize().landscapeSafeHorizontalPadding(landscape).clipToBounds(),
+        contentAlignment = Alignment.TopCenter
+    ) {
         val libraryHeader: @Composable () -> Unit = {
             Column(modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 10.dp)) {
                 Box(Modifier.fillMaxWidth().testTag("library_tabs")) {
@@ -302,7 +306,7 @@ internal fun LibraryScreen(
         } else ImageConfig.PLAYLIST_HEADER_SIZE
         if (selectedTab == 1) {
             Column(Modifier.fillMaxWidth().widthIn(max = 640.dp)
-                .landscapeContentBounds(landscape, maxWidthDp = null).fillMaxSize()
+                .then(if (landscape) Modifier.fillMaxSize() else Modifier)
                 .padding(top = headerInsets.calculateTopPadding()).testTag("library_screen")) {
                 libraryHeader()
                 ListeningStatsScreen(period, { period = it }, { selectedTab = 0 }, onTrackClick, onOpenArtist,
@@ -315,10 +319,10 @@ internal fun LibraryScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 640.dp)
-                .landscapeContentBounds(landscape, maxWidthDp = null)
+                .then(if (landscape) Modifier.fillMaxSize() else Modifier)
                 .bouncyOverscroll()
                 .testTag("library_screen"),
-            contentPadding = PaddingValues(top = headerInsets.calculateTopPadding(), bottom = if (landscape) 192.dp else 150.dp)
+            contentPadding = PaddingValues(top = headerInsets.calculateTopPadding(), bottom = if (landscape) 140.dp else 150.dp)
         ) {
         item { libraryHeader() }
 

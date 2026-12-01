@@ -19,7 +19,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import com.example.ui.util.landscapeContentBounds
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
@@ -140,109 +142,162 @@ fun TrackInfoScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(colors.scaffoldBackground)
+            .landscapeContentBounds(landscape)
             .testTag("track_info_screen")
             .bouncyOverscroll(),
-        contentPadding = PaddingValues(bottom = if (landscape) 192.dp else 180.dp)
+        contentPadding = PaddingValues(bottom = if (landscape) 140.dp else 180.dp)
     ) {
-        // Full-bleed cover artwork merged seamlessly into the page background
+        // Full-bleed cover artwork in portrait; compact horizontal header in landscape
         item("track_info_header") {
-            Column(Modifier.fillMaxWidth()) {
-                Box(
+            var squareCoverFailed by remember(track.id, metadata.coverUrl) { mutableStateOf(false) }
+            val verifiedSquareUrl = metadata.coverUrl.takeIf {
+                !squareCoverFailed &&
+                    it.isNotBlank() &&
+                    (metadata.hasVerifiedSquareCover || TrackMetadataResolver.isLikelySquareAudioCoverUrl(it))
+            }
+            val fallbackCoverUrl = track.coverUrl.ifBlank { metadata.coverUrl }
+            val displayCoverUrl = verifiedSquareUrl ?: fallbackCoverUrl
+            val artworkRequest = remember(context, track.id, displayCoverUrl, verifiedSquareUrl) {
+                val base = buildOptimizedImageRequest(
+                    context = context,
+                    url = displayCoverUrl,
+                    targetSize = ImageConfig.PLAYER_SCREEN_SIZE,
+                    track = track,
+                    crossfadeEnabled = true,
+                    requireSquareSongArtwork = verifiedSquareUrl != null,
+                    allowVideoFallback = verifiedSquareUrl == null
+                )
+                if (verifiedSquareUrl != null && fallbackCoverUrl.isNotBlank() && fallbackCoverUrl != verifiedSquareUrl) {
+                    base.newBuilder()
+                        .listener(onError = { _, _ -> squareCoverFailed = true })
+                        .build()
+                } else {
+                    base
+                }
+            }
+            if (landscape) {
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(colors.scaffoldBackground)
-                        .testTag("track_info_header")
+                        .statusBarsPadding()
+                        .padding(horizontal = 24.dp, vertical = 14.dp)
+                        .testTag("track_info_header"),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    val artworkModifier = if (landscape) {
-                        Modifier
-                            .fillMaxWidth()
-                            .height(280.dp)
-                    } else {
-                        Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(1f)
-                    }
-                    var squareCoverFailed by remember(track.id, metadata.coverUrl) { mutableStateOf(false) }
-                    val verifiedSquareUrl = metadata.coverUrl.takeIf {
-                        !squareCoverFailed &&
-                            it.isNotBlank() &&
-                            (metadata.hasVerifiedSquareCover || TrackMetadataResolver.isLikelySquareAudioCoverUrl(it))
-                    }
-                    val fallbackCoverUrl = track.coverUrl.ifBlank { metadata.coverUrl }
-                    val displayCoverUrl = verifiedSquareUrl ?: fallbackCoverUrl
-                    val artworkRequest = remember(context, track.id, displayCoverUrl, verifiedSquareUrl) {
-                        val base = buildOptimizedImageRequest(
-                            context = context,
-                            url = displayCoverUrl,
-                            targetSize = ImageConfig.PLAYER_SCREEN_SIZE,
-                            track = track,
-                            crossfadeEnabled = true,
-                            requireSquareSongArtwork = verifiedSquareUrl != null,
-                            allowVideoFallback = verifiedSquareUrl == null
-                        )
-                        if (verifiedSquareUrl != null && fallbackCoverUrl.isNotBlank() && fallbackCoverUrl != verifiedSquareUrl) {
-                            base.newBuilder()
-                                .listener(onError = { _, _ -> squareCoverFailed = true })
-                                .build()
-                        } else {
-                            base
-                        }
-                    }
                     AsyncImage(
                         model = artworkRequest,
                         contentDescription = metadata.title,
-                        contentScale = if (landscape || verifiedSquareUrl != null) ContentScale.Crop else ContentScale.Fit,
-                        modifier = artworkModifier
-                            .testTag("track_info_artwork")
-                            .headerArtworkEdgeBlend(
-                                topFade = 0.10f,
-                                bottomFade = 0.10f,
-                                topMargin = 0.01f,
-                                bottomMargin = 0.02f
-                            )
-                    )
-                }
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 24.dp, vertical = 12.dp)
-                ) {
-                    Text(
-                        text = "TRACK INFO",
-                        color = colors.textMuted,
-                        style = MaterialTheme.typography.labelMedium
-                    )
-                    Text(
-                        text = metadata.title,
-                        color = colors.textPrimary,
-                        style = MaterialTheme.typography.headlineLarge,
-                        fontWeight = FontWeight.ExtraBold,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis,
+                        contentScale = ContentScale.Crop,
                         modifier = Modifier
-                            .padding(top = 4.dp)
-                            .testTag("track_info_title")
+                            .size(132.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(colors.cardBackgroundElevated)
+                            .testTag("track_info_artwork")
                     )
-                    if (summaryLine.isNotBlank()) {
+                    Spacer(Modifier.width(20.dp))
+                    Column(Modifier.weight(1f)) {
                         Text(
-                            text = summaryLine,
-                            color = colors.primaryAccent,
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(top = 6.dp)
+                            text = "TRACK INFO",
+                            color = colors.textMuted,
+                            style = MaterialTheme.typography.labelMedium
                         )
+                        Text(
+                            text = metadata.title,
+                            color = colors.textPrimary,
+                            style = MaterialTheme.typography.headlineMedium,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("track_info_title")
+                        )
+                        if (summaryLine.isNotBlank()) {
+                            Text(
+                                text = summaryLine,
+                                color = colors.primaryAccent,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(top = 6.dp)
+                            )
+                        }
+                        if (resolveRemoteMetadata && !metadata.isEnriched) {
+                            LinearProgressIndicator(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 10.dp)
+                                    .height(2.dp)
+                                    .clip(CircleShape),
+                                color = colors.primaryAccent,
+                                trackColor = colors.cardBorder.copy(alpha = 0.3f)
+                            )
+                        }
                     }
-                    if (resolveRemoteMetadata && !metadata.isEnriched) {
-                        LinearProgressIndicator(
+                }
+            } else {
+                Column(Modifier.fillMaxWidth()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(colors.scaffoldBackground)
+                            .testTag("track_info_header")
+                    ) {
+                        AsyncImage(
+                            model = artworkRequest,
+                            contentDescription = metadata.title,
+                            contentScale = if (verifiedSquareUrl != null) ContentScale.Crop else ContentScale.Fit,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(top = 10.dp)
-                                .height(2.dp)
-                                .clip(CircleShape),
-                            color = colors.primaryAccent,
-                            trackColor = colors.cardBorder.copy(alpha = 0.3f)
+                                .aspectRatio(1f)
+                                .testTag("track_info_artwork")
+                                .headerArtworkEdgeBlend(
+                                    topFade = 0.10f,
+                                    bottomFade = 0.10f,
+                                    topMargin = 0.01f,
+                                    bottomMargin = 0.02f
+                                )
                         )
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp, vertical = 12.dp)
+                    ) {
+                        Text(
+                            text = "TRACK INFO",
+                            color = colors.textMuted,
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                        Text(
+                            text = metadata.title,
+                            color = colors.textPrimary,
+                            style = MaterialTheme.typography.headlineLarge,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .padding(top = 4.dp)
+                                .testTag("track_info_title")
+                        )
+                        if (summaryLine.isNotBlank()) {
+                            Text(
+                                text = summaryLine,
+                                color = colors.primaryAccent,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(top = 6.dp)
+                            )
+                        }
+                        if (resolveRemoteMetadata && !metadata.isEnriched) {
+                            LinearProgressIndicator(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 10.dp)
+                                    .height(2.dp)
+                                    .clip(CircleShape),
+                                color = colors.primaryAccent,
+                                trackColor = colors.cardBorder.copy(alpha = 0.3f)
+                            )
+                        }
                     }
                 }
             }

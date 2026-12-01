@@ -34,6 +34,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.sp
@@ -54,6 +55,7 @@ fun InfiniteRadioHeroCard(
     isRadioSession: Boolean = false,
     contentPadding: PaddingValues = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 12.dp),
     compactLayout: Boolean = false,
+    cardHeight: Dp = 240.dp,
     artworkResolver: suspend (MusicTrack) -> String? = ::resolveYouTubeHeroArtwork
 ) {
     val appColors = LocalAppColors.current
@@ -71,7 +73,7 @@ fun InfiniteRadioHeroCard(
 
     BoxWithConstraints(
         modifier.fillMaxWidth().padding(contentPadding)
-            .height(240.dp).shadow(if (glassEnabled) 14.dp else 6.dp, shape).clip(shape)
+            .height(cardHeight).shadow(if (glassEnabled) 14.dp else 6.dp, shape).clip(shape)
             .onSizeChanged { if (measuredSize != it) measuredSize = it }
             .testTag("infinite_radio_hero_card")
     ) {
@@ -117,7 +119,7 @@ fun InfiniteRadioHeroCard(
                 onSuccess = { artworkReady = true },
                 onError = { artworkReady = false },
                 contentDescription = null,
-                contentScale = ContentScale.FillBounds,
+                contentScale = if (compactLayout) ContentScale.Crop else ContentScale.FillBounds,
                 modifier = Modifier.fillMaxSize()
             )
         }
@@ -137,22 +139,22 @@ fun InfiniteRadioHeroCard(
             1f to Color.White.copy(alpha = 0.08f)
         )))
         Column(
-            Modifier.fillMaxSize().padding(horizontal = if (compactLayout) 16.dp else 20.dp,
-                vertical = if (compactLayout) 12.dp else 16.dp),
+            Modifier.fillMaxSize().padding(horizontal = if (compactLayout) 18.dp else 20.dp,
+                vertical = if (compactLayout) 14.dp else 16.dp),
             verticalArrangement = Arrangement.Bottom,
             horizontalAlignment = Alignment.Start
         ) {
-            Text(stringResource(R.string.infinite_radio), maxLines = if (compactLayout) 2 else Int.MAX_VALUE,
+            Text(stringResource(R.string.infinite_radio), maxLines = if (compactLayout) 1 else Int.MAX_VALUE,
                 overflow = if (compactLayout) androidx.compose.ui.text.style.TextOverflow.Ellipsis else androidx.compose.ui.text.style.TextOverflow.Clip,
                 style = MaterialTheme.typography.headlineMedium.copy(
-                color = foreground, fontWeight = FontWeight.Black, fontSize = 26.sp, shadow = textShadow
-            ).let { if (compactLayout) it.copy(lineHeight = 30.sp) else it })
+                color = foreground, fontWeight = FontWeight.Black, fontSize = if (compactLayout) 22.sp else 26.sp, shadow = textShadow
+            ).let { if (compactLayout) it.copy(lineHeight = 26.sp) else it })
             Spacer(Modifier.height(3.dp))
             Text(stringResource(R.string.radio_subtitle), maxLines = if (compactLayout) 2 else Int.MAX_VALUE,
                 overflow = if (compactLayout) androidx.compose.ui.text.style.TextOverflow.Ellipsis else androidx.compose.ui.text.style.TextOverflow.Clip,
                 style = MaterialTheme.typography.bodyMedium.copy(
                 color = foreground, fontWeight = FontWeight.Medium,
-                fontSize = 13.sp, lineHeight = 18.sp, shadow = textShadow
+                fontSize = if (compactLayout) 12.5.sp else 13.sp, lineHeight = if (compactLayout) 16.5.sp else 18.sp, shadow = textShadow
             ))
             Spacer(Modifier.height(if (compactLayout) 10.dp else 12.dp))
             val buttonShape = RoundedCornerShape(24.dp)
@@ -178,7 +180,7 @@ fun InfiniteRadioHeroCard(
                         role = Role.Button,
                         onClick = { artworkRequested = true; onPlayInfiniteRadio(seedTrack) }
                     )
-                    .padding(horizontal = if (compactLayout) 16.dp else 24.dp, vertical = 13.dp)
+                    .padding(horizontal = if (compactLayout) 18.dp else 24.dp, vertical = if (compactLayout) 10.dp else 13.dp)
                     .testTag("hero_play_infinite_radio_button"),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center

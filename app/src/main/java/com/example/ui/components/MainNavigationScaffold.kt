@@ -10,6 +10,7 @@ import androidx.compose.ui.res.stringResource
 
 import android.content.res.Configuration
 import androidx.compose.ui.platform.LocalConfiguration
+import com.example.ui.util.landscapeSafeHorizontalPadding
 
 import androidx.lifecycle.repeatOnLifecycle
 
@@ -587,14 +588,16 @@ fun MainNavigationScaffold(
                 val onMiniClick = remember { { isPlayerExpanded = true } }
                 val miniPositionProvider = remember(viewModel) { { viewModel.currentPosition } }
 
+                val isLandscapeScaffold = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
                 AdaptiveBottomControls(
-                    landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE,
+                    landscape = isLandscapeScaffold,
                     collapseProgress = dockProgress,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
                         .navigationBarsPadding()
-                        .padding(bottom = 12.dp),
+                        .landscapeSafeHorizontalPadding(isLandscapeScaffold)
+                        .padding(bottom = if (isLandscapeScaffold) 10.dp else 12.dp),
                     miniPlayer = {
                     // Retain the mini surface through the handoff, then stop its
                     // hidden marquee/effects while the expanded player is idle.

@@ -2,6 +2,8 @@ package com.example.ui.components
 
 import com.example.R
 
+import android.content.res.Configuration
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 
 import androidx.compose.foundation.background
@@ -34,9 +36,11 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.theme.LocalAppColors
+import com.example.ui.util.landscapeSafeHorizontalPadding
 
 internal val TabHeaderBaseColor = Color(0xFF101013)
 internal val TabHeaderLightBaseColor = Color(0xFFF8FAFD)
@@ -106,10 +110,22 @@ private fun GlassHeaderSurface(modifier: Modifier = Modifier, headerTag: String,
 @Composable
 private fun HomeHeaderContent(onOpenSettings: (() -> Unit)?) {
     val colors = LocalAppColors.current
-    Row(Modifier.widthIn(max = 640.dp).fillMaxWidth().statusBarsPadding()
-        .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 8.dp),
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    Row(
+        Modifier
+            .then(if (landscape) Modifier else Modifier.widthIn(max = 640.dp))
+            .fillMaxWidth()
+            .statusBarsPadding()
+            .landscapeSafeHorizontalPadding(landscape)
+            .padding(
+                start = 20.dp,
+                end = 20.dp,
+                top = if (landscape) 6.dp else 8.dp,
+                bottom = if (landscape) 6.dp else 8.dp
+            ),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
         AppDynamicLogo(Modifier.size(48.dp).testTag("home_header_logo"),
             primaryAccent = tabHeaderAccentColor(colors.primaryAccent, colors.isDark),
             secondaryAccent = tabHeaderAccentColor(colors.secondaryAccent, colors.isDark),
@@ -171,15 +187,40 @@ private fun HomeHeaderAction(icon: ImageVector, label: String, tag: String, onCl
 @Composable
 internal fun AccentPageHeader(title: String, subtitle: String, headerTag: String,
     actions: @Composable RowScope.() -> Unit = {}) {
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     GlassHeaderSurface(headerTag = headerTag) {
-        Row(Modifier.widthIn(max = 640.dp).fillMaxWidth().statusBarsPadding()
-            .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(
+            Modifier
+                .then(if (landscape) Modifier else Modifier.widthIn(max = 640.dp))
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .landscapeSafeHorizontalPadding(landscape)
+                .padding(
+                    start = 20.dp,
+                    end = 20.dp,
+                    top = if (landscape) 6.dp else 8.dp,
+                    bottom = if (landscape) 6.dp else 8.dp
+                ),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
             Column(Modifier.weight(1f)) {
-                Text(title, color = LocalContentColor.current, style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.Black, letterSpacing = (-.6).sp, maxLines = 2)
-                Text(subtitle, color = LocalContentColor.current.copy(alpha = .90f),
-                    style = MaterialTheme.typography.bodySmall)
+                Text(
+                    title,
+                    color = LocalContentColor.current,
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = (-.6).sp,
+                    maxLines = if (landscape) 1 else 2,
+                    overflow = if (landscape) TextOverflow.Ellipsis else TextOverflow.Clip
+                )
+                Text(
+                    subtitle,
+                    color = LocalContentColor.current.copy(alpha = .90f),
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = if (landscape) 1 else Int.MAX_VALUE,
+                    overflow = if (landscape) TextOverflow.Ellipsis else TextOverflow.Clip
+                )
             }
             actions()
         }

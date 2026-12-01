@@ -115,26 +115,27 @@ class LandscapeScreensUiTest {
     }
 
     @Test @Config(qualifiers = "w740dp-h360dp-land")
-    fun landscapePutsSixActualRecentsBesideOneThirdHeroWithoutOverlap() {
+    fun landscapePutsFourActualRecentsBesideRectangularHeroWithoutOverlap() {
         showHome()
         val hero = rect("infinite_radio_hero_card")
         val grid = rect("landscape_recent_grid")
-        assertEquals(px(240f), hero.height, 1f)
-        assertEquals(px((widthDp - 56f) / 3f), hero.width, 1f)
+        val (expectedW, expectedH) = com.example.ui.util.landscapeHeroDimensions(widthDp - 40f, hasRecents = true)
+        assertEquals(px(expectedW), hero.width, 1f)
+        assertEquals(px(expectedH), hero.height, 1f)
+        assertTrue("Landscape hero card must have rectangular width > height", hero.width > hero.height)
         assertTrue(hero.right + px(15f) <= grid.left)
-        assertEquals(hero.top, grid.top, 1f)
-        for (index in 0..5) {
+        for (index in 0..3) {
             val cell = rect("habit_pill_recent-${index + 1}")
-            assertTrue(cell.left >= grid.left && cell.right <= grid.right + 1f)
-            assertTrue(cell.top >= grid.top && cell.bottom <= grid.bottom + 1f)
-            if (index % 3 > 0) assertTrue(rect("habit_pill_recent-$index").right < cell.left)
+            assertTrue(cell.left >= grid.left - 1f && cell.right <= grid.right + 1f)
+            assertTrue(cell.top >= grid.top - 1f && cell.bottom <= grid.bottom + 1f)
+            if (index % 2 > 0) assertTrue(rect("habit_pill_recent-$index").right < cell.left)
         }
         compose.onAllNodesWithText("Recently Played").assertCountEquals(1)
         compose.onNodeWithText("Pick up where you left off").assertIsDisplayed()
-        compose.onNodeWithTag("habit_pill_recent-7").assertDoesNotExist()
+        compose.onNodeWithTag("habit_pill_recent-5").assertDoesNotExist()
         compose.onNodeWithTag("habit_pill_recent-4").performClick()
         assertEquals(tracks[3], played)
-        assertEquals(tracks.take(6), queue)
+        assertEquals(tracks.take(4), queue)
         capture("home-landscape")
     }
 
@@ -152,22 +153,24 @@ class LandscapeScreensUiTest {
         val screen = rect("home_screen")
         val hero = rect("infinite_radio_hero_card")
         val recents = rect("landscape_recent_grid")
+        val (expectedW, expectedH) = com.example.ui.util.landscapeHeroDimensions(widthDp - 40f, hasRecents = true)
         assertEquals(0f, screen.left, 1f)
         assertEquals(px(widthDp.toFloat()), screen.width, 1f)
         assertEquals(px(20f), hero.left, 1f)
-        assertEquals(px((widthDp - 56f) / 3f), hero.width, 1f)
-        assertEquals(px(240f), hero.height, 1f)
+        assertEquals(px(expectedW), hero.width, 1f)
+        assertEquals(px(expectedH), hero.height, 1f)
+        assertTrue("Landscape hero card must be rectangular", hero.width > hero.height)
         assertTrue(hero.right < recents.left)
         assertEquals(px(widthDp - 20f), recents.right, 1f)
-        compose.onNodeWithTag("habit_pill_recent-6").assertIsDisplayed()
-        compose.onNodeWithTag("habit_pill_recent-7").assertDoesNotExist()
+        compose.onNodeWithTag("habit_pill_recent-4").assertIsDisplayed()
+        compose.onNodeWithTag("habit_pill_recent-5").assertDoesNotExist()
     }
 
     @Test @Config(qualifiers = "w600dp-h360dp-land")
-    fun narrowLandscapeUsesSixReadableRecentsBesideHero() {
+    fun narrowLandscapeUsesFourReadableRecentsBesideHero() {
         showHome()
-        compose.onNodeWithTag("habit_pill_recent-6").assertIsDisplayed()
-        compose.onNodeWithTag("habit_pill_recent-7").assertDoesNotExist()
+        compose.onNodeWithTag("habit_pill_recent-4").assertIsDisplayed()
+        compose.onNodeWithTag("habit_pill_recent-5").assertDoesNotExist()
         assertTrue(rect("habit_pill_recent-2").width >= px(120f))
         assertTrue(rect("habit_pill_recent-2").left > rect("habit_pill_recent-1").right)
         assertTrue(rect("habit_pill_recent-3").top > rect("habit_pill_recent-1").bottom)

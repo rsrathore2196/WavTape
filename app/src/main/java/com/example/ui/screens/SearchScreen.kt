@@ -27,6 +27,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -223,7 +224,7 @@ private fun GenreResultsPage(
 
     LazyColumn(state = list, modifier = modifier.fillMaxSize().background(colors.scaffoldBackground)
         .landscapeContentBounds(landscape, maxWidthDp = null).statusBarsPadding().bouncyOverscroll().testTag("genre_results_page"),
-        contentPadding = PaddingValues(bottom = if (landscape) 192.dp else 150.dp)) {
+        contentPadding = PaddingValues(bottom = if (landscape) 140.dp else 150.dp)) {
         item("genre_header", contentType = "header") {
             Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
@@ -521,7 +522,7 @@ fun SearchScreen(
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
     var searchFocused by remember { mutableStateOf(false) }
-    val exploreRows = remember(searchState.exploreCategories) {
+    val exploreItems = remember(searchState.exploreCategories) {
         // A pending restore is not an offline result. Publishing legacy pills
         // here first would replace/reflow the whole list when its index arrives.
         val raw = if (searchState.exploreCategories.isNotEmpty()) searchState.exploreCategories.map { it.title to it }
@@ -533,7 +534,7 @@ fun SearchScreen(
                 cleanTitle to (cat?.copy(title = cleanTitle) ?: cat)
             }
         }
-        orderExplorePills(cleaned).chunked(2)
+        orderExplorePills(cleaned)
     }
     var wasScreenActive by remember { mutableStateOf(isScreenActive) }
     LaunchedEffect(isScreenActive) {
@@ -649,16 +650,25 @@ fun SearchScreen(
                 stringResource(R.string.search_subtitle), "search_fixed_header")
         }
     ) { headerInsets ->
+        BoxWithConstraints(
+            modifier = if (landscape) {
+                Modifier.landscapeContentBounds(true, maxWidthDp = null)
+            } else {
+                Modifier
+                    .fillMaxSize()
+                    .widthIn(max = 640.dp)
+            }
+        ) {
+        val exploreColumns = if (!landscape) 2 else if (maxWidth >= 820.dp) 4 else 3
+        val exploreRows = remember(exploreItems, exploreColumns) { exploreItems.chunked(exploreColumns) }
         LazyColumn(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
-                .widthIn(max = 640.dp)
-                .landscapeContentBounds(landscape, maxWidthDp = null)
                 .clipToBounds()
                 .bouncyOverscroll()
                 .testTag("search_screen"),
-            contentPadding = PaddingValues(top = headerInsets.calculateTopPadding(), bottom = if (landscape) 192.dp else 150.dp)
+            contentPadding = PaddingValues(top = headerInsets.calculateTopPadding(), bottom = if (landscape) 140.dp else 150.dp)
         ) {
         // SEARCH INPUT BAR
         item(key = "search_input", contentType = "search_input") {
@@ -935,7 +945,7 @@ fun SearchScreen(
                 items(3, key = { "search_genres_loading_$it" }, contentType = { "genre_grid_row" }) { index ->
                     Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 5.dp)
                         .testTag("search_genres_loading_$index"), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        repeat(2) {
+                        repeat(exploreColumns) {
                             Box(Modifier.weight(1f).height(88.dp).clip(RoundedCornerShape(16.dp))
                                 .background(appColors.cardBackground))
                         }
@@ -954,36 +964,22 @@ fun SearchScreen(
                         .padding(horizontal = 20.dp, vertical = 5.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    val first = rowItems[0]
-                    ExploreGenreCard(
-                        genre = first.first,
-                        category = first.second,
-                        isSelected = if (first.second == null) searchState.selectedGenre.equals(first.first, ignoreCase = true)
-                            else searchState.selectedExploreCategory?.key == first.second?.key,
-                        onClick = {
-                            keyboardController?.hide()
-                            focusManager.clearFocus()
-                            if (first.second != null && onSelectExploreCategory != null) onSelectExploreCategory(first.second!!, false)
-                            else onSelectGenre(first.first)
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
-                    if (rowItems.size > 1) {
-                        val second = rowItems[1]
+                    rowItems.forEach { item ->
                         ExploreGenreCard(
-                            genre = second.first,
-                            category = second.second,
-                            isSelected = if (second.second == null) searchState.selectedGenre.equals(second.first, ignoreCase = true)
-                                else searchState.selectedExploreCategory?.key == second.second?.key,
+                            genre = item.first,
+                            category = item.second,
+                            isSelected = if (item.second == null) searchState.selectedGenre.equals(item.first, ignoreCase = true)
+                                else searchState.selectedExploreCategory?.key == item.second?.key,
                             onClick = {
                                 keyboardController?.hide()
                                 focusManager.clearFocus()
-                                if (second.second != null && onSelectExploreCategory != null) onSelectExploreCategory(second.second!!, false)
-                                else onSelectGenre(second.first)
+                                if (item.second != null && onSelectExploreCategory != null) onSelectExploreCategory(item.second!!, false)
+                                else onSelectGenre(item.first)
                             },
                             modifier = Modifier.weight(1f)
                         )
-                    } else {
+                    }
+                    repeat(exploreColumns - rowItems.size) {
                         Spacer(modifier = Modifier.weight(1f))
                     }
                 }
@@ -1638,6 +1634,7 @@ fun SearchScreen(
             }
             }
         }
+    }
     }
 }
 }

@@ -24,6 +24,7 @@ import com.example.data.repository.CatalogArtist
 import com.example.data.repository.CatalogDestination
 import androidx.compose.ui.platform.LocalConfiguration
 import com.example.ui.util.landscapeContentBounds
+import com.example.ui.util.landscapeHeroDimensions
 
 import com.example.ui.components.rememberVisibleInfiniteFloat
 
@@ -396,7 +397,7 @@ fun HomeScreenContent(
                     translationY = contentOffset() + boundaryOffset()
                 }
                 .testTag("home_screen"),
-            contentPadding = PaddingValues(top = headerInset, bottom = if (landscape) 192.dp else 180.dp)
+            contentPadding = PaddingValues(top = headerInset, bottom = if (landscape) 140.dp else 180.dp)
         ) {
             // Greeting belongs to the scrolling feed, below the fixed app header.
             item(key = "header_bar", contentType = "greeting") {
@@ -415,7 +416,8 @@ fun HomeScreenContent(
                 }
                 val glowRadius = with(LocalDensity.current) { 9.dp.toPx() }
                 Column(
-                    modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 12.dp)
+                    modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp,
+                        top = if (landscape) 8.dp else 12.dp, bottom = if (landscape) 8.dp else 12.dp)
                         .testTag("home_greeting")
                 ) {
                     Text(
@@ -452,7 +454,7 @@ fun HomeScreenContent(
                         seed = effectiveHeroSeed, currentPlayingId = currentPlayingId, isPlaying = isPlaying,
                         isLoading = isRadioLoading, isRadioSession = isRadioSession,
                         recentTracks = if (hasRecent) (history?.tracks ?: pillsCardTracks)
-                            .takeIf { it.size >= RECENTLY_PLAYED_CARD_LIMIT }?.take(6).orEmpty() else emptyList(),
+                            .takeIf { it.size >= RECENTLY_PLAYED_CARD_LIMIT }?.take(RECENTLY_PLAYED_CARD_LIMIT).orEmpty() else emptyList(),
                         onPlayRadio = { onPlayInfiniteRadio?.invoke(it) }, onTrackClick = onTrackClick)
                 } else {
                 InfiniteRadioHeroCard(
@@ -735,25 +737,31 @@ private fun LandscapeHomeOverview(seed: MusicTrack?, currentPlayingId: String?, 
     isLoading: Boolean, isRadioSession: Boolean, recentTracks: List<MusicTrack>,
     onPlayRadio: (MusicTrack?) -> Unit, onTrackClick: (MusicTrack, List<MusicTrack>) -> Unit) {
     val colors = LocalAppColors.current
+    val visibleRecents = remember(recentTracks) { recentTracks.take(RECENTLY_PLAYED_CARD_LIMIT) }
     BoxWithConstraints(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 12.dp)
         .testTag("landscape_home_overview")) {
-        val heroWidth = ((maxWidth - 16.dp).coerceAtLeast(0.dp) / 3f)
-        val recentColumns = if (maxWidth - heroWidth - 16.dp >= 412.dp) 3 else 2
+        val (heroWidthDp, heroHeightDp) = landscapeHeroDimensions(maxWidth.value, hasRecents = visibleRecents.isNotEmpty())
+        val heroWidth = heroWidthDp.dp
+        val heroHeight = heroHeightDp.dp
         val radio: @Composable () -> Unit = {
             InfiniteRadioHeroCard(seed, currentPlayingId, isPlaying, isLoading, onPlayRadio,
                 modifier = Modifier.width(heroWidth), isRadioSession = isRadioSession,
-                contentPadding = PaddingValues(0.dp), compactLayout = true)
+                contentPadding = PaddingValues(0.dp), compactLayout = true, cardHeight = heroHeight)
         }
-        if (recentTracks.isEmpty()) Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) { radio() }
-        else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        if (visibleRecents.isEmpty()) Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) { radio() }
+        else Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(20.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             radio()
-            Column(Modifier.weight(1f).heightIn(min = 240.dp).testTag("landscape_recent_grid"),
+            Column(Modifier.weight(1f).heightIn(min = heroHeight).testTag("landscape_recent_grid"),
                 verticalArrangement = Arrangement.Center) {
                 Text(stringResource(R.string.recently_played), style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold,
                     fontSize = 18.sp, color = colors.textPrimary))
                 HomeShelfSubtitle(stringResource(R.string.home_recently_played_subtitle), colors.textMuted)
-                Spacer(Modifier.height(8.dp))
-                RecentTrackGrid(recentTracks, recentColumns, currentPlayingId, colors.cardBorder,
+                Spacer(Modifier.height(10.dp))
+                RecentTrackGrid(visibleRecents, 2, currentPlayingId, colors.cardBorder,
                     colors.textPrimary, colors.textMuted, onTrackClick)
             }
         }
