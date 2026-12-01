@@ -118,8 +118,8 @@ class CollectionHeaderUiTest {
     @Test @Config(qualifiers = "w740dp-h400dp-land")
     fun landscapePlaylistCentersTheDownloadWithWorkingPlaybackActions() {
         showPlaylist()
-        assertTitleAction("playlist_profile_name", "playlist_detail_screen")
-        assertPlaylistTitleActions()
+        assertTitleAction("playlist_profile_name", "playlist_profile_header")
+        assertPlaylistTitleActions("playlist_profile_header", rightMarginDp = 0f)
         compose.onNodeWithContentDescription("Play all").assertIsDisplayed().performClick()
         compose.onNodeWithContentDescription("Shuffle").assertIsDisplayed().performClick()
         capture("playlist_detail_screen", "playlist-landscape")
@@ -175,14 +175,14 @@ class CollectionHeaderUiTest {
         compose.onNodeWithTag("download_collection").performScrollTo().assertIsDisplayed()
     }
 
-    private fun assertPlaylistTitleActions() {
+    private fun assertPlaylistTitleActions(containerTag: String = "playlist_detail_screen", rightMarginDp: Float = 24f) {
         compose.onNodeWithTag("playlist_profile_name").performScrollTo()
         compose.onAllNodesWithTag("edit_playlist_name_button").assertCountEquals(1)
         compose.onAllNodesWithTag("delete_playlist_button").assertCountEquals(1)
         val title = compose.onNodeWithTag("playlist_profile_name").fetchSemanticsNode().boundsInRoot
         val edit = compose.onNodeWithTag("edit_playlist_name_button").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val delete = compose.onNodeWithTag("delete_playlist_button").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        val page = compose.onNodeWithTag("playlist_detail_screen").fetchSemanticsNode().boundsInRoot
+        val container = compose.onNodeWithTag(containerTag).fetchSemanticsNode().boundsInRoot
         val density = context.resources.displayMetrics.density
         assertTrue(edit.left >= title.right)
         assertEquals(title.center.y, edit.center.y, 1f)
@@ -192,7 +192,7 @@ class CollectionHeaderUiTest {
         assertEquals(edit.width, edit.height, .5f)
         assertEquals(delete.width, delete.height, .5f)
         assertEquals(10f * density, delete.left - edit.right, 1f)
-        assertEquals("Management buttons use the title row's right margin", 24f * density, page.right - delete.right, 1f)
+        assertEquals("Management buttons use the title row's right margin", rightMarginDp * density, container.right - delete.right, 1f)
     }
 
     private fun assertTitleAction(titleTag: String, screenTag: String) {
@@ -217,7 +217,7 @@ class CollectionHeaderUiTest {
         assertEquals(shuffle.width, shuffle.height, .5f)
         assertEquals(play.center.y, action.center.y, 1f)
         assertEquals(play.center.y, shuffle.center.y, 1f)
-        assertEquals("The complete group has equal page margins", screen.center.x, (shuffle.left + action.right) / 2f, 1f)
+        assertEquals("The complete group is centered in its header", screen.center.x, (shuffle.left + action.right) / 2f, 1f)
         assertEquals(12f * density, play.left - shuffle.right, 1f)
         assertEquals(12f * density, action.left - play.right, 1f)
         compose.onNodeWithText("PLAY ALL").assertDoesNotExist()

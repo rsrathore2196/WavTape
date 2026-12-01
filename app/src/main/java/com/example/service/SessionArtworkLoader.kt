@@ -24,6 +24,7 @@ import com.example.data.remote.resolveYouTubePlayerCoverOnDemand
 import com.example.ui.util.cachedPlayerCover
 import com.example.ui.util.isSquareArtworkDimensions
 import com.example.ui.util.providerArtworkUrl
+import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.MoreExecutors
 import com.google.common.util.concurrent.SettableFuture
@@ -62,8 +63,10 @@ internal class SessionArtworkLoader(
         }
         val renderedCover = cachedPlayerCover(track)?.url
         val key = playerCoverLookupIdentity(track)
-        lastSong?.takeIf { it.identity == key && !it.future.isCancelled &&
-            (!it.future.isDone || it.preferredCover == renderedCover) }?.let { return it.future }
+        lastSong?.takeIf { request ->
+            request.identity == key && !request.future.isCancelled && (!request.future.isDone ||
+                request.preferredCover == renderedCover && runCatching { Futures.getDone(request.future) }.isSuccess)
+        }?.let { return it.future }
         lastSong?.future?.cancel(false)
         val future = loadAsync { result ->
             val cover = renderedCover ?: withTimeoutOrNull(12_000L) {

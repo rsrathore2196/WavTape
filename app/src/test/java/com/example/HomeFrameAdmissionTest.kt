@@ -75,7 +75,8 @@ class HomeFrameAdmissionTest {
         val player = PlaybackManager(app, repository)
         val store = ViewModelStore()
         val calls = AtomicInteger()
-        fun song(n: Int) = MusicTrack("yt_${NativeFeedFixtures.id(n)}", "Song $n", "Singer $n", "Album", 120_000, "", "")
+        fun song(n: Int) = MusicTrack("yt_${NativeFeedFixtures.id(n)}", "Song $n", "Singer $n", "Album", 120_000, "", "",
+            primaryArtists = listOf("Singer $n"))
         var noise: Job? = null
         try {
             db.musicDao().insertOrUpdateTrack(TrackEntity.fromMusicTrack(song(1)))
@@ -106,6 +107,7 @@ class HomeFrameAdmissionTest {
             val vm = ViewModelProvider(store, factory)[HomeViewModel::class.java]
             vm.onHomeFrameDrawn(); vm.setHomeVisible(true)
             withTimeout(5_000) { vm.serverShelves.first { it.size == 4 } }
+            vm.onHomeFrameDrawn(withTimeout(5_000) { vm.initialHomePreparedAt.filterNotNull().first() })
             val initial = SystemClock.elapsedRealtime()
             val ready = withTimeoutOrNull(5_000) {
                 vm.mostListenedArtists.first { it.isNotEmpty() }

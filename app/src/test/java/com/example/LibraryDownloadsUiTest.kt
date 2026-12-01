@@ -113,7 +113,21 @@ class LibraryDownloadsUiTest {
 
 
     @Test @Config(qualifiers = "w740dp-h600dp-land")
-    fun landscapePinnedCardsRetainTheCustomPlaylistTileSize() = checkLayout(DarkAppColors, "landscape")
+    fun landscapeQuickAccessTilesShareTheSameRowAndImportWorks() {
+        var imported = 0
+        showLibrary { imported++ }
+        val liked = compose.onNodeWithTag("open_liked_songs").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val downloads = compose.onNodeWithTag("open_downloads").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val import = compose.onNodeWithTag("import_playlist_banner_card").assertIsDisplayed()
+        val importedCard = import.fetchSemanticsNode().boundsInRoot
+        assertTrue(liked.right < downloads.left && downloads.right < importedCard.left)
+        assertEquals(liked.top, downloads.top, .5f)
+        assertEquals(liked.top, importedCard.top, .5f)
+        assertEquals(liked.width, downloads.width, 1f)
+        assertEquals(liked.width, importedCard.width, 1f)
+        import.performClick()
+        assertEquals(1, imported)
+    }
 
     private fun checkLayout(colors: AppThemeColors, name: String) {
         var imported = 0

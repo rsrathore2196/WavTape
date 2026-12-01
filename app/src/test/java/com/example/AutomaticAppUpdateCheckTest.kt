@@ -15,9 +15,12 @@ import com.example.updater.UpdateInfo
 import com.example.updater.UpdateStatus
 import java.io.IOException
 import java.time.Duration
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -85,11 +88,46 @@ class AutomaticAppUpdateCheckTest {
         assertEquals(2, checks.get())
     }
 
+    @Test fun aNewLaunchShowsAnUpdateWhenItJoinsAnInFlightPeriodicCheck() {
+        BackgroundWorkCoordinator.firstFrameRendered()
+        val calls = AtomicInteger()
+        val periodicStarted = CountDownLatch(1)
+        val finishPeriodic = CountDownLatch(1)
+        val lookup = {
+            if (calls.incrementAndGet() == 2) {
+                periodicStarted.countDown()
+                check(finishPeriodic.await(10, TimeUnit.SECONDS))
+            }
+            update
+        }
+        try {
+            compose.runOnUiThread { AppUpdateManager.onForeground(context, "first-launch", lookup) }
+            waitFor { AppUpdateManager.updateStatus.value == update }
+            compose.runOnUiThread { AppUpdateManager.dismissForSession() }
+
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMinutes(31))
+            compose.runOnUiThread { AppUpdateManager.onForeground(context, "first-launch", lookup) }
+            waitFor { periodicStarted.count == 0L }
+            compose.runOnUiThread {
+                AppUpdateManager.onBackground()
+                AppUpdateManager.onForeground(context, "second-launch", lookup)
+            }
+            finishPeriodic.countDown()
+            waitFor { AppUpdateManager.updateStatus.value == update }
+            assertEquals(2, calls.get())
+            assertEquals(false, AppUpdateManager.isDismissedForSession.value)
+        } finally {
+            finishPeriodic.countDown()
+        }
+    }
+
     private fun waitFor(predicate: () -> Boolean) {
-        compose.waitUntil(5_000) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(8)
+        while (!predicate() && System.nanoTime() < deadline) {
             // Restoring the download state runs on IO before scheduling the timeout.
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(50))
-            predicate()
+            Thread.sleep(10)
         }
+        assertTrue("Timed out waiting for the update check, current status: ${AppUpdateManager.updateStatus.value}", predicate())
     }
 }

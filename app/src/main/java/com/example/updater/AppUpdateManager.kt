@@ -393,6 +393,7 @@ object AppUpdateManager {
                     }
                     _updateStatus.value = UpdateStatus.Checking
                     val result = withContext(Dispatchers.IO) { releaseLookup() }
+                    val newlyForegrounded = foreground && foregroundLaunch != checkedLaunch
                     if (result is UpdateStatus.UpdateAvailable || result is UpdateStatus.UpToDate) {
                         checkedLaunch = foregroundLaunch
                         lastCheckCompletedAtMs = runCatching { SystemClock.elapsedRealtime() }.getOrDefault(0L)
@@ -400,7 +401,7 @@ object AppUpdateManager {
                     if (result is UpdateStatus.UpdateAvailable) {
                         val isNewVersion = lastNotifiedVersion != result.updateInfo.versionName
                         lastNotifiedVersion = result.updateInfo.versionName
-                        if (manualCheckRequested || showPopupIfAvailable || isNewVersion) {
+                        if (manualCheckRequested || showPopupIfAvailable || newlyForegrounded || isNewVersion) {
                             _isDismissedForSession.value = false
                         }
                     }

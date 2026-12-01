@@ -14,11 +14,14 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.atomic.AtomicBoolean
 
 @OptIn(UnstableApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -74,6 +77,28 @@ class SessionArtworkLoaderTest {
                 trackForMetadata = { track }, resolveCover = { "https://lh3.googleusercontent.com/wrong" },
                 decodeCover = { if (it.toString() == video) original else invalid })
             assertSame(original, loader.loadBitmapFromMetadata(metadata)!!.get(5, TimeUnit.SECONDS))
+        } finally { scope.cancel() }
+    }
+
+    @Test fun mediaSessionRetriesTheSameArtworkAfterATransientFailure() {
+        val video = Uri.parse("https://i.ytimg.com/vi/bcdefghijkl/maxresdefault.jpg")
+        val cover = "https://lh3.googleusercontent.com/recovered-song=w1024-h1024"
+        val track = MusicTrack("yt_bcdefghijkl", "Recovered song", "Artist", "Album", 180_000, video.toString(), "")
+        val metadata = MediaMetadata.Builder().setArtworkUri(video).build()
+        val scope = CoroutineScope(SupervisorJob())
+        val available = AtomicBoolean(false)
+        val square = Bitmap.createBitmap(192, 192, Bitmap.Config.ARGB_8888)
+        try {
+            val loader = SessionArtworkLoader(ApplicationProvider.getApplicationContext<Application>(), scope,
+                trackForMetadata = { track }, resolveCover = { cover },
+                decodeCover = { uri -> square.takeIf { available.get() && uri.toString() == cover } })
+            val failed = requireNotNull(loader.loadBitmapFromMetadata(metadata))
+            assertThrows(ExecutionException::class.java) { failed.get(5, TimeUnit.SECONDS) }
+
+            available.set(true)
+            val retried = requireNotNull(loader.loadBitmapFromMetadata(metadata))
+            assertSame(square, retried.get(5, TimeUnit.SECONDS))
+            assertSame(retried, loader.loadBitmapFromMetadata(metadata))
         } finally { scope.cancel() }
     }
 }

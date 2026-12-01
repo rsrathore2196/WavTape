@@ -46,7 +46,8 @@ class HomeDeferredWorkTest {
             } }, Executor { it.run() }).build()
         val repo = MusicRepository(db.musicDao(), app); val player = PlaybackManager(app, repo)
         val store = ViewModelStore()
-        val song = MusicTrack("yt_abcdefghijk", "Song", "Singer", "Album", 180_000, "", "")
+        val song = MusicTrack("yt_abcdefghijk", "Song", "Singer", "Album", 180_000, "", "",
+            primaryArtists = listOf("Singer"))
         try {
             db.musicDao().insertOrUpdateTrack(TrackEntity.fromMusicTrack(song))
             db.listeningEventDao().insertListeningEvent(ListeningEventEntity(trackId = song.id, artistName = song.artist,

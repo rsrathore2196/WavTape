@@ -49,9 +49,9 @@ class ArtistProfileUiTest {
     @Test fun realArtistDetailsAndReleaseNavigationAreDisplayedWithoutChangingOtherPages() = details()
 
     @Test @Config(qualifiers = "w891dp-h411dp-land")
-    fun landscapeDetailsKeepWorkingWithTheFullWidthPortrait() = details()
+    fun landscapeDetailsKeepWorkingWithTheFullWidthPortrait() = details(statsKey = "artist_stats_and_about")
 
-    private fun details() {
+    private fun details(statsKey: String = "artist_stats") {
         val artist = CatalogArtist("UCmain", "Main Artist")
         val release = CatalogAlbum("MPRErelease", "Release", listOf(artist), "", "2026", CatalogProvider.YOUTUBE_MUSIC)
         val profile = CatalogArtistProfile(artist, "Official biography", "1.2M subscribers", "3.4M monthly listeners",
@@ -66,7 +66,7 @@ class ArtistProfileUiTest {
         } }
         compose.onAllNodesWithText("Main Artist").assertCountEquals(1)
         compose.onNodeWithTag("artist_profile_name").assertTextEquals("Main Artist").assertIsDisplayed()
-        compose.onNodeWithTag("catalog_detail_list").performScrollToKey("artist_stats")
+        compose.onNodeWithTag("catalog_detail_list").performScrollToKey(statsKey)
         compose.onNodeWithText("Subscribers").assertIsDisplayed()
         compose.onNodeWithText("1.2M").assertIsDisplayed()
         compose.onNodeWithText("Monthly listeners").assertIsDisplayed()

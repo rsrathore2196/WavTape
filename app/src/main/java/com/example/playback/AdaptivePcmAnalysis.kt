@@ -56,6 +56,7 @@ internal data class AdaptiveAnalysis(
 /** PCM reader owned by one renderer. Reads the buffer absolutely without changing position or byte order.
  * Samples one short full-rate burst per 4,096 frames so treble does not alias. The single-slot
  * mailbox exposes only aggregate sums and drops an overlapping read instead of waiting. */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal class AdaptivePcmMeter {
     private val low = FloatArray(8)
     private val lower = FloatArray(8)

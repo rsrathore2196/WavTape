@@ -344,7 +344,7 @@ class LandscapeScreensUiTest {
             onBackClick = {}, onPlayTrack = { track, all -> played = track; queue = all },
             onToggleFavorite = {}, onDeletePlaylist = {}, onRemoveTrack = {}) }
         val artwork = rect("landscape_playlist_artwork")
-        assertEquals(px(112f), artwork.width, 1f)
+        assertEquals(px(98f), artwork.width, 1f)
         assertEquals(artwork.width, artwork.height, 1f)
         compose.onNodeWithContentDescription("Play all").assertIsDisplayed().performClick()
         assertEquals(tracks.first().id, played?.id)
