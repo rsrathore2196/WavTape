@@ -400,7 +400,8 @@ fun ExpandedPlayerScreen(
     onOpenAlbumByName: (String, String) -> Unit = { _, _ -> },
     onOpenGenre: (String) -> Unit = {},
     queueContent: @Composable () -> Unit = {},
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    playlistPickerContent: @Composable () -> Unit = {}
 ) {
     val track = uiState.currentTrack ?: return
     val playerMorph = LocalPlayerExpansionMotion.current
@@ -2518,6 +2519,7 @@ fun ExpandedPlayerScreen(
     }
 
     queueContent()
+    playlistPickerContent()
     // Sound Output Devices Popup Dialog
     if (isSleepTimerOpen) {
         SleepTimerDialog(onDismiss = { isSleepTimerOpen = false })

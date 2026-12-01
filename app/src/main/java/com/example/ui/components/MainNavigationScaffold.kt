@@ -751,6 +751,24 @@ fun MainNavigationScaffold(
                             onToggleAutoplay = { viewModel.toggleAutoplay() }
                         )
                     }
+                },
+                playlistPickerContent = {
+                    trackToAddToPlaylist?.let { track ->
+                        val playlists by viewModel.playlists.collectAsStateWithLifecycle()
+                        AddToPlaylistDialog(
+                            track = track,
+                            playlists = playlists,
+                            onPlaylistSelected = { playlistId ->
+                                viewModel.addTrackToPlaylist(playlistId, track)
+                                trackToAddToPlaylist = null
+                            },
+                            onCreateNewPlaylist = {
+                                trackToAddToPlaylist = null
+                                isCreatePlaylistOpen = true
+                            },
+                            onDismiss = { trackToAddToPlaylist = null }
+                        )
+                    }
                 }
             )
         }
@@ -782,25 +800,6 @@ fun MainNavigationScaffold(
                     AdaptiveSoundActions(it::setEnabled, it::setPreference, it::setOriginal, it::feedback, it::resetPreferences)
                 } },
                 adaptiveState = adaptive?.state?.collectAsStateWithLifecycle()?.value ?: AdaptiveSoundState()
-            )
-        }
-
-        // ADD TO PLAYLIST DIALOG
-        trackToAddToPlaylist?.let { track ->
-            val playlists by viewModel.playlists.collectAsStateWithLifecycle()
-            AddToPlaylistDialog(
-                track = track,
-                playlists = playlists,
-                isDarkMode = isDarkMode,
-                onPlaylistSelected = { playlistId ->
-                    viewModel.addTrackToPlaylist(playlistId, track)
-                    trackToAddToPlaylist = null
-                },
-                onCreateNewPlaylist = {
-                    trackToAddToPlaylist = null
-                    isCreatePlaylistOpen = true
-                },
-                onDismiss = { trackToAddToPlaylist = null }
             )
         }
 

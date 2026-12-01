@@ -280,28 +280,21 @@ fun AddToPlaylistDialog(
     val config = LocalConfiguration.current
     val landscape = config.orientation == Configuration.ORIENTATION_LANDSCAPE
     val useLandscapeGrid = landscape && config.screenWidthDp >= 480
-    val appColors = rememberPlayerPopupColors()
-    val isDark = appColors.isDark
+    val appColors = PlayerGlassPopupColors
     val dialogShape = RoundedCornerShape(22.dp)
 
     Dialog(
         onDismissRequest = onDismiss,
         properties = if (landscape) DialogProperties(usePlatformDefaultWidth = false) else DialogProperties()
     ) {
+        KeepPlayerPopupWindowClear()
         PlayerPopupTheme(appColors) {
             @Composable
             fun PlaylistPickerTile(playlist: PlaylistEntity, tileModifier: Modifier = Modifier) {
                 Row(
                     modifier = tileModifier
                         .clip(RoundedCornerShape(10.dp))
-                        .background(
-                            if (isDark) Color.White.copy(alpha = 0.05f) else Color.White.copy(alpha = 0.50f)
-                        )
-                        .border(
-                            1.dp,
-                            LiquidGlass.specularBorderBrush(appColors, highlightAlpha = 0.28f),
-                            RoundedCornerShape(10.dp)
-                        )
+                        .playerPopupInsetGlass(RoundedCornerShape(10.dp))
                         .clickable {
                             onPlaylistSelected(playlist.playlistId)
                             onDismiss()
@@ -313,12 +306,13 @@ fun AddToPlaylistDialog(
                         imageVector = Icons.AutoMirrored.Filled.QueueMusic,
                         contentDescription = null,
                         tint = appColors.primaryAccent,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(20.dp).playerPopupControlContrast()
                     )
                     Spacer(modifier = Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
                         Text(
                             text = playlist.title,
+                            modifier = Modifier.playerPopupControlContrast(),
                             color = appColors.textPrimary,
                             fontWeight = FontWeight.Medium,
                             fontSize = 14.sp,
@@ -328,6 +322,7 @@ fun AddToPlaylistDialog(
                         if (playlist.description.isNotBlank()) {
                             Text(
                                 text = playlist.description,
+                                modifier = Modifier.playerPopupControlContrast(),
                                 color = appColors.textMuted,
                                 fontSize = 11.sp,
                                 maxLines = 1,
@@ -348,7 +343,7 @@ fun AddToPlaylistDialog(
             ) {
                 Surface(
                     shape = dialogShape,
-                    color = appColors.cardBackground,
+                    color = playerPopupSurfaceColor(),
                     modifier = Modifier
                         .testTag("add_to_playlist_popup")
                         .then(
@@ -364,10 +359,10 @@ fun AddToPlaylistDialog(
                         .shadow(
                             elevation = 18.dp,
                             shape = dialogShape,
-                            spotColor = Color.Black.copy(alpha = if (isDark) 0.55f else 0.12f),
+                            spotColor = Color.Black.copy(alpha = 0.55f),
                             ambientColor = Color.Transparent
                         )
-                        .clip(dialogShape)
+                        .playerPopupGlass(dialogShape)
                 ) {
                     Column(
                         modifier = Modifier
@@ -383,13 +378,15 @@ fun AddToPlaylistDialog(
                                 Column(Modifier.weight(1f)) {
                                     Text(
                                         text = "Add to Playlist",
+                                        modifier = Modifier.playerPopupControlContrast(),
                                         style = MaterialTheme.typography.titleMedium.copy(
                                             fontWeight = FontWeight.Bold,
-                                            color = if (isDark) Color.White else appColors.textPrimary
+                                            color = appColors.textPrimary
                                         )
                                     )
                                     Text(
                                         text = "\"${track.fullTitle}\" by ${track.artist}",
+                                        modifier = Modifier.playerPopupControlContrast(),
                                         style = MaterialTheme.typography.bodySmall.copy(
                                             color = appColors.primaryAccent,
                                             fontWeight = FontWeight.Medium
@@ -401,14 +398,7 @@ fun AddToPlaylistDialog(
                                 Row(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(12.dp))
-                                        .background(
-                                            if (isDark) Color.White.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.65f)
-                                        )
-                                        .border(
-                                            1.dp,
-                                            LiquidGlass.specularBorderBrush(appColors, highlightAlpha = 0.35f),
-                                            RoundedCornerShape(12.dp)
-                                        )
+                                        .playerPopupInsetGlass(RoundedCornerShape(12.dp), emphasized = true)
                                         .clickable {
                                             onDismiss()
                                             onCreateNewPlaylist()
@@ -420,11 +410,12 @@ fun AddToPlaylistDialog(
                                         imageVector = Icons.Default.Add,
                                         contentDescription = null,
                                         tint = appColors.primaryAccent,
-                                        modifier = Modifier.size(18.dp)
+                                        modifier = Modifier.size(18.dp).playerPopupControlContrast()
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text(
                                         text = "Create New Playlist",
+                                        modifier = Modifier.playerPopupControlContrast(),
                                         color = appColors.primaryAccent,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 13.sp,
@@ -436,9 +427,9 @@ fun AddToPlaylistDialog(
                             if (playlists.isEmpty()) {
                                 Text(
                                     text = "No custom playlists yet. Create your first one above!",
-                                    color = if (isDark) Color(0xFFCBD5E1) else appColors.textMuted,
+                                    color = appColors.textMuted,
                                     fontSize = 13.sp,
-                                    modifier = Modifier.padding(vertical = 12.dp)
+                                    modifier = Modifier.padding(vertical = 12.dp).playerPopupControlContrast()
                                 )
                             } else if (useLandscapeGrid) {
                                 val rows = remember(playlists) { playlists.chunked(2) }
@@ -475,19 +466,21 @@ fun AddToPlaylistDialog(
                             Spacer(modifier = Modifier.height(8.dp))
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                                 TextButton(onClick = onDismiss) {
-                                    Text("CLOSE", color = appColors.textMuted)
+                                    Text("CLOSE", modifier = Modifier.playerPopupControlContrast(), color = appColors.textMuted)
                                 }
                             }
                         } else {
                             Text(
                                 text = "Add to Playlist",
+                                modifier = Modifier.playerPopupControlContrast(),
                                 style = MaterialTheme.typography.titleMedium.copy(
                                     fontWeight = FontWeight.Bold,
-                                    color = if (isDark) Color.White else appColors.textPrimary
+                                    color = appColors.textPrimary
                                 )
                             )
                             Text(
                                 text = "\"${track.fullTitle}\" by ${track.artist}",
+                                modifier = Modifier.playerPopupControlContrast(),
                                 style = MaterialTheme.typography.bodySmall.copy(
                                     color = appColors.primaryAccent,
                                     fontWeight = FontWeight.Medium
@@ -502,14 +495,7 @@ fun AddToPlaylistDialog(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(12.dp))
-                                    .background(
-                                        if (isDark) Color.White.copy(alpha = 0.07f) else Color.White.copy(alpha = 0.60f)
-                                    )
-                                    .border(
-                                        1.dp,
-                                        LiquidGlass.specularBorderBrush(appColors, highlightAlpha = 0.35f),
-                                        RoundedCornerShape(12.dp)
-                                    )
+                                    .playerPopupInsetGlass(RoundedCornerShape(12.dp), emphasized = true)
                                     .clickable {
                                         onDismiss()
                                         onCreateNewPlaylist()
@@ -521,11 +507,12 @@ fun AddToPlaylistDialog(
                                     imageVector = Icons.Default.Add,
                                     contentDescription = null,
                                     tint = appColors.primaryAccent,
-                                    modifier = Modifier.size(22.dp)
+                                    modifier = Modifier.size(22.dp).playerPopupControlContrast()
                                 )
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Text(
                                     text = "Create New Playlist",
+                                    modifier = Modifier.playerPopupControlContrast(),
                                     color = appColors.primaryAccent,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 14.sp
@@ -537,9 +524,9 @@ fun AddToPlaylistDialog(
                             if (playlists.isEmpty()) {
                                 Text(
                                     text = "No custom playlists yet. Create your first one above!",
-                                    color = if (isDark) Color(0xFFCBD5E1) else appColors.textMuted,
+                                    color = appColors.textMuted,
                                     fontSize = 13.sp,
-                                    modifier = Modifier.padding(vertical = 12.dp)
+                                    modifier = Modifier.padding(vertical = 12.dp).playerPopupControlContrast()
                                 )
                             } else {
                                 LazyColumn(
@@ -558,7 +545,7 @@ fun AddToPlaylistDialog(
 
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                                 TextButton(onClick = onDismiss) {
-                                    Text("CLOSE", color = appColors.textMuted)
+                                    Text("CLOSE", modifier = Modifier.playerPopupControlContrast(), color = appColors.textMuted)
                                 }
                             }
                         }

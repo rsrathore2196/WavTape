@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.LyricsOffsetManager
+import com.example.data.local.PlaylistEntity
 import com.example.data.model.MusicTrack
 import com.example.performance.LiquidGlassProfile
 import com.example.playback.*
@@ -318,7 +319,7 @@ class PlayerPopupThemeUiTest {
                 settle()
             }
             compose.onNodeWithTag(tag).assertIsDisplayed()
-            val playerGlass = index in listOf(0, 1, 6, 7, 8)
+            val playerGlass = index != 3
             if (withGlass && playerGlass) {
                 assertWindowDoesNotDim(tag)
                 val image = assertArtworkGlass(tag)
@@ -326,6 +327,9 @@ class PlayerPopupThemeUiTest {
                 val title = when (index) {
                     0 -> "Audio output"
                     1 -> "Now Playing & Queue"
+                    2 -> "Sleep Timer"
+                    4 -> "Lyrics Offset"
+                    5 -> "Add to Playlist"
                     6 -> "Audio Pipeline"
                     7 -> "Lyrics Text Size"
                     else -> "Lyrics Provider"
@@ -365,7 +369,7 @@ class PlayerPopupThemeUiTest {
                     val layouts = mutableListOf<TextLayoutResult>()
                     compose.onNodeWithTag("lyrics_offset_value_text")
                         .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
-                    assertEquals(playerPopupColors(original).textPrimary, layouts.single().layoutInput.style.color)
+                    assertEquals(Color.White, layouts.single().layoutInput.style.color)
                     val offsetSlider = compose.onNodeWithTag("lyrics_offset_slider")
                     offsetSlider.performSemanticsAction(SemanticsActions.SetProgress) { it(.005f) }
                     settle()
@@ -381,6 +385,11 @@ class PlayerPopupThemeUiTest {
                     compose.onNodeWithText("+10.0 s").assertIsDisplayed()
                     offsetSlider.performSemanticsAction(SemanticsActions.SetProgress) { it(.5f) }
                     settle()
+                    if (withGlass) {
+                        val toggle = capture("lyrics_offset_apply_all", useUnmergedTree = true)
+                        assertEquals("The selected switch thumb stays white over bright art", Color.White.toArgb(),
+                            toggle.getRGB(toggle.width * 7 / 10, toggle.height / 2))
+                    }
                     compose.onNodeWithTag("lyrics_offset_apply_all").assertIsOn().performClick()
                     settle()
                     compose.onNodeWithTag("lyrics_offset_apply_all").assertIsOff()
@@ -406,6 +415,62 @@ class PlayerPopupThemeUiTest {
         }
     }
 
+    @Test
+    @Config(qualifiers = "w891dp-h411dp-land")
+    fun landscapeUtilityPopupsKeepTheirControlsVisibleAndWorking() {
+        var popup by mutableIntStateOf(0)
+        var selectedPlaylist: Long? = null
+        var createPlaylist = false
+        val playlists = listOf(PlaylistEntity(1, "First playlist"), PlaylistEntity(2, "Second playlist"))
+        compose.setContent {
+            MaterialTheme {
+                CompositionLocalProvider(LocalAppColors provides LightAppColors, LocalArtworkRequestsActive provides false) {
+                    when (popup) {
+                        0 -> SleepTimerDialog { popup = -1 }
+                        1 -> LyricsOffsetBottomSheet(track, { popup = -1 })
+                        2 -> AddToPlaylistDialog(track, playlists, onPlaylistSelected = { selectedPlaylist = it },
+                            onCreateNewPlaylist = { createPlaylist = true }, onDismiss = { popup = -1 })
+                    }
+                }
+            }
+        }
+
+        val first = compose.onNodeWithTag("sleep_timer_duration_5")
+        val lastInRow = compose.onNodeWithTag("sleep_timer_duration_30")
+        val nextRow = compose.onNodeWithTag("sleep_timer_duration_45")
+        first.assertIsDisplayed()
+        lastInRow.assertIsDisplayed()
+        nextRow.assertIsDisplayed()
+        assertEquals(first.fetchSemanticsNode().boundsInRoot.top, lastInRow.fetchSemanticsNode().boundsInRoot.top, 0f)
+        assertTrue(nextRow.fetchSemanticsNode().boundsInRoot.top > first.fetchSemanticsNode().boundsInRoot.bottom)
+        try {
+            first.performClick()
+            compose.runOnIdle { assertTrue(SleepTimerManager.deadline.value > android.os.SystemClock.elapsedRealtime()) }
+            compose.runOnIdle { popup = 0 }
+            compose.onNodeWithText("Cancel Timer").assertIsDisplayed().performClick()
+            compose.runOnIdle { assertEquals(0L, SleepTimerManager.deadline.value) }
+        } finally {
+            if (SleepTimerManager.deadline.value != 0L) compose.runOnIdle { SleepTimerManager.cancel() }
+        }
+
+        compose.runOnIdle { popup = 1 }
+        compose.onNodeWithTag("lyrics_offset_slider").assertIsDisplayed()
+        compose.onNodeWithTag("lyrics_offset_done_button").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("lyrics_offset_sheet").assertDoesNotExist()
+
+        compose.runOnIdle { popup = 2 }
+        val firstPlaylist = compose.onNodeWithText("First playlist")
+        val secondPlaylist = compose.onNodeWithText("Second playlist")
+        firstPlaylist.assertIsDisplayed()
+        secondPlaylist.assertIsDisplayed()
+        assertEquals(firstPlaylist.fetchSemanticsNode().boundsInRoot.top, secondPlaylist.fetchSemanticsNode().boundsInRoot.top, 0f)
+        secondPlaylist.performClick()
+        compose.runOnIdle { assertEquals(2L, selectedPlaylist) }
+        compose.runOnIdle { popup = 2 }
+        compose.onNodeWithText("Create New Playlist").assertIsDisplayed().performClick()
+        compose.runOnIdle { assertTrue(createPlaylist) }
+    }
+
     @Test fun actualPlayerPreparesMenuGlassAndUpdatesItWhenTheRenderProfileChanges() {
         val coveredTrack = track.copy(coverUrl = "https://lh3.googleusercontent.com/popup-cover")
         TrackPaletteCache.put(playerPreviewPaletteKey(coveredTrack), artwork)
@@ -414,15 +479,21 @@ class PlayerPopupThemeUiTest {
             var prepared = false
             var windowBackdrop: PlayerPopupBackdrop? = null
             var profile by mutableStateOf(LiquidGlassProfile.PREMIUM)
+            var playlistTrack by mutableStateOf<MusicTrack?>(null)
             compose.setContent { MaterialTheme {
                 CompositionLocalProvider(LocalAppColors provides DarkAppColors.copy(dynamicAlbumGlow = true),
                     LocalArtworkRequestsActive provides false, LocalVisualEffectsActive provides false,
                     LocalLiquidGlassProfile provides profile, LocalDynamicGlassEnabled provides profile.supportsDynamicGlass) {
                     ExpandedPlayerScreen(PlayerUiState(currentTrack = coveredTrack), {}, {}, {}, {}, {}, {}, {}, {}, {},
-                        onAddToPlaylist = {}, queueContent = {
+                        onAddToPlaylist = { playlistTrack = it }, queueContent = {
                             val ready = LocalPlayerPopupArtwork.current != null
                             val backdrop = LocalPlayerPopupBackdrop.current
                             SideEffect { prepared = ready; windowBackdrop = backdrop }
+                        }, playlistPickerContent = {
+                            playlistTrack?.let { selectedTrack ->
+                                AddToPlaylistDialog(selectedTrack, emptyList(), onPlaylistSelected = {},
+                                    onCreateNewPlaylist = {}, onDismiss = { playlistTrack = null })
+                            }
                         })
                 }
             } }
@@ -444,6 +515,10 @@ class PlayerPopupThemeUiTest {
             compose.waitUntil(5_000) { prepared }
             settle()
             assertArtworkGlass("player_options_popup")
+            compose.onNodeWithText("Add to Playlist").performClick()
+            settle()
+            assertEquals(coveredTrack.id, playlistTrack?.id)
+            assertArtworkGlass("add_to_playlist_popup")
         } finally {
             TrackPaletteCache.clear()
         }
@@ -695,7 +770,7 @@ class PlayerPopupThemeUiTest {
         menu.assertDoesNotExist()
     }
 
-    @Test fun actualPlayerMenuStaysClearAndItsChildDialogUsesTheSelectedAppMode() {
+    @Test fun actualPlayerMenuAndSleepTimerUseTheSamePaletteInBothModes() {
         var colors by mutableStateOf(LightAppColors.copy(dynamicGlassEnabled = false))
         compose.mainClock.autoAdvance = false
         compose.setContent { MaterialTheme {
@@ -712,7 +787,7 @@ class PlayerPopupThemeUiTest {
         assertDownloadRow("Download")
         compose.onNodeWithText("Sleep Mode").performClick()
         settle()
-        assertBackground("sleep_timer_popup", Color.White)
+        assertBackground("sleep_timer_popup", Color.Black)
         compose.onNodeWithText("Close").performClick()
         settle()
         compose.runOnIdle { colors = DarkAppColors.copy(dynamicGlassEnabled = false) }
@@ -721,6 +796,13 @@ class PlayerPopupThemeUiTest {
         settle()
         assertBackground("player_options_popup", Color.Black)
         assertDownloadRow("Download")
+        compose.onNodeWithText("Sleep Mode").performClick()
+        settle()
+        assertBackground("sleep_timer_popup", Color.Black)
+        compose.onNodeWithText("Close").performClick()
+        settle()
+        compose.onNodeWithTag("player_options_button").performClick()
+        settle()
         val downloads = OfflineDownloads.get(context)
         for ((status, title) in listOf(DownloadStatus.COMPLETE to "Remove download",
             DownloadStatus.PAUSED to "Resume download", DownloadStatus.DOWNLOADING to "Pause download",

@@ -2,17 +2,23 @@ package com.example.ui.components
 
 import android.content.res.Configuration
 import android.os.SystemClock
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -24,11 +30,12 @@ import com.example.playback.SleepTimerManager
 import com.example.ui.util.landscapeSafeHorizontalPadding
 import kotlinx.coroutines.delay
 
+private val sleepTimerMinutes = listOf(listOf(5, 15, 30), listOf(45, 60, 90))
+
 @Composable
 fun SleepTimerDialog(onDismiss: () -> Unit) {
     val context = LocalContext.current
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
-    val colors = rememberPlayerPopupColors()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(context) { SleepTimerManager.initialize(context) }
     val deadline by SleepTimerManager.deadline.collectAsStateWithLifecycle()
@@ -42,113 +49,91 @@ fun SleepTimerDialog(onDismiss: () -> Unit) {
             }
         }
     }
-    PlayerPopupTheme(colors) {
-        val seconds = (remaining + 999L) / 1000L
-        val statusText = if (deadline > 0L) "Playback stops in ${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}"
-            else "Pause playback automatically after:"
-        if (landscape) {
-            Dialog(
-                onDismissRequest = onDismiss,
-                properties = DialogProperties(usePlatformDefaultWidth = false)
+
+    val seconds = (remaining + 999L) / 1000L
+    val status = if (deadline > 0L) "Playback stops in ${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}"
+        else "Pause playback automatically"
+    val shape = RoundedCornerShape(22.dp)
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = !landscape)) {
+        KeepPlayerPopupWindowClear()
+        PlayerPopupTheme(PlayerGlassPopupColors) {
+            Box(
+                modifier = if (landscape) {
+                    Modifier.fillMaxWidth().landscapeSafeHorizontalPadding(true)
+                        .padding(horizontal = 24.dp, vertical = 12.dp)
+                } else Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.Center
             ) {
-                Box(
-                    modifier = Modifier
+                Surface(
+                    shape = shape,
+                    color = playerPopupSurfaceColor(),
+                    contentColor = Color.White,
+                    modifier = Modifier.widthIn(max = if (landscape) 460.dp else 360.dp)
                         .fillMaxWidth()
-                        .landscapeSafeHorizontalPadding(true)
-                        .padding(horizontal = 24.dp, vertical = 12.dp),
-                    contentAlignment = Alignment.Center
+                        .testTag("sleep_timer_popup")
+                        .playerPopupGlass(shape)
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(22.dp),
-                        color = colors.cardBackground,
-                        border = BorderStroke(1.dp, colors.cardBorder.copy(alpha = 0.5f)),
-                        modifier = Modifier
-                            .widthIn(max = 460.dp)
-                            .fillMaxWidth()
-                            .testTag("sleep_timer_popup")
+                    Column(
+                        modifier = Modifier.verticalScroll(rememberScrollState())
+                            .padding(start = 16.dp, top = 14.dp, end = 16.dp, bottom = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Column(Modifier.padding(horizontal = 18.dp, vertical = 14.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp)) {
+                            Box(
+                                modifier = Modifier.size(38.dp).playerPopupInsetGlass(CircleShape, emphasized = true),
+                                contentAlignment = Alignment.Center
                             ) {
-                                Text(
-                                    "Sleep Timer",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = colors.textPrimary
-                                )
-                                Text(
-                                    statusText,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (deadline > 0L) colors.primaryAccent else colors.textSecondary
+                                Icon(
+                                    imageVector = Icons.Rounded.Bedtime,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(19.dp).playerPopupControlContrast(),
+                                    tint = Color.White
                                 )
                             }
-                            Spacer(Modifier.height(12.dp))
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                listOf(5, 15, 30, 45, 60, 90).chunked(3).forEach { rowItems ->
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        rowItems.forEach { minutes ->
-                                            Surface(
-                                                onClick = { SleepTimerManager.start(context, minutes * 60_000L); onDismiss() },
-                                                shape = RoundedCornerShape(14.dp),
-                                                color = colors.chipBackground.copy(alpha = 0.7f),
-                                                border = BorderStroke(1.dp, colors.cardBorder.copy(alpha = 0.45f)),
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .heightIn(min = 48.dp)
-                                            ) {
-                                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp)) {
-                                                    Text(
-                                                        "$minutes min",
-                                                        color = colors.textPrimary,
-                                                        style = MaterialTheme.typography.bodyMedium,
-                                                        fontWeight = FontWeight.SemiBold
-                                                    )
-                                                }
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text("Sleep Timer", style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold, color = Color.White, modifier = Modifier.playerPopupControlContrast())
+                                Text(status, style = MaterialTheme.typography.bodySmall, color = Color.White,
+                                    modifier = Modifier.playerPopupControlContrast())
+                            }
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            sleepTimerMinutes.forEach { row ->
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    row.forEach { minutes ->
+                                        val tile = RoundedCornerShape(12.dp)
+                                        Surface(
+                                            onClick = {
+                                                SleepTimerManager.start(context, minutes * 60_000L)
+                                                onDismiss()
+                                            },
+                                            shape = tile,
+                                            color = Color.Transparent,
+                                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                                                .playerPopupInsetGlass(tile).testTag("sleep_timer_duration_$minutes")
+                                        ) {
+                                            Box(Modifier.padding(horizontal = 3.dp, vertical = 6.dp), contentAlignment = Alignment.Center) {
+                                                Text("$minutes min", color = Color.White, textAlign = TextAlign.Center,
+                                                    style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,
+                                                    modifier = Modifier.playerPopupControlContrast())
                                             }
                                         }
                                     }
                                 }
                             }
-                            Spacer(Modifier.height(6.dp))
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                                if (deadline > 0L) TextButton(onClick = { SleepTimerManager.cancel(); onDismiss() }) {
-                                    Text("Cancel Timer", color = colors.primaryAccent)
-                                }
-                                TextButton(onClick = onDismiss) { Text("Close", color = colors.textSecondary) }
-                            }
-                        }
-                    }
-                }
-            }
-        } else {
-            Dialog(onDismissRequest = onDismiss) {
-                Surface(shape = RoundedCornerShape(22.dp), color = colors.cardBackground,
-                    modifier = Modifier.fillMaxWidth().testTag("sleep_timer_popup")) {
-                    Column(Modifier.padding(20.dp)) {
-                        Text("Sleep Timer", style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold, color = colors.textPrimary)
-                        Spacer(Modifier.height(8.dp))
-                        Text(statusText,
-                            style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
-                        Spacer(Modifier.height(8.dp))
-                        listOf(5, 15, 30, 45, 60, 90).forEach { minutes ->
-                            TextButton(onClick = { SleepTimerManager.start(context, minutes * 60_000L); onDismiss() },
-                                modifier = Modifier.fillMaxWidth()) {
-                                Text("$minutes minutes", color = colors.textPrimary,
-                                    style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                            }
                         }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                            if (deadline > 0L) TextButton(onClick = { SleepTimerManager.cancel(); onDismiss() }) {
-                                Text("Cancel Timer", color = colors.primaryAccent)
+                            if (deadline > 0L) {
+                                TextButton(onClick = {
+                                    SleepTimerManager.cancel()
+                                    onDismiss()
+                                }) {
+                                    Text("Cancel Timer", color = Color.White, modifier = Modifier.playerPopupControlContrast())
+                                }
                             }
-                            TextButton(onClick = onDismiss) { Text("Close", color = colors.textSecondary) }
+                            TextButton(onClick = onDismiss) {
+                                Text("Close", color = Color.White, modifier = Modifier.playerPopupControlContrast())
+                            }
                         }
                     }
                 }
