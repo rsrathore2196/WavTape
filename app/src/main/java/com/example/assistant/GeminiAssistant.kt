@@ -57,13 +57,13 @@ internal object GeminiAssistant {
     }
 
     suspend fun structured(connection: AssistantConnection, instruction: String, input: JSONObject, schema: JSONObject,
-        tokens: Int = 768): JSONObject {
+        tokens: Int = 768, lyricsTranslation: Boolean = false): JSONObject {
         if (isCoolingDown(connection)) throw AssistantApiException(AiFailure.QUOTA)
         val payload = geminiPayload(instruction, input, tokens).apply {
             getJSONObject("generationConfig").put("responseMimeType", "application/json").put("responseJsonSchema", schema)
         }
         val response = try {
-            request(connection.key, payload)
+            request(connection.key, payload, lyricsTranslation = lyricsTranslation)
         } catch (failure: AssistantApiException) {
             if (failure.reason == AiFailure.QUOTA) quotaCooldown.defer(connection.revision, failure.retryAfterSeconds)
             throw failure
@@ -73,20 +73,30 @@ internal object GeminiAssistant {
 
     fun isCoolingDown(connection: AssistantConnection) = quotaCooldown.active(connection.revision)
 
-    private suspend fun request(key: String, payload: JSONObject, statusOnly: Boolean = false): JSONObject = try {
-        transport(GEMINI_ASSISTANT_MODEL, key, payload, statusOnly)
+    private suspend fun request(key: String, payload: JSONObject, statusOnly: Boolean = false,
+        lyricsTranslation: Boolean = false): JSONObject = try {
+        transport(GEMINI_ASSISTANT_MODEL, key, payload, statusOnly, lyricsTranslation)
     } catch (error: AssistantApiException) {
         // Before Google's alias rollover, new projects may only have access to the successor.
         if (error.httpStatus != 404) throw error
-        transport(SUCCESSOR_MODEL, key, payload, statusOnly)
+        transport(SUCCESSOR_MODEL, key, payload, statusOnly, lyricsTranslation)
     }
 
-    private suspend fun transport(model: String, key: String, payload: JSONObject, statusOnly: Boolean): JSONObject {
+    private suspend fun transport(model: String, key: String, payload: JSONObject, statusOnly: Boolean,
+        lyricsTranslation: Boolean): JSONObject {
+        if (lyricsTranslation) {
+            // Reserve the response budget for translated lines and their indices.
+            val thinking = if (model == GEMINI_ASSISTANT_MODEL) JSONObject().put("thinkingBudget", 0)
+                else JSONObject().put("thinkingLevel", "MINIMAL")
+            payload.getJSONObject("generationConfig").put("thinkingConfig", thinking)
+        }
         val request = Request.Builder().url("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent")
             .header("x-goog-api-key", key).header("Api-Revision", "2026-05-20")
             .post(payload.toString().toRequestBody("application/json".toMediaType())).build()
         return suspendCancellableCoroutine { continuation ->
             val call = client.newCall(request)
+            // A full batch of subtitles needs more generation time than the other structured tools.
+            if (lyricsTranslation) call.timeout().timeout(28, TimeUnit.SECONDS)
             continuation.invokeOnCancellation { call.cancel() }
             call.enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) {

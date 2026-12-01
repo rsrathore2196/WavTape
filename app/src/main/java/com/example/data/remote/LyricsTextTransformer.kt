@@ -29,7 +29,7 @@ internal class LyricsTextTransformer(
     client: OkHttpClient? = null,
     private val now: () -> Long = System::currentTimeMillis,
     private val aiAvailable: () -> Boolean = { false },
-    private val translateAi: suspend (List<List<String>>, String) -> List<String>? = { _, _ -> null }
+    private val translateAi: suspend (List<String>, String, String?) -> List<String>? = { _, _, _ -> null }
 ) {
     enum class Mode { ROMANIZE, TRANSLATE }
     sealed interface Result {
@@ -48,26 +48,27 @@ internal class LyricsTextTransformer(
 
     suspend fun transform(lyrics: TrackLyrics, mode: Mode, languageTag: String): Result = withContext(AppDispatchers.Io) {
         val target = if (mode == Mode.ROMANIZE) "en" else targetLanguage(languageTag)
-        val texts = withContext(AppDispatchers.CpuBounded) {
-            lyrics.lines.map { it.text.trim() }.filter { text -> text.any(Char::isLetter) }.distinct()
+        val ordered = withContext(AppDispatchers.CpuBounded) {
+            lyrics.lines.map { it.text.trim() }.filter(::isLyricText)
         }
+        val texts = ordered.distinct()
         if (texts.isEmpty() || texts.size > 2_000 || texts.sumOf(String::length) > 100_000 ||
             texts.any { it.length > BATCH_SIZE || '\uE100' in it || '\uE101' in it }) return@withContext Result.Unavailable
         if (mode == Mode.ROMANIZE && !withContext(AppDispatchers.CpuBounded) { hasNonLatin(texts) })
             return@withContext Result.AlreadyRomanized
-        if (mode == Mode.TRANSLATE && aiAvailable() && texts.size <= 240 && texts.sumOf(String::length) <= 15_000) {
-            val aiLanguage = Locale.forLanguageTag(languageTag.replace('_', '-')).toLanguageTag()
-            val aiKey = cacheKey(lyrics.trackId, "GEMINI-TRANSLATE-1", aiLanguage, texts)
+        if (mode == Mode.TRANSLATE && aiAvailable() && ordered.size <= 2_000 && ordered.sumOf(String::length) <= 100_000) {
+            val aiLanguage = Locale.forLanguageTag(languageTag.replace('_', '-')).takeUnless { it.language.isBlank() }
+                ?.toLanguageTag() ?: target
+            val aiKey = cacheKey(lyrics.trackId, "GEMINI-TRANSLATE-2", "$aiLanguage|${lyrics.language.orEmpty()}", ordered)
             val result = keyed(aiKey).withLock {
-                val saved = saved(aiKey, texts)
+                val saved = saved(aiKey, ordered)
                 if (saved != null) return@withLock saved
-                val batches = batch(texts).flatMap { it.chunked(48) }
-                val translated = translateAi(batches, aiLanguage) ?: return@withLock null
-                if (!aiAvailable() || translated.size != texts.size ||
-                    unchanged(texts, translated) == texts.sumOf(String::length)) return@withLock null
+                val translated = translateAi(ordered, aiLanguage, lyrics.language) ?: return@withLock null
+                if (!aiAvailable() || translated.size != ordered.size ||
+                    unchanged(ordered, translated) == ordered.sumOf(String::length)) return@withLock null
                 Entry(now(), "", translated).also { memory.put(aiKey, it); write(aiKey, it) }
             }
-            if (result != null && aiAvailable()) return@withContext prepare(lyrics, mode, target, texts, result, fromAi = true)
+            if (result != null && aiAvailable()) return@withContext prepare(lyrics, mode, target, ordered, result, fromAi = true)
         }
         val key = cacheKey(lyrics.trackId, mode.name, if (mode == Mode.ROMANIZE) "Latn" else target, texts)
         keyed(key).withLock {
@@ -130,9 +131,12 @@ internal class LyricsTextTransformer(
         withContext(AppDispatchers.CpuBounded) {
             if (mode == Mode.TRANSLATE && entry.language.isNotEmpty() && sameLanguage(entry.language, target))
                 return@withContext Result.SameLanguage
-            val mapped = texts.zip(entry.texts).toMap()
+            val ordered = entry.texts.iterator().takeIf { fromAi }
+            val mapped = if (fromAi) emptyMap() else texts.zip(entry.texts).toMap()
             Result.Ready(original.copy(lines = original.lines.map { line ->
-                val addition = mapped[line.text.trim()]?.takeIf { it.isNotBlank() && it != line.text.trim() }
+                val text = line.text.trim()
+                val value = if (ordered == null) mapped[text] else if (isLyricText(text)) ordered.next() else null
+                val addition = value?.takeIf { it.isNotBlank() && it != text }
                 if (mode == Mode.ROMANIZE) line.copy(romanization = addition, translation = null)
                 else line.copy(translation = addition, romanization = null)
             }, hasRomanization = mode == Mode.ROMANIZE, hasTranslation = mode == Mode.TRANSLATE), fromAi)
@@ -261,6 +265,7 @@ internal class LyricsTextTransformer(
     private fun hasNonLatin(texts: List<String>) = texts.any { text -> text.codePoints().anyMatch {
         Character.isLetter(it) && Character.UnicodeScript.of(it) != Character.UnicodeScript.LATIN
     } }
+    private fun isLyricText(text: String) = text.codePoints().anyMatch(Character::isLetter)
     private fun predominantlyLatin(texts: List<String>): Boolean {
         var latin = 0; var all = 0
         texts.forEach { text -> text.codePoints().forEach { if (Character.isLetter(it)) {

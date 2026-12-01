@@ -11,6 +11,7 @@ import com.example.playback.EQ_BAND_FREQS_HZ
 import com.example.playback.SmartEqProfile
 import com.example.playback.SmartEqMetadata
 import com.example.playback.SmartEqTrack
+import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -55,6 +56,58 @@ class AiToolsTest {
         assertNull(decodeAiLyricLines(lines(0), 2))
         assertNull(decodeAiLyricLines(lines(-1, 0), 2))
     }
+
+    @Test fun geminiLyricsBatchesKeepContextAndDoNotRejectSongsThatNeedMoreThanFiveRequests() = runBlocking {
+        val lyrics = (0..255).map { "mera dil $it" }
+        val starts = mutableListOf<Int>()
+        val result = translateAiLyrics(lyrics, "en-GB", "pa") { input, schema ->
+            val lines = input.getJSONArray("lines")
+            val first = lines.getString(0).substringAfterLast(' ').toInt()
+            starts += first
+            val end = first + lines.length()
+            val rows = schema.getJSONObject("properties").getJSONObject("lines")
+            assertEquals(lines.length(), rows.getInt("minItems"))
+            assertEquals(lines.length(), rows.getInt("maxItems"))
+            assertEquals("Punjabi", input.getString("source_language_hint"))
+            assertEquals(lyrics.subList((first - 2).coerceAtLeast(0), first),
+                input.getJSONArray("preceding_context").strings())
+            assertEquals(lyrics.subList(end, (end + 2).coerceAtMost(lyrics.size)),
+                input.getJSONArray("following_context").strings())
+            translationRows(lines.strings().map { "My heart " + it.substringAfterLast(' ') })
+        }
+        assertEquals(6, starts.size)
+        assertEquals((0..255).map { "My heart $it" }, result)
+    }
+
+    @Test fun geminiLyricsUsesTheChosenWritingSystemAndRejectsUntranslatedScript() = runBlocking {
+        val cases = listOf(
+            Triple("pa", "Guru", "ਮੇਰਾ ਦਿਲ"),
+            Triple("pa-Arab-PK", "Arab", "میرا دل"),
+            Triple("zh-TW", "Hant", "我的心"),
+            Triple("zh-CN", "Hans", "我的心"),
+            Triple("mni-Mtei", "Mtei", "ꯑꯩꯒꯤ ꯊꯃꯣꯏ"),
+            Triple("ko", "Kore", "내 마음"),
+            Triple("en-GB", "Latn", "My heart")
+        )
+        for ((target, script, output) in cases) {
+            val result = translateAiLyrics(listOf("dil mera"), target, null) { input, _ ->
+                assertEquals(target, input.getString("target_language_tag"))
+                assertEquals(script, input.getString("target_script_code"))
+                assertTrue(input.isNull("source_language_hint"))
+                translationRows(listOf(output))
+            }
+            assertEquals(target, listOf(output), result)
+        }
+        assertNull(translateAiLyrics(listOf("dil mera"), "pa", "hi") { _, _ ->
+            translationRows(listOf("Mera dil"))
+        })
+    }
+
+    private fun JSONArray.strings() = (0 until length()).map(::getString)
+
+    private fun translationRows(lines: List<String>) = JSONObject().put("lines", JSONArray(lines.indices.reversed().map {
+        JSONObject().put("index", it).put("text", lines[it])
+    }))
 
     @Test fun smartEqUsesRealDspControlsAndRestoresManualSettingsWhenTurnedOff() {
         val before = AudioEffectsManager.manualConfiguration()

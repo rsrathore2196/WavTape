@@ -44,18 +44,19 @@ class LyricsTextTransformerTest {
         val service = LyricsTextTransformer({ temporary.root }, client { _, body ->
             standardCalls++
             200 to reply(translated(body.value("q")))
-        }, aiAvailable = { enabled }, translateAi = { groups, language ->
+        }, aiAvailable = { enabled }, translateAi = { lines, language, source ->
             aiCalls++
             assertEquals("en-GB", language)
-            assertEquals(listOf("दिल मेरा", "तेरे लिए"), groups.flatten())
-            listOf("My own heart", "All for you")
+            assertEquals("hi", source)
+            assertEquals(listOf("दिल मेरा", "तेरे लिए", "दिल मेरा"), lines)
+            listOf("My own heart", "All for you", "This heart of mine")
         })
         suspend fun translate() = (service.transform(lyrics, LyricsTextTransformer.Mode.TRANSLATE, "en-GB")
             as LyricsTextTransformer.Result.Ready).lyrics
         assertEquals("My heart", translate().lines.first().translation)
         enabled = true
         val result = translate()
-        assertEquals(listOf("My own heart", "All for you", "My own heart"), result.lines.map { it.translation })
+        assertEquals(listOf("My own heart", "All for you", "This heart of mine"), result.lines.map { it.translation })
         assertEquals(lyrics.lines.map { it.timestampMs }, result.lines.map { it.timestampMs })
         assertEquals(result, translate())
         enabled = false
@@ -67,9 +68,29 @@ class LyricsTextTransformerTest {
     @Test fun incompleteAiTranslationFallsBackToTheStandardTranslator() = runBlocking {
         val service = LyricsTextTransformer({ temporary.root }, client { _, body ->
             200 to reply(translated(body.value("q")))
-        }, aiAvailable = { true }, translateAi = { _, _ -> listOf("Incomplete") })
+        }, aiAvailable = { true }, translateAi = { _, _, _ -> listOf("Incomplete") })
         val result = service.transform(lyrics, LyricsTextTransformer.Mode.TRANSLATE, "en") as LyricsTextTransformer.Result.Ready
+        assertFalse(result.fromAi)
         assertEquals(listOf("My heart", "For you", "My heart"), result.lyrics.lines.map { it.translation })
+    }
+
+    @Test fun longLyricsUseAiAndKeepUntranslatedMarkersInTheirOriginalPositions() = runBlocking {
+        val source = lyrics.copy(lines = (0..300).map { index ->
+            LyricLine(index * 1_000L, if (index == 120) "♪" else "A verse of the song with a different line number $index")
+        })
+        val service = LyricsTextTransformer({ temporary.root }, client { _, _ -> error("AI should handle long lyrics") },
+            aiAvailable = { true }, translateAi = { lines, language, _ ->
+                assertEquals("pa", language)
+                assertEquals(300, lines.size)
+                assertTrue(lines.sumOf(String::length) > 15_000)
+                lines.map { "ਮੇਰਾ ਦਿਲ " + it.substringAfterLast(' ') }
+            })
+        val result = service.transform(source, LyricsTextTransformer.Mode.TRANSLATE, "pa") as LyricsTextTransformer.Result.Ready
+        assertTrue(result.fromAi)
+        assertEquals(source.lines.map { it.timestampMs }, result.lyrics.lines.map { it.timestampMs })
+        assertNull(result.lyrics.lines[120].translation)
+        assertEquals("ਮੇਰਾ ਦਿਲ 121", result.lyrics.lines[121].translation)
+        assertEquals("ਮੇਰਾ ਦਿਲ 300", result.lyrics.lines.last().translation)
     }
 
     @Test fun translationsAreSubtitlesAndRetainTheOriginalTimingWordsAndProvider() = runBlocking {
