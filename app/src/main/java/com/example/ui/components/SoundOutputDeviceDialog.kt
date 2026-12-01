@@ -28,11 +28,14 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -56,6 +59,7 @@ import androidx.compose.material.icons.filled.Hearing
 import androidx.compose.material.icons.filled.Smartphone
 import androidx.compose.material.icons.filled.Speaker
 import androidx.compose.material.icons.filled.Usb
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.IconButton
@@ -87,6 +91,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -237,23 +242,36 @@ fun SoundOutputDeviceDialog(
     ) {
         KeepPlayerPopupWindowClear(disableWindowAnimations = true)
         val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val safePadding = if (landscape) WindowInsets.safeDrawing.asPaddingValues() else null
+        val layoutDir = LocalLayoutDirection.current
+        val containerSafeModifier = if (landscape && safePadding != null) {
+            val symH = maxOf(safePadding.calculateLeftPadding(layoutDir), safePadding.calculateRightPadding(layoutDir))
+            val topSafe = maxOf(safePadding.calculateTopPadding(), 12.dp)
+            val bottomSafe = maxOf(safePadding.calculateBottomPadding(), 12.dp)
+            Modifier
+                .background(Color.Black.copy(alpha = 0.34f * opacity.value))
+                .padding(start = symH, end = symH, top = topSafe, bottom = bottomSafe)
+        } else {
+            Modifier.landscapeSafeHorizontalPadding(landscape)
+        }
         PlayerPopupTheme(appColors) {
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxSize()
-                    .landscapeSafeHorizontalPadding(landscape)
+                    .then(containerSafeModifier)
                     .onGloballyPositioned { dialogCenter.value = it.centerOnScreen() }
                     .pointerInput(Unit) { detectTapGestures { closeWithAnimation() } },
                 contentAlignment = Alignment.Center
             ) {
-                val useTwoPane = landscape && maxWidth >= 560.dp
+                val useTwoPane = landscape && maxWidth >= 500.dp
                 val dialogShape = RoundedCornerShape(24.dp)
                 val maxDialogWidth = when {
-                    useTwoPane -> 580.dp
-                    landscape -> 440.dp
+                    useTwoPane && devices.size <= 1 -> 500.dp
+                    useTwoPane -> (maxWidth * 0.80f).coerceIn(500.dp, 580.dp)
+                    landscape -> 400.dp
                     else -> 344.dp
                 }
-                val maxDialogHeight = if (landscape) (maxHeight - 24.dp).coerceAtLeast(160.dp)
+                val maxDialogHeight = if (landscape) maxHeight.coerceIn(180.dp, 340.dp)
                     else (maxHeight - 48.dp).coerceAtLeast(120.dp)
 
                 @Composable
@@ -280,11 +298,12 @@ fun SoundOutputDeviceDialog(
                 }
 
                 @Composable
-                fun VolumeControlPanel() {
+                fun VolumeControlPanel(compactLandscape: Boolean = false) {
                     val volumeShape = RoundedCornerShape(16.dp)
+                    val barHeight = if (compactLandscape) 52.dp else 48.dp
                     Surface(shape = volumeShape, color = Color.Transparent,
                         modifier = Modifier.playerPopupInsetGlass(volumeShape).testTag("device_output_volume_panel")) {
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp).height(48.dp),
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp).height(barHeight),
                             verticalAlignment = Alignment.CenterVertically) {
                             IconButton(onClick = {
                                 val newVolume = if (currentVolume > 0) 0 else (maxVolume * 0.4f).roundToInt()
@@ -312,14 +331,16 @@ fun SoundOutputDeviceDialog(
                                 },
                                 valueRange = 0f..maxVolume.toFloat(),
                                 partTagPrefix = "device_output_volume",
-                                modifier = Modifier.weight(1f).height(48.dp)
+                                modifier = Modifier.weight(1f).height(barHeight)
                                     .playerPopupControlContrast(translucent = true).testTag("device_output_volume_slider")
                                     .semantics { contentDescription = "Output volume" }
                             )
-                            Spacer(Modifier.width(8.dp))
-                            Text("${(currentVolume.toFloat() / maxVolume * 100).roundToInt()}%",
-                                color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Medium,
-                                textAlign = TextAlign.End, maxLines = 1, modifier = Modifier.widthIn(min = 34.dp))
+                            if (!compactLandscape) {
+                                Spacer(Modifier.width(8.dp))
+                                Text("${(currentVolume.toFloat() / maxVolume * 100).roundToInt()}%",
+                                    color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Medium,
+                                    textAlign = TextAlign.End, maxLines = 1, modifier = Modifier.widthIn(min = 34.dp))
+                            }
                         }
                     }
                 }
@@ -328,7 +349,7 @@ fun SoundOutputDeviceDialog(
                     shape = dialogShape,
                     color = playerPopupSurfaceColor(),
                     modifier = Modifier
-                        .padding(horizontal = if (landscape) 20.dp else 24.dp, vertical = if (landscape) 12.dp else 0.dp)
+                        .padding(horizontal = if (landscape) 12.dp else 24.dp, vertical = if (landscape) 8.dp else 0.dp)
                         .widthIn(max = maxDialogWidth)
                         .fillMaxWidth()
                         .heightIn(max = maxDialogHeight)
@@ -341,42 +362,115 @@ fun SoundOutputDeviceDialog(
                         .pointerInput(Unit) { detectTapGestures { /* Keep taps inside the dialog. */ } }
                         .testTag("sound_output_devices_dialog")
                 ) {
-                    Column(Modifier.padding(if (landscape) 14.dp else 16.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("Audio output", color = Color.White, modifier = Modifier.weight(1f),
-                                fontSize = if (landscape) 17.sp else 18.sp, fontWeight = FontWeight.SemiBold)
-                            Text(devices.size.toString(), color = Color.White, fontSize = 11.sp,
-                                fontWeight = FontWeight.Medium,
-                                modifier = Modifier.playerPopupInsetGlass(RoundedCornerShape(8.dp))
-                                    .padding(horizontal = 7.dp, vertical = 3.dp).testTag("output_device_count"))
-                            IconButton(
-                                onClick = closeWithAnimation,
-                                modifier = Modifier.size(40.dp).testTag("close_output_devices_dialog")
+                    Column(
+                        Modifier
+                            .then(if (landscape) Modifier.background(Color.Black.copy(alpha = 0.22f)) else Modifier)
+                            .padding(if (landscape) 16.dp else 16.dp)
+                    ) {
+                        if (landscape) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Box(Modifier.size(32.dp).playerPopupInsetGlass(CircleShape),
-                                    contentAlignment = Alignment.Center) {
-                                    Icon(Icons.Default.Close, "Close", tint = Color.White, modifier = Modifier.size(18.dp).playerPopupControlContrast())
+                                Text(
+                                    text = "Audio output",
+                                    color = Color.White,
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = devices.size.toString(),
+                                    color = Color.White.copy(alpha = 0.92f),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier
+                                        .playerPopupInsetGlass(RoundedCornerShape(8.dp))
+                                        .padding(horizontal = 7.dp, vertical = 2.5.dp)
+                                        .testTag("output_device_count")
+                                )
+                                Spacer(Modifier.weight(1f))
+                                IconButton(
+                                    onClick = closeWithAnimation,
+                                    modifier = Modifier.size(38.dp).testTag("close_output_devices_dialog")
+                                ) {
+                                    Box(
+                                        Modifier.size(30.dp).playerPopupInsetGlass(CircleShape),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Close,
+                                            "Close",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(16.dp).playerPopupControlContrast()
+                                        )
+                                    }
                                 }
                             }
+                            HorizontalDivider(
+                                color = Color.White.copy(alpha = 0.14f),
+                                modifier = Modifier.padding(top = 10.dp, bottom = 12.dp)
+                            )
+                        } else {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("Audio output", color = Color.White, modifier = Modifier.weight(1f),
+                                    fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                                Text(devices.size.toString(), color = Color.White, fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.playerPopupInsetGlass(RoundedCornerShape(8.dp))
+                                        .padding(horizontal = 7.dp, vertical = 3.dp).testTag("output_device_count"))
+                                IconButton(
+                                    onClick = closeWithAnimation,
+                                    modifier = Modifier.size(40.dp).testTag("close_output_devices_dialog")
+                                ) {
+                                    Box(Modifier.size(32.dp).playerPopupInsetGlass(CircleShape),
+                                        contentAlignment = Alignment.Center) {
+                                        Icon(Icons.Default.Close, "Close", tint = Color.White, modifier = Modifier.size(18.dp).playerPopupControlContrast())
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(12.dp))
                         }
-                        Spacer(Modifier.height(if (landscape) 10.dp else 12.dp))
+
                         if (useTwoPane) {
+                            val volumePercent = (currentVolume.toFloat() / maxVolume * 100).roundToInt()
                             Row(
-                                modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f, fill = false),
                                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                                 verticalAlignment = Alignment.Top
                             ) {
-                                Column(Modifier.weight(1.25f)) {
+                                Column(
+                                    modifier = Modifier.weight(1.1f),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier.fillMaxWidth().height(18.dp).padding(horizontal = 4.dp),
+                                        contentAlignment = Alignment.CenterStart
+                                    ) {
+                                        Text(
+                                            text = "DEVICES",
+                                            color = Color.White.copy(alpha = 0.72f),
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            letterSpacing = 0.8.sp
+                                        )
+                                    }
                                     if (devices.isEmpty()) {
-                                        Text("No audio outputs detected", color = Color.White, fontSize = 13.sp,
-                                            modifier = Modifier.padding(vertical = 16.dp, horizontal = 4.dp))
+                                        Text(
+                                            text = "No audio outputs detected",
+                                            color = Color.White.copy(alpha = 0.85f),
+                                            fontSize = 13.sp,
+                                            modifier = Modifier.padding(vertical = 14.dp, horizontal = 4.dp)
+                                        )
                                     } else {
                                         LazyColumn(
-                                            modifier = Modifier.fillMaxWidth(),
+                                            modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
                                             verticalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
                                             items(devices, key = { it.id }) { device ->
-                                                ModernDeviceItemRow(device) {
+                                                ModernDeviceItemRow(device, compactLandscape = true) {
                                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                     onSelectDevice(device.id)
                                                 }
@@ -384,19 +478,39 @@ fun SoundOutputDeviceDialog(
                                         }
                                     }
                                 }
+
+                                Box(
+                                    modifier = Modifier
+                                        .padding(top = 26.dp)
+                                        .width(1.dp)
+                                        .height(if (devices.size > 1) 96.dp else 52.dp)
+                                        .background(Color.White.copy(alpha = 0.14f))
+                                )
+
                                 Column(
                                     modifier = Modifier.weight(0.95f),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Text(
-                                        text = "MEDIA VOLUME",
-                                        color = Color.White.copy(alpha = 0.72f),
-                                        fontSize = 10.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        letterSpacing = 0.6.sp,
-                                        modifier = Modifier.padding(horizontal = 4.dp)
-                                    )
-                                    VolumeControlPanel()
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().height(18.dp).padding(horizontal = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = "MEDIA VOLUME",
+                                            color = Color.White.copy(alpha = 0.72f),
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            letterSpacing = 0.8.sp
+                                        )
+                                        Text(
+                                            text = "$volumePercent%",
+                                            color = Color.White,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                    VolumeControlPanel(compactLandscape = true)
                                     BluetoothPermissionBanner()
                                 }
                             }
@@ -432,7 +546,11 @@ fun SoundOutputDeviceDialog(
 }
 
 @Composable
-private fun ModernDeviceItemRow(device: SoundOutputDevice, onClick: () -> Unit) {
+private fun ModernDeviceItemRow(
+    device: SoundOutputDevice,
+    compactLandscape: Boolean = false,
+    onClick: () -> Unit
+) {
     val colors = LocalAppColors.current
     val selected = device.isSelected
     val shape = RoundedCornerShape(16.dp)
@@ -453,16 +571,20 @@ private fun ModernDeviceItemRow(device: SoundOutputDevice, onClick: () -> Unit) 
             .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
             .testTag("device_row_${device.id}")
     ) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(36.dp).playerPopupInsetGlass(RoundedCornerShape(12.dp)),
+        Row(
+            Modifier.fillMaxWidth()
+                .heightIn(min = if (compactLandscape) 52.dp else 56.dp)
+                .padding(horizontal = if (compactLandscape) 10.dp else 12.dp, vertical = if (compactLandscape) 6.dp else 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(Modifier.size(if (compactLandscape) 34.dp else 36.dp).playerPopupInsetGlass(RoundedCornerShape(12.dp)),
                 contentAlignment = Alignment.Center) {
                 Icon(deviceIcon(device.category), categoryLabel,
                     tint = Color.White,
-                    modifier = Modifier.size(20.dp).playerPopupControlContrast())
+                    modifier = Modifier.size(if (compactLandscape) 18.dp else 20.dp).playerPopupControlContrast())
             }
             Spacer(Modifier.width(10.dp))
-            Text(device.name, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+            Text(device.name, color = Color.White, fontSize = if (compactLandscape) 13.5.sp else 14.sp, fontWeight = FontWeight.SemiBold,
                 maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             Spacer(Modifier.width(10.dp))
             Box(Modifier.size(22.dp).then(

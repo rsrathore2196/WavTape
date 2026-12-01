@@ -40,9 +40,11 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.C
 import com.example.playback.AudioEffectsManager
@@ -100,11 +102,18 @@ private fun AudioPipelineDialog(trackId: String, origin: Rect?, onDismiss: () ->
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val path by AudioSignalPath.state.collectAsStateWithLifecycle()
     val state = remember(trackId, path) { path.takeIf { it.trackId == trackId } ?: SignalPathState() }
-    AnchoredPlayerPopupDialog(origin, onDismiss, decorFitsSystemWindows = true, animated = true) { motion, dismiss ->
+    AnchoredPlayerPopupDialog(
+        origin = origin,
+        onDismiss = onDismiss,
+        decorFitsSystemWindows = !landscape,
+        animated = true,
+        landscapeScrimAlpha = if (landscape) 0.34f else 0f,
+        symmetricLandscapeSafeInsets = landscape
+    ) { motion, dismiss ->
         SignalPathPopupCard(
             state,
             if (landscape) {
-                Modifier.padding(horizontal = 16.dp, vertical = 10.dp).landscapeSafeHorizontalPadding(true).then(motion)
+                Modifier.padding(horizontal = 12.dp, vertical = 6.dp).then(motion)
             } else {
                 Modifier.padding(16.dp).then(motion)
             },
@@ -165,6 +174,111 @@ fun SignalPathPopupCard(state: SignalPathState, modifier: Modifier = Modifier, o
         active = state.playbackStatus == "Playing")
     val flowAlpha = animateFloatAsState(if (state.playbackStatus == "Playing") 1f else 0f,
         tween(if (state.playbackStatus == "Playing") 450 else 320), label = "pipeline_power")
+
+    val buffer = if (state.bufferSizeFrames > 0 && state.outputRateHz > 0)
+        "${state.bufferSizeFrames * 1000L / state.outputRateHz} ms, ${state.bufferSizeFrames} frames" +
+            if (state.bufferCapacityFrames > 0) " (capacity ${state.bufferCapacityFrames})" else "" else "—"
+    val trackInfoRows = listOf(
+        "Source" to state.source.takeIf { known }.orEmpty().ifBlank { "—" },
+        "Format" to quality.codec.takeIf { known && it.isNotBlank() }.orEmpty().ifBlank { "—" },
+        "Bit Depth" to if (known && quality.lossless && quality.bitDepth > 0) "${quality.bitDepth}-bit" else "—",
+        "Sample Rate" to rate(quality.sampleRateHz.takeIf { known } ?: 0),
+        "Bitrate" to quality.bitrateKbps.takeIf { known && it > 0 }?.let { "$it kbps" }.orEmpty().ifBlank { "—" },
+        "PCM Data Rate" to state.sourcePcmDataRateKbps?.let { "$it kbps" }.orEmpty().ifBlank { "—" },
+        "Channels" to SignalPathState.channelLabel(state.sourceChannels.takeIf { known } ?: 0)
+    )
+    val decoderRows = listOf(
+        "Decoder Name" to state.decoderName.ifBlank { "—" },
+        "Format" to encoding(state.decoderEncoding),
+        "Sample Rate" to rate(state.inputRateHz),
+        "Channels" to SignalPathState.channelLabel(state.decoderChannels)
+    )
+    val resamplerRows = listOf(
+        "I/O Rate" to "${rate(state.inputRateHz)} → ${rate(state.outputRateHz)}",
+        "Type" to when {
+            !ratesKnown -> "—"
+            state.appResampling -> "Speed / pitch processing"
+            sameRate -> "None detected in app"
+            else -> "Sample rates differ"
+        },
+        "Cutoff" to "—",
+        "Quality" to when {
+            !ratesKnown -> "—"
+            state.appResampling -> "Processed in app"
+            bitExact -> "Passthrough"
+            sameRate -> "Matched at AudioTrack"
+            else -> "Conversion unverified"
+        },
+        "PCM Conversion" to when {
+            state.decoderEncoding == C.ENCODING_INVALID || state.outputEncoding == C.ENCODING_INVALID -> "—"
+            state.decoderEncoding == state.outputEncoding -> "None"
+            bitExact && state.decoderEncoding == C.ENCODING_PCM_FLOAT &&
+                state.outputEncoding == C.ENCODING_PCM_24BIT -> "Exact 24-bit packing"
+            else -> "${encoding(state.decoderEncoding)} → ${encoding(state.outputEncoding)}"
+        }
+    )
+    val dspRows = listOf(
+        "PCM Format" to encoding(state.dspEncoding),
+        "Sample Rate" to rate(state.dspRateHz),
+        "Gain" to when {
+            !dspKnown -> "—"
+            state.eqActive -> String.format(Locale.ROOT, "%.1f dB (configured; automatic headroom)", effects.loudnessGainMb / 100.0)
+            state.dspActive -> "Automatic headroom (not measured)"
+            else -> "0.0 dB (bypassed)"
+        },
+        "Measured" to "Not measured",
+        "EQ Preset" to if (!dspKnown) "—" else if (state.eqActive) effects.selectedPreset else "Flat (bypassed)",
+        "Stereo Expand" to when {
+            !dspKnown || state.decoderChannels <= 0 -> "—"
+            state.eqActive && !state.spatialActive && state.decoderChannels == 2 ->
+                "${100 + effects.virtualizerStrength.coerceIn(0, 1000) * 30 / 1000}% (configured)"
+            else -> "100% (bypassed)"
+        },
+        "Effects" to if (!dspKnown) "—" else listOfNotNull("Equalizer".takeIf { state.eqActive }, "Spatial Audio".takeIf { state.spatialActive },
+            "Skip Silence".takeIf { state.skipSilenceActive }).joinToString(" + ").ifBlank { "Bypassed" },
+        "Tempo" to if (dspKnown) String.format(Locale.ROOT, "%.2f× • pitch %.2f×", state.playbackSpeed, state.pitch) else "—",
+        "Buffers" to buffer,
+        "Output API" to if (outputKnown) "AudioTrack" else "—",
+        "Bit-exact" to "$bitPerfectMode • $bitExactStatus"
+    )
+    val outputRows = listOf(
+        "Device Name" to if (state.outputRouteVerified) state.outputDevice.ifBlank { "—" } else "—",
+        "Route" to if (state.outputRouteVerified) state.outputType else "—",
+        "Transport" to if (outputKnown) "AudioTrack • ${state.mode}" else "—",
+        "Direct" to when {
+            !outputKnown -> "—"
+            directRoute -> "Active (verified direct route)"
+            !state.outputRouteVerified -> "Not yet verified"
+            else -> "Not active (${state.mode.lowercase(Locale.ROOT)} path)"
+        },
+        "AudioTrack" to state.outputFormat,
+        "System" to when {
+            !outputKnown -> "—"
+            directRoute -> "Direct path • mixer bypassed"
+            else -> "Mixer / HAL format not exposed by Android"
+        },
+        "Route Verified" to if (state.outputRouteVerified) "Yes" else "Not yet verified",
+        "Buffer" to if (state.buffering) "Buffering" else state.playbackStatus,
+        "Glitches" to if (outputKnown) state.glitches.toString() else "—"
+    )
+
+    if (landscape) {
+        LandscapeSignalPathPopupCard(
+            state = state,
+            known = known,
+            brightArtwork = brightArtwork,
+            pulse = pulse,
+            flowAlpha = flowAlpha,
+            trackInfoRows = trackInfoRows,
+            decoderRows = decoderRows,
+            resamplerRows = resamplerRows,
+            dspRows = dspRows,
+            outputRows = outputRows,
+            modifier = modifier,
+            onClose = onClose
+        )
+        return
+    }
 
     PlayerPopupTheme(colors) {
         val shape = RoundedCornerShape(26.dp)
@@ -374,6 +488,408 @@ fun SignalPathPopupCard(state: SignalPathState, modifier: Modifier = Modifier, o
                                 "Route Verified" to if (state.outputRouteVerified) "Yes" else "Not yet verified",
                                 "Buffer" to if (state.buffering) "Buffering" else state.playbackStatus,
                                 "Glitches" to if (outputKnown) state.glitches.toString() else "—"))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Landscape-only Audio Pipeline popup: centered frosted card, horizontal animated signal rail, and compact 2-column stage grid. */
+@Composable
+private fun LandscapeSignalPathPopupCard(
+    state: SignalPathState,
+    known: Boolean,
+    brightArtwork: Boolean,
+    pulse: State<Float>,
+    flowAlpha: State<Float>,
+    trackInfoRows: List<Pair<String, String>>,
+    decoderRows: List<Pair<String, String>>,
+    resamplerRows: List<Pair<String, String>>,
+    dspRows: List<Pair<String, String>>,
+    outputRows: List<Pair<String, String>>,
+    modifier: Modifier = Modifier,
+    onClose: () -> Unit
+) {
+    val colors = PlayerGlassPopupColors
+    val textColor = colors.textPrimary
+    val scrollState = rememberScrollState()
+    val scrollScope = rememberCoroutineScope()
+    val stageScrollTargets = remember { mutableStateMapOf<Int, Int>() }
+    val railCenters = remember { mutableStateMapOf<Int, Offset>() }
+    val railCoordinates = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    val scrollRootCoordinates = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    val liveSummary = remember(state, known) {
+        buildList {
+            state.quality.codec.takeIf { known && it.isNotBlank() }?.let(::add)
+            if (state.outputRateHz > 0) add(rate(state.outputRateHz))
+            else if (known && state.quality.sampleRateHz > 0) add(rate(state.quality.sampleRateHz))
+            state.quality.bitrateKbps.takeIf { known && it > 0 }?.let { add("$it kbps") }
+        }.joinToString(" • ").ifBlank { "Live signal path" }
+    }
+
+    PlayerPopupTheme(colors) {
+        BoxWithConstraints(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center
+        ) {
+            val isLarge = maxWidth >= 820.dp
+            val isShort = maxHeight < 370.dp
+            val cardWidth = (maxWidth * if (isLarge) 0.78f else 0.90f)
+                .coerceIn(460.dp, 680.dp)
+                .coerceAtMost(maxWidth)
+            val cardHeight = maxHeight.coerceIn(220.dp, 470.dp)
+            val shape = RoundedCornerShape(24.dp)
+            val railNodeSize = if (isShort) 24.dp else 28.dp
+
+            Surface(
+                shape = shape,
+                color = playerPopupSurfaceColor(),
+                tonalElevation = 0.dp,
+                shadowElevation = 0.dp,
+                modifier = modifier
+                    .widthIn(max = cardWidth)
+                    .fillMaxWidth()
+                    .heightIn(max = cardHeight)
+                    .testTag("signal_path_popup")
+                    .playerPopupGlass(shape)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color.Black.copy(alpha = 0.24f))
+                ) {
+                    // Compact header bar
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 10.dp, top = 10.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "Audio Pipeline",
+                            fontSize = 15.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White,
+                            maxLines = 1
+                        )
+                        Box(
+                            modifier = Modifier
+                                .playerPopupInsetGlass(RoundedCornerShape(10.dp))
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                        ) {
+                            Text(
+                                text = liveSummary,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = Color.White.copy(alpha = 0.90f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Spacer(Modifier.weight(1f))
+                        FilledTonalIconButton(
+                            onClick = onClose,
+                            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = textColor.copy(alpha = 0.12f),
+                                contentColor = textColor
+                            ),
+                            modifier = Modifier.size(30.dp).testTag("pipeline_close")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Close audio pipeline",
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp).playerPopupControlContrast()
+                            )
+                        }
+                    }
+
+                    // Horizontal animated signal flow rail (Track -> Decoder -> Resampler -> DSP -> Output)
+                    val railStages = listOf(
+                        Triple(0, "Track", Icons.AutoMirrored.Rounded.InsertDriveFile),
+                        Triple(1, "Decoder", Icons.Rounded.Memory),
+                        Triple(2, "Resampler", Icons.Rounded.Tune),
+                        Triple(3, "DSP", Icons.Rounded.GraphicEq),
+                        Triple(4, "Output", Icons.AutoMirrored.Rounded.VolumeUp)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp)
+                            .playerPopupInsetGlass(RoundedCornerShape(14.dp))
+                            .padding(horizontal = 10.dp, vertical = if (isShort) 6.dp else 8.dp)
+                            .onGloballyPositioned { railCoordinates[0] = it }
+                    ) {
+                        Canvas(Modifier.matchParentSize().graphicsLayer {}) {
+                            val points = (0..4).mapNotNull { railCenters[it] }
+                            if (points.size != 5) return@Canvas
+                            val radius = railNodeSize.toPx() / 2f
+                            val startX = points.first().x
+                            val length = (points.last().x - startX).coerceAtLeast(1f)
+                            val progress = pulse.value
+                            val power = flowAlpha.value
+                            val headX = startX + (progress / 0.85f).coerceIn(0f, 1f) * length
+                            val fade = (1f - ((progress - 0.85f) / 0.1f).coerceIn(0f, 1f)) * power
+                            points.zipWithNext().forEach { (from, to) ->
+                                val left = from.x + radius
+                                val right = to.x - radius
+                                if (right <= left) return@forEach
+                                val y = from.y
+                                if (brightArtwork) {
+                                    drawLine(Color.Black.copy(alpha = 0.22f), Offset(left, y + 1.dp.toPx()),
+                                        Offset(right, y + 1.dp.toPx()), 2.dp.toPx())
+                                }
+                                drawLine(
+                                    textColor.copy(alpha = (if (brightArtwork) 0.42f else 0.22f) + 0.08f * power),
+                                    Offset(left, y), Offset(right, y), 2.dp.toPx()
+                                )
+                                val tail = max(left, headX - 42.dp.toPx())
+                                val lead = min(right, headX + 8.dp.toPx())
+                                if (fade > 0.01f && lead > tail) {
+                                    val glow = Brush.horizontalGradient(
+                                        listOf(Color.Transparent, textColor.copy(alpha = 0.85f * fade), Color.Transparent),
+                                        headX - 42.dp.toPx(), headX + 8.dp.toPx()
+                                    )
+                                    drawLine(glow, Offset(tail, y), Offset(lead, y), 5.dp.toPx(), StrokeCap.Round, alpha = 0.30f)
+                                    drawLine(glow, Offset(tail, y), Offset(lead, y), 2.dp.toPx(), StrokeCap.Round)
+                                }
+                            }
+                            points.forEach { point ->
+                                val activation = (1f - abs(headX - point.x) / 24.dp.toPx()).coerceIn(0f, 1f) * fade
+                                drawCircle(
+                                    Brush.radialGradient(
+                                        listOf(textColor.copy(alpha = 0.08f + activation * 0.24f), Color.Transparent),
+                                        point, radius + 5.dp.toPx()
+                                    ),
+                                    radius + 5.dp.toPx(), point
+                                )
+                                if (activation > 0f) {
+                                    drawCircle(textColor.copy(alpha = activation * 0.6f), radius, point, style = Stroke(1.dp.toPx()))
+                                }
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            railStages.forEach { (idx, shortTitle, icon) ->
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable {
+                                            stageScrollTargets[idx]?.let { targetY ->
+                                                scrollScope.launch { scrollState.animateScrollTo(targetY) }
+                                            }
+                                        }
+                                        .padding(vertical = 2.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(railNodeSize)
+                                            .playerPopupInsetGlass(CircleShape, emphasized = true)
+                                            .testTag("pipeline_stage_icon_$idx")
+                                            .onGloballyPositioned { coords ->
+                                                railCoordinates[0]?.takeIf { it.isAttached && coords.isAttached }?.let { root ->
+                                                    val center = Offset(coords.size.width / 2f, coords.size.height / 2f)
+                                                    val pos = root.localPositionOf(coords, center)
+                                                    if (railCenters[idx] != pos) railCenters[idx] = pos
+                                                }
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = icon,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(if (isShort) 13.dp else 15.dp).playerPopupControlContrast()
+                                        )
+                                    }
+                                    Spacer(Modifier.height(3.dp))
+                                    Text(
+                                        text = shortTitle,
+                                        color = Color.White.copy(alpha = 0.88f),
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+
+                    // Compact 2-column scrollable stage cards
+                    @Composable
+                    fun StageCard(
+                        index: Int,
+                        title: String,
+                        icon: ImageVector,
+                        rows: List<Pair<String, String>>,
+                        cardModifier: Modifier = Modifier,
+                        twoColumnsInside: Boolean = false
+                    ) {
+                        Column(
+                            modifier = cardModifier
+                                .playerPopupInsetGlass(RoundedCornerShape(16.dp))
+                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                                .onGloballyPositioned { coords ->
+                                    scrollRootCoordinates[0]?.takeIf { it.isAttached && coords.isAttached }?.let { root ->
+                                        val y = root.localPositionOf(coords, Offset.Zero).y.toInt().coerceAtLeast(0)
+                                        if (stageScrollTargets[index] != y) stageScrollTargets[index] = y
+                                    }
+                                }
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.padding(bottom = 6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = null,
+                                    tint = Color.White.copy(alpha = 0.90f),
+                                    modifier = Modifier.size(14.dp).playerPopupControlContrast()
+                                )
+                                Text(
+                                    text = title,
+                                    color = Color.White,
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 0.6.sp,
+                                    modifier = Modifier.testTag("pipeline_stage_$index")
+                                )
+                            }
+                            HorizontalDivider(
+                                color = Color.White.copy(alpha = 0.14f),
+                                modifier = Modifier.padding(bottom = 6.dp)
+                            )
+                            if (twoColumnsInside) {
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    rows.chunked(2).forEach { pair ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                        ) {
+                                            pair.forEach { (label, value) ->
+                                                Text(
+                                                    text = buildAnnotatedString {
+                                                        withStyle(SpanStyle(color = Color.White.copy(alpha = 0.74f), fontWeight = FontWeight.Medium)) {
+                                                            append("$label: ")
+                                                        }
+                                                        withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.SemiBold)) {
+                                                            append(value)
+                                                        }
+                                                    },
+                                                    fontSize = 11.5.sp,
+                                                    lineHeight = 15.sp,
+                                                    modifier = Modifier.weight(1f).testTag("pipeline_${index}_$label")
+                                                )
+                                            }
+                                            if (pair.size == 1) Spacer(Modifier.weight(1f))
+                                        }
+                                    }
+                                }
+                            } else {
+                                Column(verticalArrangement = Arrangement.spacedBy(3.5.dp)) {
+                                    rows.forEach { (label, value) ->
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("pipeline_${index}_$label"),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.Top
+                                        ) {
+                                            Text(
+                                                text = label,
+                                                color = Color.White.copy(alpha = 0.72f),
+                                                fontSize = 11.sp,
+                                                lineHeight = 15.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                modifier = Modifier.padding(end = 8.dp)
+                                            )
+                                            Text(
+                                                text = value,
+                                                color = Color.White,
+                                                fontSize = 11.5.sp,
+                                                lineHeight = 15.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                textAlign = TextAlign.End,
+                                                modifier = Modifier.weight(1f, fill = false)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .verticalScroll(scrollState)
+                            .testTag("audio_pipeline_body")
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 14.dp, end = 14.dp, bottom = 14.dp)
+                                .onGloballyPositioned { scrollRootCoordinates[0] = it },
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                StageCard(
+                                    index = 0,
+                                    title = "TRACK INFO",
+                                    icon = Icons.AutoMirrored.Rounded.InsertDriveFile,
+                                    rows = trackInfoRows,
+                                    cardModifier = Modifier.weight(1f).fillMaxHeight()
+                                )
+                                StageCard(
+                                    index = 1,
+                                    title = "DECODER",
+                                    icon = Icons.Rounded.Memory,
+                                    rows = decoderRows,
+                                    cardModifier = Modifier.weight(1f).fillMaxHeight()
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                StageCard(
+                                    index = 2,
+                                    title = "RESAMPLER",
+                                    icon = Icons.Rounded.Tune,
+                                    rows = resamplerRows,
+                                    cardModifier = Modifier.weight(1f).fillMaxHeight()
+                                )
+                                StageCard(
+                                    index = 4,
+                                    title = "OUTPUT DEVICE",
+                                    icon = Icons.AutoMirrored.Rounded.VolumeUp,
+                                    rows = outputRows,
+                                    cardModifier = Modifier.weight(1f).fillMaxHeight()
+                                )
+                            }
+                            StageCard(
+                                index = 3,
+                                title = "DSP",
+                                icon = Icons.Rounded.GraphicEq,
+                                rows = dspRows,
+                                cardModifier = Modifier.fillMaxWidth(),
+                                twoColumnsInside = true
+                            )
                         }
                     }
                 }

@@ -9,14 +9,18 @@ import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.rememberTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -38,6 +42,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.isSpecified
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
@@ -46,6 +51,7 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -121,6 +127,8 @@ internal fun AnchoredPlayerPopupDialog(
     onDismiss: () -> Unit,
     decorFitsSystemWindows: Boolean = false,
     animated: Boolean = origin != null,
+    landscapeScrimAlpha: Float = 0f,
+    symmetricLandscapeSafeInsets: Boolean = false,
     content: @Composable (Modifier, () -> Unit) -> Unit
 ) {
     val dismissAction = rememberUpdatedState(onDismiss)
@@ -159,8 +167,23 @@ internal fun AnchoredPlayerPopupDialog(
             onDispose { if (decorFitsSystemWindows) root.elevation = elevation }
         }
         val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val scrimModifier = if (landscape && landscapeScrimAlpha > 0f) {
+            Modifier.background(Color.Black.copy(alpha = landscapeScrimAlpha * (opacity?.value ?: 1f)))
+        } else Modifier
+        val safePaddingModifier = if (landscape && symmetricLandscapeSafeInsets) {
+            val safe = WindowInsets.safeDrawing.asPaddingValues()
+            val layoutDir = LocalLayoutDirection.current
+            val symH = maxOf(safe.calculateLeftPadding(layoutDir), safe.calculateRightPadding(layoutDir))
+            val topSafe = maxOf(safe.calculateTopPadding(), 10.dp)
+            val bottomSafe = maxOf(safe.calculateBottomPadding(), 10.dp)
+            Modifier.padding(start = symH, end = symH, top = topSafe, bottom = bottomSafe)
+        } else {
+            Modifier.landscapeSafeHorizontalPadding(landscape)
+        }
         Box(
-            Modifier.fillMaxSize().landscapeSafeHorizontalPadding(landscape)
+            Modifier.fillMaxSize()
+                .then(scrimModifier)
+                .then(safePaddingModifier)
                 .onGloballyPositioned { center.value = it.centerOnScreen() }
                 .pointerInput(dismiss) { detectTapGestures { dismiss() } },
             contentAlignment = Alignment.Center
