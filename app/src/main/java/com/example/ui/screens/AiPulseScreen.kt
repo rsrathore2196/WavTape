@@ -107,7 +107,8 @@ internal fun AiPulseScreen(
     onRetryInsight: () -> Unit, mode: PulseMode, onMode: (PulseMode) -> Unit, suggestions: List<PulseSuggestion>,
     discovery: PulseResult<List<PulseSuggestion>>?, discoveryLoading: Boolean, onRefresh: () -> Unit,
     onPlay: (MusicTrack, List<MusicTrack>) -> Unit, onSave: (List<MusicTrack>) -> Unit,
-    saving: Boolean, snackbar: SnackbarHostState, scroll: LazyListState, handleBack: Boolean = true
+    saving: Boolean, snackbar: SnackbarHostState, scroll: LazyListState, handleBack: Boolean = true,
+    onOpenReplay: () -> Unit = {}
 ) {
     BackHandler(enabled = handleBack, onBack = onClose)
     val colors = LocalAppColors.current
@@ -133,7 +134,15 @@ internal fun AiPulseScreen(
                         }
                     }
                     if (!available) {
-                        PulseBody(stringResource(R.string.pulse_disconnected), Modifier.padding(20.dp))
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(20.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            PulseReplayEntryCard(onClick = onOpenReplay)
+                            PulseBody(stringResource(R.string.pulse_disconnected))
+                        }
                     } else {
                         PulsePeriods(period, onPeriod, Modifier.padding(start = 20.dp, end = 20.dp, bottom = 8.dp))
                         val writing = (insight as? PulseResult.Ready)?.value
@@ -141,6 +150,9 @@ internal fun AiPulseScreen(
                         LazyColumn(state = scroll, modifier = Modifier.fillMaxSize().testTag("ai_pulse_scroll"),
                             contentPadding = PaddingValues(start = 20.dp, top = 8.dp, end = 20.dp, bottom = 170.dp),
                             verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                            item("pulse_replay") {
+                                PulseReplayEntryCard(onClick = onOpenReplay)
+                            }
                             item("pulse_highlights") {
                                 PulseHighlights(period, facts, cachedSummary, localFailed, insight, writing,
                                     onRetryInsight)
@@ -191,6 +203,110 @@ internal fun AiPulseScreen(
                     }
                 }
                 SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = 112.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun PulseReplayEntryCard(onClick: () -> Unit) {
+    val today = remember { LocalDate.now() }
+    val shortYear = remember(today) { (today.year % 100).toString().padStart(2, '0') }
+    val (updatedLabel, _) = remember(today) { PulseReplayStore.monthlyScheduleLabels(today) }
+    val shape = RoundedCornerShape(24.dp)
+    val bgBrush = remember {
+        Brush.linearGradient(
+            colors = listOf(Color(0xFF0A2044), Color(0xFF0E2B57), Color(0xFF1A2A32))
+        )
+    }
+    val pillBrush = remember {
+        Brush.horizontalGradient(
+            colors = listOf(Color(0xFFE7CE68), Color(0xFF9DE35B), Color(0xFF39E8FF))
+        )
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(bgBrush)
+            .border(
+                width = 1.dp,
+                brush = Brush.linearGradient(
+                    listOf(Color(0x6639E8FF), Color(0x55E7CE68), Color(0x22FFFFFF))
+                ),
+                shape = shape
+            )
+            .drawWithCache {
+                val glow = Brush.radialGradient(
+                    colors = listOf(Color(0x3800E5FF), Color(0x1EE7CE68), Color.Transparent),
+                    center = Offset(size.width * 0.88f, size.height * 0.25f),
+                    radius = size.width * 0.65f
+                )
+                onDrawBehind { drawRect(glow) }
+            }
+            .bouncyClickable(targetScaleOnPress = .98f, indication = ripple(color = Color.White), onClick = onClick)
+            .testTag("pulse_replay_entry")
+            .padding(horizontal = 16.dp, vertical = 15.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.pulse_replay_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color.White
+                    )
+                }
+                Text(
+                    text = stringResource(R.string.pulse_replay_subtitle),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color(0xFFDCEBFF),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = stringResource(R.string.pulse_replay_cadence, updatedLabel),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color(0xFF7BE8FF),
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(pillBrush)
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Text(
+                    text = stringResource(R.string.pulse_replay_pill, shortYear),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = Color(0xFF071626)
+                )
+                Icon(
+                    imageVector = Icons.Rounded.PlayArrow,
+                    contentDescription = stringResource(R.string.pulse_replay_open_desc),
+                    tint = Color(0xFF071626),
+                    modifier = Modifier.size(18.dp)
+                )
             }
         }
     }

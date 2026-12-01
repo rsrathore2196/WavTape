@@ -46,4 +46,9 @@
     <string name="pulse_retry">Retry</string>
     <string name="pulse_playlist_saved">Pulse playlist saved to your library.</string>
     <string name="pulse_playlist_failed">The Pulse playlist couldn’t be saved.</string>
+    <string name="pulse_replay_title">Pulse Replay</string>
+    <string name="pulse_replay_subtitle">Relive your top songs, artists, peak day &amp; sound story.</string>
+    <string name="pulse_replay_pill">REPLAY \'%1$s</string>
+    <string name="pulse_replay_cadence">%1$s • Updates on the 1st of every month</string>
+    <string name="pulse_replay_open_desc">Open Pulse Replay</string>
 </resources>

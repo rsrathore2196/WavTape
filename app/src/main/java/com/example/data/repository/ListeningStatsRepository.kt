@@ -374,6 +374,43 @@ class ListeningStatsRepository internal constructor(context: Context, suppliedDa
                 database.listeningEventDao().getPulseOccurrences(0L, Long.MAX_VALUE))
         }
     }
+
+    internal suspend fun pulseReplayRaw(year: Int): PulseReplayRaw = withContext(AppDispatchers.Database) {
+        val zone = java.time.ZoneId.systemDefault()
+        val yearStart = "$year-01-01"
+        val yearEnd = "${year + 1}-01-01"
+        val yearStartMs = LocalDate.of(year, 1, 1).atStartOfDay(zone).toInstant().toEpochMilli()
+        val yearEndMs = LocalDate.of(year + 1, 1, 1).atStartOfDay(zone).toInstant().toEpochMilli()
+        database.withTransaction {
+            val dao = database.listeningStatsDao()
+            var songs = dao.range("song", 10, yearStart, yearEnd)
+            var artists = dao.range("artist", 10, yearStart, yearEnd)
+            var daily = dao.dailySongs(yearStart, yearEnd)
+            var occurrences = database.listeningEventDao().getPulseOccurrences(yearStartMs, yearEndMs, limit = 2000)
+            if (songs.isEmpty() && artists.isEmpty()) {
+                val (lifeStart, lifeEnd) = ListeningPeriod.LIFETIME.bounds(dateProvider())
+                songs = dao.range("song", lifeStart.length, lifeStart, lifeEnd)
+                artists = dao.range("artist", lifeStart.length, lifeStart, lifeEnd)
+                daily = dao.dailySongs("0000-01-01", "9999-12-31")
+                occurrences = database.listeningEventDao().getPulseOccurrences(0L, Long.MAX_VALUE, limit = 2000)
+            }
+            val trackIds = (songs.map { it.trackId } + occurrences.map { it.trackId })
+                .filter { it.isNotBlank() }
+                .distinct()
+                .take(400)
+            val savedTracks = if (trackIds.isEmpty()) emptyList() else {
+                trackIds.chunked(200).flatMap { database.musicDao().getTracksByIds(it) }
+            }
+            PulseReplayRaw(
+                year = year,
+                songs = songs,
+                artists = artists,
+                dailySongs = daily,
+                occurrences = occurrences,
+                tracksById = savedTracks.associateBy { it.id }
+            )
+        }
+    }
     fun invalidate() = synchronized(summaries) { summaries.evictAll(); revisions.update { it + 1 } }
     private fun key(period: ListeningPeriod, date: LocalDate) = period.bounds(date).let { "${period.name}|${it.first}|${it.second}" }
     companion object {
@@ -460,6 +497,14 @@ internal data class PulseHistory(val period: ListeningPeriod, val selected: Puls
     val previous: PulseRows, val earlierArtistIds: Set<String>)
 internal data class PulseDiscoveryHistory(val songs: List<ListeningTotal>, val lastDays: Map<String, String>,
     val likes: List<com.example.data.model.MusicTrack>, val occurrences: List<ListeningEventEntity>)
+internal data class PulseReplayRaw(
+    val year: Int,
+    val songs: List<ListeningTotal>,
+    val artists: List<ListeningTotal>,
+    val dailySongs: List<ListeningTotal>,
+    val occurrences: List<ListeningEventEntity>,
+    val tracksById: Map<String, TrackEntity>
+)
 
 data class ListeningSummary(val millis: Long, val plays: Long, val songs: List<ListeningTotal>, val artists: List<ListeningTotal>,
     val songCount: Int = songs.size, val artistCount: Int = artists.size) {

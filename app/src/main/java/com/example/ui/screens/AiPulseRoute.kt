@@ -114,6 +114,7 @@ internal fun AiPulseRoute(
     val colors = LocalAppColors.current
     var playlistTracks by remember(revision) { mutableStateOf<List<MusicTrack>?>(null) }
     var saving by remember { mutableStateOf(false) }
+    var showReplay by rememberSaveable { mutableStateOf(false) }
     val activeDiscovery = results[mode]
     AiPulseScreen(
         available = revision != null, period = period,
@@ -123,7 +124,7 @@ internal fun AiPulseRoute(
                 scope.launch { scroll.scrollToItem(0) }
             }
         },
-        onClose = onClose, handleBack = isVisible,
+        onClose = onClose, handleBack = isVisible && !showReplay,
         facts = facts, cachedSummary = history.peek(period), localFailed = localFailed, insight = insight,
         onRetryInsight = { if (localFailed) localRetry++ else insightRetry++ },
         mode = mode, onMode = { mode = it; discover = true },
@@ -131,8 +132,12 @@ internal fun AiPulseRoute(
         discoveryLoading = discover && activeDiscovery == null,
         onRefresh = { discover = true; discoveryRetry = (refreshes[mode] ?: 0) + 1 },
         onPlay = onPlay, saving = saving, snackbar = snackbar, scroll = scroll,
-        onSave = { playlistTracks = it }
+        onSave = { playlistTracks = it },
+        onOpenReplay = { showReplay = true }
     )
+    if (showReplay) {
+        PulseReplayDialog(onDismiss = { showReplay = false })
+    }
     playlistTracks?.let { tracks ->
         CreatePlaylistDialog(isDarkMode = colors.isDark, onDismiss = { playlistTracks = null }, onConfirm = { name, description ->
             playlistTracks = null

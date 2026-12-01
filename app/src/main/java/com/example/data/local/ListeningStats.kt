@@ -31,6 +31,8 @@ data class ListeningIdentityMigration(val origin: String, val bucket: String, va
 interface ListeningStatsDao {
     @Query("SELECT '' AS origin, '' AS bucket, kind, identity, trackId, title, artist, artistId, coverUrl, durationMs, isrc, SUM(listenedMs) AS listenedMs, SUM(plays) AS plays FROM listening_totals WHERE kind = :kind AND length(bucket) = :length AND bucket >= :start AND bucket < :end GROUP BY identity")
     suspend fun range(kind: String, length: Int, start: String, end: String): List<ListeningTotal>
+    @Query("SELECT '' AS origin, bucket, kind, identity, trackId, title, artist, artistId, coverUrl, durationMs, isrc, SUM(listenedMs) AS listenedMs, SUM(plays) AS plays FROM listening_totals WHERE kind = 'song' AND length(bucket) = 10 AND bucket >= :start AND bucket < :end GROUP BY bucket, identity")
+    suspend fun dailySongs(start: String, end: String): List<ListeningTotal>
     @Query("SELECT DISTINCT identity FROM listening_totals WHERE kind = 'artist' AND length(bucket) = 10 AND bucket < :before AND listenedMs > 0")
     suspend fun artistsHeardBefore(before: String): List<String>
     @Query("SELECT identity, MAX(bucket) AS lastDay FROM listening_totals WHERE kind = 'song' AND length(bucket) = 10 AND listenedMs > 0 GROUP BY identity")

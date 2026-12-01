@@ -94,7 +94,7 @@ internal fun Modifier.statsCardDecoration(accent: Color, surface: Color): Modifi
 
 private fun alpha(color: Int, amount: Float) = ColorUtils.setAlphaComponent(color, (amount * 255).toInt().coerceIn(0, 255))
 
-/** Same static edge lighting and ribbon detail for the cards and exported artwork, adapted for light and dark surfaces. */
+/** Same static edge lighting and glass ribbon detail for the cards and exported artwork, adapted for light and dark surfaces. */
 internal fun drawStatsCardFrame(canvas: Canvas, bounds: RectF, accent: Int, surface: Int, radius: Float) {
     val light = isLightStatsSurface(surface)
     val decor = statsCardDecorAccent(Color(accent), Color(surface)).toArgb()
@@ -104,98 +104,349 @@ internal fun drawStatsCardFrame(canvas: Canvas, bounds: RectF, accent: Int, surf
     canvas.clipPath(outline)
     paint.color = surface
     canvas.drawRect(bounds, paint)
+
+    // Smooth diagonal frosted-glass gradient interior.
     val highlight = statsCardHighlight(Color(accent), Color(surface)).toArgb()
-    paint.shader = LinearGradient(bounds.left, bounds.top, bounds.right, bounds.bottom,
-        intArrayOf(highlight, surface, ColorUtils.blendARGB(surface, decor, if (light) .10f else .14f)),
-        floatArrayOf(0f, if (light) .52f else .48f, 1f), Shader.TileMode.CLAMP)
+    paint.shader = LinearGradient(
+        bounds.left, bounds.top, bounds.right, bounds.bottom,
+        intArrayOf(
+            highlight,
+            surface,
+            ColorUtils.blendARGB(surface, decor, if (light) .13f else .18f)
+        ),
+        floatArrayOf(0f, if (light) .48f else .46f, 1f),
+        Shader.TileMode.CLAMP
+    )
     canvas.drawRect(bounds, paint)
-    paint.shader = RadialGradient(bounds.right, bounds.top, bounds.width() * .55f,
-        intArrayOf(alpha(decor, if (light) .14f else .22f), alpha(decor, 0f)), null, Shader.TileMode.CLAMP)
+
+    // Soft top-right radial specular bloom & subtle lower-left ambient wash.
+    paint.shader = RadialGradient(
+        bounds.right * 0.96f, bounds.top + bounds.height() * 0.06f, bounds.width() * .68f,
+        intArrayOf(alpha(decor, if (light) .18f else .24f), alpha(decor, 0f)),
+        null,
+        Shader.TileMode.CLAMP
+    )
     canvas.drawRect(bounds, paint)
+
+    paint.shader = RadialGradient(
+        bounds.left + bounds.width() * 0.14f, bounds.bottom, bounds.width() * .62f,
+        intArrayOf(alpha(decor, if (light) .10f else .14f), alpha(decor, 0f)),
+        null,
+        Shader.TileMode.CLAMP
+    )
+    canvas.drawRect(bounds, paint)
+
+    // Delicate top-edge inner glass sheen for modern sculpted depth.
+    paint.shader = LinearGradient(
+        bounds.left, bounds.top, bounds.left, bounds.top + bounds.height() * .24f,
+        intArrayOf(
+            alpha(if (light) android.graphics.Color.WHITE else decor, if (light) .30f else .11f),
+            alpha(if (light) android.graphics.Color.WHITE else decor, 0f)
+        ),
+        null,
+        Shader.TileMode.CLAMP
+    )
+    canvas.drawRect(bounds.left, bounds.top, bounds.right, bounds.top + bounds.height() * .24f, paint)
+
+    // Subtle lower-right sculpted wave veil.
     val wave = Path().apply {
-        moveTo(bounds.left - bounds.width() * .1f, bounds.bottom)
-        cubicTo(bounds.left + bounds.width() * .2f, bounds.bottom + bounds.height() * .12f,
-            bounds.left + bounds.width() * .55f, bounds.top + bounds.height() * .57f,
-            bounds.right + bounds.width() * .1f, bounds.top + bounds.height() * .72f)
+        moveTo(bounds.left - bounds.width() * .08f, bounds.bottom)
+        cubicTo(
+            bounds.left + bounds.width() * .24f, bounds.bottom + bounds.height() * .06f,
+            bounds.left + bounds.width() * .56f, bounds.top + bounds.height() * .62f,
+            bounds.right + bounds.width() * .08f, bounds.top + bounds.height() * .74f
+        )
         lineTo(bounds.right, bounds.bottom)
         close()
     }
-    paint.shader = LinearGradient(bounds.left, bounds.bottom, bounds.right, bounds.top + bounds.height() * .65f,
-        intArrayOf(alpha(decor, if (light) .03f else .02f), alpha(decor, if (light) .22f else .28f), alpha(decor, .07f)),
-        null, Shader.TileMode.CLAMP)
+    paint.shader = LinearGradient(
+        bounds.left, bounds.bottom, bounds.right, bounds.top + bounds.height() * .66f,
+        intArrayOf(alpha(decor, .02f), alpha(decor, if (light) .16f else .20f), alpha(decor, .06f)),
+        null,
+        Shader.TileMode.CLAMP
+    )
     canvas.drawPath(wave, paint)
-    // Multiple softly shaded ribbons give the whole interior depth, not just an outlined edge.
+
+    // Refined twin silk-wave accent strokes.
     paint.style = Paint.Style.STROKE
-    for (offset in listOf(-.04f, .035f, .09f)) {
+    for (offset in listOf(-.015f, .055f)) {
         val ribbon = Path().apply {
-            moveTo(bounds.left - bounds.width() * .1f, bounds.bottom + bounds.height() * offset)
-            cubicTo(bounds.left + bounds.width() * .3f, bounds.bottom + bounds.height() * (.08f + offset),
-                bounds.left + bounds.width() * .65f, bounds.top + bounds.height() * (.64f + offset),
-                bounds.right + bounds.width() * .1f, bounds.top + bounds.height() * (.69f + offset))
+            moveTo(bounds.left - bounds.width() * .08f, bounds.bottom + bounds.height() * offset)
+            cubicTo(
+                bounds.left + bounds.width() * .28f, bounds.bottom + bounds.height() * (.05f + offset),
+                bounds.left + bounds.width() * .64f, bounds.top + bounds.height() * (.64f + offset),
+                bounds.right + bounds.width() * .08f, bounds.top + bounds.height() * (.70f + offset)
+            )
         }
-        paint.shader = LinearGradient(bounds.left, bounds.bottom, bounds.right, bounds.top + bounds.height() * .7f,
-            intArrayOf(alpha(decor, 0f), alpha(decor, if (light) .07f else .08f), alpha(decor, if (light) .22f else .24f), alpha(decor, .04f)),
-            floatArrayOf(0f, .45f, .75f, 1f), Shader.TileMode.CLAMP)
-        paint.strokeWidth = bounds.width() * .045f
+        paint.shader = LinearGradient(
+            bounds.left, bounds.bottom, bounds.right, bounds.top + bounds.height() * .7f,
+            intArrayOf(alpha(decor, 0f), alpha(decor, if (light) .08f else .10f), alpha(decor, if (light) .20f else .24f), alpha(decor, .04f)),
+            floatArrayOf(0f, .42f, .76f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        paint.strokeWidth = bounds.width() * .032f
         canvas.drawPath(ribbon, paint)
-        paint.strokeWidth = (bounds.width() * .003f).coerceAtLeast(.8f)
+        paint.strokeWidth = (bounds.width() * .0035f).coerceAtLeast(1f)
+        paint.shader = LinearGradient(
+            bounds.left, bounds.bottom, bounds.right, bounds.top + bounds.height() * .7f,
+            intArrayOf(alpha(decor, 0f), alpha(decor, if (light) .34f else .46f), alpha(decor, 0f)),
+            null,
+            Shader.TileMode.CLAMP
+        )
         canvas.drawPath(ribbon, paint)
     }
-    paint.style = Paint.Style.STROKE
-    paint.strokeWidth = (bounds.width() * .004f).coerceAtLeast(1f)
-    paint.shader = LinearGradient(bounds.left, bounds.bottom, bounds.right, bounds.top + bounds.height() * .6f,
-        intArrayOf(alpha(decor, 0f), alpha(decor, if (light) .40f else .52f), alpha(decor, 0f)), null, Shader.TileMode.CLAMP)
-    canvas.drawPath(wave, paint)
     canvas.restore()
+
+    // Crisp dual-layer glass rim border.
     paint.shader = null
     paint.style = Paint.Style.STROKE
     val inset = bounds.width() * .004f
     val rim = RectF(bounds).apply { inset(inset, inset) }
-    paint.strokeWidth = (bounds.width() * .014f).coerceAtLeast(2f)
-    paint.color = alpha(decor, if (light) .09f else .12f)
+    paint.strokeWidth = (bounds.width() * .012f).coerceAtLeast(2f)
+    paint.color = alpha(decor, if (light) .08f else .11f)
     canvas.drawRoundRect(rim, radius, radius, paint)
-    paint.strokeWidth = (bounds.width() * .004f).coerceIn(1f, 1.8f)
-    paint.shader = LinearGradient(bounds.left, bounds.top, bounds.right, bounds.bottom,
-        if (light) intArrayOf(alpha(decor, .58f), alpha(decor, .24f), alpha(decor, .52f))
-        else intArrayOf(alpha(decor, .78f), alpha(decor, .28f), alpha(decor, .72f)), null, Shader.TileMode.CLAMP)
+    paint.strokeWidth = (bounds.width() * .0045f).coerceIn(1.1f, 1.8f)
+    paint.shader = LinearGradient(
+        bounds.left, bounds.top, bounds.right, bounds.bottom,
+        if (light) intArrayOf(alpha(android.graphics.Color.WHITE, .75f), alpha(decor, .26f), alpha(decor, .54f))
+        else intArrayOf(alpha(decor, .76f), alpha(decor, .26f), alpha(decor, .68f)),
+        null,
+        Shader.TileMode.CLAMP
+    )
     canvas.drawRoundRect(rim, radius, radius, paint)
+}
+
+internal val STATS_LOGO_CYAN: Int = android.graphics.Color.rgb(0, 229, 255)
+internal val STATS_LOGO_AZURE: Int = android.graphics.Color.rgb(0, 122, 255)
+internal val STATS_LOGO_COBALT: Int = android.graphics.Color.rgb(0, 76, 255)
+
+/** Balanced WavTape logo-matched gradient stops shared by the exported poster and the Listening Stats screen. */
+internal fun statsPosterGradientStops(light: Boolean): IntArray = if (light) {
+    intArrayOf(
+        android.graphics.Color.rgb(162, 204, 232), // #A2CCE8 calm cerulean mist
+        android.graphics.Color.rgb(181, 217, 240), // #B5D9F0 soft glacier sky
+        android.graphics.Color.rgb(156, 200, 230), // #9CC8E6 serene coastal sky
+        android.graphics.Color.rgb(135, 185, 223)  // #87B9DF cool azure mist
+    )
+} else {
+    intArrayOf(
+        android.graphics.Color.rgb(20, 64, 124),   // #14407C rich royal sapphire
+        android.graphics.Color.rgb(15, 53, 106),   // #0F356A deep ocean cobalt
+        android.graphics.Color.rgb(17, 70, 126),   // #11467E luminous cobalt blue
+        android.graphics.Color.rgb(14, 90, 136)    // #0E5A88 ocean cyan-teal
+    )
+}
+
+/** Applies the exact WavTape Listening Stats gradient atmosphere to the live screen in both portrait & landscape. */
+internal fun Modifier.listeningStatsPageBackground(isDark: Boolean): Modifier = drawWithCache {
+    val light = !isDark
+    val w = size.width.coerceAtLeast(1f)
+    val h = size.height.coerceAtLeast(1f)
+    val maxDim = maxOf(w, h)
+    val stops = statsPosterGradientStops(light)
+    val picture = Picture()
+    val canvas = picture.beginRecording(w.toInt(), h.toInt())
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    paint.shader = LinearGradient(
+        0f, 0f, w, h,
+        stops,
+        floatArrayOf(0f, 0.35f, 0.70f, 1f),
+        Shader.TileMode.CLAMP
+    )
+    canvas.drawRect(0f, 0f, w, h, paint)
+
+    if (light) {
+        paint.shader = RadialGradient(
+            w * 0.12f, h * 0.10f, maxDim * 0.56f,
+            intArrayOf(alpha(STATS_LOGO_CYAN, 0.14f), alpha(STATS_LOGO_AZURE, 0.05f), alpha(STATS_LOGO_CYAN, 0f)),
+            floatArrayOf(0f, 0.54f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(0f, 0f, w, h, paint)
+
+        paint.shader = RadialGradient(
+            w * 0.84f, h * 0.88f, maxDim * 0.62f,
+            intArrayOf(alpha(STATS_LOGO_AZURE, 0.18f), alpha(STATS_LOGO_CYAN, 0.08f), alpha(STATS_LOGO_AZURE, 0f)),
+            floatArrayOf(0f, 0.52f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(0f, 0f, w, h, paint)
+    } else {
+        paint.shader = RadialGradient(
+            w * 0.12f, h * 0.10f, maxDim * 0.56f,
+            intArrayOf(alpha(STATS_LOGO_COBALT, 0.34f), alpha(STATS_LOGO_AZURE, 0.14f), alpha(STATS_LOGO_COBALT, 0f)),
+            floatArrayOf(0f, 0.52f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(0f, 0f, w, h, paint)
+
+        paint.shader = RadialGradient(
+            w * 0.14f, h * 0.56f, maxDim * 0.52f,
+            intArrayOf(alpha(STATS_LOGO_CYAN, 0.18f), alpha(STATS_LOGO_AZURE, 0.06f), alpha(STATS_LOGO_CYAN, 0f)),
+            floatArrayOf(0f, 0.52f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(0f, 0f, w, h, paint)
+
+        paint.shader = RadialGradient(
+            w * 0.82f, h * 0.88f, maxDim * 0.66f,
+            intArrayOf(alpha(STATS_LOGO_CYAN, 0.28f), alpha(STATS_LOGO_AZURE, 0.14f), alpha(STATS_LOGO_COBALT, 0f)),
+            floatArrayOf(0f, 0.48f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(0f, 0f, w, h, paint)
+    }
+
+    // Subtle bottom flowing wave ribbon matching the exported stats image.
+    val ribbon = Path().apply {
+        moveTo(-w * 0.10f, h * 0.93f)
+        cubicTo(w * 0.24f, h * 0.99f, w * 0.52f, h * 0.80f, w * 1.10f, h * 0.94f)
+    }
+    paint.style = Paint.Style.STROKE
+    paint.shader = LinearGradient(
+        0f, h * 0.80f, w, h,
+        intArrayOf(
+            alpha(STATS_LOGO_COBALT, if (light) 0.16f else 0.34f),
+            alpha(STATS_LOGO_CYAN, if (light) 0.22f else 0.42f),
+            alpha(STATS_LOGO_AZURE, if (light) 0.16f else 0.32f)
+        ),
+        floatArrayOf(0f, 0.52f, 1f),
+        Shader.TileMode.CLAMP
+    )
+    paint.maskFilter = BlurMaskFilter(24f, BlurMaskFilter.Blur.NORMAL)
+    paint.strokeWidth = 22f
+    canvas.drawPath(ribbon, paint)
+
+    picture.endRecording()
+    onDrawBehind { drawIntoCanvas { it.nativeCanvas.drawPicture(picture) } }
 }
 
 internal fun drawStatsPosterBackground(canvas: Canvas, accent: Int, surface: Int = android.graphics.Color.rgb(2, 10, 24)) {
     val light = isLightStatsSurface(surface)
     val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    val decor = if (light) statsCardDecorAccent(Color(accent), Color(surface)).toArgb() else accent
-    canvas.drawColor(if (light) surface else android.graphics.Color.rgb(2, 10, 24))
+    val height = (canvas.height / 1.5f).coerceAtLeast(1280f)
+    val logoCyan = STATS_LOGO_CYAN
+    val logoAzure = STATS_LOGO_AZURE
+    val logoCobalt = STATS_LOGO_COBALT
+
+    paint.shader = LinearGradient(
+        0f, 0f, 720f, height,
+        statsPosterGradientStops(light),
+        floatArrayOf(0f, 0.35f, 0.70f, 1f),
+        Shader.TileMode.CLAMP
+    )
+    canvas.drawRect(0f, 0f, 720f, height, paint)
+
     if (light) {
-        val highlight = statsCardHighlight(Color(accent), Color(surface)).toArgb()
-        paint.shader = LinearGradient(0f, 0f, 720f, 1280f,
-            intArrayOf(highlight, surface, ColorUtils.blendARGB(surface, decor, .10f)),
-            floatArrayOf(0f, .52f, 1f), Shader.TileMode.CLAMP)
-        canvas.drawRect(0f, 0f, 720f, 1280f, paint)
+        // Soft top-left cyan wash & bottom-right azure aurora (keeps top-right logo clean and avoids harsh glare).
+        paint.shader = RadialGradient(
+            84f, 120f, 480f,
+            intArrayOf(alpha(logoCyan, 0.14f), alpha(logoAzure, 0.05f), alpha(logoCyan, 0f)),
+            floatArrayOf(0f, 0.54f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(0f, 0f, 720f, height, paint)
+
+        paint.shader = RadialGradient(
+            100f, height * 0.56f, 480f,
+            intArrayOf(alpha(logoAzure, 0.10f), alpha(logoAzure, 0f)),
+            null,
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(0f, 0f, 720f, height, paint)
+
+        paint.shader = RadialGradient(
+            570f, height * 0.90f, 580f,
+            intArrayOf(alpha(logoAzure, 0.20f), alpha(logoCyan, 0.08f), alpha(logoAzure, 0f)),
+            floatArrayOf(0f, 0.52f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(0f, 0f, 720f, height, paint)
+    } else {
+        // Balanced luminous cobalt & cyan depth (rich and vivid, never crushed to near-black).
+        paint.shader = RadialGradient(
+            76f, 110f, 460f,
+            intArrayOf(alpha(logoCobalt, 0.34f), alpha(logoAzure, 0.14f), alpha(logoCobalt, 0f)),
+            floatArrayOf(0f, 0.52f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(0f, 0f, 720f, height, paint)
+
+        paint.shader = RadialGradient(
+            90f, height * 0.56f, 480f,
+            intArrayOf(alpha(logoCyan, 0.22f), alpha(logoAzure, 0.08f), alpha(logoCyan, 0f)),
+            floatArrayOf(0f, 0.52f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(0f, 0f, 720f, height, paint)
+
+        paint.shader = RadialGradient(
+            560f, height * 0.90f, 620f,
+            intArrayOf(alpha(logoCyan, 0.32f), alpha(logoAzure, 0.16f), alpha(logoCobalt, 0f)),
+            floatArrayOf(0f, 0.48f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(0f, 0f, 720f, height, paint)
     }
-    paint.shader = RadialGradient(620f, 130f, 610f,
-        intArrayOf(alpha(decor, if (light) .14f else .19f), alpha(decor, 0f)), null, Shader.TileMode.CLAMP)
-    canvas.drawRect(0f, 0f, 720f, 1280f, paint)
+
+    // Bottom flowing wave ribbons only (upper top-right glowing lines removed for a clean brand lockup).
+    val bottomBase = maxOf(1280f, height)
     val ribbons = listOf(
-        Path().apply { moveTo(480f, -45f); cubicTo(535f, 75f, 625f, 99f, 765f, 142f) },
-        Path().apply { moveTo(700f, 182f); cubicTo(500f, 256f, 664f, 343f, 790f, 492f) },
-        Path().apply { moveTo(-80f, 1194f); cubicTo(160f, 1268f, 356f, 1031f, 794f, 1211f) },
-        Path().apply { moveTo(-80f, 1105f); cubicTo(196f, 1190f, 395f, 1248f, 788f, 1218f) }
+        Path().apply {
+            moveTo(-80f, bottomBase - 86f)
+            cubicTo(160f, bottomBase - 12f, 356f, bottomBase - 249f, 794f, bottomBase - 69f)
+        },
+        Path().apply {
+            moveTo(-80f, bottomBase - 175f)
+            cubicTo(196f, bottomBase - 90f, 395f, bottomBase - 32f, 788f, bottomBase - 62f)
+        }
+    )
+    val ribbonBloom = LinearGradient(
+        0f, bottomBase - 240f, 720f, bottomBase,
+        intArrayOf(
+            alpha(logoCobalt, if (light) 0.26f else 0.58f),
+            alpha(logoAzure, if (light) 0.34f else 0.68f),
+            alpha(logoCyan, if (light) 0.28f else 0.62f)
+        ),
+        floatArrayOf(0f, 0.52f, 1f),
+        Shader.TileMode.CLAMP
+    )
+    val ribbonCore = LinearGradient(
+        0f, bottomBase - 240f, 720f, bottomBase,
+        intArrayOf(
+            alpha(logoAzure, if (light) 0.40f else 0.80f),
+            alpha(logoCyan, if (light) 0.48f else 0.90f),
+            alpha(logoCobalt, if (light) 0.36f else 0.76f)
+        ),
+        floatArrayOf(0f, 0.55f, 1f),
+        Shader.TileMode.CLAMP
+    )
+    val ribbonHighlight = LinearGradient(
+        0f, bottomBase - 240f, 720f, bottomBase,
+        intArrayOf(
+            if (light) alpha(logoAzure, 0.66f) else ColorUtils.blendARGB(logoCyan, android.graphics.Color.WHITE, 0.48f),
+            if (light) alpha(logoCyan, 0.74f) else ColorUtils.blendARGB(logoAzure, android.graphics.Color.WHITE, 0.52f),
+            if (light) alpha(logoCobalt, 0.62f) else ColorUtils.blendARGB(logoCyan, android.graphics.Color.WHITE, 0.44f)
+        ),
+        floatArrayOf(0f, 0.5f, 1f),
+        Shader.TileMode.CLAMP
     )
     for (path in ribbons) {
         paint.style = Paint.Style.STROKE
-        paint.shader = null
-        paint.maskFilter = BlurMaskFilter(20f, BlurMaskFilter.Blur.NORMAL)
+        paint.shader = ribbonBloom
+        paint.maskFilter = BlurMaskFilter(22f, BlurMaskFilter.Blur.NORMAL)
         paint.strokeWidth = 28f
-        paint.color = alpha(decor, if (light) .26f else .65f)
         canvas.drawPath(path, paint)
+
+        paint.shader = ribbonCore
         paint.maskFilter = BlurMaskFilter(7f, BlurMaskFilter.Blur.NORMAL)
-        paint.strokeWidth = 10f
-        paint.color = alpha(decor, if (light) .38f else .8f)
+        paint.strokeWidth = 9f
         canvas.drawPath(path, paint)
+
+        paint.shader = ribbonHighlight
         paint.maskFilter = null
-        paint.strokeWidth = 1.4f
-        paint.color = if (light) alpha(decor, .72f) else ColorUtils.blendARGB(accent, android.graphics.Color.WHITE, .45f)
+        paint.strokeWidth = 1.5f
         canvas.drawPath(path, paint)
     }
 }

@@ -219,9 +219,9 @@ internal object ListeningStatsImage {
                     if (ColorUtils.calculateContrast(accent, posterSurface) >= minContrast) break
                 }
             }
-            val frameAccent = if (lightPoster) resolvedAccent else accent
-            val featureCardSurface = if (lightPoster) ColorUtils.blendARGB(posterSurface, Color.WHITE, .28f) else NAVY
-            val coverPlaceholderBg = if (lightPoster) ColorUtils.blendARGB(posterSurface, Color.WHITE, .68f) else Color.rgb(15, 29, 48)
+            val frameAccent = if (lightPoster) 0xFF0077FF.toInt() else 0xFF00D8FF.toInt()
+            val featureCardSurface = if (lightPoster) 0xFFF2FAFF.toInt() else 0xFF081C40.toInt()
+            val coverPlaceholderBg = if (lightPoster) 0xFFE3F3FF.toInt() else 0xFF0F2852.toInt()
 
             drawStatsPosterBackground(canvas, frameAccent, posterSurface)
             canvas.label("Listening Stats", 46f, 132f, 36f, 370f, primaryText, bold = true)
@@ -230,7 +230,12 @@ internal object ListeningStatsImage {
             drawBrandLockup(canvas, context, lightPoster)
             val number = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
                 textSize = 104f; typeface = bold
-                shader = LinearGradient(0f, 235f, 0f, 320f, primaryText, accent, Shader.TileMode.CLAMP)
+                shader = LinearGradient(
+                    0f, 235f, 0f, 320f,
+                    if (lightPoster) 0xFF061B44.toInt() else Color.WHITE,
+                    if (lightPoster) 0xFF0078FF.toInt() else 0xFF38E8FF.toInt(),
+                    Shader.TileMode.CLAMP
+                )
             }
             val fitting = TextUtils.ellipsize(text.value, number, 620f, TextUtils.TruncateAt.END).toString()
             canvas.drawText(fitting, 44f, 312f, number)
