@@ -45,6 +45,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.playback.EQ_MAX_GAIN_DB
@@ -70,7 +71,8 @@ private const val EQ_FADER_SNAP_DB = 0.2f
 internal fun EqualizerCurveGraph(
     gains: FloatArray,
     enabled: Boolean,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    graphHeight: Dp = 126.dp
 ) {
     val appColors = LocalAppColors.current
     val primaryColor = appColors.primaryAccent
@@ -81,7 +83,7 @@ internal fun EqualizerCurveGraph(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(126.dp)
+            .height(graphHeight)
             .clip(RoundedCornerShape(18.dp))
             .background(appColors.inputBackground)
             .padding(horizontal = 12.dp, vertical = 10.dp)
@@ -221,7 +223,8 @@ internal fun EqHardwareFader(
     enabled: Boolean,
     onGainChange: (Float) -> Unit,
     onChangeFinished: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    trackHeight: Dp = 148.dp
 ) {
     val appColors = LocalAppColors.current
     val haptic = LocalHapticFeedback.current
@@ -271,7 +274,6 @@ internal fun EqHardwareFader(
 
         Spacer(Modifier.height(6.dp))
 
-        val trackHeight = 148.dp
         val thumbHeight = 22.dp
         val thumbWidth = 36.dp
 

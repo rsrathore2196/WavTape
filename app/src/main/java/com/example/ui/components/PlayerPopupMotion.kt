@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import android.content.res.Configuration
 import android.graphics.drawable.ColorDrawable
 import android.view.WindowManager
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -42,6 +44,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
@@ -57,6 +60,7 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import com.example.performance.BackgroundWorkCoordinator
+import com.example.ui.util.landscapeSafeHorizontalPadding
 
 internal val LocalPlayerPopupMotion = compositionLocalOf<(() -> Unit)?> { null }
 
@@ -154,8 +158,10 @@ internal fun AnchoredPlayerPopupDialog(
             if (decorFitsSystemWindows) root.elevation = 0f
             onDispose { if (decorFitsSystemWindows) root.elevation = elevation }
         }
+        val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
         Box(
-            Modifier.fillMaxSize().onGloballyPositioned { center.value = it.centerOnScreen() }
+            Modifier.fillMaxSize().landscapeSafeHorizontalPadding(landscape)
+                .onGloballyPositioned { center.value = it.centerOnScreen() }
                 .pointerInput(dismiss) { detectTapGestures { dismiss() } },
             contentAlignment = Alignment.Center
         ) {
@@ -212,8 +218,14 @@ internal fun PlayerOptionsDropdown(
     val pivot = remember { mutableStateOf<TransformOrigin?>(null) }
     val positioned by remember { derivedStateOf { pivot.value != null } }
     LaunchedEffect(expanded, positioned) { visibility.targetState = expanded && positioned }
-    val margin = with(LocalDensity.current) { 48.dp.roundToPx() }
-    val position = remember(margin) { PlayerOptionsPosition(margin) { pivot.value = it } }
+    val config = LocalConfiguration.current
+    val landscape = config.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val margin = with(LocalDensity.current) { (if (landscape) 10.dp else 48.dp).roundToPx() }
+    val horizontalMargin = with(LocalDensity.current) { (if (landscape) 16.dp else 0.dp).roundToPx() }
+    val maxPopupHeight = if (landscape) (config.screenHeightDp - 20).coerceAtLeast(160).dp else Dp.Unspecified
+    val position = remember(margin, horizontalMargin) {
+        PlayerOptionsPosition(margin, horizontalMargin) { pivot.value = it }
+    }
 
     Popup(
         popupPositionProvider = position,
@@ -221,17 +233,22 @@ internal fun PlayerOptionsDropdown(
         properties = PopupProperties(focusable = true)
     ) {
         Surface(
-            modifier = Modifier.graphicsLayer {
-                scaleX = scale.value
-                scaleY = scale.value
-                alpha = opacity.value
-                transformOrigin = pivot.value ?: TransformOrigin.Center
-            }.playerPopupGlass(shape, onMotion = { scale.value; pivot.value }),
+            modifier = Modifier
+                .then(if (landscape) Modifier.heightIn(max = maxPopupHeight) else Modifier)
+                .graphicsLayer {
+                    scaleX = scale.value
+                    scaleY = scale.value
+                    alpha = opacity.value
+                    transformOrigin = pivot.value ?: TransformOrigin.Center
+                }.playerPopupGlass(shape, onMotion = { scale.value; pivot.value }),
             shape = shape,
             color = playerPopupSurfaceColor()
         ) {
             Column(
-                modifier = modifier.padding(vertical = 8.dp).width(IntrinsicSize.Max).verticalScroll(scroll),
+                modifier = modifier
+                    .padding(vertical = if (landscape) 4.dp else 8.dp)
+                    .width(IntrinsicSize.Max)
+                    .verticalScroll(scroll),
                 content = content
             )
         }
@@ -240,6 +257,7 @@ internal fun PlayerOptionsDropdown(
 
 private class PlayerOptionsPosition(
     private val margin: Int,
+    private val horizontalMargin: Int = 0,
     private val onPivotChanged: (TransformOrigin) -> Unit
 ) : PopupPositionProvider {
     override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection,
@@ -248,10 +266,14 @@ private class PlayerOptionsPosition(
         val height = popupContentSize.height
         val maxX = (windowSize.width - width).coerceAtLeast(0)
         val maxY = (windowSize.height - height).coerceAtLeast(0)
+        val hInset = horizontalMargin.coerceAtMost(maxX / 2)
+        val minX = hInset
+        val clampedMaxX = (maxX - hInset).coerceAtLeast(minX)
         val left = anchorBounds.left
         val right = anchorBounds.right - width
         val x = (if (layoutDirection == LayoutDirection.Ltr) listOf(left, right) else listOf(right, left))
-            .firstOrNull { it in 0..maxX } ?: if (anchorBounds.center.x < windowSize.width / 2) 0 else maxX
+            .firstOrNull { it in minX..clampedMaxX }
+            ?: if (anchorBounds.center.x < windowSize.width / 2) minX else clampedMaxX
         val inset = margin.coerceAtMost(maxY / 2)
         val y = listOf(anchorBounds.bottom, anchorBounds.top - height, anchorBounds.top - height / 2)
             .firstOrNull { it in inset..(maxY - inset) }

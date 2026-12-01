@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.content.res.Configuration
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.assistant.aiToolAvailability
 import com.example.connections.ConnectionStore
@@ -25,6 +26,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -32,6 +34,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.Constraints
@@ -47,6 +50,7 @@ import com.example.ui.components.AppDynamicLogo
 import com.example.ui.theme.onAccentGradient
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.LiquidGlass
+import com.example.ui.util.landscapeSafeHorizontalPadding
 import com.example.ui.util.rememberOptimizedImageRequest
 import com.example.ui.util.ListeningStatsImage
 import com.example.ui.util.ListeningStatsImageRequest
@@ -115,8 +119,29 @@ internal fun ListeningStatsContent(summary: ListeningSummary?, period: Listening
     onOpenPulse: (() -> Unit)? = null,
     onShare: (ListeningSummary, ListeningPeriod) -> Unit = { _, _ -> }) {
     val colors = LocalAppColors.current
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     BackHandler(onBack = onBack)
     val queue = remember(summary?.songs) { summary?.songs.orEmpty().map { it.track() } }
+
+    if (landscape) {
+        LandscapeListeningStatsContent(
+            summary = summary,
+            queue = queue,
+            period = period,
+            onPeriod = onPeriod,
+            onTrack = onTrack,
+            onArtist = onArtist,
+            listState = listState,
+            failure = failure,
+            onRetry = onRetry,
+            embedded = embedded,
+            modifier = modifier,
+            onOpenPulse = onOpenPulse,
+            onShare = onShare
+        )
+        return
+    }
+
     Box(modifier.fillMaxSize().background(colors.scaffoldBackground), contentAlignment = Alignment.TopCenter) {
     LazyColumn(state = listState, modifier = Modifier.widthIn(max = 720.dp).fillMaxSize()
         .then(if (embedded) Modifier else Modifier.statusBarsPadding()).testTag("listening_stats_page"),
@@ -178,11 +203,305 @@ internal fun ListeningStatsContent(summary: ListeningSummary?, period: Listening
     }
     }
 }
+
+@Composable
+private fun LandscapeListeningStatsContent(
+    summary: ListeningSummary?,
+    queue: List<MusicTrack>,
+    period: ListeningPeriod,
+    onPeriod: (ListeningPeriod) -> Unit,
+    onTrack: (MusicTrack, List<MusicTrack>) -> Unit,
+    onArtist: (CatalogArtist) -> Unit,
+    listState: LazyListState,
+    failure: String?,
+    onRetry: () -> Unit,
+    embedded: Boolean,
+    modifier: Modifier,
+    onOpenPulse: (() -> Unit)?,
+    onShare: (ListeningSummary, ListeningPeriod) -> Unit
+) {
+    val colors = LocalAppColors.current
+    val songs = summary?.songs.orEmpty()
+    val artists = summary?.artists.orEmpty()
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .background(colors.scaffoldBackground)
+            .then(if (embedded) Modifier else Modifier.landscapeSafeHorizontalPadding(true)),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        val availWidth = maxWidth
+        val availHeight = maxHeight
+        val singleRowCards = availWidth >= 560.dp
+        val twoColumnRankings = availWidth >= 640.dp
+        val pairTitleAndPeriods = !embedded && availWidth >= 700.dp
+        val hPad = if (availWidth >= 1000.dp) 28.dp else 20.dp
+        val cardGap = if (availWidth >= 900.dp) 14.dp else 10.dp
+        val sectionGap = if (availHeight < 420.dp) 12.dp else 16.dp
+        val cardHeight = when {
+            !singleRowCards -> 132.dp
+            availWidth < 720.dp -> 136.dp
+            availWidth < 1000.dp -> 148.dp
+            else -> 162.dp
+        }
+        val periodVerticalPadding = if (availHeight < 420.dp) 9.dp else 11.dp
+
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .widthIn(max = 1280.dp)
+                .fillMaxSize()
+                .then(if (embedded) Modifier else Modifier.statusBarsPadding().navigationBarsPadding())
+                .testTag("listening_stats_page"),
+            contentPadding = PaddingValues(
+                start = hPad,
+                top = if (embedded) 6.dp else 10.dp,
+                end = hPad,
+                bottom = if (embedded) 140.dp else 32.dp
+            ),
+            verticalArrangement = Arrangement.spacedBy(sectionGap)
+        ) {
+            if (pairTitleAndPeriods) {
+                item(key = "stats_periods") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
+                        Text(
+                            text = "Listening Stats",
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = colors.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(0.85f)
+                        )
+                        LandscapePeriodSelector(
+                            period = period,
+                            onPeriod = onPeriod,
+                            verticalPadding = periodVerticalPadding,
+                            modifier = Modifier.weight(1.35f)
+                        )
+                    }
+                }
+            } else {
+                if (!embedded) {
+                    item(key = "stats_title") {
+                        Text(
+                            text = "Listening Stats",
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = colors.textPrimary
+                        )
+                    }
+                }
+                item(key = "stats_periods") {
+                    LandscapePeriodSelector(
+                        period = period,
+                        onPeriod = onPeriod,
+                        verticalPadding = periodVerticalPadding,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+
+            if (onOpenPulse != null) {
+                item(key = "ai_pulse") { AiPulseEntryCard(onOpenPulse) }
+            }
+
+            item(key = "stats_squares") {
+                val time = listeningTime(summary?.millis ?: 0)
+                val timeValue = if (summary == null) "—" else time.first
+                val topSong = summary?.songs?.firstOrNull()
+                val topArtist = summary?.artists?.firstOrNull()
+                val playsValue = summary?.plays?.toString() ?: "—"
+
+                if (singleRowCards) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(cardGap)
+                    ) {
+                        StatCard(time.second, timeValue, Modifier.weight(1f), landscapeHeight = cardHeight)
+                        StatCard("Top Song", topSong?.title ?: "—", Modifier.weight(1f), song = topSong, landscapeHeight = cardHeight)
+                        StatCard("Top Artist", topArtist?.artist ?: "—", Modifier.weight(1f), artist = topArtist, landscapeHeight = cardHeight)
+                        StatCard("Songs Played", playsValue, Modifier.weight(1f), landscapeHeight = cardHeight)
+                    }
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(cardGap)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(cardGap)) {
+                            StatCard(time.second, timeValue, Modifier.weight(1f), landscapeHeight = cardHeight)
+                            StatCard("Top Song", topSong?.title ?: "—", Modifier.weight(1f), song = topSong, landscapeHeight = cardHeight)
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(cardGap)) {
+                            StatCard("Top Artist", topArtist?.artist ?: "—", Modifier.weight(1f), artist = topArtist, landscapeHeight = cardHeight)
+                            StatCard("Songs Played", playsValue, Modifier.weight(1f), landscapeHeight = cardHeight)
+                        }
+                    }
+                }
+            }
+
+            if (failure != null) {
+                item(key = "stats_failure") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(failure, color = colors.textSecondary, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                        TextButton(onClick = onRetry) { Text("Retry", color = colors.primaryAccent) }
+                    }
+                }
+            }
+
+            if (summary?.millis == 0L && summary.plays == 0L) {
+                item(key = "stats_empty") {
+                    Text(
+                        text = "No listening activity in this period yet.",
+                        color = colors.textSecondary,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+            }
+
+            if (twoColumnRankings) {
+                val rankingGap = if (availWidth >= 960.dp) 24.dp else 16.dp
+                val pairedCount = maxOf(songs.size, artists.size)
+                item(key = "stats_rankings_headings") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(rankingGap)
+                    ) {
+                        Text(
+                            text = "Top Songs",
+                            color = colors.textPrimary,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = "Top Artists",
+                            color = colors.textPrimary,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+                items(pairedCount, key = { index -> "stats_pair_$index" }) { index ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(rankingGap),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val songRow = songs.getOrNull(index)
+                        if (songRow != null) {
+                            Box(Modifier.weight(1f)) {
+                                StatsRankingRow(index, songRow, artist = false, landscapeCard = true) {
+                                    onTrack(songRow.track(), queue)
+                                }
+                            }
+                        } else {
+                            Spacer(Modifier.weight(1f))
+                        }
+
+                        val artistRow = artists.getOrNull(index)
+                        if (artistRow != null) {
+                            Box(Modifier.weight(1f)) {
+                                StatsRankingRow(index, artistRow, artist = true, landscapeCard = true) {
+                                    onArtist(statsArtist(artistRow))
+                                }
+                            }
+                        } else {
+                            Spacer(Modifier.weight(1f))
+                        }
+                    }
+                }
+            } else {
+                item(key = "stats_top_songs_heading") {
+                    Text("Top Songs", color = colors.textPrimary, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                }
+                itemsIndexed(songs, key = { _, row -> "song:${row.identity}" }) { index, row ->
+                    StatsRankingRow(index, row, false, landscapeCard = true) { onTrack(row.track(), queue) }
+                }
+                item(key = "stats_top_artists_heading") {
+                    Text("Top Artists", color = colors.textPrimary, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                }
+                itemsIndexed(artists, key = { _, row -> "artist:${row.identity}" }) { index, row ->
+                    StatsRankingRow(index, row, true, landscapeCard = true) { onArtist(statsArtist(row)) }
+                }
+            }
+
+            item(key = "share_stats") {
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    OutlinedButton(
+                        onClick = { summary?.let { onShare(it, period) } },
+                        enabled = summary != null,
+                        modifier = Modifier
+                            .widthIn(max = 360.dp)
+                            .fillMaxWidth()
+                            .testTag("share_listening_stats"),
+                        shape = RoundedCornerShape(18.dp),
+                        border = BorderStroke(1.dp, colors.primaryAccent.copy(alpha = .55f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.textPrimary)
+                    ) {
+                        Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(10.dp))
+                        Text("Share the stats", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(vertical = 8.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LandscapePeriodSelector(
+    period: ListeningPeriod,
+    onPeriod: (ListeningPeriod) -> Unit,
+    verticalPadding: Dp,
+    modifier: Modifier = Modifier
+) {
+    val colors = LocalAppColors.current
+    Row(modifier = modifier, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        ListeningPeriod.entries.forEach { choice ->
+            val fill by animateColorAsState(if (choice == period) colors.primaryAccent else colors.cardBackground, label = "stats_period")
+            val end by animateColorAsState(if (choice == period) colors.secondaryAccent else colors.cardBackground, label = "stats_period_end")
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Brush.horizontalGradient(listOf(fill, end)))
+                    .selectable(choice == period, role = Role.Tab, onClick = { onPeriod(choice) })
+                    .padding(horizontal = 6.dp, vertical = verticalPadding),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = choice.label,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = if (choice == period) FontWeight.Bold else FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    color = if (choice == period) colors.onAccentGradient else colors.textPrimary
+                )
+            }
+        }
+    }
+}
+
 private fun statsArtist(row: ListeningTotal): CatalogArtist = ArtistPhotoRepository.cachedArtist(row.artist).let {
     if (it.id.isBlank() && row.artistId.startsWith("UC")) it.copy(id = row.artistId) else it
 }
 @Composable
-private fun StatCard(label: String, value: String, modifier: Modifier, song: ListeningTotal? = null, artist: ListeningTotal? = null) {
+private fun StatCard(
+    label: String,
+    value: String,
+    modifier: Modifier,
+    song: ListeningTotal? = null,
+    artist: ListeningTotal? = null,
+    landscapeHeight: Dp? = null
+) {
     val colors = LocalAppColors.current
     val savedSurface = if (colors.neutralSurfaces) colors.cardBackgroundElevated else colors.cardBackground
     val neutralAmoled = colors.isDark && colors.isAmoled
@@ -206,10 +525,14 @@ private fun StatCard(label: String, value: String, modifier: Modifier, song: Lis
     val mediaPlaceholderBg = remember(lightCard, cardColor, colors.cardBackground) {
         if (lightCard) Color.White.copy(alpha = .72f).compositeOver(cardColor) else colors.cardBackground
     }
-    Surface(modifier.aspectRatio(1f).testTag("stats_card_$label"), shape = RoundedCornerShape(24.dp),
+    val cardShapeModifier = if (landscapeHeight != null) modifier.height(landscapeHeight) else modifier.aspectRatio(1f)
+    Surface(cardShapeModifier.testTag("stats_card_$label"), shape = RoundedCornerShape(if (landscapeHeight != null) 20.dp else 24.dp),
         color = cardColor, tonalElevation = 0.dp, shadowElevation = 6.dp) {
         BoxWithConstraints(Modifier.statsCardDecoration(cardAccent, cardColor)) {
-            val compact = maxWidth < 176.dp
+            val cardWidth = maxWidth
+            val isLandscapeCard = landscapeHeight != null
+            val compact = cardWidth < 176.dp
+            val wideLandscapeMedia = isLandscapeCard && cardWidth >= 204.dp
             val media = song != null || artist != null
             Column(Modifier.fillMaxSize().padding(if (media) { if (compact) 10.dp else 12.dp } else if (compact) 12.dp else 16.dp),
                 verticalArrangement = Arrangement.SpaceBetween) {
@@ -217,18 +540,40 @@ private fun StatCard(label: String, value: String, modifier: Modifier, song: Lis
                     horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(label.uppercase(Locale.getDefault()), Modifier.weight(1f), color = labelColor,
                         style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold,
-                        letterSpacing = 1.1.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    AppDynamicLogo(Modifier.size(if (compact) 24.dp else 28.dp)
+                        letterSpacing = if (isLandscapeCard && compact) 0.7.sp else 1.1.sp,
+                        maxLines = if (isLandscapeCard) 1 else 2, overflow = TextOverflow.Ellipsis)
+                    AppDynamicLogo(Modifier.size(if (compact) 22.dp else 28.dp)
                         .testTag("stats_logo_$label"), cutoutColor = cardColor, showGlow = false,
                         adaptForLightSurface = lightCard)
                 }
                 if (media) {
                     val row = song ?: artist!!
-                    StatsMediaContent(row, artist != null, label, value, textColor, labelColor,
-                        Modifier.fillMaxWidth().weight(1f), mediaPlaceholderBg)
+                    if (wideLandscapeMedia) {
+                        LandscapeWideStatsMediaContent(
+                            row = row,
+                            artist = artist != null,
+                            label = label,
+                            name = value,
+                            foreground = textColor,
+                            secondary = labelColor,
+                            placeholderBackground = mediaPlaceholderBg,
+                            modifier = Modifier.fillMaxWidth().weight(1f)
+                        )
+                    } else {
+                        StatsMediaContent(row, artist != null, label, value, textColor, labelColor,
+                            Modifier.fillMaxWidth().weight(1f), mediaPlaceholderBg)
+                    }
                 } else {
+                    val valueFontSize = when {
+                        isLandscapeCard && cardWidth < 150.dp -> 30.sp
+                        isLandscapeCard && cardWidth < 190.dp -> 36.sp
+                        isLandscapeCard -> 44.sp
+                        compact -> 38.sp
+                        else -> 48.sp
+                    }
+                    val valueLineHeight = (valueFontSize.value + 6f).sp
                     Text(value, color = textColor, style = MaterialTheme.typography.headlineLarge,
-                        fontSize = if (compact) 38.sp else 48.sp, lineHeight = if (compact) 44.sp else 54.sp,
+                        fontSize = valueFontSize, lineHeight = valueLineHeight,
                         fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Spacer(Modifier.height(4.dp))
                 }
@@ -236,6 +581,65 @@ private fun StatCard(label: String, value: String, modifier: Modifier, song: Lis
         }
     }
 }
+
+@Composable
+private fun LandscapeWideStatsMediaContent(
+    row: ListeningTotal,
+    artist: Boolean,
+    label: String,
+    name: String,
+    foreground: Color,
+    secondary: Color,
+    placeholderBackground: Color,
+    modifier: Modifier = Modifier
+) {
+    val time = com.example.ui.util.statsShortTime(row.listenedMs)
+    Row(
+        modifier = modifier.padding(top = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        StatsImage(
+            row = row,
+            artist = artist,
+            modifier = Modifier.size(56.dp).testTag("stats_artwork_$label"),
+            roundArtist = true,
+            placeholderBackground = placeholderBackground
+        )
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Text(
+                text = name,
+                modifier = Modifier.fillMaxWidth().testTag("stats_name_$label"),
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold, fontSize = 15.sp, lineHeight = 19.sp),
+                color = foreground,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (!artist) {
+                Text(
+                    text = row.artist,
+                    modifier = Modifier.fillMaxWidth().testTag("stats_song_artist"),
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp, lineHeight = 15.sp),
+                    color = secondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Text(
+                text = time,
+                modifier = Modifier.fillMaxWidth(),
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp, lineHeight = 14.sp),
+                color = secondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
 @Composable
 private fun StatsMediaContent(row: ListeningTotal, artist: Boolean, label: String, name: String,
     foreground: androidx.compose.ui.graphics.Color, secondary: androidx.compose.ui.graphics.Color, modifier: Modifier,
@@ -284,17 +688,37 @@ private fun StatsImage(row: ListeningTotal, artist: Boolean, modifier: Modifier,
     else AsyncImage(rememberOptimizedImageRequest(row.track(), 120), row.title, clipped, contentScale = ContentScale.Crop)
 }
 @Composable
-private fun StatsRankingRow(index: Int, row: ListeningTotal, artist: Boolean, onClick: () -> Unit) {
+private fun StatsRankingRow(
+    index: Int,
+    row: ListeningTotal,
+    artist: Boolean,
+    landscapeCard: Boolean = false,
+    onClick: () -> Unit
+) {
     val colors = LocalAppColors.current
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick).padding(vertical = 8.dp),
+    val rowModifier = if (landscapeCard) {
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(colors.cardBackground.copy(alpha = 0.65f))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+    } else {
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 8.dp)
+    }
+    Row(rowModifier,
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("${index + 1}", Modifier.width(20.dp), color = colors.textMuted, fontWeight = FontWeight.Bold)
-        StatsImage(row, artist, Modifier.size(52.dp))
+        StatsImage(row, artist, Modifier.size(if (landscapeCard) 48.dp else 52.dp))
         Column(Modifier.weight(1f)) {
             Text(if (artist) row.artist else row.title, color = colors.textPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(if (artist) listeningTime(row.listenedMs).let { "${it.first} ${it.second.lowercase()}" } else row.artist,
                 color = colors.textSecondary, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        if (!artist) Text("${row.plays} plays", color = colors.textSecondary, style = MaterialTheme.typography.labelMedium)
+        if (!artist) Text("${row.plays} plays", color = colors.textSecondary, style = MaterialTheme.typography.labelMedium, maxLines = 1)
     }
 }

@@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -222,28 +223,154 @@ private fun GenreResultsPage(
     val textPrimaryColor = if (colors.isDark) Color(0xFFFFFFFF) else Color(0xFF09090B)
     val textMutedColor = if (colors.isDark) Color(0xFFA1A1AA) else Color(0xFF71717A)
 
-    LazyColumn(state = list, modifier = modifier.fillMaxSize().background(colors.scaffoldBackground)
-        .landscapeContentBounds(landscape, maxWidthDp = null).statusBarsPadding().bouncyOverscroll().testTag("genre_results_page"),
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .background(colors.scaffoldBackground)
+            .landscapeContentBounds(landscape, maxWidthDp = null)
+            .statusBarsPadding()
+    ) {
+    val isLargeLandscape = landscape && maxWidth >= 960.dp
+    val isShortLandscape = landscape && maxHeight < 420.dp
+    val shelfSpacing = if (isLargeLandscape) 16.dp else 14.dp
+    LazyColumn(state = list, modifier = Modifier.fillMaxSize().bouncyOverscroll().testTag("genre_results_page"),
         contentPadding = PaddingValues(bottom = if (landscape) 140.dp else 150.dp)) {
         item("genre_header", contentType = "header") {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                val title = MaterialTheme.typography.titleLarge
-                Text(state.selectedGenre, style = title.copy(fontSize = title.fontSize * 1.2f),
-                    fontWeight = FontWeight.Bold, color = colors.textPrimary, modifier = Modifier.weight(1f))
-                IconButton(
-                    onClick = onShuffleGenre,
-                    enabled = !isShufflingGenre,
-                    modifier = Modifier.testTag("reshuffle_genre_button")
-                ) {
-                    if (isShufflingGenre) {
-                        VisibleCircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                            color = colors.primaryAccent
+            if (landscape) {
+                val genreTheme = remember(state.selectedGenre) { getGenreVisualTheme(state.selectedGenre) }
+                val summarySuffix = remember(tracks.size, playlists.size, albums.size) {
+                    buildList {
+                        if (tracks.isNotEmpty()) add("${tracks.size} songs")
+                        if (playlists.isNotEmpty()) add("${playlists.size} playlists")
+                        if (albums.isNotEmpty()) add("${albums.size} albums")
+                    }.joinToString(" • ")
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 10.dp)
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(
+                            Brush.linearGradient(
+                                colors = genreTheme.gradientColors,
+                                start = Offset.Zero,
+                                end = Offset.Infinite
+                            )
                         )
-                    } else {
-                        Icon(Icons.Default.Shuffle, "Shuffle genre", tint = colors.primaryAccent)
+                        .border(BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)), RoundedCornerShape(22.dp))
+                ) {
+                    Icon(
+                        imageVector = genreTheme.icon,
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.14f),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .offset(x = 12.dp, y = 14.dp)
+                            .size(if (isShortLandscape) 78.dp else 94.dp)
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(
+                                horizontal = if (isLargeLandscape) 24.dp else 18.dp,
+                                vertical = if (isShortLandscape) 12.dp else 16.dp
+                            ),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(if (isShortLandscape) 44.dp else 52.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.22f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = genreTheme.icon,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(if (isShortLandscape) 22.dp else 26.dp)
+                            )
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = "GENRE & MOOD",
+                                color = Color.White.copy(alpha = 0.82f),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 1.2.sp
+                            )
+                            Text(
+                                text = state.selectedGenre,
+                                style = if (isLargeLandscape) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            val subtitleLine = if (summarySuffix.isNotBlank()) "${genreTheme.subtitle} • $summarySuffix" else genreTheme.subtitle
+                            Text(
+                                text = subtitleLine,
+                                color = Color.White.copy(alpha = 0.88f),
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(Color.White.copy(alpha = 0.22f))
+                                .border(BorderStroke(1.dp, Color.White.copy(alpha = 0.30f)), RoundedCornerShape(20.dp))
+                                .clickable(enabled = !isShufflingGenre, onClick = onShuffleGenre)
+                                .padding(horizontal = 14.dp, vertical = 10.dp)
+                                .testTag("reshuffle_genre_button"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            if (isShufflingGenre) {
+                                VisibleCircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = Color.White
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Default.Shuffle,
+                                    contentDescription = "Shuffle genre",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                            Text(
+                                text = "Shuffle",
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            } else {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    val title = MaterialTheme.typography.titleLarge
+                    Text(state.selectedGenre, style = title.copy(fontSize = title.fontSize * 1.2f),
+                        fontWeight = FontWeight.Bold, color = colors.textPrimary, modifier = Modifier.weight(1f))
+                    IconButton(
+                        onClick = onShuffleGenre,
+                        enabled = !isShufflingGenre,
+                        modifier = Modifier.testTag("reshuffle_genre_button")
+                    ) {
+                        if (isShufflingGenre) {
+                            VisibleCircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = colors.primaryAccent
+                            )
+                        } else {
+                            Icon(Icons.Default.Shuffle, "Shuffle genre", tint = colors.primaryAccent)
+                        }
                     }
                 }
             }
@@ -255,7 +382,7 @@ private fun GenreResultsPage(
                 LazyRow(
                     state = rowState,
                     contentPadding = PaddingValues(horizontal = 20.dp),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(shelfSpacing),
                     modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)
                 ) {
                     items(tracks, key = { "genre_song:${it.id}" }, contentType = { "track" }) { track ->
@@ -280,7 +407,7 @@ private fun GenreResultsPage(
                 LazyRow(
                     state = rowState,
                     contentPadding = PaddingValues(horizontal = 20.dp),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(shelfSpacing),
                     modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)
                 ) {
                     items(playlists, key = { "genre_playlist:${com.example.data.repository.CatalogDestination.Playlist(it).key}" },
@@ -317,7 +444,7 @@ private fun GenreResultsPage(
                 LazyRow(
                     state = rowState,
                     contentPadding = PaddingValues(horizontal = 20.dp),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(shelfSpacing),
                     modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)
                 ) {
                     if (albums.isNotEmpty()) {
@@ -380,6 +507,7 @@ private fun GenreResultsPage(
                 Text("No results found", color = colors.textMuted, modifier = Modifier.padding(20.dp))
             }
         }
+    }
     }
 }
 
@@ -659,7 +787,18 @@ fun SearchScreen(
                     .widthIn(max = 640.dp)
             }
         ) {
-        val exploreColumns = if (!landscape) 2 else if (maxWidth >= 820.dp) 4 else 3
+        val exploreColumns = if (!landscape) 2 else when {
+            maxWidth >= 1240.dp -> 6
+            maxWidth >= 980.dp -> 5
+            maxWidth >= 740.dp -> 4
+            else -> 3
+        }
+        val exploreCardHeight = if (!landscape) 88.dp else when {
+            maxWidth >= 980.dp -> 92.dp
+            maxHeight < 420.dp -> 76.dp
+            else -> 82.dp
+        }
+        val exploreSpacing = if (landscape && maxWidth >= 960.dp) 12.dp else 10.dp
         val exploreRows = remember(exploreItems, exploreColumns) { exploreItems.chunked(exploreColumns) }
         LazyColumn(
             state = listState,
@@ -925,28 +1064,54 @@ fun SearchScreen(
             }
         }
 
-        // 2-COLUMN EXPLORE GENRE GRID
+        // EXPLORE GENRE GRID (2-column portrait; adaptive 3-6 column landscape)
         if (!hasQuery) {
             item(key = "search_genres_header", contentType = "header") {
-                Text(
-                    text = stringResource(R.string.search_explore),
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontWeight = FontWeight.Bold,
-                        color = appColors.textPrimary,
-                        fontSize = 18.sp
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 10.dp)
-                )
+                if (landscape) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = stringResource(R.string.search_explore),
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontWeight = FontWeight.Bold,
+                                color = appColors.textPrimary,
+                                fontSize = 18.sp
+                            )
+                        )
+                        if (exploreItems.isNotEmpty()) {
+                            Text(
+                                text = "${exploreItems.size} moods & genres",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = appColors.textMuted
+                            )
+                        }
+                    }
+                } else {
+                    Text(
+                        text = stringResource(R.string.search_explore),
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontWeight = FontWeight.Bold,
+                            color = appColors.textPrimary,
+                            fontSize = 18.sp
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 10.dp)
+                    )
+                }
             }
 
             if (exploreRows.isEmpty() && !searchState.exploreIndexReady) {
                 items(3, key = { "search_genres_loading_$it" }, contentType = { "genre_grid_row" }) { index ->
                     Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 5.dp)
-                        .testTag("search_genres_loading_$index"), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        .testTag("search_genres_loading_$index"), horizontalArrangement = Arrangement.spacedBy(exploreSpacing)) {
                         repeat(exploreColumns) {
-                            Box(Modifier.weight(1f).height(88.dp).clip(RoundedCornerShape(16.dp))
+                            Box(Modifier.weight(1f).height(exploreCardHeight).clip(RoundedCornerShape(16.dp))
                                 .background(appColors.cardBackground))
                         }
                     }
@@ -961,8 +1126,8 @@ fun SearchScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 5.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        .padding(horizontal = 20.dp, vertical = if (landscape && maxWidth >= 960.dp) 6.dp else 5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(exploreSpacing)
                 ) {
                     rowItems.forEach { item ->
                         ExploreGenreCard(
@@ -976,7 +1141,8 @@ fun SearchScreen(
                                 if (item.second != null && onSelectExploreCategory != null) onSelectExploreCategory(item.second!!, false)
                                 else onSelectGenre(item.first)
                             },
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f),
+                            cardHeight = exploreCardHeight
                         )
                     }
                     repeat(exploreColumns - rowItems.size) {

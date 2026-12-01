@@ -66,6 +66,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import android.content.res.Configuration
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import coil.compose.AsyncImage
 import com.example.data.model.MusicTrack
@@ -78,6 +80,7 @@ import com.example.ui.theme.XtremeCyan
 import com.example.ui.theme.XtremeGreen
 import com.example.ui.theme.XtremeLightBlue
 import com.example.ui.util.ImageConfig
+import com.example.ui.util.landscapeSafeHorizontalPadding
 import com.example.ui.util.rememberOptimizedImageRequest
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -453,10 +456,12 @@ fun QueueBottomSheet(
                 Spacer(modifier = Modifier.height(16.dp))
             }
         }
+        val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
         val sheetShape = BottomSheetDefaults.ExpandedShape
         ModalBottomSheet(
             onDismissRequest = ::finishDismiss,
             sheetState = sheetState,
+            sheetMaxWidth = if (landscape) 740.dp else BottomSheetDefaults.SheetMaxWidth,
             shape = sheetShape,
             containerColor = Color.Transparent,
             scrimColor = Color.Transparent,
@@ -476,13 +481,14 @@ fun QueueBottomSheet(
                 }
                 .testTag("queue_bottom_sheet").background(playerPopupSurfaceColor(), sheetShape)
                 .playerPopupGlass(sheetShape, onMotion = { reveal.value })
-                .windowInsetsPadding(BottomSheetDefaults.windowInsets)) {
+                .windowInsetsPadding(BottomSheetDefaults.windowInsets)
+                .landscapeSafeHorizontalPadding(landscape)) {
                 Box(Modifier.align(Alignment.CenterHorizontally).semantics {
                     dismiss("Dismiss queue") {
                         dismissSheet()
                         true
                     }
-                }.padding(vertical = 12.dp).width(40.dp).height(4.dp)
+                }.padding(vertical = if (landscape) 8.dp else 12.dp).width(40.dp).height(4.dp)
                     .playerPopupControlContrast().clip(RoundedCornerShape(2.dp)).background(Color.White))
                 sheetContent()
             }

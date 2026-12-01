@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import android.content.res.Configuration
 import android.graphics.drawable.ColorDrawable
 import android.view.WindowManager
 import androidx.compose.foundation.BorderStroke
@@ -21,6 +22,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -30,6 +32,7 @@ import com.example.data.local.LyricsTranslationLanguages
 import com.example.performance.AppDispatchers
 import com.example.ui.theme.AppThemeColors
 import com.example.ui.theme.LocalAppColors
+import com.example.ui.util.landscapeSafeHorizontalPadding
 import kotlinx.coroutines.withContext
 
 /** Uses the provider picker's window, surface and platform dialog transition. Selection is staged until Submit. */
@@ -40,7 +43,9 @@ internal fun LyricsTranslationLanguagePopup(
     onDismissRequest: () -> Unit,
     appColors: AppThemeColors = LocalAppColors.current
 ) {
-    val locale = LocalConfiguration.current.locales[0]
+    val configuration = LocalConfiguration.current
+    val locale = configuration.locales[0]
+    val landscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
     var query by rememberSaveable { mutableStateOf("") }
     var selected by rememberSaveable(currentLanguageTag) { mutableStateOf(currentLanguageTag) }
     var options by remember(locale) { mutableStateOf<List<LyricsTranslationLanguages.Option>>(emptyList()) }
@@ -57,61 +62,115 @@ internal fun LyricsTranslationLanguagePopup(
             window?.setDimAmount(0f)
             onDispose { }
         }
-        BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().imePadding().clickable(
+        BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().landscapeSafeHorizontalPadding(landscape).imePadding().clickable(
             interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onDismissRequest),
             contentAlignment = Alignment.Center) {
             val compact = maxHeight < 440.dp
-            val inset = if (compact) 12.dp else 20.dp
-            Surface(Modifier.widthIn(min = 300.dp, max = 380.dp).fillMaxWidth(0.88f)
-                .padding(inset).heightIn(max = (maxHeight - inset * 2).coerceAtLeast(0.dp))
-                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
+            val wideLandscape = landscape && maxWidth >= 520.dp
+            val inset = if (compact || landscape) 12.dp else 20.dp
+
+            @Composable
+            fun LanguageOptionRow(option: LyricsTranslationLanguages.Option, rowModifier: Modifier = Modifier) {
+                Surface(onClick = { selected = option.tag }, shape = RoundedCornerShape(16.dp),
+                    color = if (selected == option.tag) appColors.primaryAccent.copy(alpha = 0.12f) else Color.Transparent,
+                    modifier = rowModifier.padding(vertical = if (wideLandscape) 2.dp else 3.dp)
+                        .testTag("lyrics_language_option_${option.tag}")) {
+                    Row(Modifier.padding(horizontal = if (wideLandscape) 10.dp else 12.dp, vertical = if (wideLandscape) 8.dp else 10.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(selected == option.tag, onClick = null, colors = RadioButtonDefaults.colors(
+                            selectedColor = appColors.primaryAccent, unselectedColor = appColors.textMuted))
+                        Spacer(Modifier.width(if (wideLandscape) 8.dp else 12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(option.name, fontSize = if (wideLandscape) 13.5.sp else 14.sp, color = if (selected == option.tag)
+                                appColors.primaryAccent else appColors.textPrimary,
+                                fontWeight = if (selected == option.tag) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (option.nativeName != option.name) Text(option.nativeName, fontSize = 11.sp, color = appColors.textMuted,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+
+            Surface(
+                Modifier.widthIn(min = if (wideLandscape) 420.dp else 300.dp, max = if (wideLandscape) 580.dp else 380.dp)
+                    .fillMaxWidth(if (landscape) 0.92f else 0.88f)
+                    .padding(inset).heightIn(max = (maxHeight - inset * 2).coerceAtLeast(0.dp))
+                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
                 shape = RoundedCornerShape(26.dp),
                 color = if (appColors.isAmoled) Color(0xFF141414) else appColors.cardBackground,
                 border = BorderStroke(1.2.dp, appColors.cardBorder.copy(alpha = if (appColors.isDark) 0.5f else 0.7f)),
-                shadowElevation = 20.dp) {
-                Column(Modifier.padding(inset)) {
-                    Text("Lyrics Translate Language", style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold, color = appColors.textPrimary)
-                    if (!compact) Text("Choose the language used by Translate Lyrics", fontSize = 11.5.sp,
-                        color = appColors.textMuted, modifier = Modifier.padding(top = 2.dp, bottom = 12.dp))
-                    OutlinedTextField(value = query, onValueChange = { query = it }, singleLine = true,
-                        placeholder = { Text("Search language") }, leadingIcon = { Icon(Icons.Default.Search, null) },
-                        shape = RoundedCornerShape(16.dp), colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = appColors.textPrimary, unfocusedTextColor = appColors.textPrimary,
-                            focusedBorderColor = appColors.primaryAccent, unfocusedBorderColor = appColors.cardBorder,
-                            cursorColor = appColors.primaryAccent),
-                        modifier = Modifier.fillMaxWidth().testTag("lyrics_language_search"))
-                    Spacer(Modifier.height(8.dp))
-                    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 320.dp).weight(1f, fill = false)
-                        .testTag("lyrics_language_list")) {
-                        items(filtered, key = { it.tag }, contentType = { "translation_language" }) { option ->
-                            Surface(onClick = { selected = option.tag }, shape = RoundedCornerShape(16.dp),
-                                color = if (selected == option.tag) appColors.primaryAccent.copy(alpha = 0.12f) else Color.Transparent,
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)
-                                    .testTag("lyrics_language_option_${option.tag}")) {
-                                Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    RadioButton(selected == option.tag, onClick = null, colors = RadioButtonDefaults.colors(
-                                        selectedColor = appColors.primaryAccent, unselectedColor = appColors.textMuted))
-                                    Spacer(Modifier.width(12.dp))
-                                    Column(Modifier.weight(1f)) {
-                                        Text(option.name, fontSize = 14.sp, color = if (selected == option.tag)
-                                            appColors.primaryAccent else appColors.textPrimary,
-                                            fontWeight = if (selected == option.tag) FontWeight.Bold else FontWeight.Medium)
-                                        if (option.nativeName != option.name) Text(option.nativeName, fontSize = 11.sp, color = appColors.textMuted)
-                                    }
-                                }
+                shadowElevation = 20.dp
+            ) {
+                Column(Modifier.padding(if (landscape) 14.dp else inset)) {
+                    if (wideLandscape) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Lyrics Translate Language", style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold, color = appColors.textPrimary,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            OutlinedTextField(value = query, onValueChange = { query = it }, singleLine = true,
+                                placeholder = { Text("Search language") }, leadingIcon = { Icon(Icons.Default.Search, null) },
+                                shape = RoundedCornerShape(14.dp), colors = OutlinedTextFieldDefaults.colors(
+                                    focusedTextColor = appColors.textPrimary, unfocusedTextColor = appColors.textPrimary,
+                                    focusedBorderColor = appColors.primaryAccent, unfocusedBorderColor = appColors.cardBorder,
+                                    cursorColor = appColors.primaryAccent),
+                                modifier = Modifier.weight(1f).testTag("lyrics_language_search"))
+                            com.example.ui.theme.AccentButton(onClick = { onSelectLanguage(selected); onDismissRequest() },
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = appColors.primaryAccent, contentColor = appColors.onPrimaryAccent),
+                                modifier = Modifier.heightIn(min = 48.dp).testTag("lyrics_language_submit")) {
+                                Text("Submit", fontWeight = FontWeight.SemiBold)
                             }
                         }
-                        if (options.isNotEmpty() && filtered.isEmpty()) item {
-                            Text("No languages found", color = appColors.textMuted, modifier = Modifier.padding(16.dp))
+                        Spacer(Modifier.height(8.dp))
+                        val rows = remember(filtered) { filtered.chunked(2) }
+                        LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false)
+                            .testTag("lyrics_language_list")) {
+                            items(rows, key = { it.first().tag }, contentType = { "translation_language_row" }) { pair ->
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    pair.forEach { option ->
+                                        LanguageOptionRow(option, Modifier.weight(1f))
+                                    }
+                                    if (pair.size == 1) Spacer(Modifier.weight(1f))
+                                }
+                            }
+                            if (options.isNotEmpty() && filtered.isEmpty()) item {
+                                Text("No languages found", color = appColors.textMuted, modifier = Modifier.padding(16.dp))
+                            }
                         }
-                    }
-                    HorizontalDivider(Modifier.padding(vertical = if (compact) 8.dp else 12.dp), color = appColors.dividerColor)
-                    com.example.ui.theme.AccentButton(onClick = { onSelectLanguage(selected); onDismissRequest() },
-                        shape = RoundedCornerShape(16.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = appColors.primaryAccent, contentColor = appColors.onPrimaryAccent),
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("lyrics_language_submit")) {
-                        Text("Submit", fontWeight = FontWeight.SemiBold)
+                    } else {
+                        Text("Lyrics Translate Language", style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold, color = appColors.textPrimary)
+                        if (!compact) Text("Choose the language used by Translate Lyrics", fontSize = 11.5.sp,
+                            color = appColors.textMuted, modifier = Modifier.padding(top = 2.dp, bottom = 12.dp))
+                        OutlinedTextField(value = query, onValueChange = { query = it }, singleLine = true,
+                            placeholder = { Text("Search language") }, leadingIcon = { Icon(Icons.Default.Search, null) },
+                            shape = RoundedCornerShape(16.dp), colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = appColors.textPrimary, unfocusedTextColor = appColors.textPrimary,
+                                focusedBorderColor = appColors.primaryAccent, unfocusedBorderColor = appColors.cardBorder,
+                                cursorColor = appColors.primaryAccent),
+                            modifier = Modifier.fillMaxWidth().testTag("lyrics_language_search"))
+                        Spacer(Modifier.height(8.dp))
+                        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 320.dp).weight(1f, fill = false)
+                            .testTag("lyrics_language_list")) {
+                            items(filtered, key = { it.tag }, contentType = { "translation_language" }) { option ->
+                                LanguageOptionRow(option, Modifier.fillMaxWidth())
+                            }
+                            if (options.isNotEmpty() && filtered.isEmpty()) item {
+                                Text("No languages found", color = appColors.textMuted, modifier = Modifier.padding(16.dp))
+                            }
+                        }
+                        HorizontalDivider(Modifier.padding(vertical = if (compact) 8.dp else 12.dp), color = appColors.dividerColor)
+                        com.example.ui.theme.AccentButton(onClick = { onSelectLanguage(selected); onDismissRequest() },
+                            shape = RoundedCornerShape(16.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = appColors.primaryAccent, contentColor = appColors.onPrimaryAccent),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("lyrics_language_submit")) {
+                            Text("Submit", fontWeight = FontWeight.SemiBold)
+                        }
                     }
                 }
             }

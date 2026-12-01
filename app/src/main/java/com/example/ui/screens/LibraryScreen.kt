@@ -253,8 +253,23 @@ internal fun LibraryScreen(
         contentAlignment = Alignment.TopCenter
     ) {
         val libraryHeader: @Composable () -> Unit = {
-            Column(modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 10.dp)) {
-                Box(Modifier.fillMaxWidth().testTag("library_tabs")) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(
+                        start = 20.dp,
+                        end = 20.dp,
+                        top = if (landscape) 4.dp else 6.dp,
+                        bottom = if (landscape) 8.dp else 10.dp
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    Modifier
+                        .then(if (landscape) Modifier.widthIn(max = 520.dp) else Modifier)
+                        .fillMaxWidth()
+                        .testTag("library_tabs")
+                ) {
                     Box(Modifier.matchParentSize().liquidGlassCard(appColors,
                         shape = RoundedCornerShape(16.dp), elevation = 4.dp, translucency = 0.95f))
                     Row(
@@ -296,18 +311,20 @@ internal fun LibraryScreen(
                     }
                 }
             }
-
         }
-        val columns = if (landscape) landscapePlaylistColumns(maxWidth.value) else 2
-        val tileWidth = if (landscape) landscapePlaylistTileWidth(maxWidth.value) else 0f
+        val availWidth = maxWidth
+        val columns = if (landscape) landscapePlaylistColumns(availWidth.value) else 2
+        val tileWidth = if (landscape) landscapePlaylistTileWidth(availWidth.value) else 0f
         val playlistRows = remember(playlists, columns) { playlists.chunked(columns) }
         val coverSize = if (landscape) with(LocalDensity.current) {
             tileWidth.dp.roundToPx().coerceIn(120, 1000)
         } else ImageConfig.PLAYLIST_HEADER_SIZE
         if (selectedTab == 1) {
-            Column(Modifier.fillMaxWidth().widthIn(max = 640.dp)
-                .then(if (landscape) Modifier.fillMaxSize() else Modifier)
-                .padding(top = headerInsets.calculateTopPadding()).testTag("library_screen")) {
+            Column(
+                (if (landscape) Modifier.fillMaxSize() else Modifier.fillMaxWidth().widthIn(max = 640.dp))
+                    .padding(top = headerInsets.calculateTopPadding())
+                    .testTag("library_screen")
+            ) {
                 libraryHeader()
                 ListeningStatsScreen(period, { period = it }, { selectedTab = 0 }, onTrackClick, onOpenArtist,
                     statsScroll, embedded = true, modifier = Modifier.weight(1f),
@@ -316,10 +333,7 @@ internal fun LibraryScreen(
         } else {
         LazyColumn(
             state = listState,
-            modifier = Modifier
-                .fillMaxWidth()
-                .widthIn(max = 640.dp)
-                .then(if (landscape) Modifier.fillMaxSize() else Modifier)
+            modifier = (if (landscape) Modifier.fillMaxSize() else Modifier.fillMaxWidth().widthIn(max = 640.dp))
                 .bouncyOverscroll()
                 .testTag("library_screen"),
             contentPadding = PaddingValues(top = headerInsets.calculateTopPadding(), bottom = if (landscape) 140.dp else 150.dp)
@@ -329,176 +343,374 @@ internal fun LibraryScreen(
         when (selectedTab) {
             0 -> {
                 // PLAYLISTS TAB
-                // 2. Import Third-Party Playlist Card
-                item {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 6.dp)
-                            .liquidGlassCard(appColors, shape = RoundedCornerShape(18.dp), elevation = 4.dp, translucency = 0.78f, tintAccent = true)
-                            .clickable { onImportPlaylistClick() }
-                            .testTag("import_playlist_banner_card")
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
+                val likedPlayAction: (() -> Unit)? = if (favoriteCount > 0) ({
+                    if (onPlayLikedSongs != null) onPlayLikedSongs()
+                    else (favoriteTracksState?.value ?: favoriteTracks).let { songs ->
+                        songs.firstOrNull()?.let { onTrackClick(it, songs) }
+                    }
+                }) else null
+                val downloadsPlayAction: (() -> Unit)? = if (downloadedCount > 0) ({
+                    playScope.launch {
+                        preparingDownloads = true
+                        try {
+                            val played = if (onPrepareDownloads != null) onPrepareDownloads(downloadStore) else {
+                                val queue = downloadStore.playableSavedTracks()
+                                val first = queue.firstOrNull()
+                                if (first == null) false else { onTrackClick(first, queue); true }
+                            }
+                            if (!played) android.widget.Toast.makeText(context, "No saved audio is available. Download the tracks again.", android.widget.Toast.LENGTH_SHORT).show()
+                        } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                        catch (_: Exception) { android.widget.Toast.makeText(context, "Saved audio could not be played. Please try again.", android.widget.Toast.LENGTH_SHORT).show() }
+                        finally { preparingDownloads = false }
+                    }
+                }) else null
+
+                if (landscape) {
+                    item("library_landscape_quick_access") {
+                        val wideStrip = availWidth >= 620.dp
+                        val tileHeight = if (availWidth >= 900.dp) 84.dp else 76.dp
+                        if (wideStrip) {
+                            Row(
                                 modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        appColors.primaryAccent.copy(alpha = if (isDark) 0.20f else 0.14f)
-                                    ),
-                                contentAlignment = Alignment.Center
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 20.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.CloudDownload,
-                                    contentDescription = null,
-                                    tint = appColors.primaryAccent,
-                                    modifier = Modifier.size(20.dp)
+                                LandscapeCollectionQuickTile(
+                                    title = stringResource(R.string.liked_songs),
+                                    subtitle = "$favoriteCount tracks liked",
+                                    icon = Icons.Default.Favorite,
+                                    iconBrush = likedSongsArtworkBrush(),
+                                    iconTint = Color.White,
+                                    height = tileHeight,
+                                    cardTag = "open_liked_songs",
+                                    onClick = { likedOpen = true },
+                                    onPlayClick = likedPlayAction,
+                                    playButtonTag = "play_liked_songs",
+                                    modifier = Modifier.weight(1f)
+                                )
+                                LandscapeCollectionQuickTile(
+                                    title = stringResource(R.string.downloads),
+                                    subtitle = "$downloadedCount tracks saved",
+                                    icon = Icons.Default.Download,
+                                    iconBrush = downloadsArtworkBrush(),
+                                    iconTint = Color.White,
+                                    height = tileHeight,
+                                    cardTag = "open_downloads",
+                                    onClick = { downloadsOpen = true },
+                                    onPlayClick = downloadsPlayAction,
+                                    playButtonTag = "play_downloads",
+                                    playLoading = preparingDownloads,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                LandscapeCollectionQuickTile(
+                                    title = stringResource(R.string.import_playlists),
+                                    subtitle = "Spotify, Apple Music, YouTube",
+                                    icon = Icons.Default.CloudDownload,
+                                    iconBrush = Brush.linearGradient(
+                                        listOf(
+                                            appColors.primaryAccent.copy(alpha = if (isDark) 0.30f else 0.22f),
+                                            appColors.secondaryAccent.copy(alpha = if (isDark) 0.22f else 0.14f)
+                                        )
+                                    ),
+                                    iconTint = appColors.primaryAccent,
+                                    height = tileHeight,
+                                    cardTag = "import_playlist_banner_card",
+                                    tintAccentSurface = true,
+                                    onClick = onImportPlaylistClick,
+                                    modifier = Modifier.weight(1f)
                                 )
                             }
-
-                            Spacer(modifier = Modifier.width(12.dp))
-
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = stringResource(R.string.import_playlists),
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 15.sp,
-                                    color = if (appColors.isDark) Color.White else appColors.textPrimary
+                        } else {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 20.dp, vertical = 4.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                LandscapeCollectionQuickTile(
+                                    title = stringResource(R.string.import_playlists),
+                                    subtitle = "Spotify, Apple Music, YouTube",
+                                    icon = Icons.Default.CloudDownload,
+                                    iconBrush = Brush.linearGradient(
+                                        listOf(
+                                            appColors.primaryAccent.copy(alpha = if (isDark) 0.30f else 0.22f),
+                                            appColors.secondaryAccent.copy(alpha = if (isDark) 0.22f else 0.14f)
+                                        )
+                                    ),
+                                    iconTint = appColors.primaryAccent,
+                                    height = 66.dp,
+                                    cardTag = "import_playlist_banner_card",
+                                    tintAccentSurface = true,
+                                    onClick = onImportPlaylistClick,
+                                    modifier = Modifier.fillMaxWidth()
                                 )
-
-                                Text(
-                                    text = "Spotify, Apple Music, YouTube",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = appColors.primaryAccent
-                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    LandscapeCollectionQuickTile(
+                                        title = stringResource(R.string.liked_songs),
+                                        subtitle = "$favoriteCount tracks liked",
+                                        icon = Icons.Default.Favorite,
+                                        iconBrush = likedSongsArtworkBrush(),
+                                        iconTint = Color.White,
+                                        height = 72.dp,
+                                        cardTag = "open_liked_songs",
+                                        onClick = { likedOpen = true },
+                                        onPlayClick = likedPlayAction,
+                                        playButtonTag = "play_liked_songs",
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    LandscapeCollectionQuickTile(
+                                        title = stringResource(R.string.downloads),
+                                        subtitle = "$downloadedCount tracks saved",
+                                        icon = Icons.Default.Download,
+                                        iconBrush = downloadsArtworkBrush(),
+                                        iconTint = Color.White,
+                                        height = 72.dp,
+                                        cardTag = "open_downloads",
+                                        onClick = { downloadsOpen = true },
+                                        onPlayClick = downloadsPlayAction,
+                                        playButtonTag = "play_downloads",
+                                        playLoading = preparingDownloads,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
                             }
                         }
                     }
-                }
+                } else {
+                    // 2. Import Third-Party Playlist Card
+                    item {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 6.dp)
+                                .liquidGlassCard(appColors, shape = RoundedCornerShape(18.dp), elevation = 4.dp, translucency = 0.78f, tintAccent = true)
+                                .clickable { onImportPlaylistClick() }
+                                .testTag("import_playlist_banner_card")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            appColors.primaryAccent.copy(alpha = if (isDark) 0.20f else 0.14f)
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.CloudDownload,
+                                        contentDescription = null,
+                                        tint = appColors.primaryAccent,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
 
-                // The pinned collections use exactly the same grid/card geometry as playlists.
-                item("library_collections") {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 7.dp),
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        PlaylistGridCard(
-                            playlist = PlaylistEntity(-1L, stringResource(R.string.liked_songs), "$favoriteCount tracks liked"),
-                            onClick = { likedOpen = true },
-                            modifier = if (landscape) Modifier.width(tileWidth.dp) else Modifier.weight(1f),
-                            cardTag = "open_liked_songs", artworkIcon = Icons.Default.Favorite,
-                            artworkBrush = likedSongsArtworkBrush(),
-                            artworkTint = Color.White,
-                            onPlayClick = if (favoriteCount > 0) ({
-                                if (onPlayLikedSongs != null) onPlayLikedSongs()
-                                else (favoriteTracksState?.value ?: favoriteTracks).let { songs ->
-                                    songs.firstOrNull()?.let { onTrackClick(it, songs) }
+                                Spacer(modifier = Modifier.width(12.dp))
+
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = stringResource(R.string.import_playlists),
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 15.sp,
+                                        color = if (appColors.isDark) Color.White else appColors.textPrimary
+                                    )
+
+                                    Text(
+                                        text = "Spotify, Apple Music, YouTube",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = appColors.primaryAccent
+                                    )
                                 }
-                            }) else null,
-                            playButtonTag = "play_liked_songs"
-                        )
-                        PlaylistGridCard(
-                            playlist = PlaylistEntity(-2L, stringResource(R.string.downloads), "$downloadedCount tracks saved"),
-                            onClick = { downloadsOpen = true },
-                            modifier = if (landscape) Modifier.width(tileWidth.dp) else Modifier.weight(1f),
-                            cardTag = "open_downloads", artworkIcon = Icons.Default.Download,
-                            artworkBrush = downloadsArtworkBrush(), artworkTint = Color.White,
-                            onPlayClick = if (downloadedCount > 0) ({
-                                playScope.launch {
-                                    preparingDownloads = true
-                                    try {
-                                        val played = if (onPrepareDownloads != null) onPrepareDownloads(downloadStore) else {
-                                            val queue = downloadStore.playableSavedTracks()
-                                            val first = queue.firstOrNull()
-                                            if (first == null) false else { onTrackClick(first, queue); true }
-                                        }
-                                        if (!played) android.widget.Toast.makeText(context, "No saved audio is available. Download the tracks again.", android.widget.Toast.LENGTH_SHORT).show()
-                                    } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-                                    catch (_: Exception) { android.widget.Toast.makeText(context, "Saved audio could not be played. Please try again.", android.widget.Toast.LENGTH_SHORT).show() }
-                                    finally { preparingDownloads = false }
-                                }
-                            }) else null,
-                            playButtonTag = "play_downloads", playLoading = preparingDownloads
-                        )
+                            }
+                        }
+                    }
+
+                    // The pinned collections use exactly the same grid/card geometry as playlists.
+                    item("library_collections") {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 7.dp),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                            PlaylistGridCard(
+                                playlist = PlaylistEntity(-1L, stringResource(R.string.liked_songs), "$favoriteCount tracks liked"),
+                                onClick = { likedOpen = true },
+                                modifier = Modifier.weight(1f),
+                                cardTag = "open_liked_songs", artworkIcon = Icons.Default.Favorite,
+                                artworkBrush = likedSongsArtworkBrush(),
+                                artworkTint = Color.White,
+                                onPlayClick = likedPlayAction,
+                                playButtonTag = "play_liked_songs"
+                            )
+                            PlaylistGridCard(
+                                playlist = PlaylistEntity(-2L, stringResource(R.string.downloads), "$downloadedCount tracks saved"),
+                                onClick = { downloadsOpen = true },
+                                modifier = Modifier.weight(1f),
+                                cardTag = "open_downloads", artworkIcon = Icons.Default.Download,
+                                artworkBrush = downloadsArtworkBrush(), artworkTint = Color.White,
+                                onPlayClick = downloadsPlayAction,
+                                playButtonTag = "play_downloads", playLoading = preparingDownloads
+                            )
+                        }
                     }
                 }
 
                 // Custom Playlists List
                 if (playlists.isEmpty()) {
                     item {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 32.dp, start = 20.dp, end = 20.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.QueueMusic,
-                                contentDescription = null,
-                                tint = appColors.textMuted,
-                                modifier = Modifier.size(48.dp)
-                            )
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Text(
-                                text = "No custom playlists yet",
-                                color = appColors.textPrimary,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 16.sp
-                            )
-                            Text(
-                                text = "Create custom collections or import from Spotify, YouTube & Apple Music.",
-                                color = appColors.textMuted,
-                                fontSize = 13.sp,
-                                modifier = Modifier.padding(top = 4.dp, bottom = 14.dp)
-                            )
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                        if (landscape) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 20.dp, vertical = 12.dp)
+                                    .liquidGlassCard(appColors, shape = RoundedCornerShape(20.dp), elevation = 3.dp, translucency = 0.85f)
                             ) {
-                                com.example.ui.theme.AccentButton(
-                                    onClick = onCreatePlaylistClick,
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = appColors.primaryAccent,
-                                        contentColor = if (isDark) Color(0xFF101014) else Color.White
-                                    ),
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 20.dp, vertical = 18.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(16.dp)
                                 ) {
-                                    Text(
-                                        text = stringResource(R.string.create_playlist),
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 12.5.sp,
-                                        maxLines = 1
-                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(appColors.primaryAccent.copy(alpha = 0.14f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.QueueMusic,
+                                            contentDescription = null,
+                                            tint = appColors.primaryAccent,
+                                            modifier = Modifier.size(26.dp)
+                                        )
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "No custom playlists yet",
+                                            color = appColors.textPrimary,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 15.sp
+                                        )
+                                        Text(
+                                            text = "Create custom collections or import from Spotify, YouTube & Apple Music.",
+                                            color = appColors.textMuted,
+                                            fontSize = 12.5.sp,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(top = 2.dp)
+                                        )
+                                    }
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        com.example.ui.theme.AccentButton(
+                                            onClick = onCreatePlaylistClick,
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = appColors.primaryAccent,
+                                                contentColor = if (isDark) Color(0xFF101014) else Color.White
+                                            ),
+                                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                                        ) {
+                                            Text(
+                                                text = stringResource(R.string.create_playlist),
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 12.5.sp,
+                                                maxLines = 1
+                                            )
+                                        }
+                                        androidx.compose.material3.OutlinedButton(
+                                            onClick = onImportPlaylistClick,
+                                            border = BorderStroke(1.dp, appColors.primaryAccent.copy(alpha = 0.6f)),
+                                            colors = ButtonDefaults.outlinedButtonColors(contentColor = appColors.primaryAccent),
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                                        ) {
+                                            Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(15.dp))
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text("Import", fontWeight = FontWeight.SemiBold, fontSize = 12.sp, maxLines = 1)
+                                        }
+                                    }
                                 }
-
-                                androidx.compose.material3.OutlinedButton(
-                                    onClick = onImportPlaylistClick,
-                                    border = BorderStroke(
-                                        1.dp,
-                                        appColors.primaryAccent.copy(alpha = 0.6f)
-                                    ),
-                                    colors = ButtonDefaults.outlinedButtonColors(
-                                        contentColor = appColors.primaryAccent
-                                    ),
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                            }
+                        } else {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 32.dp, start = 20.dp, end = 20.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.QueueMusic,
+                                    contentDescription = null,
+                                    tint = appColors.textMuted,
+                                    modifier = Modifier.size(48.dp)
+                                )
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Text(
+                                    text = "No custom playlists yet",
+                                    color = appColors.textPrimary,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 16.sp
+                                )
+                                Text(
+                                    text = "Create custom collections or import from Spotify, YouTube & Apple Music.",
+                                    color = appColors.textMuted,
+                                    fontSize = 13.sp,
+                                    modifier = Modifier.padding(top = 4.dp, bottom = 14.dp)
+                                )
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Default.CloudDownload,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text(
-                                        text = "Import External",
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 12.sp,
-                                        maxLines = 1
-                                    )
+                                    com.example.ui.theme.AccentButton(
+                                        onClick = onCreatePlaylistClick,
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = appColors.primaryAccent,
+                                            contentColor = if (isDark) Color(0xFF101014) else Color.White
+                                        ),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.create_playlist),
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 12.5.sp,
+                                            maxLines = 1
+                                        )
+                                    }
+
+                                    androidx.compose.material3.OutlinedButton(
+                                        onClick = onImportPlaylistClick,
+                                        border = BorderStroke(
+                                            1.dp,
+                                            appColors.primaryAccent.copy(alpha = 0.6f)
+                                        ),
+                                        colors = ButtonDefaults.outlinedButtonColors(
+                                            contentColor = appColors.primaryAccent
+                                        ),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.CloudDownload,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = "Import External",
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 12.sp,
+                                            maxLines = 1
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -509,10 +721,15 @@ internal fun LibraryScreen(
                             text = "Custom Playlists (${playlists.size})",
                             style = MaterialTheme.typography.titleMedium.copy(
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 18.sp,
+                                fontSize = if (landscape) 17.sp else 18.sp,
                                 color = appColors.textPrimary
                             ),
-                            modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 6.dp)
+                            modifier = Modifier.padding(
+                                start = 20.dp,
+                                end = 20.dp,
+                                top = if (landscape) 12.dp else 16.dp,
+                                bottom = if (landscape) 4.dp else 6.dp
+                            )
                         )
                     }
 
@@ -665,6 +882,89 @@ fun PlaylistGridCard(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(horizontal = 2.dp, vertical = 1.dp)
         )
+    }
+}
+
+@Composable
+private fun LandscapeCollectionQuickTile(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    iconBrush: Brush,
+    iconTint: Color,
+    height: androidx.compose.ui.unit.Dp,
+    cardTag: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    tintAccentSurface: Boolean = false,
+    onPlayClick: (() -> Unit)? = null,
+    playButtonTag: String = "",
+    playLoading: Boolean = false
+) {
+    val appColors = LocalAppColors.current
+    Box(
+        modifier = modifier
+            .height(height)
+            .liquidGlassCard(
+                appColors,
+                shape = RoundedCornerShape(18.dp),
+                elevation = 4.dp,
+                translucency = if (tintAccentSurface) 0.78f else 0.88f,
+                tintAccent = tintAccentSurface
+            )
+            .bouncyClickable(onClick = onClick)
+            .testTag(cardTag)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(if (height >= 80.dp) 54.dp else 48.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(iconBrush)
+                    .testTag("${cardTag}_artwork"),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    color = if (appColors.isDark) Color.White else appColors.textPrimary,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitle,
+                    color = if (tintAccentSurface) appColors.primaryAccent else appColors.textSecondary,
+                    fontWeight = if (tintAccentSurface) FontWeight.SemiBold else FontWeight.Normal,
+                    fontSize = 11.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (onPlayClick != null) {
+                CollectionCardPlayButton(
+                    title = title,
+                    onPlay = onPlayClick,
+                    modifier = Modifier,
+                    loading = playLoading,
+                    tag = playButtonTag
+                )
+            }
+        }
     }
 }
 

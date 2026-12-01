@@ -9,11 +9,13 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -21,6 +23,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import com.example.ui.util.landscapeContentBounds
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -47,6 +52,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -137,6 +143,49 @@ fun TrackInfoScreen(
         }
     }
 
+    var squareCoverFailed by remember(track.id, metadata.coverUrl) { mutableStateOf(false) }
+    val verifiedSquareUrl = metadata.coverUrl.takeIf {
+        !squareCoverFailed &&
+            it.isNotBlank() &&
+            (metadata.hasVerifiedSquareCover || TrackMetadataResolver.isLikelySquareAudioCoverUrl(it))
+    }
+    val fallbackCoverUrl = track.coverUrl.ifBlank { metadata.coverUrl }
+    val displayCoverUrl = verifiedSquareUrl ?: fallbackCoverUrl
+    val artworkRequest = remember(context, track.id, displayCoverUrl, verifiedSquareUrl) {
+        val base = buildOptimizedImageRequest(
+            context = context,
+            url = displayCoverUrl,
+            targetSize = ImageConfig.PLAYER_SCREEN_SIZE,
+            track = track,
+            crossfadeEnabled = true,
+            requireSquareSongArtwork = verifiedSquareUrl != null,
+            allowVideoFallback = verifiedSquareUrl == null
+        )
+        if (verifiedSquareUrl != null && fallbackCoverUrl.isNotBlank() && fallbackCoverUrl != verifiedSquareUrl) {
+            base.newBuilder()
+                .listener(onError = { _, _ -> squareCoverFailed = true })
+                .build()
+        } else {
+            base
+        }
+    }
+
+    if (landscape) {
+        LandscapeTrackInfoLayout(
+            metadata = metadata,
+            artworkRequest = artworkRequest,
+            summaryLine = summaryLine,
+            extraRows = extraRows,
+            resolveRemoteMetadata = resolveRemoteMetadata,
+            listState = listState,
+            onOpenArtist = onOpenArtist,
+            onOpenAlbum = onOpenAlbum,
+            onOpenAlbumByName = onOpenAlbumByName,
+            onOpenGenre = onOpenGenre
+        )
+        return
+    }
+
     LazyColumn(
         state = listState,
         modifier = Modifier
@@ -145,37 +194,11 @@ fun TrackInfoScreen(
             .landscapeContentBounds(landscape)
             .testTag("track_info_screen")
             .bouncyOverscroll(),
-        contentPadding = PaddingValues(bottom = if (landscape) 140.dp else 180.dp)
+        contentPadding = PaddingValues(bottom = 180.dp)
     ) {
-        // Full-bleed cover artwork in portrait; compact horizontal header in landscape
+        // Full-bleed cover artwork in portrait
         item("track_info_header") {
-            var squareCoverFailed by remember(track.id, metadata.coverUrl) { mutableStateOf(false) }
-            val verifiedSquareUrl = metadata.coverUrl.takeIf {
-                !squareCoverFailed &&
-                    it.isNotBlank() &&
-                    (metadata.hasVerifiedSquareCover || TrackMetadataResolver.isLikelySquareAudioCoverUrl(it))
-            }
-            val fallbackCoverUrl = track.coverUrl.ifBlank { metadata.coverUrl }
-            val displayCoverUrl = verifiedSquareUrl ?: fallbackCoverUrl
-            val artworkRequest = remember(context, track.id, displayCoverUrl, verifiedSquareUrl) {
-                val base = buildOptimizedImageRequest(
-                    context = context,
-                    url = displayCoverUrl,
-                    targetSize = ImageConfig.PLAYER_SCREEN_SIZE,
-                    track = track,
-                    crossfadeEnabled = true,
-                    requireSquareSongArtwork = verifiedSquareUrl != null,
-                    allowVideoFallback = verifiedSquareUrl == null
-                )
-                if (verifiedSquareUrl != null && fallbackCoverUrl.isNotBlank() && fallbackCoverUrl != verifiedSquareUrl) {
-                    base.newBuilder()
-                        .listener(onError = { _, _ -> squareCoverFailed = true })
-                        .build()
-                } else {
-                    base
-                }
-            }
-            if (landscape) {
+            if (false) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -606,4 +629,542 @@ private fun formatTrackDuration(durationMs: Long): String {
     val minutes = totalSeconds / 60L
     val seconds = totalSeconds % 60L
     return String.format("%d:%02d", minutes, seconds)
+}
+
+/** Adaptive landscape-only Track Info layout: sticky artwork hero card + structured two-column metadata pane. */
+@Composable
+private fun LandscapeTrackInfoLayout(
+    metadata: ResolvedTrackMetadata,
+    artworkRequest: coil.request.ImageRequest,
+    summaryLine: String,
+    extraRows: List<Pair<String, String>>,
+    resolveRemoteMetadata: Boolean,
+    listState: LazyListState,
+    onOpenArtist: (CatalogArtist) -> Unit,
+    onOpenAlbum: (CatalogAlbum) -> Unit,
+    onOpenAlbumByName: (String, String) -> Unit,
+    onOpenGenre: (String) -> Unit
+) {
+    val colors = LocalAppColors.current
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colors.scaffoldBackground),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .landscapeContentBounds(true, maxWidthDp = 1280)
+                .statusBarsPadding()
+                .testTag("track_info_screen")
+        ) {
+            val twoPane = maxWidth >= 640.dp
+            val isLarge = maxWidth >= 960.dp
+            val isShort = maxHeight < 420.dp
+            val horizontalPad = if (isLarge) 24.dp else 16.dp
+
+            @Composable
+            fun AlbumMetadataCard(album: CatalogAlbum, modifier: Modifier = Modifier) {
+                Row(
+                    modifier = modifier
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(colors.cardBackgroundElevated)
+                        .border(BorderStroke(1.dp, colors.cardBorder), RoundedCornerShape(18.dp))
+                        .clickable {
+                            if (album.id.isNotBlank()) onOpenAlbum(album)
+                            else onOpenAlbumByName(album.title, metadata.primaryArtistName)
+                        }
+                        .padding(12.dp)
+                        .testTag("track_info_album_card"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(56.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(colors.cardBackground)
+                            .border(1.dp, colors.cardBorder, RoundedCornerShape(14.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        val artUrl = album.image
+                            .takeUnless { TrackMetadataResolver.isVideoThumbnailUrl(it) }
+                            .orEmpty()
+                            .ifBlank { metadata.coverUrl }
+                        if (artUrl.isNotBlank()) {
+                            AsyncImage(
+                                model = rememberOptimizedImageRequest(artUrl, targetSize = 512),
+                                contentDescription = album.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.Album,
+                                contentDescription = null,
+                                tint = colors.primaryAccent,
+                                modifier = Modifier.size(28.dp)
+                            )
+                        }
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = localizedCatalogText(album.title),
+                            color = colors.textPrimary,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = album.year.ifBlank { "Album" },
+                            color = colors.textMuted,
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                            modifier = Modifier.padding(top = 2.dp)
+                        )
+                    }
+                }
+            }
+
+            @Composable
+            fun GenreMetadataCard(genreName: String, modifier: Modifier = Modifier) {
+                val genreTheme = remember(genreName) { getGenreVisualTheme(genreName) }
+                Row(
+                    modifier = modifier
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(colors.cardBackgroundElevated)
+                        .border(BorderStroke(1.dp, colors.cardBorder), RoundedCornerShape(18.dp))
+                        .clickable { onOpenGenre(genreName) }
+                        .padding(12.dp)
+                        .testTag("track_info_genre_card"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(56.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Brush.linearGradient(genreTheme.gradientColors)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = genreTheme.icon,
+                            contentDescription = genreName,
+                            tint = Color.White,
+                            modifier = Modifier.size(26.dp)
+                        )
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = genreName,
+                            color = colors.textPrimary,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = genreTheme.subtitle,
+                            color = colors.textMuted,
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = 2.dp)
+                        )
+                    }
+                }
+            }
+
+            @Composable
+            fun MetadataDetailsList(
+                listModifier: Modifier,
+                includeTopHeader: Boolean,
+                sectionPad: androidx.compose.ui.unit.Dp
+            ) {
+                val artistAvatarSize = if (isLarge) 92.dp else 80.dp
+                LazyColumn(
+                    state = listState,
+                    modifier = listModifier.bouncyOverscroll(),
+                    contentPadding = PaddingValues(top = 6.dp, bottom = 140.dp)
+                ) {
+                    if (includeTopHeader) {
+                        item("track_info_header") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = sectionPad, vertical = 10.dp)
+                                    .clip(RoundedCornerShape(20.dp))
+                                    .background(colors.cardBackgroundElevated)
+                                    .border(BorderStroke(1.dp, colors.cardBorder), RoundedCornerShape(20.dp))
+                                    .padding(14.dp)
+                                    .testTag("track_info_header"),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                AsyncImage(
+                                    model = artworkRequest,
+                                    contentDescription = metadata.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(104.dp)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(colors.cardBackground)
+                                        .testTag("track_info_artwork")
+                                )
+                                Spacer(Modifier.width(16.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text("TRACK INFO", color = colors.textMuted, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        text = metadata.title,
+                                        color = colors.textPrimary,
+                                        style = MaterialTheme.typography.titleLarge,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.testTag("track_info_title")
+                                    )
+                                    if (summaryLine.isNotBlank()) {
+                                        Text(summaryLine, color = colors.primaryAccent, style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 4.dp))
+                                    }
+                                    if (resolveRemoteMetadata && !metadata.isEnriched) {
+                                        LinearProgressIndicator(
+                                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp).height(2.dp).clip(CircleShape),
+                                            color = colors.primaryAccent,
+                                            trackColor = colors.cardBorder.copy(alpha = 0.3f)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (metadata.artists.isNotEmpty()) {
+                        item("track_info_artists") {
+                            Text(
+                                text = "Artist Names",
+                                color = colors.textPrimary,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier
+                                    .padding(start = sectionPad, end = sectionPad, top = 10.dp, bottom = 10.dp)
+                                    .testTag("track_info_artists_heading")
+                            )
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = sectionPad),
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                itemsIndexed(
+                                    items = metadata.artists,
+                                    key = { idx, artist -> "artist_${artist.id}_${artist.name}_$idx" }
+                                ) { index, artist ->
+                                    Column(
+                                        modifier = Modifier
+                                            .width(artistAvatarSize + 8.dp)
+                                            .clickable { onOpenArtist(artist) }
+                                            .testTag("track_info_artist_$index"),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        ArtistPortrait(
+                                            artist = artist,
+                                            modifier = Modifier
+                                                .size(artistAvatarSize)
+                                                .clip(CircleShape)
+                                                .border(1.dp, colors.cardBorder, CircleShape)
+                                        )
+                                        Text(
+                                            text = localizedCatalogText(artist.name),
+                                            color = colors.textPrimary,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            textAlign = TextAlign.Center,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(top = 6.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    val album = metadata.album
+                    val genreName = metadata.genre?.takeIf { it.isNotBlank() }
+                    if (album != null || genreName != null) {
+                        item("track_info_album_and_genre") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = sectionPad, end = sectionPad, top = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                if (album != null) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Album Name",
+                                            color = colors.textPrimary,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(bottom = 8.dp).testTag("track_info_album_heading")
+                                        )
+                                        AlbumMetadataCard(album, Modifier.fillMaxWidth())
+                                    }
+                                }
+                                if (genreName != null) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Genre",
+                                            color = colors.textPrimary,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(bottom = 8.dp).testTag("track_info_genre_heading")
+                                        )
+                                        GenreMetadataCard(genreName, Modifier.fillMaxWidth())
+                                    }
+                                }
+                                if (album == null || genreName == null) {
+                                    Spacer(Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    }
+
+                    if (metadata.composers.isNotEmpty()) {
+                        item("track_info_composers") {
+                            Text(
+                                text = "Composer",
+                                color = colors.textPrimary,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier
+                                    .padding(start = sectionPad, end = sectionPad, top = 16.dp, bottom = 10.dp)
+                                    .testTag("track_info_composer_heading")
+                            )
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = sectionPad),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                itemsIndexed(
+                                    items = metadata.composers,
+                                    key = { idx, name -> "composer_${name}_$idx" }
+                                ) { index, composerName ->
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(16.dp))
+                                            .background(colors.cardBackgroundElevated)
+                                            .border(BorderStroke(1.dp, colors.cardBorder), RoundedCornerShape(16.dp))
+                                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                                            .testTag("track_info_composer_$index"),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(28.dp)
+                                                .clip(CircleShape)
+                                                .background(colors.primaryAccent.copy(alpha = 0.20f)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.MusicNote,
+                                                contentDescription = composerName,
+                                                tint = colors.primaryAccent,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                        Text(
+                                            text = composerName,
+                                            color = colors.textPrimary,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (extraRows.isNotEmpty()) {
+                        item("track_info_more") {
+                            Text(
+                                text = "More Information",
+                                color = colors.textPrimary,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier
+                                    .padding(start = sectionPad, end = sectionPad, top = 16.dp, bottom = 10.dp)
+                                    .testTag("track_info_more_heading")
+                            )
+                            val pairs = remember(extraRows) { extraRows.chunked(2) }
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = sectionPad)
+                                    .clip(RoundedCornerShape(20.dp))
+                                    .background(colors.cardBackgroundElevated)
+                                    .border(BorderStroke(1.dp, colors.cardBorder), RoundedCornerShape(20.dp))
+                                    .padding(horizontal = 18.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                pairs.forEachIndexed { rowIdx, rowPairs ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(16.dp)
+                                    ) {
+                                        rowPairs.forEach { (label, value) ->
+                                            Column(Modifier.weight(1f)) {
+                                                Text(
+                                                    text = label,
+                                                    color = colors.textMuted,
+                                                    style = MaterialTheme.typography.labelSmall
+                                                )
+                                                Text(
+                                                    text = value,
+                                                    color = colors.textPrimary,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.padding(top = 2.dp)
+                                                )
+                                            }
+                                        }
+                                        if (rowPairs.size == 1) {
+                                            Spacer(Modifier.weight(1f))
+                                        }
+                                    }
+                                    if (rowIdx < pairs.lastIndex) {
+                                        HorizontalDivider(color = colors.cardBorder.copy(alpha = 0.45f))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (twoPane) {
+                val leftPaneWidth = when {
+                    maxWidth >= 1100.dp -> 336.dp
+                    isLarge -> 304.dp
+                    maxWidth >= 780.dp -> 268.dp
+                    else -> 240.dp
+                }
+                val artworkSize = when {
+                    isLarge -> 180.dp
+                    isShort -> 114.dp
+                    else -> 144.dp
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = horizontalPad),
+                    horizontalArrangement = Arrangement.spacedBy(if (isLarge) 24.dp else 18.dp)
+                ) {
+                    // Left sticky artwork + title card
+                    Column(
+                        modifier = Modifier
+                            .width(leftPaneWidth)
+                            .fillMaxHeight()
+                            .verticalScroll(rememberScrollState())
+                            .padding(top = 10.dp, bottom = 140.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(24.dp))
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(
+                                            colors.primaryAccent.copy(alpha = 0.14f),
+                                            colors.cardBackgroundElevated,
+                                            colors.cardBackgroundElevated
+                                        )
+                                    )
+                                )
+                                .border(BorderStroke(1.dp, colors.cardBorder), RoundedCornerShape(24.dp))
+                                .padding(
+                                    horizontal = if (isLarge) 20.dp else 14.dp,
+                                    vertical = if (isShort) 14.dp else 20.dp
+                                )
+                                .testTag("track_info_header"),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            AsyncImage(
+                                model = artworkRequest,
+                                contentDescription = metadata.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(artworkSize)
+                                    .shadow(
+                                        elevation = 10.dp,
+                                        shape = RoundedCornerShape(20.dp),
+                                        spotColor = Color.Black.copy(alpha = 0.35f)
+                                    )
+                                    .clip(RoundedCornerShape(20.dp))
+                                    .background(colors.cardBackground)
+                                    .testTag("track_info_artwork")
+                            )
+                            Spacer(Modifier.height(if (isShort) 10.dp else 14.dp))
+                            Text(
+                                text = "TRACK INFO",
+                                color = colors.textMuted,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 1.2.sp
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = metadata.title,
+                                color = colors.textPrimary,
+                                style = if (isLarge) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.ExtraBold,
+                                textAlign = TextAlign.Center,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.testTag("track_info_title")
+                            )
+                            if (summaryLine.isNotBlank()) {
+                                Text(
+                                    text = summaryLine,
+                                    color = colors.primaryAccent,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(top = 6.dp)
+                                )
+                            }
+                            if (resolveRemoteMetadata && !metadata.isEnriched) {
+                                LinearProgressIndicator(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 10.dp)
+                                        .height(2.dp)
+                                        .clip(CircleShape),
+                                    color = colors.primaryAccent,
+                                    trackColor = colors.cardBorder.copy(alpha = 0.3f)
+                                )
+                            }
+                        }
+                    }
+
+                    // Right scrollable metadata pane
+                    MetadataDetailsList(
+                        listModifier = Modifier.weight(1f).fillMaxHeight(),
+                        includeTopHeader = false,
+                        sectionPad = 4.dp
+                    )
+                }
+            } else {
+                MetadataDetailsList(
+                    listModifier = Modifier.fillMaxSize(),
+                    includeTopHeader = true,
+                    sectionPad = horizontalPad
+                )
+            }
+        }
+    }
 }

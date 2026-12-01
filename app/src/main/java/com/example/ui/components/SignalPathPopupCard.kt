@@ -50,6 +50,7 @@ import com.example.playback.AudioSignalPath
 import com.example.playback.SignalPathState
 import com.example.performance.AppDispatchers
 import com.example.ui.theme.LocalAppColors
+import com.example.ui.util.landscapeSafeHorizontalPadding
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
@@ -96,10 +97,19 @@ private fun SignalPathState.badgeText(trackId: String): String = quality
 
 @Composable
 private fun AudioPipelineDialog(trackId: String, origin: Rect?, onDismiss: () -> Unit) {
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val path by AudioSignalPath.state.collectAsStateWithLifecycle()
     val state = remember(trackId, path) { path.takeIf { it.trackId == trackId } ?: SignalPathState() }
     AnchoredPlayerPopupDialog(origin, onDismiss, decorFitsSystemWindows = true, animated = true) { motion, dismiss ->
-        SignalPathPopupCard(state, Modifier.padding(16.dp).then(motion), onClose = dismiss)
+        SignalPathPopupCard(
+            state,
+            if (landscape) {
+                Modifier.padding(horizontal = 16.dp, vertical = 10.dp).landscapeSafeHorizontalPadding(true).then(motion)
+            } else {
+                Modifier.padding(16.dp).then(motion)
+            },
+            onClose = dismiss
+        )
     }
 }
 
@@ -111,8 +121,12 @@ private fun encoding(value: Int): String = SignalPathState.pcmEncodingLabel(valu
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 fun SignalPathPopupCard(state: SignalPathState, modifier: Modifier = Modifier, onClose: () -> Unit = {}) {
     val colors = PlayerGlassPopupColors
+    val config = LocalConfiguration.current
+    val landscape = config.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val wideLandscape = landscape && config.screenWidthDp >= 500
     val effects by AudioEffectsManager.effectsState.collectAsStateWithLifecycle()
-    val height = (LocalConfiguration.current.screenHeightDp - 48).coerceAtLeast(120).dp
+    val height = if (landscape) (config.screenHeightDp - 24).coerceAtLeast(180).dp else (config.screenHeightDp - 48).coerceAtLeast(120).dp
+    val maxCardWidth = if (landscape) (config.screenWidthDp * 0.88f).coerceIn(480f, 760f).dp else 320.dp
     val textColor = colors.textPrimary
     val brightArtwork = needsPopupForegroundContrast()
     val quality = state.quality
@@ -155,15 +169,27 @@ fun SignalPathPopupCard(state: SignalPathState, modifier: Modifier = Modifier, o
     PlayerPopupTheme(colors) {
         val shape = RoundedCornerShape(26.dp)
         Surface(shape = shape, color = playerPopupSurfaceColor(), tonalElevation = 0.dp, shadowElevation = 0.dp,
-            modifier = modifier.widthIn(max = 320.dp).fillMaxWidth().heightIn(max = height)
+            modifier = modifier.widthIn(max = maxCardWidth).fillMaxWidth().heightIn(max = height)
                 .testTag("signal_path_popup").playerPopupGlass(shape)) {
             Column {
                 Box(Modifier.fillMaxWidth()) {
-                    Column(Modifier.fillMaxWidth().padding(horizontal = 40.dp, vertical = 19.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("Audio Pipeline", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = Color.White, textAlign = TextAlign.Center)
-                        Text("Live signal path, decoder to output", Modifier.padding(top = 4.dp), fontSize = 13.sp,
-                            lineHeight = 17.sp, color = Color.White, textAlign = TextAlign.Center)
+                    if (landscape) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(start = 18.dp, end = 48.dp, top = 12.dp, bottom = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text("Audio Pipeline", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                            Text("•  Live signal path, decoder to output", fontSize = 12.sp,
+                                lineHeight = 16.sp, color = Color.White.copy(alpha = 0.82f), maxLines = 1)
+                        }
+                    } else {
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 40.dp, vertical = 19.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("Audio Pipeline", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = Color.White, textAlign = TextAlign.Center)
+                            Text("Live signal path, decoder to output", Modifier.padding(top = 4.dp), fontSize = 13.sp,
+                                lineHeight = 17.sp, color = Color.White, textAlign = TextAlign.Center)
+                        }
                     }
                     FilledTonalIconButton(onClick = onClose,
                         colors = IconButtonDefaults.filledTonalIconButtonColors(containerColor = textColor.copy(alpha = 0.08f), contentColor = textColor),
@@ -171,7 +197,7 @@ fun SignalPathPopupCard(state: SignalPathState, modifier: Modifier = Modifier, o
                         Icon(Icons.Rounded.Close, contentDescription = "Close audio pipeline", tint = Color.White, modifier = Modifier.size(16.dp).playerPopupControlContrast())
                     }
                 }
-                Box(Modifier.weight(1f, fill = false).heightIn(max = 420.dp).verticalScroll(rememberScrollState())
+                Box(Modifier.weight(1f, fill = false).then(if (landscape) Modifier else Modifier.heightIn(max = 420.dp)).verticalScroll(rememberScrollState())
                     .testTag("audio_pipeline_body")) {
                     Box(Modifier.fillMaxWidth().onGloballyPositioned { bodyCoordinates[0] = it }) {
                         Canvas(Modifier.matchParentSize().graphicsLayer {}) {
@@ -215,7 +241,12 @@ fun SignalPathPopupCard(state: SignalPathState, modifier: Modifier = Modifier, o
                         Column(Modifier.fillMaxWidth()) {
                             @Composable fun stage(index: Int, title: String, icon: ImageVector, rows: List<Pair<String, String>>) {
                                 HorizontalDivider(Modifier.padding(start = 50.dp, end = 16.dp).playerPopupControlContrast(translucent = true), color = colors.dividerColor.copy(alpha = 0.6f))
-                                Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 16.dp, top = 18.dp, bottom = 22.dp)) {
+                                Row(Modifier.fillMaxWidth().padding(
+                                    start = 12.dp,
+                                    end = 16.dp,
+                                    top = if (wideLandscape) 12.dp else 18.dp,
+                                    bottom = if (wideLandscape) 14.dp else 22.dp
+                                )) {
                                     Box(
                                         modifier = Modifier.size(stageBadgeSize)
                                             .playerPopupInsetGlass(CircleShape)
@@ -234,13 +265,33 @@ fun SignalPathPopupCard(state: SignalPathState, modifier: Modifier = Modifier, o
                                     Spacer(Modifier.width(10.dp))
                                     Column(Modifier.weight(1f)) {
                                         Text(title, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold,
-                                            letterSpacing = 0.4.sp, modifier = Modifier.padding(bottom = 8.dp).testTag("pipeline_stage_$index"))
-                                        rows.forEach { (label, value) ->
-                                            Text(buildAnnotatedString {
-                                                withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append("$label: ") }
-                                                append(value)
-                                            }, color = Color.White, fontSize = 13.sp, lineHeight = 19.sp,
-                                                modifier = Modifier.padding(vertical = 1.dp).testTag("pipeline_${index}_$label"))
+                                            letterSpacing = 0.4.sp, modifier = Modifier.padding(bottom = if (wideLandscape) 6.dp else 8.dp).testTag("pipeline_stage_$index"))
+                                        if (wideLandscape) {
+                                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                rows.chunked(2).forEach { pair ->
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        horizontalArrangement = Arrangement.spacedBy(16.dp)
+                                                    ) {
+                                                        pair.forEach { (label, value) ->
+                                                            Text(buildAnnotatedString {
+                                                                withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append("$label: ") }
+                                                                append(value)
+                                                            }, color = Color.White, fontSize = 12.5.sp, lineHeight = 17.5.sp,
+                                                                modifier = Modifier.weight(1f).padding(vertical = 1.dp).testTag("pipeline_${index}_$label"))
+                                                        }
+                                                        if (pair.size == 1) Spacer(Modifier.weight(1f))
+                                                    }
+                                                }
+                                            }
+                                        } else {
+                                            rows.forEach { (label, value) ->
+                                                Text(buildAnnotatedString {
+                                                    withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append("$label: ") }
+                                                    append(value)
+                                                }, color = Color.White, fontSize = 13.sp, lineHeight = 19.sp,
+                                                    modifier = Modifier.padding(vertical = 1.dp).testTag("pipeline_${index}_$label"))
+                                            }
                                         }
                                     }
                                 }

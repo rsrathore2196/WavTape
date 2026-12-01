@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import android.content.res.Configuration
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -7,6 +8,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -16,8 +18,10 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
@@ -25,6 +29,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -48,6 +53,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
@@ -62,6 +68,7 @@ import com.example.data.local.LyricsOffsetManager
 import com.example.data.model.MusicTrack
 import com.example.ui.theme.LiquidGlass
 import com.example.ui.util.ImageConfig
+import com.example.ui.util.landscapeSafeHorizontalPadding
 import com.example.ui.util.rememberOptimizedImageRequest
 import com.example.util.AppHaptics
 import kotlin.math.roundToInt
@@ -90,17 +97,20 @@ fun LyricsOffsetBottomSheet(
 
     val offsetDisplayColor = appColors.textPrimary
 
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+
     PlayerPopupTheme(appColors) {
         ModalBottomSheet(
             onDismissRequest = onDismiss,
             sheetState = sheetState,
+            sheetMaxWidth = if (landscape) 760.dp else BottomSheetDefaults.SheetMaxWidth,
             shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
             containerColor = appColors.cardBackground,
             tonalElevation = 0.dp,
             dragHandle = {
                 Box(
                     modifier = Modifier
-                        .padding(top = 12.dp, bottom = 6.dp)
+                        .padding(top = if (landscape) 8.dp else 12.dp, bottom = if (landscape) 4.dp else 6.dp)
                         .width(42.dp)
                         .height(4.5.dp)
                         .clip(RoundedCornerShape(2.5.dp))
@@ -109,80 +119,8 @@ fun LyricsOffsetBottomSheet(
             },
             modifier = modifier.testTag("lyrics_offset_sheet")
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = 6.dp)
-            ) {
-                // Header Row
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(42.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    Brush.linearGradient(
-                                        listOf(
-                                            appColors.primaryAccent.copy(alpha = 0.90f),
-                                            appColors.primaryAccent
-                                        )
-                                    )
-                                )
-                                .border(1.dp, appColors.cardBorder.copy(alpha = 0.5f), CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Tune,
-                                contentDescription = null,
-                                tint = appColors.onPrimaryAccent,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-
-                        Column {
-                            Text(
-                                text = "Lyrics Offset",
-                                style = MaterialTheme.typography.titleLarge.copy(
-                                    fontWeight = FontWeight.Bold,
-                                    color = appColors.textPrimary
-                                )
-                            )
-                            Text(
-                                text = "Fine-tune sync timing with vocal audio",
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    color = appColors.textSecondary
-                                )
-                            )
-                        }
-                    }
-
-                    IconButton(
-                        onClick = {
-                            AppHaptics.performTap(context)
-                            onDismiss()
-                        },
-                        modifier = Modifier.testTag("lyrics_offset_close_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Close,
-                            contentDescription = "Close",
-                            tint = appColors.textSecondary
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(14.dp))
-
-                // Track Preview Snippet
+            @Composable
+            fun TrackPreviewCard() {
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = if (appColors.isAmoled) Color(0xFF141414) else appColors.chipBackground,
@@ -197,7 +135,7 @@ fun LyricsOffsetBottomSheet(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(44.dp)
+                                .size(if (landscape) 40.dp else 44.dp)
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(appColors.cardBorder)
                         ) {
@@ -208,7 +146,7 @@ fun LyricsOffsetBottomSheet(
                                 ),
                                 contentDescription = track.title,
                                 contentScale = ContentScale.Crop,
-                                modifier = Modifier.size(44.dp)
+                                modifier = Modifier.size(if (landscape) 40.dp else 44.dp)
                             )
                         }
 
@@ -233,10 +171,10 @@ fun LyricsOffsetBottomSheet(
                         }
                     }
                 }
+            }
 
-                Spacer(modifier = Modifier.height(16.dp))
-
-                // Interactive Offset Hero Card
+            @Composable
+            fun OffsetHeroCard(compact: Boolean) {
                 Surface(
                     shape = RoundedCornerShape(22.dp),
                     color = appColors.cardBackgroundElevated,
@@ -247,14 +185,13 @@ fun LyricsOffsetBottomSheet(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 18.dp, vertical = 18.dp),
+                            .padding(horizontal = if (compact) 14.dp else 18.dp, vertical = if (compact) 12.dp else 18.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        // Big numerical readout
                         val activeFontStyle = com.example.ui.theme.LocalAppFontStyle.current
                         Text(
                             text = LyricsOffsetManager.formatOffset(activeOffsetMs),
-                            style = MaterialTheme.typography.displaySmall.copy(
+                            style = (if (compact) MaterialTheme.typography.headlineLarge else MaterialTheme.typography.displaySmall).copy(
                                 fontWeight = FontWeight.ExtraBold,
                                 fontFamily = if (activeFontStyle == com.example.ui.theme.AppFontStyle.SYSTEM) FontFamily.SansSerif else activeFontStyle.fontFamily,
                                 color = offsetDisplayColor,
@@ -264,9 +201,8 @@ fun LyricsOffsetBottomSheet(
                             modifier = Modifier.testTag("lyrics_offset_value_text")
                         )
 
-                        Spacer(modifier = Modifier.height(6.dp))
+                        Spacer(modifier = Modifier.height(if (compact) 4.dp else 6.dp))
 
-                        // Status Pill
                         Surface(
                             shape = CircleShape,
                             color = offsetDisplayColor.copy(alpha = 0.14f),
@@ -282,19 +218,19 @@ fun LyricsOffsetBottomSheet(
                                     fontWeight = FontWeight.SemiBold,
                                     color = offsetDisplayColor
                                 ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
                             )
                         }
 
-                        Spacer(modifier = Modifier.height(16.dp))
+                        Spacer(modifier = Modifier.height(if (compact) 10.dp else 16.dp))
 
-                        // Stepper & Slider Row
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            // Minus Button
                             Surface(
                                 onClick = {
                                     AppHaptics.performTap(context)
@@ -320,7 +256,6 @@ fun LyricsOffsetBottomSheet(
                                 }
                             }
 
-                            // Slider
                             AppSlider(
                                 value = sliderFraction,
                                 onValueChange = { fraction ->
@@ -336,7 +271,6 @@ fun LyricsOffsetBottomSheet(
                                     .testTag("lyrics_offset_slider")
                             )
 
-                            // Plus Button
                             Surface(
                                 onClick = {
                                     AppHaptics.performTap(context)
@@ -363,9 +297,8 @@ fun LyricsOffsetBottomSheet(
                             }
                         }
 
-                        Spacer(modifier = Modifier.height(14.dp))
+                        Spacer(modifier = Modifier.height(if (compact) 10.dp else 14.dp))
 
-                        // Quick Jump Presets
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -413,7 +346,7 @@ fun LyricsOffsetBottomSheet(
                                     modifier = Modifier.testTag("lyrics_offset_chip_$tag")
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        modifier = Modifier.padding(horizontal = if (compact) 8.dp else 10.dp, vertical = 6.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
@@ -439,10 +372,10 @@ fun LyricsOffsetBottomSheet(
                         }
                     }
                 }
+            }
 
-                Spacer(modifier = Modifier.height(14.dp))
-
-                // Option: Apply globally vs this track
+            @Composable
+            fun ApplyGlobalCard() {
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = if (appColors.isAmoled) Color(0xFF141414) else appColors.chipBackground.copy(alpha = 0.6f),
@@ -457,7 +390,7 @@ fun LyricsOffsetBottomSheet(
                                 applyToAll = !applyToAll
                                 LyricsOffsetManager.updateCurrentOffset(context, track.id, activeOffsetMs, applyToAll)
                             }
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                            .padding(horizontal = 14.dp, vertical = if (landscape) 10.dp else 12.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -473,7 +406,9 @@ fun LyricsOffsetBottomSheet(
                                 text = if (applyToAll) "Offset affects all playback" else "Offset saved for \"${track.fullTitle}\"",
                                 style = MaterialTheme.typography.bodySmall.copy(
                                     color = appColors.textSecondary
-                                )
+                                ),
+                                maxLines = if (landscape) 1 else 2,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
 
@@ -489,10 +424,10 @@ fun LyricsOffsetBottomSheet(
                         )
                     }
                 }
+            }
 
-                Spacer(modifier = Modifier.height(16.dp))
-
-                // Done / Dismiss Button
+            @Composable
+            fun DoneActionButton() {
                 Surface(
                     onClick = {
                         AppHaptics.performTap(context)
@@ -528,8 +463,200 @@ fun LyricsOffsetBottomSheet(
                         }
                     }
                 }
+            }
 
-                Spacer(modifier = Modifier.height(8.dp))
+            if (landscape) {
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .landscapeSafeHorizontalPadding(true)
+                ) {
+                    val useTwoPane = maxWidth >= 560.dp
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                            .navigationBarsPadding()
+                            .padding(horizontal = 20.dp, vertical = 4.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            Brush.linearGradient(
+                                                listOf(
+                                                    appColors.primaryAccent.copy(alpha = 0.90f),
+                                                    appColors.primaryAccent
+                                                )
+                                            )
+                                        )
+                                        .border(1.dp, appColors.cardBorder.copy(alpha = 0.5f), CircleShape),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Tune,
+                                        contentDescription = null,
+                                        tint = appColors.onPrimaryAccent,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                Text(
+                                    text = "Lyrics Offset",
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        color = appColors.textPrimary
+                                    )
+                                )
+                                Text(
+                                    text = "•  Fine-tune sync timing",
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        color = appColors.textSecondary
+                                    ),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            IconButton(
+                                onClick = {
+                                    AppHaptics.performTap(context)
+                                    onDismiss()
+                                },
+                                modifier = Modifier.testTag("lyrics_offset_close_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Close",
+                                    tint = appColors.textSecondary
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        if (useTwoPane) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                Box(modifier = Modifier.weight(1.15f)) {
+                                    OffsetHeroCard(compact = true)
+                                }
+                                Column(
+                                    modifier = Modifier.weight(0.85f),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    TrackPreviewCard()
+                                    ApplyGlobalCard()
+                                    DoneActionButton()
+                                }
+                            }
+                        } else {
+                            TrackPreviewCard()
+                            Spacer(modifier = Modifier.height(10.dp))
+                            OffsetHeroCard(compact = true)
+                            Spacer(modifier = Modifier.height(10.dp))
+                            ApplyGlobalCard()
+                            Spacer(modifier = Modifier.height(10.dp))
+                            DoneActionButton()
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+                    }
+                }
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 20.dp, vertical = 6.dp)
+                ) {
+                    // Header Row
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        Brush.linearGradient(
+                                            listOf(
+                                                appColors.primaryAccent.copy(alpha = 0.90f),
+                                                appColors.primaryAccent
+                                            )
+                                        )
+                                    )
+                                    .border(1.dp, appColors.cardBorder.copy(alpha = 0.5f), CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Tune,
+                                    contentDescription = null,
+                                    tint = appColors.onPrimaryAccent,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+
+                            Column {
+                                Text(
+                                    text = "Lyrics Offset",
+                                    style = MaterialTheme.typography.titleLarge.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        color = appColors.textPrimary
+                                    )
+                                )
+                                Text(
+                                    text = "Fine-tune sync timing with vocal audio",
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        color = appColors.textSecondary
+                                    )
+                                )
+                            }
+                        }
+
+                        IconButton(
+                            onClick = {
+                                AppHaptics.performTap(context)
+                                onDismiss()
+                            },
+                            modifier = Modifier.testTag("lyrics_offset_close_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Close",
+                                tint = appColors.textSecondary
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(14.dp))
+                    TrackPreviewCard()
+                    Spacer(modifier = Modifier.height(16.dp))
+                    OffsetHeroCard(compact = false)
+                    Spacer(modifier = Modifier.height(14.dp))
+                    ApplyGlobalCard()
+                    Spacer(modifier = Modifier.height(16.dp))
+                    DoneActionButton()
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
             }
         }
     }

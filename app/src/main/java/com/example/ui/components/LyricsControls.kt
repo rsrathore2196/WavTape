@@ -50,6 +50,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onGloballyPositioned
+import android.content.res.Configuration
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -193,14 +195,15 @@ fun LyricsTextSizePopup(
     origin: Rect? = null
 ) {
     val appColors = PlayerGlassPopupColors
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     PlayerPopupTheme(appColors) {
         AnchoredPlayerPopupDialog(origin, onDismissRequest) { motion, _ ->
             val shape = RoundedCornerShape(26.dp)
             val panelColor = playerPopupSurfaceColor()
             Surface(
                 modifier = Modifier
-                    .widthIn(min = 280.dp, max = 340.dp)
-                    .padding(20.dp)
+                    .widthIn(min = if (landscape) 320.dp else 280.dp, max = if (landscape) 440.dp else 340.dp)
+                    .padding(if (landscape) 12.dp else 20.dp)
                     .then(motion)
                     .testTag("lyrics_text_size_popup")
                     .playerPopupGlass(shape),
@@ -210,7 +213,10 @@ fun LyricsTextSizePopup(
                 shadowElevation = if (panelColor == Color.Transparent) 0.dp else 20.dp
             ) {
                 Column(
-                    modifier = Modifier.padding(horizontal = 22.dp, vertical = 20.dp),
+                    modifier = Modifier.padding(
+                        horizontal = if (landscape) 20.dp else 22.dp,
+                        vertical = if (landscape) 14.dp else 20.dp
+                    ),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Row(
@@ -240,7 +246,7 @@ fun LyricsTextSizePopup(
                         }
                     }
 
-                    Spacer(Modifier.height(18.dp))
+                    Spacer(Modifier.height(if (landscape) 12.dp else 18.dp))
 
                     var sliderValue by remember(currentSizeSp) { mutableFloatStateOf(currentSizeSp.toFloat()) }
                     AppSlider(
@@ -289,20 +295,89 @@ fun LyricsProviderSelectionPopup(
     origin: Rect? = null
 ) {
     // The shared Settings selector keeps its existing presentation.
+    val config = LocalConfiguration.current
+    val landscape = config.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val useLandscapeGrid = landscape && config.screenWidthDp >= 520
     val usePlayerTheme = LocalPlayerPopupColors.current != null || allowImport
     @Suppress("NAME_SHADOWING") val appColors = if (usePlayerTheme) PlayerGlassPopupColors else appColors
     fun textColor(themeColor: Color) = if (usePlayerTheme) Color.White else themeColor
     val selectedFill = if (usePlayerTheme) playerPopupHighlight(0.12f) else appColors.primaryAccent.copy(alpha = 0.12f)
+    val maxDialogHeight = if (landscape) (config.screenHeightDp - 24).coerceAtLeast(180).dp else 540.dp
     PlayerPopupTheme(appColors) {
         AnchoredPlayerPopupDialog(origin, onDismissRequest) { motion, dismiss ->
             val shape = RoundedCornerShape(26.dp)
             val panelColor = if (usePlayerTheme) playerPopupSurfaceColor()
                 else if (appColors.isAmoled) Color(0xFF141414) else appColors.cardBackground
+
+            @Composable
+            fun ProviderOptionCard(
+                title: String,
+                description: String,
+                selected: Boolean,
+                onClick: () -> Unit,
+                cardModifier: Modifier = Modifier
+            ) {
+                Surface(
+                    onClick = onClick,
+                    shape = RoundedCornerShape(16.dp),
+                    color = if (selected) selectedFill else Color.Transparent,
+                    modifier = cardModifier.padding(vertical = if (useLandscapeGrid) 2.dp else 3.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(
+                                horizontal = if (useLandscapeGrid) 10.dp else 12.dp,
+                                vertical = if (useLandscapeGrid) 8.dp else 10.dp
+                            ),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(
+                            selected = selected,
+                            onClick = null,
+                            modifier = if (usePlayerTheme) Modifier.playerPopupControlContrast() else Modifier,
+                            colors = RadioButtonDefaults.colors(
+                                selectedColor = appColors.primaryAccent,
+                                unselectedColor = appColors.textMuted
+                            )
+                        )
+                        Spacer(Modifier.width(if (useLandscapeGrid) 8.dp else 12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = title,
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = textColor(if (selected) appColors.primaryAccent else appColors.textPrimary),
+                                    fontSize = if (useLandscapeGrid) 13.5.sp else 14.sp
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (description.isNotBlank()) {
+                                Text(
+                                    text = description,
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        color = textColor(appColors.textMuted),
+                                        fontSize = 11.sp
+                                    ),
+                                    maxLines = if (useLandscapeGrid) 1 else 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             Surface(
                 modifier = Modifier
-                    .widthIn(min = 300.dp, max = 380.dp)
-                    .fillMaxWidth(0.88f)
-                    .padding(20.dp)
+                    .widthIn(
+                        min = if (useLandscapeGrid) 420.dp else 300.dp,
+                        max = if (useLandscapeGrid) 580.dp else 380.dp
+                    )
+                    .fillMaxWidth(if (landscape) 0.92f else 0.88f)
+                    .then(if (landscape) Modifier.heightIn(max = maxDialogHeight) else Modifier)
+                    .padding(if (landscape) 12.dp else 20.dp)
                     .then(motion)
                     .testTag("lyrics_provider_popup")
                     .then(if (usePlayerTheme) Modifier.playerPopupGlass(shape) else Modifier),
@@ -312,134 +387,144 @@ fun LyricsProviderSelectionPopup(
                 shadowElevation = if (panelColor == Color.Transparent) 0.dp else 20.dp
             ) {
                 Column(
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 20.dp)
+                    modifier = Modifier.padding(
+                        horizontal = if (landscape) 18.dp else 20.dp,
+                        vertical = if (landscape) 14.dp else 20.dp
+                    )
                 ) {
-                    Text(
-                        text = "Lyrics Provider",
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontWeight = FontWeight.Bold,
-                            color = textColor(appColors.textPrimary)
-                        ),
-                        modifier = Modifier.padding(bottom = 2.dp)
-                    )
-                    Text(
-                        text = "Tap a provider to apply immediately",
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            color = textColor(appColors.textMuted),
-                            fontSize = 11.5.sp
-                        ),
-                        modifier = Modifier.padding(bottom = 14.dp)
-                    )
+                    if (landscape) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = "Lyrics Provider",
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    color = textColor(appColors.textPrimary)
+                                )
+                            )
+                            Text(
+                                text = "•  Tap a provider to apply immediately",
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    color = textColor(appColors.textMuted),
+                                    fontSize = 11.5.sp
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = "Lyrics Provider",
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontWeight = FontWeight.Bold,
+                                color = textColor(appColors.textPrimary)
+                            ),
+                            modifier = Modifier.padding(bottom = 2.dp)
+                        )
+                        Text(
+                            text = "Tap a provider to apply immediately",
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                color = textColor(appColors.textMuted),
+                                fontSize = 11.5.sp
+                            ),
+                            modifier = Modifier.padding(bottom = 14.dp)
+                        )
+                    }
 
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 380.dp)
-                            .verticalScroll(rememberScrollState())
-                    ) {
-                        if (allowImport) {
-                            Surface(
-                                onClick = {
-                                    if (hasCustomLyrics && !isCustomSelected) {
-                                        onSelectCustomLyrics()
-                                        dismiss()
-                                    } else {
-                                        onImportLyrics()
-                                    }
-                                },
-                                shape = RoundedCornerShape(16.dp),
-                                color = if (isCustomSelected) selectedFill else Color.Transparent,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 3.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    RadioButton(
-                                        selected = isCustomSelected,
-                                        onClick = null,
-                                        modifier = if (usePlayerTheme) Modifier.playerPopupControlContrast() else Modifier,
-                                        colors = RadioButtonDefaults.colors(
-                                            selectedColor = appColors.primaryAccent,
-                                            unselectedColor = appColors.textMuted
-                                        )
-                                    )
-                                    Spacer(Modifier.width(12.dp))
-                                    Column(Modifier.weight(1f)) {
-                                        Text(
-                                            text = "Import Lyrics",
-                                            style = MaterialTheme.typography.bodyMedium.copy(
-                                                fontWeight = if (isCustomSelected) FontWeight.Bold else FontWeight.Medium,
-                                                color = textColor(if (isCustomSelected) appColors.primaryAccent else appColors.textPrimary),
-                                                fontSize = 14.sp
-                                            )
-                                        )
-                                        Text(
-                                            text = "Import Custom Lyrics .lrc file",
-                                            style = MaterialTheme.typography.bodySmall.copy(
-                                                color = textColor(appColors.textMuted),
-                                                fontSize = 11.sp
-                                            )
-                                        )
-                                    }
-                                }
+                    if (useLandscapeGrid) {
+                        val entries = buildList {
+                            if (allowImport) {
+                                add(Triple("Import Lyrics", "Import Custom Lyrics .lrc file", true))
+                            }
+                            OtherSettingsPreferences.LYRICS_PROVIDERS.forEach { provider ->
+                                add(Triple(provider, OtherSettingsPreferences.getProviderDescription(provider), false))
                             }
                         }
-
-                        OtherSettingsPreferences.LYRICS_PROVIDERS.forEach { provider ->
-                            val isSelected = !isCustomSelected && currentProvider.equals(provider, ignoreCase = true)
-                            Surface(
-                                onClick = {
-                                    onSelectProvider(provider)
-                                    dismiss()
-                                },
-                                shape = RoundedCornerShape(16.dp),
-                                color = if (isSelected) selectedFill else Color.Transparent,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 3.dp)
-                            ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f, fill = false)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            entries.chunked(2).forEach { pair ->
                                 Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    RadioButton(
-                                        selected = isSelected,
-                                        onClick = null,
-                                        modifier = if (usePlayerTheme) Modifier.playerPopupControlContrast() else Modifier,
-                                        colors = RadioButtonDefaults.colors(
-                                            selectedColor = appColors.primaryAccent,
-                                            unselectedColor = appColors.textMuted
-                                        )
-                                    )
-                                    Spacer(Modifier.width(12.dp))
-                                    Column(Modifier.weight(1f)) {
-                                        Text(
-                                            text = provider,
-                                            style = MaterialTheme.typography.bodyMedium.copy(
-                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                                color = textColor(if (isSelected) appColors.primaryAccent else appColors.textPrimary),
-                                                fontSize = 14.sp
+                                    pair.forEach { (name, desc, isImport) ->
+                                        if (isImport) {
+                                            ProviderOptionCard(
+                                                title = name,
+                                                description = desc,
+                                                selected = isCustomSelected,
+                                                onClick = {
+                                                    if (hasCustomLyrics && !isCustomSelected) {
+                                                        onSelectCustomLyrics()
+                                                        dismiss()
+                                                    } else {
+                                                        onImportLyrics()
+                                                    }
+                                                },
+                                                cardModifier = Modifier.weight(1f)
                                             )
-                                        )
-                                        val description = OtherSettingsPreferences.getProviderDescription(provider)
-                                        if (description.isNotBlank()) {
-                                            Text(
-                                                text = description,
-                                                style = MaterialTheme.typography.bodySmall.copy(
-                                                    color = textColor(appColors.textMuted),
-                                                    fontSize = 11.sp
-                                                )
+                                        } else {
+                                            val isSelected = !isCustomSelected && currentProvider.equals(name, ignoreCase = true)
+                                            ProviderOptionCard(
+                                                title = name,
+                                                description = desc,
+                                                selected = isSelected,
+                                                onClick = {
+                                                    onSelectProvider(name)
+                                                    dismiss()
+                                                },
+                                                cardModifier = Modifier.weight(1f)
                                             )
                                         }
                                     }
+                                    if (pair.size == 1) Spacer(Modifier.weight(1f))
                                 }
+                            }
+                        }
+                    } else {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(if (landscape) Modifier.weight(1f, fill = false) else Modifier.heightIn(max = 380.dp))
+                                .verticalScroll(rememberScrollState())
+                        ) {
+                            if (allowImport) {
+                                ProviderOptionCard(
+                                    title = "Import Lyrics",
+                                    description = "Import Custom Lyrics .lrc file",
+                                    selected = isCustomSelected,
+                                    onClick = {
+                                        if (hasCustomLyrics && !isCustomSelected) {
+                                            onSelectCustomLyrics()
+                                            dismiss()
+                                        } else {
+                                            onImportLyrics()
+                                        }
+                                    },
+                                    cardModifier = Modifier.fillMaxWidth()
+                                )
+                            }
+
+                            OtherSettingsPreferences.LYRICS_PROVIDERS.forEach { provider ->
+                                val isSelected = !isCustomSelected && currentProvider.equals(provider, ignoreCase = true)
+                                ProviderOptionCard(
+                                    title = provider,
+                                    description = OtherSettingsPreferences.getProviderDescription(provider),
+                                    selected = isSelected,
+                                    onClick = {
+                                        onSelectProvider(provider)
+                                        dismiss()
+                                    },
+                                    cardModifier = Modifier.fillMaxWidth()
+                                )
                             }
                         }
                     }

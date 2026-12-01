@@ -10,10 +10,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -23,6 +25,8 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import com.example.ui.components.bouncyOverscroll
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -70,7 +74,9 @@ import com.example.ui.components.rememberCollectionDownloadAction
 import com.example.ui.util.CollectionPageMetadata
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -304,18 +310,348 @@ fun PlaylistDetailScreen(
         )
     }
 
+    val sourcePlaylistTitle = if (collectionLabel == "PLAYLIST" && !title.equals("Liked Songs", ignoreCase = true)) {
+        playlist.title
+    } else null
+
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(appColors.scaffoldBackground),
         contentAlignment = Alignment.TopCenter
     ) {
+        if (landscape) {
+            BoxWithConstraints(
+                modifier = Modifier
+                    .landscapeContentBounds(true, maxWidthDp = 1280)
+                    .statusBarsPadding()
+                    .testTag("playlist_detail_screen")
+            ) {
+                val twoPane = maxWidth >= 640.dp
+                val isLarge = maxWidth >= 960.dp
+                val isShort = maxHeight < 420.dp
+                val artworkSize = when {
+                    isLarge -> 160.dp
+                    isShort -> 98.dp
+                    else -> 124.dp
+                }
+                val leftPaneWidth = when {
+                    maxWidth >= 1100.dp -> 340.dp
+                    isLarge -> 312.dp
+                    maxWidth >= 780.dp -> 276.dp
+                    else -> 248.dp
+                }
+
+                if (twoPane) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = if (isLarge) 24.dp else 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(if (isLarge) 24.dp else 16.dp)
+                    ) {
+                        // LEFT STICKY SUMMARY + CONTROLS CARD
+                        Column(
+                            modifier = Modifier
+                                .width(leftPaneWidth)
+                                .fillMaxHeight()
+                                .verticalScroll(rememberScrollState())
+                                .padding(top = 10.dp, bottom = 140.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(24.dp))
+                                    .background(
+                                        Brush.verticalGradient(
+                                            listOf(
+                                                appColors.primaryAccent.copy(alpha = 0.14f),
+                                                appColors.cardBackgroundElevated,
+                                                appColors.cardBackgroundElevated
+                                            )
+                                        )
+                                    )
+                                    .border(BorderStroke(1.dp, appColors.cardBorder), RoundedCornerShape(24.dp))
+                                    .padding(
+                                        horizontal = if (isLarge) 20.dp else 14.dp,
+                                        vertical = if (isShort) 12.dp else 18.dp
+                                    )
+                                    .testTag("playlist_profile_header"),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                if (showHeaderArtwork) {
+                                    val artworkModifier = Modifier
+                                        .size(artworkSize)
+                                        .shadow(
+                                            elevation = 10.dp,
+                                            shape = RoundedCornerShape(20.dp),
+                                            spotColor = Color.Black.copy(alpha = 0.35f)
+                                        )
+                                        .clip(RoundedCornerShape(20.dp))
+                                        .background(appColors.cardBackground)
+                                        .testTag("landscape_playlist_artwork")
+                                    if (artworkIcon != null) {
+                                        LibraryCollectionArtwork(
+                                            icon = artworkIcon,
+                                            modifier = artworkModifier,
+                                            brush = artworkBrush ?: downloadsArtworkBrush(),
+                                            iconSize = (artworkSize * 0.44f).coerceIn(40.dp, 64.dp)
+                                        )
+                                    } else {
+                                        AsyncImage(
+                                            rememberPlaylistCoverRequest(playlist.coverUrl, ImageConfig.PLAYLIST_HEADER_SIZE),
+                                            contentDescription = title,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = artworkModifier
+                                        )
+                                    }
+                                    Spacer(Modifier.height(if (isShort) 10.dp else 14.dp))
+                                }
+                                Column(Modifier.fillMaxWidth()) {
+                                    Text(
+                                        text = collectionLabel,
+                                        color = appColors.textMuted,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        letterSpacing = 1.2.sp
+                                    )
+                                    Spacer(Modifier.height(3.dp))
+                                    CollectionTitleRow(
+                                        title = title,
+                                        style = if (isLarge) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleLarge,
+                                        tag = "playlist_profile_name"
+                                    ) {
+                                        if (!readOnly) PlaylistTitleActions(
+                                            onRename = { newTitleInput = playlist.title; showRenameDialog = true },
+                                            onDelete = { showDeletePlaylistDialog = true }
+                                        )
+                                    }
+                                    if (description.isNotBlank()) {
+                                        Text(
+                                            text = description,
+                                            color = appColors.textSecondary,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(top = 4.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = trackSummary,
+                                        color = appColors.primaryAccent,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(top = 4.dp, bottom = 6.dp)
+                                    )
+                                }
+                                CollectionPlaybackButtons(
+                                    tracks = tracks,
+                                    onPlay = playback::play,
+                                    tagPrefix = "playlist",
+                                    onShuffle = { playback.shuffle(tracks) },
+                                    download = download,
+                                    trailingAction = trailingPlaybackAction,
+                                    horizontalPadding = 4.dp
+                                )
+                            }
+                        }
+
+                        // RIGHT SCROLLABLE TRACKS PANE
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .bouncyOverscroll(),
+                            contentPadding = PaddingValues(top = 8.dp, bottom = 140.dp)
+                        ) {
+                            if (tracks.isEmpty()) {
+                                item {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = 12.dp)
+                                            .clip(RoundedCornerShape(22.dp))
+                                            .background(appColors.cardBackgroundElevated)
+                                            .border(BorderStroke(1.dp, appColors.cardBorder), RoundedCornerShape(22.dp))
+                                            .padding(horizontal = 24.dp, vertical = 32.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        Text(
+                                            text = emptyTitle,
+                                            color = appColors.textPrimary,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 16.sp,
+                                            textAlign = TextAlign.Center
+                                        )
+                                        Text(
+                                            text = emptyDescription ?: if (readOnly) "No playable tracks are available." else "Add tracks from the Home or Search screen using the 3-dot menu.",
+                                            color = appColors.textMuted,
+                                            fontSize = 13.sp,
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier.padding(top = 6.dp)
+                                        )
+                                    }
+                                }
+                            } else {
+                                item("landscape_playlist_tracks_header") {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 6.dp, end = 6.dp, bottom = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = "Tracks",
+                                            color = appColors.textPrimary,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = "${tracks.size} ${if (tracks.size == 1) "song" else "songs"}",
+                                            color = appColors.textMuted,
+                                            style = MaterialTheme.typography.labelMedium
+                                        )
+                                    }
+                                }
+                                itemsIndexed(
+                                    tracks,
+                                    key = { index, track -> if (track.playlistEntryId > 0L) "pl_entry_${track.playlistEntryId}" else "pl_track_${track.id}_$index" }
+                                ) { _, track ->
+                                    TrackListItem(
+                                        track = track,
+                                        isPlaying = track.id == currentPlayingId,
+                                        onClick = { playback.play(track, tracks) },
+                                        onToggleFavorite = null,
+                                        onRemoveClick = null,
+                                        trailingContent = {
+                                            TrackOverflowMenuButton(
+                                                track = track,
+                                                mode = menuMode,
+                                                onToggleFavorite = { onToggleFavorite(track) },
+                                                onRemove = if (menuMode == TrackRowMenuMode.CUSTOM_PLAYLIST || menuMode == TrackRowMenuMode.DOWNLOADS) {
+                                                    {
+                                                        if (onRemoveTrackRequest != null) onRemoveTrackRequest(track)
+                                                        else trackPendingRemoval = track
+                                                    }
+                                                } else null,
+                                                onTrackInfo = onTrackInfo,
+                                                sourcePlaylistTitle = sourcePlaylistTitle,
+                                                downloadStore = downloadStore
+                                            )
+                                        },
+                                        modifier = Modifier.padding(vertical = 3.dp)
+                                    )
+                                }
+                            }
+                            footer?.let { content -> item(key = "catalog_footer") { content() } }
+                        }
+                    }
+                } else {
+                    // COMPACT NARROW LANDSCAPE (< 680dp)
+                    Column(Modifier.fillMaxSize()) {
+                        if (pinPlaybackActions) CollectionPlaybackButtons(
+                            tracks, playback::play,
+                            onShuffle = { playback.shuffle(tracks) }, download = download,
+                            trailingAction = trailingPlaybackAction
+                        )
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier.fillMaxSize().bouncyOverscroll(),
+                            contentPadding = PaddingValues(bottom = 140.dp)
+                        ) {
+                            item("landscape_playlist_header") {
+                                Row(
+                                    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (showHeaderArtwork) {
+                                        val artworkModifier = Modifier
+                                            .size(112.dp)
+                                            .clip(RoundedCornerShape(16.dp))
+                                            .background(appColors.cardBackgroundElevated)
+                                            .testTag("landscape_playlist_artwork")
+                                        if (artworkIcon != null) LibraryCollectionArtwork(artworkIcon, artworkModifier, artworkBrush ?: downloadsArtworkBrush())
+                                        else AsyncImage(
+                                            rememberPlaylistCoverRequest(playlist.coverUrl, ImageConfig.PLAYLIST_HEADER_SIZE),
+                                            contentDescription = null, contentScale = ContentScale.Crop, modifier = artworkModifier
+                                        )
+                                        Spacer(Modifier.width(16.dp))
+                                    }
+                                    Column(Modifier.weight(1f)) {
+                                        CollectionTitleRow(title, MaterialTheme.typography.headlineSmall, "playlist_profile_name") {
+                                            if (!readOnly) PlaylistTitleActions(
+                                                onRename = { newTitleInput = playlist.title; showRenameDialog = true },
+                                                onDelete = { showDeletePlaylistDialog = true }
+                                            )
+                                        }
+                                        if (description.isNotBlank()) Text(description, color = appColors.textSecondary,
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(trackSummary, color = appColors.primaryAccent, fontSize = 12.sp)
+                                    }
+                                }
+                            }
+                            if (!pinPlaybackActions) item("playlist_actions") {
+                                CollectionPlaybackButtons(
+                                    tracks, playback::play, tagPrefix = "playlist",
+                                    onShuffle = { playback.shuffle(tracks) }, download = download,
+                                    trailingAction = trailingPlaybackAction
+                                )
+                            }
+                            if (tracks.isEmpty()) {
+                                item {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 20.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        Text(emptyTitle, color = appColors.textPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                                        Text(
+                                            text = emptyDescription ?: if (readOnly) "No playable tracks are available." else "Add tracks from the Home or Search screen using the 3-dot menu.",
+                                            color = appColors.textMuted, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp)
+                                        )
+                                    }
+                                }
+                            } else {
+                                itemsIndexed(
+                                    tracks,
+                                    key = { index, track -> if (track.playlistEntryId > 0L) "pl_entry_${track.playlistEntryId}" else "pl_track_${track.id}_$index" }
+                                ) { _, track ->
+                                    TrackListItem(
+                                        track = track,
+                                        isPlaying = track.id == currentPlayingId,
+                                        onClick = { playback.play(track, tracks) },
+                                        onToggleFavorite = null,
+                                        onRemoveClick = null,
+                                        trailingContent = {
+                                            TrackOverflowMenuButton(
+                                                track = track,
+                                                mode = menuMode,
+                                                onToggleFavorite = { onToggleFavorite(track) },
+                                                onRemove = if (menuMode == TrackRowMenuMode.CUSTOM_PLAYLIST || menuMode == TrackRowMenuMode.DOWNLOADS) {
+                                                    {
+                                                        if (onRemoveTrackRequest != null) onRemoveTrackRequest(track)
+                                                        else trackPendingRemoval = track
+                                                    }
+                                                } else null,
+                                                onTrackInfo = onTrackInfo,
+                                                sourcePlaylistTitle = sourcePlaylistTitle,
+                                                downloadStore = downloadStore
+                                            )
+                                        },
+                                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                            footer?.let { content -> item(key = "catalog_footer") { content() } }
+                        }
+                    }
+                }
+            }
+        } else {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 640.dp)
-                .landscapeContentBounds(landscape)
-                .then(if (landscape) Modifier.statusBarsPadding() else Modifier)
                 .testTag("playlist_detail_screen")
         ) {
         if (pinPlaybackActions) CollectionPlaybackButtons(tracks, playback::play,
@@ -326,52 +662,28 @@ fun PlaylistDetailScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .bouncyOverscroll(),
-            contentPadding = PaddingValues(bottom = if (landscape) 192.dp else 120.dp)
+            contentPadding = PaddingValues(bottom = 120.dp)
         ) {
             // PLAYLIST HEADER
-            if (landscape) item("landscape_playlist_header") {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    if (showHeaderArtwork) {
-                        val artworkModifier = Modifier.size(112.dp).clip(RoundedCornerShape(16.dp))
-                            .background(appColors.cardBackgroundElevated).testTag("landscape_playlist_artwork")
-                        if (artworkIcon != null) LibraryCollectionArtwork(artworkIcon, artworkModifier, artworkBrush ?: downloadsArtworkBrush())
-                        else AsyncImage(rememberPlaylistCoverRequest(playlist.coverUrl, ImageConfig.PLAYLIST_HEADER_SIZE),
-                            contentDescription = null, contentScale = ContentScale.Crop, modifier = artworkModifier)
-                        Spacer(Modifier.width(20.dp))
-                    }
-                    Column(Modifier.weight(1f)) {
-                        CollectionTitleRow(title, MaterialTheme.typography.headlineMedium, "playlist_profile_name") {
-                            if (!readOnly) PlaylistTitleActions(
-                                onRename = { newTitleInput = playlist.title; showRenameDialog = true },
-                                onDelete = { showDeletePlaylistDialog = true }
+            item("portrait_playlist_header") {
+                Column(Modifier.fillMaxWidth().then(if (showHeaderArtwork) Modifier else Modifier.statusBarsPadding())) {
+                    if (showHeaderArtwork) Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .background(appColors.scaffoldBackground)
+                            .testTag("playlist_profile_header")
+                    ) {
+                        val artworkModifier = Modifier.fillMaxWidth().aspectRatio(1f)
+                            .testTag("playlist_profile_artwork")
+                            .headerArtworkEdgeBlend(
+                                topFade = if (blendTopArtworkEdge) 0.10f else 0f,
+                                bottomFade = 0.10f,
+                                topMargin = if (blendTopArtworkEdge) 0.01f else 0f,
+                                bottomMargin = 0.02f
                             )
-                        }
-                        if (description.isNotBlank()) Text(description, color = appColors.textSecondary,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(trackSummary, color = appColors.primaryAccent, fontSize = 12.sp)
-                    }
-                }
-            } else {
-                item("portrait_playlist_header") {
-                    Column(Modifier.fillMaxWidth().then(if (showHeaderArtwork) Modifier else Modifier.statusBarsPadding())) {
-                        if (showHeaderArtwork) Box(
-                            Modifier
-                                .fillMaxWidth()
-                                .background(appColors.scaffoldBackground)
-                                .testTag("playlist_profile_header")
-                        ) {
-                            val artworkModifier = Modifier.fillMaxWidth().aspectRatio(1f)
-                                .testTag("playlist_profile_artwork")
-                                .headerArtworkEdgeBlend(
-                                    topFade = if (blendTopArtworkEdge) 0.10f else 0f,
-                                    bottomFade = 0.10f,
-                                    topMargin = if (blendTopArtworkEdge) 0.01f else 0f,
-                                    bottomMargin = 0.02f
-                                )
-                            if (artworkIcon != null) LibraryCollectionArtwork(artworkIcon, artworkModifier, artworkBrush ?: downloadsArtworkBrush())
-                            else AsyncImage(model = rememberPlaylistCoverRequest(playlist.coverUrl, 1200),
-                                contentDescription = title, contentScale = ContentScale.Fit, modifier = artworkModifier)
+                        if (artworkIcon != null) LibraryCollectionArtwork(artworkIcon, artworkModifier, artworkBrush ?: downloadsArtworkBrush())
+                        else AsyncImage(model = rememberPlaylistCoverRequest(playlist.coverUrl, 1200),
+                            contentDescription = title, contentScale = ContentScale.Fit, modifier = artworkModifier)
                     }
 
                     Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp)) {
@@ -400,8 +712,6 @@ fun PlaylistDetailScreen(
                         )
                     }
                 }
-            }
-
             }
 
             if (!pinPlaybackActions) item("playlist_actions") {
@@ -433,9 +743,6 @@ fun PlaylistDetailScreen(
                     }
                 }
             } else {
-                val sourcePlaylistTitle = if (collectionLabel == "PLAYLIST" && !title.equals("Liked Songs", ignoreCase = true)) {
-                    playlist.title
-                } else null
                 itemsIndexed(tracks, key = { index, track -> if (track.playlistEntryId > 0L) "pl_entry_${track.playlistEntryId}" else "pl_track_${track.id}_$index" }) { _, track ->
                     TrackListItem(
                         track = track,
@@ -468,8 +775,9 @@ fun PlaylistDetailScreen(
             }
             footer?.let { content -> item(key = "catalog_footer") { content() } }
         }
+        }
+        }
     }
-}
 }
 
 @Composable
@@ -499,11 +807,12 @@ private fun PlaylistTitleActions(onRename: () -> Unit, onDelete: () -> Unit) {
 internal fun CollectionPlaybackButtons(tracks: List<MusicTrack>, onPlay: (MusicTrack, List<MusicTrack>) -> Unit,
     tagPrefix: String = "liked_songs", onShuffle: (() -> Unit)? = null,
     download: com.example.ui.components.CollectionDownloadAction? = null,
-    trailingAction: (@Composable () -> Unit)? = null) {
+    trailingAction: (@Composable () -> Unit)? = null,
+    horizontalPadding: Dp = 24.dp) {
     val colors = LocalAppColors.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var preparation by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
-    Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp).testTag("${tagPrefix}_actions"),
+    Row(Modifier.fillMaxWidth().padding(horizontal = horizontalPadding, vertical = 8.dp).testTag("${tagPrefix}_actions"),
         horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = {

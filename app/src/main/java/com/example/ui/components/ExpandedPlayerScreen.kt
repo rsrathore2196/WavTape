@@ -77,6 +77,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
@@ -3075,6 +3076,8 @@ private fun PlayerOptionsMenu(
 ) {
     val context = LocalContext.current
     val appColors = PlayerGlassPopupColors
+    val config = LocalConfiguration.current
+    val isLandscapeGrid = config.orientation == Configuration.ORIENTATION_LANDSCAPE && config.screenWidthDp >= 480
 
     val downloadScope = rememberCoroutineScope()
     val downloads = remember(context) { com.example.downloads.OfflineDownloads.get(context) }
@@ -3087,209 +3090,423 @@ private fun PlayerOptionsMenu(
             shape = menuShape,
             modifier = modifier
                 .testTag("player_options_popup")
-                .widthIn(min = 220.dp)
-                .clip(menuShape)
-                .padding(vertical = 4.dp, horizontal = 4.dp)
+                .then(
+                    if (isLandscapeGrid) {
+                        Modifier.widthIn(min = 380.dp, max = 448.dp)
+                            .clip(menuShape)
+                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                    } else {
+                        Modifier.widthIn(min = 220.dp)
+                            .clip(menuShape)
+                            .padding(vertical = 4.dp, horizontal = 4.dp)
+                    }
+                )
         ) {
             val downloadRecord = remember(downloads, track.id) { downloads.observeRecord(track.id) }
                 .collectAsStateWithLifecycle(downloads.records.value[track.id]).value
             LaunchedEffect(downloads) { runCatching { downloads.load() } }
             val itemIconBg = appColors.cardBorder.copy(alpha = 0.35f)
+            val downloadStatus = downloadRecord?.status
 
-            listOf(
-                Triple("Sleep Mode", Icons.Default.Timer, onOpenSleepTimer),
-                Triple("Equalizer", Icons.Default.Equalizer, onOpenEqualizer),
-                Triple("Lyrics Offset", Icons.Default.Tune, onOpenLyricsOffset)
-            ).forEach { (title, icon, action) ->
-                DropdownMenuItem(
-                    text = { Text(title, style = MaterialTheme.typography.bodyMedium.copy(
-                        fontWeight = FontWeight.SemiBold, color = Color.White)) },
-                    leadingIcon = {
-                        Box(Modifier.size(34.dp).clip(CircleShape).background(itemIconBg), contentAlignment = Alignment.Center) {
-                            Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp).playerPopupControlContrast())
+            val onDownloadClick: () -> Unit = {
+                AppHaptics.performTap(context)
+                downloadScope.launch {
+                    try {
+                        when (downloadRecord?.status) {
+                            com.example.downloads.DownloadStatus.COMPLETE -> downloads.remove(track.id)
+                            com.example.downloads.DownloadStatus.QUEUED, com.example.downloads.DownloadStatus.DOWNLOADING -> downloads.pause(track.id)
+                            com.example.downloads.DownloadStatus.PAUSED, com.example.downloads.DownloadStatus.FAILED -> downloads.resume(track.id)
+                            else -> downloads.enqueue(listOf(track))
                         }
-                    },
-                    onClick = { AppHaptics.performTap(context); onDismissRequest(); action() },
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                )
+                        onDismissRequest()
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        android.widget.Toast.makeText(context, "Could not update download. Try again.", android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                }
             }
 
-            SourceUpgradeMenuItem(track.id, onDismissRequest, itemIconBg, appColors)
+            val onShareClick: () -> Unit = {
+                AppHaptics.performTap(context)
+                onDismissRequest()
+                val sendIntent = android.content.Intent().apply {
+                    action = android.content.Intent.ACTION_SEND
+                    putExtra(android.content.Intent.EXTRA_TEXT,
+                        com.example.ui.util.buildTrackShareText(track))
+                    type = "text/plain"
+                }
+                context.startActivity(android.content.Intent.createChooser(sendIntent, "Share Track"))
+            }
 
-            // Action 1: Add to Queue
-            DropdownMenuItem(
-                text = {
-                    Text(
-                        text = "Add to Queue",
-                        style = MaterialTheme.typography.bodyMedium.copy(
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color.White
-                        )
-                    )
-                },
-                leadingIcon = {
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(itemIconBg),
-                        contentAlignment = Alignment.Center
+            if (isLandscapeGrid) {
+                val tileShape = RoundedCornerShape(14.dp)
+                val appContext = context.applicationContext
+                val monitor = remember(appContext) { com.example.playback.NetworkQualityMonitor.getInstance(appContext) }
+                val policy by monitor.sourcePolicy.collectAsStateWithLifecycle()
+                val path by com.example.playback.AudioSignalPath.state.collectAsStateWithLifecycle()
+                val current = path.trackId == track.id && path.quality.verified && path.sourceId.isNotBlank()
+                val upgraded = current && policy.hasVerifiedUpgrade(path)
+                val upgrading = path.trackId == track.id && path.sourceUpgradeInProgress
+                val upgradeEnabled = current && !path.sourceTransitionInProgress
+
+                @Composable
+                fun LandscapeOptionTile(
+                    title: String,
+                    onClick: () -> Unit,
+                    tileModifier: Modifier = Modifier,
+                    enabled: Boolean = true,
+                    iconContent: @Composable () -> Unit
+                ) {
+                    Surface(
+                        onClick = onClick,
+                        enabled = enabled,
+                        shape = tileShape,
+                        color = Color.Transparent,
+                        modifier = tileModifier
+                            .heightIn(min = 48.dp)
+                            .playerPopupInsetGlass(tileShape)
                     ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.QueueMusic,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(18.dp).playerPopupControlContrast()
-                        )
-                    }
-                },
-                onClick = {
-                    AppHaptics.performTap(context)
-                    onAddToQueue(track)
-                    onDismissRequest()
-                    android.widget.Toast.makeText(
-                        context,
-                        "Added \"${track.title}\" to Queue",
-                        android.widget.Toast.LENGTH_SHORT
-                    ).show()
-                },
-                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-            )
-
-            // Action 2: Add to Playlist
-            DropdownMenuItem(
-                text = {
-                    Text(
-                        text = "Add to Playlist",
-                        style = MaterialTheme.typography.bodyMedium.copy(
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color.White
-                        )
-                    )
-                },
-                leadingIcon = {
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(itemIconBg),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.PlaylistAdd,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(18.dp).playerPopupControlContrast()
-                        )
-                    }
-                },
-                onClick = {
-                    AppHaptics.performTap(context)
-                    onDismissRequest()
-                    onAddToPlaylist(track)
-                },
-                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-            )
-
-            val downloadStatus = downloadRecord?.status
-            DropdownMenuItem(
-                text = {
-                    Text(when (downloadStatus) {
-                        com.example.downloads.DownloadStatus.COMPLETE -> "Remove download"
-                        com.example.downloads.DownloadStatus.QUEUED, com.example.downloads.DownloadStatus.DOWNLOADING -> "Pause download"
-                        com.example.downloads.DownloadStatus.PAUSED, com.example.downloads.DownloadStatus.FAILED -> "Resume download"
-                        else -> "Download"
-                    }, style = MaterialTheme.typography.bodyMedium.copy(
-                        fontWeight = FontWeight.SemiBold, color = Color.White))
-                },
-                leadingIcon = {
-                    Box(Modifier.size(34.dp).clip(CircleShape).background(itemIconBg)
-                        .testTag("player_download_icon"), contentAlignment = Alignment.Center) {
-                        val active = downloadStatus == com.example.downloads.DownloadStatus.QUEUED ||
-                            downloadStatus == com.example.downloads.DownloadStatus.DOWNLOADING
-                        if (downloadRecord != null && downloadStatus != com.example.downloads.DownloadStatus.COMPLETE &&
-                            (active || downloadRecord.total > 0)) {
-                            val ringModifier = Modifier.matchParentSize().playerPopupControlContrast(translucent = true).testTag("player_download_progress").semantics {
-                                contentDescription = if (downloadRecord.total > 0) "${(downloadRecord.fraction * 100).roundToInt()}% downloaded"
-                                    else if (downloadStatus == com.example.downloads.DownloadStatus.QUEUED) "Download queued"
-                                    else "Downloading · size unknown"
-                            }
-                            if (downloadRecord.total > 0) {
-                                CircularProgressIndicator(progress = { downloadRecord.fraction }, modifier = ringModifier,
-                                    color = appColors.primaryAccent, strokeWidth = 2.dp,
-                                    trackColor = appColors.primaryAccent.copy(alpha = .18f), gapSize = 0.dp)
-                            } else {
-                                CircularProgressIndicator(modifier = ringModifier, color = appColors.primaryAccent,
-                                    strokeWidth = 2.dp, trackColor = appColors.primaryAccent.copy(alpha = .18f))
-                            }
-                        }
-                        Icon(when (downloadStatus) {
-                            com.example.downloads.DownloadStatus.COMPLETE -> Icons.Default.DeleteOutline
-                            com.example.downloads.DownloadStatus.QUEUED, com.example.downloads.DownloadStatus.DOWNLOADING -> Icons.Default.Pause
-                            else -> Icons.Default.Download
-                        }, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp).playerPopupControlContrast())
-                    }
-                },
-                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp).testTag("player_download_option"),
-                onClick = {
-                    AppHaptics.performTap(context)
-                    downloadScope.launch {
-                        try {
-                            when (downloadRecord?.status) {
-                                com.example.downloads.DownloadStatus.COMPLETE -> downloads.remove(track.id)
-                                com.example.downloads.DownloadStatus.QUEUED, com.example.downloads.DownloadStatus.DOWNLOADING -> downloads.pause(track.id)
-                                com.example.downloads.DownloadStatus.PAUSED, com.example.downloads.DownloadStatus.FAILED -> downloads.resume(track.id)
-                                else -> downloads.enqueue(listOf(track))
-                            }
-                            onDismissRequest()
-                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                            throw cancelled
-                        } catch (_: Exception) {
-                            android.widget.Toast.makeText(context, "Could not update download. Try again.", android.widget.Toast.LENGTH_SHORT).show()
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            iconContent()
+                            Text(
+                                text = title,
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 13.sp,
+                                    color = if (enabled) Color.White else Color.White.copy(alpha = 0.45f)
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
                         }
                     }
                 }
-            )
-            // Action 3: Share Track
-            DropdownMenuItem(
-                text = {
-                    Text(
-                        text = "Share Track",
-                        style = MaterialTheme.typography.bodyMedium.copy(
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color.White
-                        )
+
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    // Row 1: Sleep Mode | Equalizer
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        LandscapeOptionTile(
+                            title = "Sleep Mode",
+                            onClick = { AppHaptics.performTap(context); onDismissRequest(); onOpenSleepTimer() },
+                            tileModifier = Modifier.weight(1f)
+                        ) {
+                            Box(Modifier.size(30.dp).clip(CircleShape).background(itemIconBg), contentAlignment = Alignment.Center) {
+                                Icon(Icons.Default.Timer, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp).playerPopupControlContrast())
+                            }
+                        }
+                        LandscapeOptionTile(
+                            title = "Equalizer",
+                            onClick = { AppHaptics.performTap(context); onDismissRequest(); onOpenEqualizer() },
+                            tileModifier = Modifier.weight(1f)
+                        ) {
+                            Box(Modifier.size(30.dp).clip(CircleShape).background(itemIconBg), contentAlignment = Alignment.Center) {
+                                Icon(Icons.Default.Equalizer, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp).playerPopupControlContrast())
+                            }
+                        }
+                    }
+
+                    // Row 2: Lyrics Offset | Upgrade Audio
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        LandscapeOptionTile(
+                            title = "Lyrics Offset",
+                            onClick = { AppHaptics.performTap(context); onDismissRequest(); onOpenLyricsOffset() },
+                            tileModifier = Modifier.weight(1f)
+                        ) {
+                            Box(Modifier.size(30.dp).clip(CircleShape).background(itemIconBg), contentAlignment = Alignment.Center) {
+                                Icon(Icons.Default.Tune, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp).playerPopupControlContrast())
+                            }
+                        }
+                        LandscapeOptionTile(
+                            title = when {
+                                upgrading -> "Upgrading"
+                                upgraded -> "Revert Audio"
+                                else -> "Upgrade Audio"
+                            },
+                            enabled = upgradeEnabled,
+                            onClick = {
+                                AppHaptics.performTap(appContext)
+                                monitor.setAudioEnhancer(!upgraded, returnToYouTube = upgraded, trackId = track.id)
+                                onDismissRequest()
+                            },
+                            tileModifier = Modifier.weight(1f).testTag("player_audio_upgrade")
+                        ) {
+                            Box(Modifier.size(30.dp).clip(CircleShape).background(itemIconBg), contentAlignment = Alignment.Center) {
+                                if (upgrading) {
+                                    VisibleCircularProgressIndicator(
+                                        Modifier.size(16.dp).playerPopupControlContrast().testTag("player_audio_upgrading"),
+                                        color = appColors.primaryAccent,
+                                        strokeWidth = 2.dp
+                                    )
+                                } else {
+                                    Icon(
+                                        if (upgraded) Icons.AutoMirrored.Filled.Undo else Icons.Default.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = if (upgradeEnabled) Color.White else Color.White.copy(alpha = 0.45f),
+                                        modifier = Modifier.size(16.dp).playerPopupControlContrast()
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Row 3: Add to Queue | Add to Playlist
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        LandscapeOptionTile(
+                            title = "Add to Queue",
+                            onClick = {
+                                AppHaptics.performTap(context)
+                                onAddToQueue(track)
+                                onDismissRequest()
+                                android.widget.Toast.makeText(
+                                    context,
+                                    "Added \"${track.title}\" to Queue",
+                                    android.widget.Toast.LENGTH_SHORT
+                                ).show()
+                            },
+                            tileModifier = Modifier.weight(1f)
+                        ) {
+                            Box(Modifier.size(30.dp).clip(CircleShape).background(itemIconBg), contentAlignment = Alignment.Center) {
+                                Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp).playerPopupControlContrast())
+                            }
+                        }
+                        LandscapeOptionTile(
+                            title = "Add to Playlist",
+                            onClick = { AppHaptics.performTap(context); onDismissRequest(); onAddToPlaylist(track) },
+                            tileModifier = Modifier.weight(1f)
+                        ) {
+                            Box(Modifier.size(30.dp).clip(CircleShape).background(itemIconBg), contentAlignment = Alignment.Center) {
+                                Icon(Icons.AutoMirrored.Filled.PlaylistAdd, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp).playerPopupControlContrast())
+                            }
+                        }
+                    }
+
+                    // Row 4: Download | Share Track
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        LandscapeOptionTile(
+                            title = when (downloadStatus) {
+                                com.example.downloads.DownloadStatus.COMPLETE -> "Remove download"
+                                com.example.downloads.DownloadStatus.QUEUED, com.example.downloads.DownloadStatus.DOWNLOADING -> "Pause download"
+                                com.example.downloads.DownloadStatus.PAUSED, com.example.downloads.DownloadStatus.FAILED -> "Resume download"
+                                else -> "Download"
+                            },
+                            onClick = onDownloadClick,
+                            tileModifier = Modifier.weight(1f).testTag("player_download_option")
+                        ) {
+                            Box(Modifier.size(30.dp).clip(CircleShape).background(itemIconBg)
+                                .testTag("player_download_icon"), contentAlignment = Alignment.Center) {
+                                val active = downloadStatus == com.example.downloads.DownloadStatus.QUEUED ||
+                                    downloadStatus == com.example.downloads.DownloadStatus.DOWNLOADING
+                                if (downloadRecord != null && downloadStatus != com.example.downloads.DownloadStatus.COMPLETE &&
+                                    (active || downloadRecord.total > 0)) {
+                                    val ringModifier = Modifier.matchParentSize().playerPopupControlContrast(translucent = true).testTag("player_download_progress").semantics {
+                                        contentDescription = if (downloadRecord.total > 0) "${(downloadRecord.fraction * 100).roundToInt()}% downloaded"
+                                            else if (downloadStatus == com.example.downloads.DownloadStatus.QUEUED) "Download queued"
+                                            else "Downloading · size unknown"
+                                    }
+                                    if (downloadRecord.total > 0) {
+                                        CircularProgressIndicator(progress = { downloadRecord.fraction }, modifier = ringModifier,
+                                            color = appColors.primaryAccent, strokeWidth = 2.dp,
+                                            trackColor = appColors.primaryAccent.copy(alpha = .18f), gapSize = 0.dp)
+                                    } else {
+                                        CircularProgressIndicator(modifier = ringModifier, color = appColors.primaryAccent,
+                                            strokeWidth = 2.dp, trackColor = appColors.primaryAccent.copy(alpha = .18f))
+                                    }
+                                }
+                                Icon(when (downloadStatus) {
+                                    com.example.downloads.DownloadStatus.COMPLETE -> Icons.Default.DeleteOutline
+                                    com.example.downloads.DownloadStatus.QUEUED, com.example.downloads.DownloadStatus.DOWNLOADING -> Icons.Default.Pause
+                                    else -> Icons.Default.Download
+                                }, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp).playerPopupControlContrast())
+                            }
+                        }
+                        LandscapeOptionTile(
+                            title = "Share Track",
+                            onClick = onShareClick,
+                            tileModifier = Modifier.weight(1f)
+                        ) {
+                            Box(Modifier.size(30.dp).clip(CircleShape).background(itemIconBg), contentAlignment = Alignment.Center) {
+                                Icon(Icons.Default.Share, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp).playerPopupControlContrast())
+                            }
+                        }
+                    }
+                }
+            } else {
+                listOf(
+                    Triple("Sleep Mode", Icons.Default.Timer, onOpenSleepTimer),
+                    Triple("Equalizer", Icons.Default.Equalizer, onOpenEqualizer),
+                    Triple("Lyrics Offset", Icons.Default.Tune, onOpenLyricsOffset)
+                ).forEach { (title, icon, action) ->
+                    DropdownMenuItem(
+                        text = { Text(title, style = MaterialTheme.typography.bodyMedium.copy(
+                            fontWeight = FontWeight.SemiBold, color = Color.White)) },
+                        leadingIcon = {
+                            Box(Modifier.size(34.dp).clip(CircleShape).background(itemIconBg), contentAlignment = Alignment.Center) {
+                                Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp).playerPopupControlContrast())
+                            }
+                        },
+                        onClick = { AppHaptics.performTap(context); onDismissRequest(); action() },
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                     )
-                },
-                leadingIcon = {
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(itemIconBg),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Share,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(18.dp).playerPopupControlContrast()
+                }
+
+                SourceUpgradeMenuItem(track.id, onDismissRequest, itemIconBg, appColors)
+
+                // Action 1: Add to Queue
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = "Add to Queue",
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White
+                            )
                         )
-                    }
-                },
-                onClick = {
-                    AppHaptics.performTap(context)
-                    onDismissRequest()
-                    val sendIntent = android.content.Intent().apply {
-                        action = android.content.Intent.ACTION_SEND
-                        putExtra(android.content.Intent.EXTRA_TEXT,
-                            com.example.ui.util.buildTrackShareText(track))
-                        type = "text/plain"
-                    }
-                    context.startActivity(android.content.Intent.createChooser(sendIntent, "Share Track"))
-                },
-                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-            )
+                    },
+                    leadingIcon = {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(itemIconBg),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.QueueMusic,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp).playerPopupControlContrast()
+                            )
+                        }
+                    },
+                    onClick = {
+                        AppHaptics.performTap(context)
+                        onAddToQueue(track)
+                        onDismissRequest()
+                        android.widget.Toast.makeText(
+                            context,
+                            "Added \"${track.title}\" to Queue",
+                            android.widget.Toast.LENGTH_SHORT
+                        ).show()
+                    },
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                )
+
+                // Action 2: Add to Playlist
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = "Add to Playlist",
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White
+                            )
+                        )
+                    },
+                    leadingIcon = {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(itemIconBg),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.PlaylistAdd,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp).playerPopupControlContrast()
+                            )
+                        }
+                    },
+                    onClick = {
+                        AppHaptics.performTap(context)
+                        onDismissRequest()
+                        onAddToPlaylist(track)
+                    },
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                )
+
+                DropdownMenuItem(
+                    text = {
+                        Text(when (downloadStatus) {
+                            com.example.downloads.DownloadStatus.COMPLETE -> "Remove download"
+                            com.example.downloads.DownloadStatus.QUEUED, com.example.downloads.DownloadStatus.DOWNLOADING -> "Pause download"
+                            com.example.downloads.DownloadStatus.PAUSED, com.example.downloads.DownloadStatus.FAILED -> "Resume download"
+                            else -> "Download"
+                        }, style = MaterialTheme.typography.bodyMedium.copy(
+                            fontWeight = FontWeight.SemiBold, color = Color.White))
+                    },
+                    leadingIcon = {
+                        Box(Modifier.size(34.dp).clip(CircleShape).background(itemIconBg)
+                            .testTag("player_download_icon"), contentAlignment = Alignment.Center) {
+                            val active = downloadStatus == com.example.downloads.DownloadStatus.QUEUED ||
+                                downloadStatus == com.example.downloads.DownloadStatus.DOWNLOADING
+                            if (downloadRecord != null && downloadStatus != com.example.downloads.DownloadStatus.COMPLETE &&
+                                (active || downloadRecord.total > 0)) {
+                                val ringModifier = Modifier.matchParentSize().playerPopupControlContrast(translucent = true).testTag("player_download_progress").semantics {
+                                    contentDescription = if (downloadRecord.total > 0) "${(downloadRecord.fraction * 100).roundToInt()}% downloaded"
+                                        else if (downloadStatus == com.example.downloads.DownloadStatus.QUEUED) "Download queued"
+                                        else "Downloading · size unknown"
+                                }
+                                if (downloadRecord.total > 0) {
+                                    CircularProgressIndicator(progress = { downloadRecord.fraction }, modifier = ringModifier,
+                                        color = appColors.primaryAccent, strokeWidth = 2.dp,
+                                        trackColor = appColors.primaryAccent.copy(alpha = .18f), gapSize = 0.dp)
+                                } else {
+                                    CircularProgressIndicator(modifier = ringModifier, color = appColors.primaryAccent,
+                                        strokeWidth = 2.dp, trackColor = appColors.primaryAccent.copy(alpha = .18f))
+                                }
+                            }
+                            Icon(when (downloadStatus) {
+                                com.example.downloads.DownloadStatus.COMPLETE -> Icons.Default.DeleteOutline
+                                com.example.downloads.DownloadStatus.QUEUED, com.example.downloads.DownloadStatus.DOWNLOADING -> Icons.Default.Pause
+                                else -> Icons.Default.Download
+                            }, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp).playerPopupControlContrast())
+                        }
+                    },
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp).testTag("player_download_option"),
+                    onClick = onDownloadClick
+                )
+                // Action 3: Share Track
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = "Share Track",
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White
+                            )
+                        )
+                    },
+                    leadingIcon = {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(itemIconBg),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Share,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp).playerPopupControlContrast()
+                            )
+                        }
+                    },
+                    onClick = onShareClick,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                )
+            }
         }
     }
 }

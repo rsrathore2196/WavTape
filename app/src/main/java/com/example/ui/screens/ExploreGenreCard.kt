@@ -53,6 +53,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.repository.ExploreCategory
@@ -80,7 +81,8 @@ fun ExploreGenreCard(
     category: ExploreCategory?,
     isSelected: Boolean,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    cardHeight: Dp = 88.dp
 ) {
     val displayTitle = remember(genre) {
         if (genre.equals("Dance & Electronic", ignoreCase = true) ||
@@ -88,11 +90,12 @@ fun ExploreGenreCard(
         ) "Dance" else genre
     }
     val theme = remember(displayTitle) { getGenreVisualTheme(displayTitle) }
+    val compact = cardHeight < 84.dp
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(88.dp)
+            .height(cardHeight)
             .clip(RoundedCornerShape(16.dp))
             .background(
                 brush = Brush.linearGradient(
@@ -127,15 +130,15 @@ fun ExploreGenreCard(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .offset(x = 10.dp, y = 10.dp)
-                .size(66.dp)
+                .size(if (compact) 56.dp else 66.dp)
         )
 
         // Glass badge with crisp thematic icon at top-right
         Box(
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .padding(top = 9.dp, end = 9.dp)
-                .size(28.dp)
+                .padding(top = if (compact) 7.dp else 9.dp, end = if (compact) 7.dp else 9.dp)
+                .size(if (compact) 25.dp else 28.dp)
                 .background(Color.White.copy(alpha = 0.22f), CircleShape),
             contentAlignment = Alignment.Center
         ) {
@@ -143,7 +146,7 @@ fun ExploreGenreCard(
                 imageVector = theme.icon,
                 contentDescription = null,
                 tint = Color.White,
-                modifier = Modifier.size(15.dp)
+                modifier = Modifier.size(if (compact) 14.dp else 15.dp)
             )
         }
 
@@ -152,14 +155,19 @@ fun ExploreGenreCard(
             modifier = Modifier
                 .align(Alignment.CenterStart)
                 .fillMaxSize()
-                .padding(start = 14.dp, end = 40.dp, top = 12.dp, bottom = 12.dp),
+                .padding(
+                    start = if (compact) 12.dp else 14.dp,
+                    end = if (compact) 36.dp else 40.dp,
+                    top = if (compact) 8.dp else 12.dp,
+                    bottom = if (compact) 8.dp else 12.dp
+                ),
             verticalArrangement = Arrangement.Center
         ) {
             Text(
                 text = displayTitle,
                 style = MaterialTheme.typography.titleMedium.copy(
                     fontWeight = FontWeight.Bold,
-                    fontSize = 16.sp,
+                    fontSize = if (compact) 14.5.sp else 16.sp,
                     letterSpacing = (-0.2).sp
                 ),
                 color = Color.White,
@@ -171,7 +179,7 @@ fun ExploreGenreCard(
                 text = theme.subtitle,
                 style = MaterialTheme.typography.labelSmall.copy(
                     fontWeight = FontWeight.Medium,
-                    fontSize = 11.sp,
+                    fontSize = if (compact) 10.5.sp else 11.sp,
                     letterSpacing = 0.1.sp
                 ),
                 color = Color.White.copy(alpha = 0.88f),

@@ -3,16 +3,21 @@ package com.example.ui.screens
 import com.example.ui.util.localizedCatalogText
 
 import android.content.res.Configuration
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -22,6 +27,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.GraphicEq
@@ -30,16 +36,20 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.data.model.CollectionPlaybackTarget
 import com.example.data.model.MusicTrack
@@ -74,6 +84,21 @@ fun GenreDetailScreen(
 ) {
     val colors = LocalAppColors.current
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+
+    if (landscape) {
+        LandscapeGenreDetailLayout(
+            genreName = genreName,
+            state = state,
+            player = player,
+            listState = listState,
+            onRetry = onRetry,
+            onPlay = onPlay,
+            onFavorite = onFavorite,
+            onOpenAlbum = onOpenAlbum,
+            onOpenPlaylist = onOpenPlaylist
+        )
+        return
+    }
 
     LazyColumn(
         state = listState,
@@ -278,6 +303,346 @@ fun GenreDetailScreen(
                     color = colors.textMuted,
                     modifier = Modifier.padding(20.dp)
                 )
+            }
+        }
+    }
+}
+
+/** Adaptive landscape-only Genre Detail layout: compact thematic banner, responsive shelves, and 2-column Top Songs grid. */
+@Composable
+private fun LandscapeGenreDetailLayout(
+    genreName: String,
+    state: CatalogDetailState,
+    player: PlayerUiState,
+    listState: LazyListState,
+    onRetry: () -> Unit,
+    onPlay: (MusicTrack, List<MusicTrack>) -> Unit,
+    onFavorite: (MusicTrack) -> Unit,
+    onOpenAlbum: (CatalogAlbum) -> Unit,
+    onOpenPlaylist: (CatalogPlaylist) -> Unit
+) {
+    val colors = LocalAppColors.current
+    val genreTheme = remember(genreName) { getGenreVisualTheme(genreName) }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colors.scaffoldBackground),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .landscapeContentBounds(true, maxWidthDp = 1280)
+                .statusBarsPadding()
+        ) {
+            val isLarge = maxWidth >= 960.dp
+            val isWide = maxWidth >= 720.dp
+            val isShort = maxHeight < 420.dp
+            val horizontalPad = if (isLarge) 24.dp else 20.dp
+            val shelfCardSize = if (isLarge) 152.dp else 136.dp
+
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("genre_detail_screen")
+                    .bouncyOverscroll(),
+                contentPadding = PaddingValues(bottom = 140.dp)
+            ) {
+                item("genre_header") {
+                    val countSummary = remember(state.tracks.size, state.genrePlaylists.size, state.genreAlbums.size) {
+                        buildList {
+                            if (state.tracks.isNotEmpty()) add("${state.tracks.size} songs")
+                            if (state.genrePlaylists.isNotEmpty()) add("${state.genrePlaylists.size} playlists")
+                            if (state.genreAlbums.isNotEmpty()) add("${state.genreAlbums.size} albums")
+                        }.joinToString(" • ")
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = horizontalPad, vertical = 12.dp)
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(
+                                Brush.linearGradient(
+                                    colors = genreTheme.gradientColors,
+                                    start = Offset.Zero,
+                                    end = Offset.Infinite
+                                )
+                            )
+                            .border(BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)), RoundedCornerShape(22.dp))
+                    ) {
+                        Icon(
+                            imageVector = genreTheme.icon,
+                            contentDescription = null,
+                            tint = Color.White.copy(alpha = 0.14f),
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .offset(x = 12.dp, y = 14.dp)
+                                .size(92.dp)
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(
+                                    horizontal = if (isLarge) 24.dp else 18.dp,
+                                    vertical = if (isShort) 14.dp else 18.dp
+                                ),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(16.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(if (isShort) 46.dp else 54.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.22f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = genreTheme.icon,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(if (isShort) 24.dp else 28.dp)
+                                )
+                            }
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text = "GENRE",
+                                    color = Color.White.copy(alpha = 0.82f),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 1.2.sp
+                                )
+                                Text(
+                                    text = genreName,
+                                    color = Color.White,
+                                    style = if (isLarge) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.headlineSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.testTag("genre_detail_title")
+                                )
+                                Text(
+                                    text = genreTheme.subtitle,
+                                    color = Color.White.copy(alpha = 0.88f),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (countSummary.isNotBlank()) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(Color.Black.copy(alpha = 0.24f))
+                                        .border(BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)), RoundedCornerShape(16.dp))
+                                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                                ) {
+                                    Text(
+                                        text = countSummary,
+                                        color = Color.White,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (state.genrePlaylists.isNotEmpty()) {
+                    item("genre_playlists") {
+                        Text(
+                            text = "Playlists",
+                            color = colors.textPrimary,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = horizontalPad, vertical = 10.dp)
+                        )
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = horizontalPad),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            items(state.genrePlaylists, key = { "gp_${it.id}_${it.title}" }) { playlist ->
+                                Column(
+                                    Modifier
+                                        .width(shelfCardSize)
+                                        .clickable { onOpenPlaylist(playlist) }
+                                        .testTag("genre_playlist_${playlist.id}")
+                                ) {
+                                    Box(Modifier.size(shelfCardSize).clip(RoundedCornerShape(18.dp))) {
+                                        AsyncImage(
+                                            model = rememberOptimizedImageRequest(playlist.image, targetSize = 600),
+                                            contentDescription = playlist.title,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                        CollectionTargetPlayButton(
+                                            playlist.title,
+                                            CollectionPlaybackTarget.Catalog(CatalogDestination.Playlist(playlist)),
+                                            Modifier.align(Alignment.BottomEnd)
+                                        )
+                                    }
+                                    Text(
+                                        text = localizedCatalogText(playlist.title),
+                                        color = colors.textPrimary,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(top = 8.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (state.genreAlbums.isNotEmpty()) {
+                    item("genre_albums") {
+                        Text(
+                            text = "Albums",
+                            color = colors.textPrimary,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = horizontalPad, vertical = 10.dp)
+                        )
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = horizontalPad),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            items(state.genreAlbums, key = { "ga_${it.id}_${it.title}" }) { album ->
+                                Column(
+                                    Modifier
+                                        .width(shelfCardSize)
+                                        .clickable { onOpenAlbum(album) }
+                                        .testTag("genre_album_${album.id}")
+                                ) {
+                                    Box(Modifier.size(shelfCardSize).clip(RoundedCornerShape(18.dp))) {
+                                        AsyncImage(
+                                            model = rememberOptimizedImageRequest(album.image, targetSize = 600),
+                                            contentDescription = album.title,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                        CollectionTargetPlayButton(
+                                            album.title,
+                                            CollectionPlaybackTarget.Catalog(CatalogDestination.Album(album)),
+                                            Modifier.align(Alignment.BottomEnd)
+                                        )
+                                    }
+                                    Text(
+                                        text = localizedCatalogText(album.title),
+                                        color = colors.textPrimary,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(top = 8.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (state.tracks.isNotEmpty()) {
+                    item("genre_songs_heading") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = horizontalPad, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Top Songs",
+                                color = colors.textPrimary,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "${state.tracks.size} ${if (state.tracks.size == 1) "song" else "songs"}",
+                                color = colors.textMuted,
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
+                    }
+                    if (isWide) {
+                        val rows = state.tracks.chunked(2)
+                        items(rows, key = { pair -> "gt_row_${pair.first().id}" }) { pair ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = horizontalPad, vertical = 3.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                pair.forEach { song ->
+                                    TrackListItem(
+                                        track = song,
+                                        isPlaying = player.currentTrack?.id == song.id && player.isPlaying,
+                                        isLoading = player.currentTrack?.id == song.id && player.isLoading,
+                                        onClick = { onPlay(song, state.tracks) },
+                                        trailingContent = {
+                                            TrackOverflowMenuButton(
+                                                track = song,
+                                                mode = TrackRowMenuMode.STANDARD,
+                                                onToggleFavorite = { onFavorite(song) }
+                                            )
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                if (pair.size == 1) {
+                                    Spacer(Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    } else {
+                        items(state.tracks, key = { "gt_${it.id}" }) { song ->
+                            TrackListItem(
+                                track = song,
+                                isPlaying = player.currentTrack?.id == song.id && player.isPlaying,
+                                isLoading = player.currentTrack?.id == song.id && player.isLoading,
+                                onClick = { onPlay(song, state.tracks) },
+                                trailingContent = {
+                                    TrackOverflowMenuButton(
+                                        track = song,
+                                        mode = TrackRowMenuMode.STANDARD,
+                                        onToggleFavorite = { onFavorite(song) }
+                                    )
+                                },
+                                modifier = Modifier.padding(horizontal = horizontalPad, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+
+                if (state.loading) {
+                    item("genre_loading") {
+                        Box(
+                            Modifier.fillMaxWidth().padding(24.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator(Modifier.size(24.dp), color = colors.primaryAccent)
+                        }
+                    }
+                } else if (state.error != null) {
+                    item("genre_error") {
+                        Text(
+                            text = state.error,
+                            color = colors.textMuted,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(onClick = onRetry)
+                                .padding(horizontal = horizontalPad, vertical = 20.dp)
+                        )
+                    }
+                } else if (state.tracks.isEmpty() && state.genreAlbums.isEmpty() && state.genrePlaylists.isEmpty()) {
+                    item("genre_empty") {
+                        Text(
+                            text = "No songs available for $genreName",
+                            color = colors.textMuted,
+                            modifier = Modifier.padding(horizontal = horizontalPad, vertical = 20.dp)
+                        )
+                    }
+                }
             }
         }
     }

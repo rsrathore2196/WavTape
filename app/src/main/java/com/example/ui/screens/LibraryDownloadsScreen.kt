@@ -1,10 +1,12 @@
 package com.example.ui.screens
 
+import android.content.res.Configuration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -24,9 +26,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.ui.util.landscapeSafeHorizontalPadding
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.local.PlaylistEntity
 import com.example.data.local.PlaylistWithTracks
@@ -50,9 +55,14 @@ private val LikedSongsArtwork = Brush.linearGradient(listOf(Color(0xFF7C3AED), C
 internal fun likedSongsArtworkBrush(): Brush = LikedSongsArtwork
 
 @Composable
-internal fun LibraryCollectionArtwork(icon: ImageVector, modifier: Modifier, brush: Brush = DownloadsArtwork) {
+internal fun LibraryCollectionArtwork(
+    icon: ImageVector,
+    modifier: Modifier,
+    brush: Brush = DownloadsArtwork,
+    iconSize: Dp = 64.dp
+) {
     Box(modifier.background(brush), contentAlignment = Alignment.Center) {
-        Icon(icon, null, tint = Color.White, modifier = Modifier.size(64.dp).testTag("library_collection_symbol"))
+        Icon(icon, null, tint = Color.White, modifier = Modifier.size(iconSize).testTag("library_collection_symbol"))
     }
 }
 
@@ -161,8 +171,15 @@ fun LibraryDownloadsScreen(
                 })
         }
         error?.let { message ->
-            Snackbar(modifier = Modifier.align(Alignment.BottomCenter).padding(start = 16.dp, end = 16.dp, bottom = 160.dp),
-                action = { TextButton(onClick = { error = null }) { Text("Dismiss") } }) { Text(message) }
+            val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+            Snackbar(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .landscapeSafeHorizontalPadding(landscape)
+                    .then(if (landscape) Modifier.widthIn(max = 560.dp) else Modifier)
+                    .padding(start = 16.dp, end = 16.dp, bottom = if (landscape) 104.dp else 160.dp),
+                action = { TextButton(onClick = { error = null }) { Text("Dismiss") } }
+            ) { Text(message) }
         }
     }
 }
