@@ -94,6 +94,8 @@ fun CatalogDetailScreen(state: CatalogDetailState, player: PlayerUiState, onBack
     onShuffleCollection: (() -> Unit)? = null,
     onPlayArtistRadio: ((CatalogArtist, List<MusicTrack>, Boolean) -> Unit)? = null,
     onOpenArtistYouTube: ((CatalogArtist) -> Unit)? = null,
+    onShuffleGenre: ((String) -> Unit)? = null,
+    isShufflingGenre: Boolean = false,
     downloadStore: com.example.downloads.OfflineDownloads = com.example.downloads.OfflineDownloads.get(androidx.compose.ui.platform.LocalContext.current)) {
     val colors = LocalAppColors.current
     val downloadContext = androidx.compose.ui.platform.LocalContext.current
@@ -123,6 +125,15 @@ fun CatalogDetailScreen(state: CatalogDetailState, player: PlayerUiState, onBack
             state = state,
             player = player,
             listState = list,
+            isShufflingGenre = isShufflingGenre,
+            onShuffleGenre = {
+                if (onShuffleGenre != null) {
+                    onShuffleGenre(state.destination.genre)
+                } else {
+                    val shuffled = state.tracks.shuffled()
+                    shuffled.firstOrNull()?.let { onPlay(it, shuffled) }
+                }
+            },
             onRetry = onMore,
             onPlay = onPlay,
             onFavorite = onFavorite,

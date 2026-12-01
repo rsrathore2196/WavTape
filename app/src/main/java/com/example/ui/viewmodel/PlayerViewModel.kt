@@ -1378,6 +1378,59 @@ class PlayerViewModel(
         }
     }
 
+    private val _isShufflingCatalogGenre = MutableStateFlow(false)
+    val isShufflingCatalogGenre: StateFlow<Boolean> = _isShufflingCatalogGenre.asStateFlow()
+    private val catalogGenreShuffleGeneration = AtomicLong()
+
+    fun shufflePlayCatalogGenre(genreName: String, detail: CatalogDetailState) {
+        val label = genreName.ifBlank { "this genre" }
+        val generation = catalogGenreShuffleGeneration.incrementAndGet()
+        activePlaybackLaunchJob?.cancel()
+        activePlaybackLaunchJob = viewModelScope.launch(Dispatchers.Main.immediate) {
+            _isShufflingCatalogGenre.value = true
+            val selectionRevision = playbackManager.currentSelectionRevision
+            val selectedTrackId = playbackManager.uiState.value.currentTrack?.id
+            fun current() = selectionRevision == playbackManager.currentSelectionRevision &&
+                selectedTrackId == playbackManager.uiState.value.currentTrack?.id
+            try {
+                val results = SearchResultCategory(
+                    songs = detail.tracks,
+                    catalogAlbums = detail.genreAlbums,
+                    catalogPlaylists = detail.genrePlaylists
+                )
+                val collected = collectExploreGenreShuffleTracks(
+                    results = results,
+                    currentTrackId = playbackManager.uiState.value.currentTrack?.id,
+                    isSelectionCurrent = ::current,
+                    loadCollection = { destination -> catalogBrowser.prepareCollectionPlayback(destination) }
+                )
+                ensureActive()
+
+                val first = collected.tracks.firstOrNull()
+                if (first == null) {
+                    _libraryMessages.emit("No playable tracks found in $label.")
+                    return@launch
+                }
+
+                val continuation = collected.continuationSource?.let(catalogBrowser::playlistPlaybackContinuation)
+                playbackManager.playTrack(
+                    track = first,
+                    queue = collected.tracks,
+                    isExplicitPlaylist = true,
+                    collectionLoader = continuation
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (current()) _libraryMessages.emit("Couldn't shuffle $label right now. Please try again.")
+            } finally {
+                if (catalogGenreShuffleGeneration.get() == generation) {
+                    _isShufflingCatalogGenre.value = false
+                }
+            }
+        }
+    }
+
     fun selectExploreCategory(category: ExploreCategory, forceRefresh: Boolean = false) {
         val generation = legacySearchGeneration.incrementAndGet()
         val query = _searchState.value.query

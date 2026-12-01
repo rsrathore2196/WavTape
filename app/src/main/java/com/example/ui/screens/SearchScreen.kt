@@ -352,24 +352,107 @@ private fun GenreResultsPage(
                     }
                 }
             } else {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    val title = MaterialTheme.typography.titleLarge
-                    Text(state.selectedGenre, style = title.copy(fontSize = title.fontSize * 1.2f),
-                        fontWeight = FontWeight.Bold, color = colors.textPrimary, modifier = Modifier.weight(1f))
-                    IconButton(
-                        onClick = onShuffleGenre,
-                        enabled = !isShufflingGenre,
-                        modifier = Modifier.testTag("reshuffle_genre_button")
-                    ) {
-                        if (isShufflingGenre) {
-                            VisibleCircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                                color = colors.primaryAccent
+                val genreTheme = remember(state.selectedGenre) { getGenreVisualTheme(state.selectedGenre) }
+                val summarySuffix = remember(tracks.size, playlists.size, albums.size) {
+                    buildList {
+                        if (tracks.isNotEmpty()) add("${tracks.size} songs")
+                        if (playlists.isNotEmpty()) add("${playlists.size} playlists")
+                        if (albums.isNotEmpty()) add("${albums.size} albums")
+                    }.joinToString(" • ")
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 12.dp)
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(
+                            Brush.linearGradient(
+                                colors = genreTheme.gradientColors,
+                                start = Offset.Zero,
+                                end = Offset.Infinite
                             )
-                        } else {
-                            Icon(Icons.Default.Shuffle, "Shuffle genre", tint = colors.primaryAccent)
+                        )
+                        .border(BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)), RoundedCornerShape(22.dp))
+                ) {
+                    Icon(
+                        imageVector = genreTheme.icon,
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.14f),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .offset(x = 12.dp, y = 14.dp)
+                            .size(88.dp)
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.22f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = genreTheme.icon,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = "GENRE & MOOD",
+                                color = Color.White.copy(alpha = 0.82f),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 1.2.sp
+                            )
+                            Text(
+                                text = state.selectedGenre,
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color.White,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            val subtitleLine = if (summarySuffix.isNotBlank()) "${genreTheme.subtitle} • $summarySuffix" else genreTheme.subtitle
+                            Text(
+                                text = subtitleLine,
+                                color = Color.White.copy(alpha = 0.88f),
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.22f))
+                                .border(BorderStroke(1.dp, Color.White.copy(alpha = 0.30f)), CircleShape)
+                                .clickable(enabled = !isShufflingGenre, onClick = onShuffleGenre)
+                                .testTag("reshuffle_genre_button"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (isShufflingGenre) {
+                                VisibleCircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = Color.White
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Default.Shuffle,
+                                    contentDescription = "Shuffle genre",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
                     }
                 }

@@ -562,7 +562,9 @@ fun MainNavigationScaffold(
                             onOpenArtist = { viewModel.catalogBrowser.open(com.example.data.repository.CatalogDestination.Artist(it)) },
                             onOpenAlbumByName = { albumName, artistName -> viewModel.openAlbumByName(albumName, artistName) },
                             onOpenGenre = viewModel::openGenre,
-                            onOpenPlaylist = { viewModel.catalogBrowser.open(com.example.data.repository.CatalogDestination.Playlist(it)) }
+                            onOpenPlaylist = { viewModel.catalogBrowser.open(com.example.data.repository.CatalogDestination.Playlist(it)) },
+                            onShuffleGenre = { genreName -> viewModel.shufflePlayCatalogGenre(genreName, detail) },
+                            isShufflingGenre = viewModel.isShufflingCatalogGenre.collectAsStateWithLifecycle().value
                         )
                     }
                 }
