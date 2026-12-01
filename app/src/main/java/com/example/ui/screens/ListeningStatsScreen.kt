@@ -24,6 +24,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
@@ -48,6 +49,7 @@ import com.example.data.repository.*
 import com.example.ui.components.ArtistPortrait
 import com.example.ui.components.AppDynamicLogo
 import com.example.ui.theme.onAccentGradient
+import com.example.ui.theme.AppThemeColors
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.LiquidGlass
 import com.example.ui.util.landscapeSafeHorizontalPadding
@@ -55,7 +57,8 @@ import com.example.ui.util.rememberOptimizedImageRequest
 import com.example.ui.util.ListeningStatsImage
 import com.example.ui.util.ListeningStatsImageRequest
 import com.example.ui.util.isLightStatsSurface
-import com.example.ui.util.statsCardDecoration
+import com.example.ui.util.listeningStatsPageBackground
+import com.example.ui.util.statsBackdropContrastSurface
 import com.example.ui.util.statsCardDecorAccent
 import com.example.ui.util.statsCardBase
 import com.example.ui.util.statsCardHighlight
@@ -118,13 +121,22 @@ internal fun ListeningStatsContent(summary: ListeningSummary?, period: Listening
     embedded: Boolean = false, modifier: Modifier = Modifier,
     onOpenPulse: (() -> Unit)? = null,
     onShare: (ListeningSummary, ListeningPeriod) -> Unit = { _, _ -> }) {
-    val colors = LocalAppColors.current
+    val theme = LocalAppColors.current
+    val colors = remember(theme) {
+        val backgrounds = listOf(Color(statsBackdropContrastSurface(theme.isDark)))
+        val contrast = if (theme.highContrastTypography) 7f else 4.5f
+        theme.copy(
+            textPrimary = LiquidGlass.contrastColor(theme.textPrimary, backgrounds, contrast),
+            textSecondary = LiquidGlass.contrastColor(theme.textSecondary, backgrounds, contrast)
+        )
+    }
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     BackHandler(onBack = onBack)
     val queue = remember(summary?.songs) { summary?.songs.orEmpty().map { it.track() } }
 
     if (landscape) {
         LandscapeListeningStatsContent(
+            colors = colors,
             summary = summary,
             queue = queue,
             period = period,
@@ -142,7 +154,7 @@ internal fun ListeningStatsContent(summary: ListeningSummary?, period: Listening
         return
     }
 
-    Box(modifier.fillMaxSize().background(colors.scaffoldBackground), contentAlignment = Alignment.TopCenter) {
+    Box(modifier.fillMaxSize().listeningStatsPageBackground(colors.isDark), contentAlignment = Alignment.TopCenter) {
     LazyColumn(state = listState, modifier = Modifier.widthIn(max = 720.dp).fillMaxSize()
         .then(if (embedded) Modifier else Modifier.statusBarsPadding()).testTag("listening_stats_page"),
         contentPadding = PaddingValues(20.dp, 12.dp, 20.dp, 180.dp),
@@ -177,7 +189,7 @@ internal fun ListeningStatsContent(summary: ListeningSummary?, period: Listening
         }
         if (failure != null) item {
             Text(failure, color = colors.textSecondary, style = MaterialTheme.typography.bodyMedium)
-            TextButton(onClick = onRetry) { Text("Retry", color = colors.primaryAccent) }
+            TextButton(onClick = onRetry) { Text("Retry", color = colors.textPrimary) }
         }
         if (summary?.millis == 0L && summary.plays == 0L) item {
             Text("No listening activity in this period yet.", color = colors.textSecondary, style = MaterialTheme.typography.bodyMedium)
@@ -206,6 +218,7 @@ internal fun ListeningStatsContent(summary: ListeningSummary?, period: Listening
 
 @Composable
 private fun LandscapeListeningStatsContent(
+    colors: AppThemeColors,
     summary: ListeningSummary?,
     queue: List<MusicTrack>,
     period: ListeningPeriod,
@@ -220,14 +233,13 @@ private fun LandscapeListeningStatsContent(
     onOpenPulse: (() -> Unit)?,
     onShare: (ListeningSummary, ListeningPeriod) -> Unit
 ) {
-    val colors = LocalAppColors.current
     val songs = summary?.songs.orEmpty()
     val artists = summary?.artists.orEmpty()
 
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .background(colors.scaffoldBackground)
+            .listeningStatsPageBackground(colors.isDark)
             .then(if (embedded) Modifier else Modifier.landscapeSafeHorizontalPadding(true)),
         contentAlignment = Alignment.TopCenter
     ) {
@@ -350,7 +362,7 @@ private fun LandscapeListeningStatsContent(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(failure, color = colors.textSecondary, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                        TextButton(onClick = onRetry) { Text("Retry", color = colors.primaryAccent) }
+                        TextButton(onClick = onRetry) { Text("Retry", color = colors.textPrimary) }
                     }
                 }
             }
@@ -506,15 +518,22 @@ private fun StatCard(
     val savedSurface = if (colors.neutralSurfaces) colors.cardBackgroundElevated else colors.cardBackground
     val neutralAmoled = colors.isDark && colors.isAmoled
     val cardAccent = if (neutralAmoled) Color(0xFF353535) else colors.primaryAccent
-    val cardColor = remember(colors.primaryAccent, savedSurface, neutralAmoled) {
-        if (neutralAmoled) Color(0xFF101010) else statsCardBase(colors.primaryAccent, savedSurface)
+    val blueSlate = colors.isDark && !neutralAmoled
+    val cardColor = remember(colors.primaryAccent, savedSurface, neutralAmoled, blueSlate) {
+        if (neutralAmoled) Color(0xFF101010)
+        else {
+            val base = statsCardBase(colors.primaryAccent, savedSurface)
+            if (blueSlate) lerp(Color(0xFF153450), base, .25f) else base
+        }
     }
     val lightCard = remember(cardColor) { isLightStatsSurface(cardColor.toArgb()) }
     val decorAccent = remember(cardAccent, cardColor) { statsCardDecorAccent(cardAccent, cardColor) }
     val minimumContrast = if (colors.highContrastTypography) 7f else 4.5f
-    val surfaces = remember(cardColor, cardAccent, decorAccent, lightCard) {
-        listOf(cardColor, statsCardHighlight(cardAccent, cardColor),
-            decorAccent.copy(alpha = if (lightCard) .22f else .28f).compositeOver(cardColor))
+    val surfaces = remember(cardColor, cardAccent, decorAccent, lightCard, blueSlate) {
+        val highlight = if (blueSlate) decorAccent.copy(alpha = .21f).compositeOver(cardColor)
+            else statsCardHighlight(cardAccent, cardColor)
+        val shade = decorAccent.copy(alpha = if (lightCard) .16f else .12f).compositeOver(cardColor)
+        listOf(cardColor, highlight, shade)
     }
     val textColor = remember(colors.textPrimary, surfaces, minimumContrast) {
         LiquidGlass.contrastColor(colors.textPrimary, surfaces, minimumContrast)
@@ -522,13 +541,24 @@ private fun StatCard(
     val labelColor = remember(colors.textSecondary, surfaces, minimumContrast) {
         LiquidGlass.contrastColor(colors.textSecondary, surfaces, minimumContrast)
     }
+    val fill = remember(surfaces) {
+        Brush.linearGradient(0f to surfaces[1], .54f to surfaces[0], 1f to surfaces[2])
+    }
+    val border = remember(lightCard, decorAccent) {
+        Brush.linearGradient(listOf(
+            if (lightCard) Color.White.copy(alpha = .84f) else decorAccent.copy(alpha = .56f),
+            decorAccent.copy(alpha = .16f),
+            decorAccent.copy(alpha = .42f)
+        ))
+    }
+    val badgeColor = decorAccent.copy(alpha = if (lightCard) .10f else .19f).compositeOver(cardColor)
     val mediaPlaceholderBg = remember(lightCard, cardColor, colors.cardBackground) {
         if (lightCard) Color.White.copy(alpha = .72f).compositeOver(cardColor) else colors.cardBackground
     }
     val cardShapeModifier = if (landscapeHeight != null) modifier.height(landscapeHeight) else modifier.aspectRatio(1f)
     Surface(cardShapeModifier.testTag("stats_card_$label"), shape = RoundedCornerShape(if (landscapeHeight != null) 20.dp else 24.dp),
-        color = cardColor, tonalElevation = 0.dp, shadowElevation = 6.dp) {
-        BoxWithConstraints(Modifier.statsCardDecoration(cardAccent, cardColor)) {
+        color = cardColor, tonalElevation = 0.dp, shadowElevation = 4.dp, border = BorderStroke(1.dp, border)) {
+        BoxWithConstraints(Modifier.fillMaxSize().background(fill)) {
             val cardWidth = maxWidth
             val isLandscapeCard = landscapeHeight != null
             val compact = cardWidth < 176.dp
@@ -542,9 +572,11 @@ private fun StatCard(
                         style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold,
                         letterSpacing = if (isLandscapeCard && compact) 0.7.sp else 1.1.sp,
                         maxLines = if (isLandscapeCard) 1 else 2, overflow = TextOverflow.Ellipsis)
-                    AppDynamicLogo(Modifier.size(if (compact) 22.dp else 28.dp)
-                        .testTag("stats_logo_$label"), cutoutColor = cardColor, showGlow = false,
-                        adaptForLightSurface = lightCard)
+                    Box(Modifier.size(if (compact) 22.dp else 28.dp)
+                        .background(badgeColor, RoundedCornerShape(8.dp)).padding(3.dp)) {
+                        AppDynamicLogo(Modifier.fillMaxSize().testTag("stats_logo_$label"),
+                            cutoutColor = badgeColor, showGlow = false, adaptForLightSurface = lightCard)
+                    }
                 }
                 if (media) {
                     val row = song ?: artist!!

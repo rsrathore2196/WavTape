@@ -166,8 +166,8 @@ class ListeningStatsImageTest {
             val darkBg = darkBaseline.getPixel(480, 500)
             val lightLum = androidx.core.graphics.ColorUtils.calculateLuminance(lightBg)
             val darkLum = androidx.core.graphics.ColorUtils.calculateLuminance(darkBg)
-            assertTrue("Light Tideglass poster must stay luminous (lum=$lightLum)", lightLum >= 0.55)
-            assertTrue("Dark Tideglass poster must stay dark navy (lum=$darkLum)", darkLum < 0.05)
+            assertTrue("Light Tideglass poster must have a muted blue midtone (lum=$lightLum)", lightLum in 0.43..0.54)
+            assertTrue("Dark Tideglass poster must have visible blue depth (lum=$darkLum)", darkLum in 0.078..0.15)
             assertNotEquals("Dark and light Tideglass posters must differ", lightBg, darkBg)
 
             // Non-Tideglass themes/accents must still render the exact Tideglass light or dark poster.
@@ -216,6 +216,31 @@ class ListeningStatsImageTest {
             ListeningStatsImage.save(context, file, destination)
             assertArrayEquals(file.readBytes(), output.toByteArray())
         } finally { file.delete() }
+    }
+
+    @Test fun lowerPosterGuttersRemainASmoothGradient() {
+        val summary = ListeningSummary(0, 0, emptyList(), emptyList())
+        for (dark in listOf(true, false)) {
+            val request = ListeningStatsImage.requestForMode(summary, ListeningPeriod.WEEKLY, isDark = dark)
+            val poster = ListeningStatsImage.render(context, request, "Maya")
+            try {
+                for (x in listOf(20, poster.width - 21)) {
+                    // The gutters sit outside the artwork panels and expose the background.
+                    for (y in (poster.height * .84f).toInt() until poster.height) {
+                        val above = poster.getPixel(x, y - 1)
+                        val below = poster.getPixel(x, y)
+                        val jump = maxOf(
+                            kotlin.math.abs(Color.red(above) - Color.red(below)),
+                            kotlin.math.abs(Color.green(above) - Color.green(below)),
+                            kotlin.math.abs(Color.blue(above) - Color.blue(below))
+                        )
+                        assertTrue("Unexpected line in the lower background at ($x, $y), dark=$dark", jump <= 3)
+                    }
+                }
+            } finally {
+                poster.recycle()
+            }
+        }
     }
 
     @Test fun generationLoadsRealArtworkOffMainAndReusesTheAppsImageCache() {

@@ -60,9 +60,9 @@ internal object ListeningStatsImage {
     private val bold by lazy { Typeface.create("sans-serif", Typeface.BOLD) }
     internal const val DARK_POSTER_SURFACE = 0xFF020A18.toInt()
     private const val NAVY = DARK_POSTER_SURFACE
-    private const val SECONDARY = 0xFFB9C5D9.toInt()
+    private const val SECONDARY = 0xFFE5EDF8.toInt()
     private const val LIGHT_PRIMARY_TEXT = 0xFF0F172A.toInt()
-    private const val LIGHT_SECONDARY_TEXT = 0xFF3E4A5E.toInt()
+    private const val LIGHT_SECONDARY_TEXT = 0xFF233149.toInt()
 
     private val darkTideglassColors by lazy {
         com.example.ui.theme.resolveAppThemeColors(
@@ -210,20 +210,21 @@ internal object ListeningStatsImage {
                 statsCardDecorAccent(androidx.compose.ui.graphics.Color(resolvedAccent),
                     androidx.compose.ui.graphics.Color(posterSurface)).toArgb()
             } else resolvedAccent
-            val minContrast = if (lightPoster) 4.5 else 3.0
+            val contrastSurface = statsBackdropContrastSurface(isDark = !lightPoster)
+            val minContrast = 4.5
             val blendTarget = if (lightPoster) LIGHT_PRIMARY_TEXT else Color.WHITE
-            if (ColorUtils.calculateContrast(accent, posterSurface) < minContrast) {
+            if (ColorUtils.calculateContrast(accent, contrastSurface) < minContrast) {
                 val baseAccent = accent
                 for (step in 1..12) {
                     accent = ColorUtils.blendARGB(baseAccent, blendTarget, step / 12f)
-                    if (ColorUtils.calculateContrast(accent, posterSurface) >= minContrast) break
+                    if (ColorUtils.calculateContrast(accent, contrastSurface) >= minContrast) break
                 }
             }
             val frameAccent = if (lightPoster) 0xFF0077FF.toInt() else 0xFF00D8FF.toInt()
             val featureCardSurface = if (lightPoster) 0xFFF2FAFF.toInt() else 0xFF081C40.toInt()
             val coverPlaceholderBg = if (lightPoster) 0xFFE3F3FF.toInt() else 0xFF0F2852.toInt()
 
-            drawStatsPosterBackground(canvas, frameAccent, posterSurface)
+            drawStatsPosterBackground(canvas, lightPoster, output.height / 1.5f)
             canvas.label("Listening Stats", 46f, 132f, 36f, 370f, primaryText, bold = true)
             canvas.label(text.subtitle, 47f, 167f, 20f, 380f, secondaryText)
             canvas.label(request.period.label.uppercase(Locale.getDefault()), 47f, 202f, 13f, 380f, accent, tracking = .15f)
@@ -233,7 +234,7 @@ internal object ListeningStatsImage {
                 shader = LinearGradient(
                     0f, 235f, 0f, 320f,
                     if (lightPoster) 0xFF061B44.toInt() else Color.WHITE,
-                    if (lightPoster) 0xFF0078FF.toInt() else 0xFF38E8FF.toInt(),
+                    if (lightPoster) 0xFF005399.toInt() else 0xFFAEF5FF.toInt(),
                     Shader.TileMode.CLAMP
                 )
             }

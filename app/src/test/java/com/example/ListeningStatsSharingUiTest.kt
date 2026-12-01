@@ -135,6 +135,16 @@ class ListeningStatsSharingUiTest {
             val luminance = ColorUtils.calculateLuminance(base.toArgb())
             if (colors.isDark) assertTrue("$name should remain a rich dark card", luminance < 0.12)
             else assertTrue("$name should adapt to a luminous light card", luminance >= 0.55)
+            if (name == "tideglass-dark") {
+                val page = ImageIO.read(file)
+                for (label in listOf("Minutes Played", "Top Song", "Top Artist", "Songs Played")) {
+                    val card = compose.onNodeWithTag("stats_card_$label").fetchSemanticsNode().boundsInRoot
+                    val pixel = java.awt.Color(page.getRGB(
+                        (card.left + card.width * .80f).toInt(), (card.top + card.height * .42f).toInt()))
+                    assertTrue("$label should have a blue-slate interior that complements the dark page",
+                        pixel.green - pixel.red >= 22 && pixel.blue - pixel.green >= 18)
+                }
+            }
             if (name == "night-ink-light") {
                 val rgb = base.toArgb()
                 val spread = maxOf(android.graphics.Color.red(rgb), android.graphics.Color.green(rgb), android.graphics.Color.blue(rgb)) -

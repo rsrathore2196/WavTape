@@ -16,6 +16,7 @@ import com.example.ui.components.LocalDynamicGlassEnabled
 import com.example.ui.components.LocalVisualEffectsActive
 import com.example.ui.screens.*
 import com.example.ui.theme.*
+import com.example.ui.util.ListeningStatsImage
 import com.example.ui.util.LocalArtworkRequestsActive
 import com.github.takahirom.roborazzi.*
 import org.junit.Assert.*
@@ -193,6 +194,55 @@ class ListeningStatsUiTest {
         compose.onNodeWithTag("listening_stats_page").performScrollToNode(hasText("Top Artists"))
         compose.onNodeWithText("Top Artists").assertExists()
     }
+
+    @Test fun portraitStatsUsesTheShareGradients() = assertStatsMatchesShareGradients()
+
+    @Test
+    @Config(qualifiers = "w740dp-h420dp-land")
+    fun landscapeStatsUsesTheShareGradients() = assertStatsMatchesShareGradients()
+
+    @OptIn(ExperimentalRoborazziApi::class)
+    private fun assertStatsMatchesShareGradients() {
+        val summary = ListeningSummary(0, 0, emptyList(), emptyList())
+        val period = ListeningPeriod.WEEKLY
+        var light by mutableStateOf(true)
+        compose.setContent {
+            MaterialTheme {
+                CompositionLocalProvider(LocalAppColors provides if (light) LightAppColors else DarkAppColors) {
+                    ListeningStatsContent(summary, period, {}, {}, { _, _ -> }, {}, embedded = true,
+                        listState = scrollingFixture())
+                }
+            }
+        }
+        val capture = java.io.File.createTempFile("listening-stats-screen-", ".png")
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        try {
+            for (isLight in listOf(true, false)) {
+                compose.runOnIdle { light = isLight }
+                val poster = ListeningStatsImage.render(context,
+                    ListeningStatsImage.requestForMode(summary, period, isDark = !isLight), "")
+                try {
+                    compose.onNodeWithTag("listening_stats_page").captureRoboImage(capture.absolutePath,
+                        roborazziOptions = RoborazziOptions(taskType = RoborazziTaskType.Record))
+                    val page = javax.imageio.ImageIO.read(capture)
+                    // The gutters show the background all the way to the bottom, clear of text and cards.
+                    for (x in listOf(.015, .985)) for (y in listOf(.25, .62, .92)) {
+                        val live = java.awt.Color(page.getRGB((page.width * x).toInt(), (page.height * y).toInt()))
+                        val exported = java.awt.Color(poster.getPixel((poster.width * x).toInt(), (poster.height * y).toInt()))
+                        val sample = "at ($x, $y), light=$isLight"
+                        assertEquals("Red $sample", exported.red.toDouble(), live.red.toDouble(), 12.0)
+                        assertEquals("Green $sample", exported.green.toDouble(), live.green.toDouble(), 12.0)
+                        assertEquals("Blue $sample", exported.blue.toDouble(), live.blue.toDouble(), 12.0)
+                    }
+                } finally {
+                    poster.recycle()
+                }
+            }
+        } finally {
+            capture.delete()
+        }
+    }
+
     @Test fun topSongAndArtistRowsUseExistingPlaybackAndCatalogNavigation() {
         val songRow = ListeningTotal("o", "2026-10", "song", "song-key", "one", "Favorite Song", "Main Artist", "UC_exact", "", 120_000, "", 90_000, 2)
         val artistRow = songRow.copy(kind = "artist", identity = "UC_exact")
