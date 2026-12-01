@@ -7,6 +7,7 @@ import com.example.data.repository.CatalogNames
 import com.example.data.repository.RecordingIdentity
 import com.example.recommendation.HomeRecommendationPolicy
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.Channel
@@ -103,16 +104,32 @@ internal object AssistantCatalogue {
         searchBudgetMs: Long? = null,
         searchSongs: suspend (String, String, String) -> List<MusicTrack> = { query, country, locale ->
             search(query, country, locale, starter = false)
-        }): List<MusicTrack> {
-        val batch = queries.take(12)
-        val matches = arrayOfNulls<MusicTrack>(batch.size)
+        }): List<MusicTrack> = HomeRecommendationPolicy.originals(
+        resolveBatch(queries.take(12), region, language, searchBudgetMs, searchSongs).filterNotNull().distinctBy(MusicTrack::id))
+
+    /** Interleave themes before acquiring the shared search slots so each has a chance to find a radio seed. */
+    suspend fun homeRecommendations(groups: List<List<CatalogueQuery>>, region: String, language: String,
+        searchBudgetMs: Long, searchSongs: suspend (String, String, String) -> List<MusicTrack> = { query, country, locale ->
+            search(query, country, locale, starter = false)
+        }): List<List<MusicTrack>> {
+        val ordered = (0 until (groups.maxOfOrNull { it.size } ?: 0)).flatMap { rank ->
+            groups.mapIndexedNotNull { group, queries -> queries.getOrNull(rank)?.let { group to it } }
+        }
+        val matches = resolveBatch(ordered.map { it.second }, region, language, searchBudgetMs, searchSongs)
+        val resolved = List(groups.size) { mutableListOf<MusicTrack>() }
+        matches.forEachIndexed { index, track -> track?.let { resolved[ordered[index].first].add(it) } }
+        return resolved.map { HomeRecommendationPolicy.originals(it.distinctBy(MusicTrack::id)) }
+    }
+
+    private suspend fun resolveBatch(queries: List<CatalogueQuery>, region: String, language: String, searchBudgetMs: Long?,
+        searchSongs: suspend (String, String, String) -> List<MusicTrack>): Array<MusicTrack?> {
+        val matches = arrayOfNulls<MusicTrack>(queries.size)
         suspend fun resolve() = coroutineScope {
-            batch.mapIndexed { index, query -> async {
+            queries.mapIndexed { index, query -> async(start = CoroutineStart.UNDISPATCHED) {
                 matches[index] = resolve(query, region, language, searchSongs)
             } }.awaitAll()
         }
         if (searchBudgetMs == null) resolve() else withTimeoutOrNull(searchBudgetMs) { resolve() }
-        return HomeRecommendationPolicy.originals(matches.filterNotNull().distinctBy(MusicTrack::id))
-            .filter(HomeRecommendationPolicy::verified)
+        return matches
     }
 }

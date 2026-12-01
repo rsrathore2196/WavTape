@@ -83,8 +83,9 @@ internal class PersonalRecommendations private constructor(context: Context) {
             val preferences = com.example.assistant.AssistantMusicPreferences.from(profile, language)
             val skips = ai.skipIds()
             val seed = liveTrack?.takeIf { hasYouTubeAlbumCredits(it) && HomeRecommendationPolicy.verified(it) }
-            val rankedNative = verifiedAiCandidates(rankFamiliarSongs(native, listOfNotNull(seed) + recent, favorites, emptyList()),
-                native.mapTo(hashSetOf(), MusicTrack::id)).filterNot { it.id in skips }
+            val rankedNative = verifiedAiCandidates(
+                rankFamiliarSongs(native, listOfNotNull(seed) + recent, favorites, emptyList(), nativeLimit = 80)
+                    .filterNot { it.id in skips }, native.mapTo(hashSetOf(), MusicTrack::id))
             val familiar = assemblePersonalHome(rankedNative, emptyList(), rankedNative).copy(aiBackfill = rankedNative)
             onFamiliar(familiar)
             val shelves = ai.home(preferences, seed)
@@ -347,14 +348,14 @@ internal fun parseTasteTracks(root: JSONObject, playlist: Boolean): List<MusicTr
 }
 
 internal fun rankFamiliarSongs(native: List<MusicTrack>, recent: List<MusicTrack>, liked: List<MusicTrack>,
-    account: List<MusicTrack>): List<MusicTrack> {
+    account: List<MusicTrack>, nativeLimit: Int = 40): List<MusicTrack> {
     val affinity = mutableMapOf<String, Int>()
     listOf(recent to 10, liked to 7, account to 6).forEach { (tracks, weight) ->
         tracks.take(20).forEachIndexed { index, track ->
             HomeRecommendationPolicy.artists(track).forEach { affinity.merge(it, weight * (20 - index), Int::plus) }
         }
     }
-    val candidates = HomeRecommendationPolicy.interleave(listOf(native.take(40), recent.take(20), liked.take(20), account))
+    val candidates = HomeRecommendationPolicy.interleave(listOf(native.take(nativeLimit), recent.take(20), liked.take(20), account))
     return HomeRecommendationPolicy.originals(candidates)
         .filter(HomeRecommendationPolicy::verified)
         .mapIndexed { position, track ->

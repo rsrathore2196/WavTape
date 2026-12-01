@@ -100,29 +100,73 @@ class AiRecommendationPolicyTest {
     }
 
     @Test fun aiHomeAllocatesSeparateRecordingsToEachManagedShelfAndPreservesTheChart() {
-        val tracks = ('a'..'j').map { letter -> song("yt_${letter}0000000000", "Song $letter", "Artist $letter") }
+        val tracks = (0 until 64).map(::numberedSong)
         val alias = tracks.first().copy(id = "yt_z0000000000")
         fun shelf(id: String, title: String, songs: List<MusicTrack>) = ServerHomeShelf(id, title, tracks = songs,
             items = songs.map { ServerHomeItem.Song(it) })
         val chart = HomeShelfPresentation("chart", shelf("chart", "Trending", listOf(tracks.last())))
-        val quick = HomeShelfPresentation("quick", shelf("quick", "Quick picks", tracks.drop(2)))
-        val native = HomeShelfPresentation("native", shelf("native", "Based on this song", listOf(alias, tracks[8])))
-        val picks = PersonalHomePicks(tracks.take(5), tracks.take(6),
-            listOf(AiShelf("Quiet songs", listOf(tracks[0], tracks[1], tracks[2])),
-                AiShelf("Night drive", listOf(alias, tracks[3], tracks[4], tracks[5]))))
+        val quick = HomeShelfPresentation("quick", shelf("quick", "Quick picks", tracks.subList(30, 50)))
+        val native = HomeShelfPresentation("native", shelf("native", "Based on this song", listOf(alias, tracks[61])))
+        val picks = PersonalHomePicks(tracks.take(6), tracks.subList(48, 61),
+            listOf(AiShelf("Quiet songs", tracks.subList(0, 14)),
+                AiShelf("Night drive", listOf(alias) + tracks.subList(14, 30))),
+            aiBackfill = tracks.subList(32, 62))
         val presentation = presentAiHome(listOf(quick, native, chart), shelf("profile", "Music for You", tracks.take(6)), picks)
         val projectedQuick = presentation.cards.first { it.key == "quick" }.shelf!!
         val themed = presentation.cards.filter { it.key.startsWith("wavtape_ai_shelf_") }
         assertEquals(2, themed.size)
-        assertTrue(projectedQuick.tracks.isNotEmpty())
+        assertEquals(20, projectedQuick.tracks.size)
+        assertTrue(themed.all { it.shelf?.tracks?.size == 12 })
         assertNotNull(presentation.profile)
-        assertEquals(listOf(tracks[8]), presentation.cards.first { it.key == "native" }.shelf!!.tracks)
+        assertEquals(listOf(tracks[61]), presentation.cards.first { it.key == "native" }.shelf!!.tracks)
         assertSame(chart, presentation.cards.first { it.key == "chart" })
         val recordings = HomeRecommendationPolicy.Recordings()
         val projected = presentation.cards.flatMap { it.shelf?.tracks.orEmpty() } + presentation.profile!!.tracks
         assertEquals(projected.size, projected.map { it.id }.distinct().size)
         assertTrue(projected.all(recordings::add))
         assertEquals(projectedQuick.tracks, projectedQuick.items.filterIsInstance<ServerHomeItem.Song>().map { it.track })
+    }
+
+    @Test fun fullQuickPicksCanReuseFactualTracksAndIncompleteThemesStayHidden() {
+        val available = (0 until 20).map(::numberedSong)
+        val theme = AiShelf("Quiet songs", available.take(4))
+        val chart = HomeShelfPresentation("chart", ServerHomeShelf("chart", "Trending",
+            tracks = available, items = available.map { ServerHomeItem.Song(it) }))
+        val projection = presentAiHome(listOf(chart), null, PersonalHomePicks(
+            quickPicks = available.take(2), forYou = emptyList(), aiShelves = listOf(theme), aiBackfill = available))
+        assertEquals(20, projection.cards.first().shelf?.tracks?.size)
+        assertEquals(listOf("personal_quick_picks", "chart"), projection.cards.map { it.key })
+        assertSame(chart, projection.cards.last())
+    }
+
+    @Test fun homePlansAllowEnoughVerifiedMatchesForTwelveCards() = runTest {
+        val tracks = (0 until 16).map(::numberedSong)
+        val queries = JSONArray(tracks.map { CatalogueQuery(it.title, it.artist).json() })
+        val response = JSONArray().put(JSONObject().put("title", "Piano evenings").put("tracks", queries))
+        val plan = decodeAiShelfPlans(response).single()
+        assertEquals(tracks.size, plan.queries.size)
+        val byQuery = tracks.associateBy { "${it.title} ${it.artist}" }
+        val verified = AssistantCatalogue.homeRecommendations(listOf(plan.queries), "US", "en", 2_000L) { term, _, _ ->
+            listOfNotNull(byQuery[term]?.takeUnless { tracks.indexOf(it) % 4 == 0 })
+        }.single()
+        assertEquals(12, verified.size)
+    }
+
+    @Test fun aSlowThemeDoesNotUseTheOtherThemesCatalogueBudget() = runTest {
+        val tracks = (0 until 8).map(::numberedSong)
+        val groups = tracks.chunked(4).map { group -> group.map { CatalogueQuery(it.title, it.artist) } }
+        val slots = kotlinx.coroutines.sync.Semaphore(2)
+        val byQuery = tracks.associateBy { "${it.title} ${it.artist}" }
+        val verified = AssistantCatalogue.homeRecommendations(groups, "US", "en", 800L) { query, _, _ ->
+            slots.acquire()
+            try {
+                val track = byQuery.getValue(query)
+                if (track in tracks.take(4)) delay(5_000L) else delay(80L)
+                listOf(track)
+            } finally { slots.release() }
+        }
+        assertTrue(verified.first().isEmpty())
+        assertEquals(listOf(tracks[4]), verified[1])
     }
 
     @Test fun moodRadioStartsAndRefillsWithTheSameBriefAndOnlyPublicStationTracks() {
@@ -251,10 +295,12 @@ class AiRecommendationPolicyTest {
         assertEquals(listOf(b, a), cards[0].shelf?.tracks)
         assertEquals(listOf(b, a), cards[0].shelf?.items?.filterIsInstance<ServerHomeItem.Song>()?.map { it.track })
         assertSame(factual, cards[1])
-        val themed = insertAiShelves(cards, listOf(AiShelf("Late nights", listOf(b, a))))
+        val themed = insertAiShelves(cards, listOf(AiShelf("Late nights", listOf(b, a) + (0 until 10).map(::numberedSong))))
         assertEquals("Late nights", themed.first().shelf?.title)
         assertSame(factual, themed.last())
     }
+
+    private fun numberedSong(number: Int) = song("yt_${number.toString().padStart(11, '0')}", "Song $number", "Artist $number")
 
     private fun song(id: String, title: String, artist: String) =
         MusicTrack(id, title, artist, title, 190_000L, "", "", primaryArtists = listOf(artist))

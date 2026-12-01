@@ -11,6 +11,7 @@ import com.example.data.local.ListeningEventEntity
 import com.example.data.local.MusicDatabase
 import com.example.data.model.MusicTrack
 import com.example.data.remote.hasYouTubeAlbumCredits
+import com.example.data.remote.YouTubeMusicApiService
 import com.example.data.repository.CatalogNames
 import com.example.performance.AppDispatchers
 import com.example.recommendation.DiscoveryRequestCoordinator
@@ -33,12 +34,15 @@ import java.io.File
 
 internal fun verifiedAiCandidates(tracks: List<MusicTrack>, evidence: Set<String> = emptySet()): List<MusicTrack> =
     HomeRecommendationPolicy.originals(tracks.filter { HomeRecommendationPolicy.verified(it) &&
-        (it.id in evidence || hasYouTubeAlbumCredits(it)) }).take(48)
+        (it.id in evidence || hasYouTubeAlbumCredits(it)) }).take(80)
 
 internal data class AiShelf(val title: String, val tracks: List<MusicTrack>)
 internal data class AiShelfPlan(val title: String, val queries: List<CatalogueQuery>)
 
 internal const val AI_HOME_TTL_MS = 5 * 60 * 60_000L
+private const val AI_HOME_QUERY_COUNT = 16
+private const val AI_HOME_POOL_SIZE = 32
+internal const val AI_HOME_SHELF_SIZE = HomeRecommendationPolicy.MAX_SHELF_TRACKS
 internal const val AI_RADIO_RETRY_MS = 20_000L
 internal const val AI_RADIO_TTL_MS = 10 * 60_000L
 
@@ -61,7 +65,7 @@ internal fun decodeAiShelfPlans(rows: JSONArray?): List<AiShelfPlan> =
     if (rows == null) emptyList() else (0 until minOf(rows.length(), 2)).mapNotNull { index ->
         val row = rows.optJSONObject(index) ?: return@mapNotNull null
         val title = assistantSearchTerm(row.opt("title") as? String ?: return@mapNotNull null, 56) ?: return@mapNotNull null
-        val tracks = decodeCatalogueQueries(row.optJSONArray("tracks"), 8)
+        val tracks = decodeCatalogueQueries(row.optJSONArray("tracks"), AI_HOME_QUERY_COUNT)
         if (tracks.isEmpty()) null else AiShelfPlan(title, tracks)
     }.distinctBy { CatalogNames.normalize(it.title) }
 
@@ -122,8 +126,9 @@ private class AiHomeShelfCache(context: Context) {
                 (0 until minOf(shelves.length(), 2)).mapNotNull { index ->
                     val row = shelves.optJSONObject(index) ?: return@mapNotNull null
                     val title = assistantSearchTerm(row.optString("title"), 56) ?: return@mapNotNull null
-                    val tracks = RecommendationTrackCodec.decode(row.getJSONArray("tracks"), 8).filter(HomeRecommendationPolicy::verified)
-                    if (tracks.size < 2) null else AiShelf(title, tracks)
+                    val tracks = RecommendationTrackCodec.decode(row.getJSONArray("tracks"), AI_HOME_POOL_SIZE)
+                        .filter(HomeRecommendationPolicy::verified)
+                    if (tracks.size < AI_HOME_SHELF_SIZE) null else AiShelf(title, tracks)
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { emptyList() }
@@ -205,40 +210,56 @@ internal class AiRecommendationAdapter(context: Context, private val store: Conn
         if (!isCurrent(connection)) return emptyList()
         return recover(connection) {
             val taste = readTaste()
-            // Preserve the cache key used for general recommendations on earlier versions.
-            val key = ConnectionStore.digest("v3|${connection.revision}|${preferences.cacheKey}|null|null")
+            val key = ConnectionStore.digest("v4|${connection.revision}|${preferences.cacheKey}")
             fun withoutSkips(shelves: List<AiShelf>) = shelves.mapNotNull { shelf ->
                 val tracks = shelf.tracks.filterNot { it.id in taste.skipIds }
-                shelf.copy(tracks = tracks).takeIf { tracks.size >= 2 }
+                shelf.copy(tracks = tracks).takeIf { tracks.isNotEmpty() }
             }
             val cached = withoutSkips(homeCache.read(key))
-            if (cached.isNotEmpty() && isCurrent(connection)) return@recover cached
-            if (GeminiAssistant.isCoolingDown(connection)) return@recover emptyList()
-            if (!homeSlot.tryLock()) return@recover emptyList()
+            if (cached.isNotEmpty() && cached.all { it.tracks.size >= AI_HOME_SHELF_SIZE } && isCurrent(connection)) return@recover cached
+            if (GeminiAssistant.isCoolingDown(connection) || !homeSlot.tryLock()) return@recover cached
             try {
                 val now = SystemClock.elapsedRealtime()
-                if (lastHomeAttempt?.let { it.first == key && now - it.second < 60_000 } == true) return@recover emptyList()
-                lastHomeAttempt = key to now
-                val timeout = 15_000L
-                currentRequest(connection, timeout) {
+                if (lastHomeAttempt?.let { it.first == key && now - it.second < 60_000 } == true) return@recover cached
+                val timeout = 25_000L
+                val fresh = currentRequest(connection, timeout) {
                     val result = GeminiAssistant.structured(connection,
-                        "Design two distinct themed music shelves, each with its own short title and up to eight exact " +
-                            "song and performing artist pairs. Include real public recordings that reflect the preferred music languages when provided.",
+                        "Design two distinct themed music shelves. Give each a short title and $AI_HOME_QUERY_COUNT exact " +
+                            "song and performing artist pairs. Use distinct real public recordings across both shelves, " +
+                            "including their catalogue titles. Reflect the preferred music languages when provided.",
                         recommendationInput(taste, seed, preferences),
                         jsonObject("shelves" to jsonArray(jsonObject("title" to jsonString(),
-                            "tracks" to jsonArray(catalogueQuerySchema(), 8)), 2)), 2_048)
+                            "tracks" to jsonArray(catalogueQuerySchema(), AI_HOME_QUERY_COUNT)), 2)), 3_072)
                     val plans = decodeAiShelfPlans(result.optJSONArray("shelves"))
-                    val budget = aiCatalogueBudget(now + timeout - SystemClock.elapsedRealtime())
+                    val budget = (now + timeout - SystemClock.elapsedRealtime() - 7_000L).coerceIn(0L, 12_000L)
+                    val matches = AssistantCatalogue.homeRecommendations(plans.map(AiShelfPlan::queries),
+                        preferences.region, preferences.catalogueLanguage, budget)
                     val shelves = coroutineScope {
-                        plans.map { plan -> async {
-                            AiShelf(plan.title, AssistantCatalogue.recommendations(plan.queries, preferences.region,
-                                preferences.catalogueLanguage, searchBudgetMs = budget))
+                        plans.zip(matches).map { (plan, tracks) -> async {
+                            val exact = tracks.filterNot { it.id in taste.skipIds }
+                            val related = if (exact.size < AI_HOME_SHELF_SIZE + 4) exact.firstOrNull()?.let { anchor ->
+                                withTimeoutOrNull(6_000L) {
+                                    recover(connection) {
+                                        DiscoveryRequestCoordinator.network {
+                                            YouTubeMusicApiService.getRadioRecommendations(anchor.id.removePrefix("yt_"),
+                                                AI_HOME_POOL_SIZE, preferences.region, catalogueOnly = true)
+                                        }
+                                    }
+                                }
+                            }.orEmpty() else emptyList()
+                            AiShelf(plan.title, HomeRecommendationPolicy.originals(exact + related.filter { track ->
+                                HomeRecommendationPolicy.verified(track) && track.id !in taste.skipIds
+                            }).take(AI_HOME_POOL_SIZE))
                         } }.awaitAll()
                     }
                     val usable = withoutSkips(shelves)
-                    if (usable.isNotEmpty()) homeCache.save(key, usable) { isCurrent(connection) }
+                    if (usable.isNotEmpty() && usable.size == plans.size && usable.all { it.tracks.size >= AI_HOME_SHELF_SIZE }) {
+                        homeCache.save(key, usable) { isCurrent(connection) }
+                    }
                     usable
                 }.orEmpty()
+                lastHomeAttempt = key to SystemClock.elapsedRealtime()
+                fresh.ifEmpty { cached }
             } finally { homeSlot.unlock() }
         }
     }

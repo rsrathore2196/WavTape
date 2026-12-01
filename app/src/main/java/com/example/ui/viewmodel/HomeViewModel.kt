@@ -229,14 +229,15 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
                         .map { rows -> rows.map(TrackEntity::toMusicTrack) }
                         .catch { if (it is CancellationException) throw it else emit(emptyList()) }
                         .distinctUntilChanged().flowOn(AppDispatchers.Database)
-                    val native = _serverShelves.map { shelves ->
-                        shelves.asSequence().filter { it.nativeKind() != NativeShelfKind.MUSIC_VIDEOS }
-                            .flatMap { it.tracks.asSequence() }.distinctBy(MusicTrack::id).take(40).toList()
-                    }.distinctUntilChanged()
                     var lastRefresh = personalRefresh.value
                     service.changes.collectLatest { identity ->
                         if (personalPicks.value?.first != identity) personalPicks.value = null
                         val aiSelected = com.example.recommendation.isAiIdentity(identity)
+                        val native = _serverShelves.map { shelves ->
+                            shelves.asSequence().filter { it.nativeKind() != NativeShelfKind.MUSIC_VIDEOS }
+                                .flatMap { it.tracks.asSequence() }.distinctBy(MusicTrack::id)
+                                .take(if (aiSelected) 80 else 40).toList()
+                        }.distinctUntilChanged()
                         val liveTracks = if (aiSelected)
                             playbackManager.uiState.map { it.currentTrack }.distinctUntilChanged() else flowOf(null)
                         val liveAndNative = combine(native, liveTracks, ::Pair)

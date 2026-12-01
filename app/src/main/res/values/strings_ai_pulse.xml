@@ -18,9 +18,6 @@
     <string name="pulse_repeats">%1$d repeat plays out of %2$d qualified plays</string>
     <string name="pulse_repeat_label">Repeat plays</string>
     <string name="pulse_completion">In %1$d recent plays with known duration: %2$d%% completed and %3$d%% skipped early.</string>
-    <string name="pulse_share_highlights">Share Highlights</string>
-    <string name="pulse_share_dna">Share Your Sonic DNA</string>
-    <string name="pulse_artist_total">%1$d artists</string>
     <string name="pulse_dna">Sonic DNA</string>
     <string name="pulse_no_genres">Genre tags are unavailable for the plays in this sample.</string>
     <string name="pulse_genre_distribution">Listening time across %1$d recent plays with recognized genre tags</string>
@@ -47,7 +44,6 @@
     <string name="pulse_stats_error">Your listening figures couldn’t load.</string>
     <string name="pulse_insight_error">AI insights are unavailable. Your listening figures are shown above.</string>
     <string name="pulse_retry">Retry</string>
-    <string name="pulse_share_failed">The Pulse image couldn’t be shared.</string>
     <string name="pulse_playlist_saved">Pulse playlist saved to your library.</string>
     <string name="pulse_playlist_failed">The Pulse playlist couldn’t be saved.</string>
 </resources>

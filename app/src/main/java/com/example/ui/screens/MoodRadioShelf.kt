@@ -41,9 +41,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -98,6 +106,7 @@ internal fun MoodRadioShelf(listState: LazyListState, inset: Dp, startingMood: M
 }
 
 private val MoodShape = RoundedCornerShape(20.dp)
+private val MoodEmblemShape = RoundedCornerShape(25.dp)
 
 @Composable
 private fun MoodRadioCard(mood: MoodRadio, loading: Boolean, onClick: () -> Unit) {
@@ -110,21 +119,47 @@ private fun MoodRadioCard(mood: MoodRadio, loading: Boolean, onClick: () -> Unit
             val glow = Brush.radialGradient(listOf(visual.highlight.copy(alpha = .62f), Color.Transparent),
                 center = Offset(size.width * .94f, size.height * .72f), radius = size.width * .80f)
             val contrast = Brush.verticalGradient(.48f to Color.Transparent, 1f to Color.Black.copy(alpha = .42f))
-            onDrawBehind { drawRect(glow); drawRect(sheen); drawRect(contrast) }
+            val orbit = Brush.horizontalGradient(listOf(Color.Transparent, Color.White.copy(alpha = .27f), Color.Transparent))
+            val phase = 17f * (mood.ordinal % 6)
+            val center = Offset(size.width * .5f, size.height * .44f)
+            onDrawBehind {
+                drawRect(glow)
+                drawRect(sheen)
+                drawRect(contrast)
+                for (index in 0..1) {
+                    val radius = size.width * (.38f + index * .085f)
+                    drawArc(orbit, 10f + phase + index * 145f, 158f, useCenter = false,
+                        topLeft = center - Offset(radius, radius), size = Size(radius * 2, radius * 2),
+                        style = Stroke((1.15f - index * .30f).dp.toPx(), cap = StrokeCap.Round))
+                }
+                drawCircle(Color.White.copy(alpha = .65f), 1.5.dp.toPx(), center + Offset(-size.width * .38f, -size.height * .12f))
+                drawCircle(visual.highlight.copy(alpha = .9f), 2.dp.toPx(), center + Offset(size.width * .35f, size.height * .15f))
+            }
         }
         .border(1.dp, Brush.linearGradient(listOf(Color.White.copy(alpha = .65f), Color.White.copy(alpha = .10f),
             visual.highlight.copy(alpha = .65f))), MoodShape)
         .clickable(enabled = !loading, role = Role.Button, onClick = onClick)
         .semantics { if (loading) stateDescription = loadingLabel }
         .testTag("mood_radio_${mood.name.lowercase(java.util.Locale.ROOT)}")) {
-        if (loading) {
-            CircularProgressIndicator(Modifier.align(Alignment.Center).size(42.dp), color = Color.White, strokeWidth = 3.dp)
-        } else {
-            Box(Modifier.align(Alignment.Center).size(80.dp).drawWithCache {
-                val halo = Brush.radialGradient(listOf(Color.Black.copy(alpha = .20f), Color.Transparent))
-                onDrawBehind { drawCircle(halo) }
-            }, contentAlignment = Alignment.Center) {
-                Icon(visual.icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(54.dp))
+        val rim = Brush.linearGradient(listOf(Color.White.copy(alpha = .72f), Color.White.copy(alpha = .10f),
+            Color.White.copy(alpha = .32f)))
+        Box(Modifier.align(Alignment.Center).padding(bottom = 16.dp).size(80.dp)
+            .shadow(9.dp, MoodEmblemShape).clip(MoodEmblemShape)
+            .background(Brush.linearGradient(listOf(Color.White.copy(alpha = .32f), Color.White.copy(alpha = .10f),
+                Color.Black.copy(alpha = .12f))))
+            .border(1.dp, rim, MoodEmblemShape), contentAlignment = Alignment.Center) {
+            if (loading) {
+                CircularProgressIndicator(Modifier.size(38.dp), color = Color.White, strokeWidth = 3.dp)
+            } else {
+                Icon(visual.icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(54.dp)
+                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                    .drawWithCache {
+                        val glaze = Brush.verticalGradient(listOf(Color.White, Color.White, lerp(visual.highlight, Color.White, .70f)))
+                        onDrawWithContent {
+                            drawContent()
+                            drawRect(glaze, blendMode = BlendMode.SrcIn)
+                        }
+                    })
             }
         }
         Text(stringResource(mood.titleRes), color = Color.White,

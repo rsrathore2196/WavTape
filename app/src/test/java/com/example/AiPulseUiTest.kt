@@ -52,7 +52,7 @@ class AiPulseUiTest {
                 else AiPulseScreen(connected, pulsePeriod, { pulsePeriod = it }, { showing = false }, facts, history,
                     localFailed = false, insight = null, onRetryInsight = {}, mode = PulseMode.COMFORT, onMode = {},
                     suggestions = emptyList(), discovery = null, discoveryLoading = false, onRefresh = {},
-                    onPlay = { _, _ -> }, onSave = {}, onShare = {}, saving = false, sharing = false,
+                    onPlay = { _, _ -> }, onSave = {}, saving = false,
                     snackbar = remember { SnackbarHostState() }, scroll = rememberLazyListState())
             }
         }
@@ -67,6 +67,11 @@ class AiPulseUiTest {
         entry.performClick()
         compose.onNodeWithTag("ai_pulse_page").assertIsDisplayed()
         compose.onNodeWithContentDescription("Back").assertDoesNotExist()
+        val periodBounds = ListeningPeriod.entries.map { option ->
+            compose.onNodeWithTag("pulse_period_${option.name}").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        }
+        assertTrue(periodBounds.all { it.top == periodBounds.first().top })
+        assertTrue(periodBounds.zipWithNext().all { (left, right) -> left.right <= right.left })
         compose.onNodeWithTag("pulse_period_MONTHLY").performClick()
         compose.onNodeWithText("Your Month in Sound").assertIsDisplayed()
         pressBack()
@@ -75,26 +80,42 @@ class AiPulseUiTest {
         compose.onNodeWithTag("ai_pulse_entry").assertIsDisplayed()
     }
 
+    @Test
+    @Config(qualifiers = "w320dp-h720dp-port")
+    fun compactScreenKeepsLifetimeOnTheSameRowAndSelectable() {
+        var period by mutableStateOf(ListeningPeriod.WEEKLY)
+        compose.setContent { MaterialTheme {
+            AiPulseScreen(true, period, { period = it }, {}, facts, history, localFailed = false, insight = null,
+                onRetryInsight = {}, mode = PulseMode.COMFORT, onMode = {}, suggestions = emptyList(),
+                discovery = null, discoveryLoading = false, onRefresh = {}, onPlay = { _, _ -> }, onSave = {},
+                saving = false, snackbar = remember { SnackbarHostState() }, scroll = rememberLazyListState())
+        } }
+        val weekly = compose.onNodeWithTag("pulse_period_WEEKLY").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val lifetime = compose.onNodeWithTag("pulse_period_LIFETIME").assertIsDisplayed()
+        assertEquals(weekly.top, lifetime.fetchSemanticsNode().boundsInRoot.top, 0f)
+        lifetime.performClick().assertIsSelected()
+        compose.onNodeWithText("Your Lifetime in Sound").assertIsDisplayed()
+    }
+
     @Test fun discoveryPlaybackShuffleSaveAndRefreshUseVerifiedTracks() {
         var mode by mutableStateOf(PulseMode.COMFORT)
         var played: Pair<MusicTrack, List<MusicTrack>>? = null
         var saved = emptyList<MusicTrack>()
         var refreshed = 0
-        var shared: com.example.ui.util.PulsePoster? = null
         compose.setContent { MaterialTheme {
             CompositionLocalProvider(LocalArtworkRequestsActive provides false) {
                 AiPulseScreen(true, ListeningPeriod.WEEKLY, {}, {}, facts, history,
                     localFailed = false, insight = PulseResult.Ready(PulseInsight("A familiar sound", "A rotation led by jazz.", "Jazz leads.", null)),
                     onRetryInsight = {}, mode = mode, onMode = { mode = it }, suggestions = picks,
                     discovery = PulseResult.Ready(picks), discoveryLoading = false, onRefresh = { refreshed++ },
-                    onPlay = { song, queue -> played = song to queue }, onSave = { saved = it }, onShare = { shared = it },
-                    saving = false, sharing = false, snackbar = remember { SnackbarHostState() }, scroll = rememberLazyListState())
+                    onPlay = { song, queue -> played = song to queue }, onSave = { saved = it },
+                    saving = false, snackbar = remember { SnackbarHostState() }, scroll = rememberLazyListState())
             }
         } }
         val list = compose.onNodeWithTag("ai_pulse_scroll")
-        list.performScrollToNode(hasText("Share Your Sonic DNA"))
-        compose.onNodeWithText("Share Your Sonic DNA").performClick()
-        assertEquals("Sonic DNA", shared?.section)
+        compose.onNodeWithText("Share Highlights").assertDoesNotExist()
+        list.performScrollToNode(hasText("Sonic DNA"))
+        compose.onNodeWithText("Share Your Sonic DNA").assertDoesNotExist()
         list.performScrollToNode(hasTestTag("pulse_mode_BEYOND"))
         compose.onNodeWithTag("pulse_mode_BEYOND").performClick()
         assertEquals(PulseMode.BEYOND, mode)
@@ -130,7 +151,7 @@ class AiPulseUiTest {
                 AiPulseScreen(active, ListeningPeriod.WEEKLY, {}, {}, current, null, localFailed = error, insight = null,
                     onRetryInsight = { retries++ }, mode = PulseMode.REDISCOVER, onMode = {}, suggestions = emptyList(),
                     discovery = PulseResult.Empty, discoveryLoading = false, onRefresh = {}, onPlay = { _, _ -> },
-                    onSave = {}, onShare = {}, saving = false, sharing = false, snackbar = remember { SnackbarHostState() },
+                    onSave = {}, saving = false, snackbar = remember { SnackbarHostState() },
                     scroll = rememberLazyListState())
             }
         } }

@@ -47,26 +47,6 @@ class ListeningStatsImageTest {
         (roots.get(null) as MutableMap<*, *>).clear()
     }
 
-    @Test fun pulseImageUsesTheExistingShareProvider() = runBlocking {
-        val file = ListeningStatsImage.createPulse(context,
-            PulsePoster("Sonic DNA", "The Genre Explorer", "A rotation of jazz and folk.", listOf("12 artists", "8 repeat plays")),
-            isDark = true)
-        try {
-            val image = BitmapFactory.decodeFile(file.absolutePath)
-            assertEquals(1080, image.width)
-            assertEquals(1350, image.height)
-            assertNotEquals(image.getPixel(800, 10), image.getPixel(800, 1300))
-            image.recycle()
-            val intent = ListeningStatsImage.shareIntent(context, file, "WavTape AI Pulse")
-            assertEquals(Intent.ACTION_SEND, intent.action)
-            assertEquals("image/png", intent.type)
-            assertEquals("WavTape AI Pulse", intent.clipData!!.description.label)
-            val uri = intent.clipData!!.getItemAt(0).uri
-            assertEquals("content", uri.scheme)
-            assertNotNull(context.contentResolver.openInputStream(uri)?.use { it.read() })
-        } finally { file.delete() }
-    }
-
     @Test fun exportCountsUseAllDistinctListeningRowsWithoutChangingTopFiveOrQualifiedPlayRules() {
         val songs = (1..8).map { song(it) } + song(1).copy(origin = "backup", listenedMs = 30_000)
         val artists = songs.map { it.copy(kind = "artist", identity = it.artistId) }

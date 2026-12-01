@@ -1,6 +1,7 @@
 package com.example.ui.viewmodel
 
 import androidx.compose.runtime.Immutable
+import com.example.assistant.AI_HOME_SHELF_SIZE
 import com.example.assistant.AiShelf
 import com.example.data.model.MusicTrack
 import com.example.data.model.ServerHomeShelf
@@ -142,6 +143,7 @@ internal data class HomeRecommendationsPresentation(val cards: List<HomeShelfPre
 internal fun presentAiHome(cards: List<HomeShelfPresentation>, nativeProfile: ServerHomeShelf?,
     picks: PersonalHomePicks): HomeRecommendationsPresentation {
     val recordings = HomeRecommendationPolicy.Recordings()
+    val factual = HomeRecommendationPolicy.Recordings()
     val ids = hashSetOf<String>()
     fun reserve(track: MusicTrack) {
         ids.add(track.id)
@@ -149,13 +151,14 @@ internal fun presentAiHome(cards: List<HomeShelfPresentation>, nativeProfile: Se
     }
     fun ServerHomeShelf.songs() = (tracks + items.filterIsInstance<ServerHomeItem.Song>().map { it.track }).distinctBy { it.id }
     fun ServerHomeShelf.quickPicks() = nativeKind() == NativeShelfKind.QUICK_PICKS
-    for (card in cards) card.shelf?.takeUnless { it.quickPicks() || it.isAiPersonalized() }?.songs()?.forEach(::reserve)
+    for (card in cards) card.shelf?.takeUnless { it.quickPicks() || it.isAiPersonalized() }?.songs()?.forEach(factual::add)
 
-    fun claim(candidates: List<MusicTrack>, limit: Int, minimum: Int = 1): List<MusicTrack> {
+    fun claim(candidates: List<MusicTrack>, limit: Int, minimum: Int = 1, allowFactual: Boolean = false): List<MusicTrack> {
         val seen = HomeRecommendationPolicy.Recordings()
         val candidateIds = hashSetOf<String>()
         val tracks = candidates.asSequence().filter {
-            it.id !in ids && !recordings.contains(it) && candidateIds.add(it.id) && seen.add(it)
+            it.id !in ids && !recordings.contains(it) && (allowFactual || !factual.contains(it)) &&
+                candidateIds.add(it.id) && seen.add(it)
         }.take(limit).toList()
         if (tracks.size < minimum) return emptyList()
         tracks.forEach(::reserve)
@@ -174,21 +177,30 @@ internal fun presentAiHome(cards: List<HomeShelfPresentation>, nativeProfile: Se
 
     val ordered = applyAiShelfOrder(cards, picks.aiOrder)
     val nativeQuick = ordered.firstOrNull { it.shelf?.quickPicks() == true }?.shelf
-    val quickCandidates = picks.quickPicks + nativeQuick?.songs().orEmpty() + picks.aiBackfill
+    val quickCandidates = picks.quickPicks + picks.aiOrder + nativeQuick?.songs().orEmpty() + picks.aiBackfill
     val forYouCandidates = picks.forYou + nativeProfile?.songs().orEmpty() + picks.aiBackfill
-    // Reserve enough for each row to appear before filling any single row from
-    // the shared pool. A themed shelf needs two recordings to be offered.
-    val themeSeeds = picks.aiShelves.map { claim(it.tracks, 2, minimum = 2) }
-    val quickSeed = claim(quickCandidates, 1)
+    // Fill Quick Picks without taking recordings from the preferred part of each theme when possible.
+    val themeSeeds = HomeRecommendationPolicy.Recordings()
+    val preferredThemes = picks.aiShelves.withIndex().sortedBy { it.value.tracks.size }.associate { (index, shelf) ->
+        val candidates = HomeRecommendationPolicy.originals(shelf.tracks).filterNot(themeSeeds::contains)
+            .sortedBy(factual::contains).take(AI_HOME_SHELF_SIZE)
+        val preferred = candidates.takeIf { it.size == AI_HOME_SHELF_SIZE }.orEmpty()
+        preferred.forEach(themeSeeds::add)
+        index to preferred
+    }
+    val outsideThemes = quickCandidates.filterNot(themeSeeds::contains)
+    val quickPreferred = claim(outsideThemes, 20)
+    val quickFromNative = claim(outsideThemes, 20 - quickPreferred.size, allowFactual = true)
+    val quick = quickPreferred + quickFromNative + claim(quickCandidates,
+        20 - quickPreferred.size - quickFromNative.size, allowFactual = true)
+    val themed = picks.aiShelves.mapIndexed { index, shelf ->
+        val candidates = preferredThemes[index].orEmpty() + shelf.tracks
+        shelf.copy(tracks = claim(candidates, AI_HOME_SHELF_SIZE, minimum = AI_HOME_SHELF_SIZE, allowFactual = true))
+    }
     val forYouSeed = claim(forYouCandidates, 1)
     val nativeSeeds = ordered.mapNotNull { card ->
         card.shelf?.takeIf { it.isAiPersonalized() }?.let { card.key to claim(it.songs(), 1) }
     }.toMap()
-    val themed = picks.aiShelves.mapIndexed { index, shelf ->
-        val initial = themeSeeds[index]
-        shelf.copy(tracks = if (initial.isEmpty()) initial else initial + claim(shelf.tracks, shelf.tracks.size - initial.size))
-    }
-    val quick = quickSeed + claim(quickCandidates, 20 - quickSeed.size)
     val quickCards = if (quick.isEmpty()) ordered.filterNot { it.shelf?.quickPicks() == true }
         else applyPersonalQuickPicks(ordered, quick).mapNotNull { card ->
             val shelf = card.shelf ?: return@mapNotNull card
@@ -215,8 +227,9 @@ internal fun insertAiShelves(cards: List<HomeShelfPresentation>, shelves: List<A
     if (shelves.isEmpty()) return cards
     val used = HomeRecommendationPolicy.Recordings()
     val themed = shelves.mapIndexedNotNull { index, shelf ->
-        val tracks = shelf.tracks.filter(used::add)
-        if (tracks.size < 2) return@mapIndexedNotNull null
+        val tracks = HomeRecommendationPolicy.originals(shelf.tracks).filterNot(used::contains)
+        if (tracks.size < AI_HOME_SHELF_SIZE) return@mapIndexedNotNull null
+        tracks.forEach(used::add)
         val key = "wavtape_ai_shelf_$index"
         HomeShelfPresentation(key, ServerHomeShelf(key, shelf.title, "Picked by WavTape Ai", tracks,
             items = tracks.map { ServerHomeItem.Song(it) }), status = ShelfLoadStatus.SUCCESS)

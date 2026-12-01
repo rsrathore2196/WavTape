@@ -9,10 +9,14 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -21,9 +25,14 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Explore
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Timeline
+import androidx.compose.material.icons.rounded.Waves
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -36,17 +45,22 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.assistant.*
@@ -57,7 +71,6 @@ import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.LiquidGlass
 import com.example.ui.theme.bouncyClickable
 import com.example.ui.theme.liquidGlassCard
-import com.example.ui.util.PulsePoster
 import com.example.ui.util.rememberOptimizedImageRequest
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -93,62 +106,53 @@ internal fun AiPulseScreen(
     facts: PulseFacts?, cachedSummary: ListeningSummary?, localFailed: Boolean, insight: PulseResult<PulseInsight>?,
     onRetryInsight: () -> Unit, mode: PulseMode, onMode: (PulseMode) -> Unit, suggestions: List<PulseSuggestion>,
     discovery: PulseResult<List<PulseSuggestion>>?, discoveryLoading: Boolean, onRefresh: () -> Unit,
-    onPlay: (MusicTrack, List<MusicTrack>) -> Unit, onSave: (List<MusicTrack>) -> Unit, onShare: (PulsePoster) -> Unit,
-    saving: Boolean, sharing: Boolean, snackbar: SnackbarHostState, scroll: LazyListState, handleBack: Boolean = true
+    onPlay: (MusicTrack, List<MusicTrack>) -> Unit, onSave: (List<MusicTrack>) -> Unit,
+    saving: Boolean, snackbar: SnackbarHostState, scroll: LazyListState, handleBack: Boolean = true
 ) {
     BackHandler(enabled = handleBack, onBack = onClose)
     val colors = LocalAppColors.current
     val entrance = remember { MutableTransitionState(false).apply { targetState = true } }
+    val accent = pulseAccent()
     Surface(Modifier.fillMaxSize().testTag("ai_pulse_page"), color = colors.scaffoldBackground) {
         AnimatedVisibility(visibleState = entrance,
             enter = fadeIn(tween(200)) + slideInVertically(tween(240)) { it / 34 }) {
-            Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding(), contentAlignment = Alignment.TopCenter) {
+            Box(Modifier.fillMaxSize().drawWithCache {
+                val glow = Brush.radialGradient(listOf(accent.copy(alpha = if (colors.isDark) .15f else .10f), Color.Transparent),
+                    center = Offset(size.width * .2f, 0f), radius = size.width * .94f)
+                onDrawBehind { drawRect(glow) }
+            }.statusBarsPadding().navigationBarsPadding(), contentAlignment = Alignment.TopCenter) {
                 Column(Modifier.widthIn(max = 720.dp).fillMaxSize()) {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        PulseMark(38)
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 9.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        PulseMark(40)
                         Text(stringResource(R.string.pulse_title), Modifier.weight(1f), color = colors.textPrimary,
                             style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                        IconButton(onClick = onClose, modifier = Modifier.testTag("ai_pulse_close")) {
+                        IconButton(onClick = onClose, modifier = Modifier.testTag("ai_pulse_close"),
+                            colors = IconButtonDefaults.iconButtonColors(containerColor = accent.copy(alpha = .11f))) {
                             Icon(Icons.Rounded.Close, stringResource(R.string.ai_tools_close), tint = colors.textSecondary)
                         }
                     }
                     if (!available) {
                         PulseBody(stringResource(R.string.pulse_disconnected), Modifier.padding(20.dp))
                     } else {
+                        PulsePeriods(period, onPeriod, Modifier.padding(start = 20.dp, end = 20.dp, bottom = 8.dp))
                         val writing = (insight as? PulseResult.Ready)?.value
                         val queue = remember(suggestions) { suggestions.map(PulseSuggestion::track) }
                         LazyColumn(state = scroll, modifier = Modifier.fillMaxSize().testTag("ai_pulse_scroll"),
                             contentPadding = PaddingValues(start = 20.dp, top = 8.dp, end = 20.dp, bottom = 170.dp),
                             verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                            item("pulse_period") {
-                                FlowRow(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    ListeningPeriod.entries.forEach { option ->
-                                        FilterChip(selected = period == option, onClick = { onPeriod(option) },
-                                            label = { Text(option.label) },
-                                            modifier = Modifier.testTag("pulse_period_${option.name}"))
-                                    }
-                                }
-                            }
                             item("pulse_highlights") {
                                 PulseHighlights(period, facts, cachedSummary, localFailed, insight, writing,
-                                    onRetryInsight, onShare, sharing)
+                                    onRetryInsight)
                             }
                             if (facts?.hasHistory == true) {
-                                item("pulse_dna") { SonicDna(facts, period, writing?.identity, onShare, sharing) }
+                                item("pulse_dna") { SonicDna(facts, period, writing?.identity) }
                                 item("pulse_evolution") { TasteEvolution(facts, writing?.evolution) }
                             }
                             item("pulse_discovery_modes") {
                                 PulseCard {
-                                    PulseHeading(stringResource(R.string.pulse_discovery))
-                                    FlowRow(Modifier.fillMaxWidth().selectableGroup(),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        PulseMode.entries.forEach { option ->
-                                            FilterChip(selected = mode == option, onClick = { onMode(option) },
-                                                label = { Text(option.title) },
-                                                modifier = Modifier.testTag("pulse_mode_${option.name}"))
-                                        }
-                                    }
+                                    PulseSection(stringResource(R.string.pulse_discovery), Icons.Rounded.Explore)
+                                    PulseDiscoveryModes(mode, onMode)
                                     PulseBody(mode.description)
                                     if (queue.isNotEmpty()) {
                                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -174,6 +178,8 @@ internal fun AiPulseScreen(
                                     }
                                     TextButton(onClick = onRefresh, enabled = !discoveryLoading,
                                         modifier = Modifier.testTag("pulse_refresh")) {
+                                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(17.dp))
+                                        Spacer(Modifier.width(7.dp))
                                         Text(stringResource(R.string.pulse_refresh))
                                     }
                                 }
@@ -190,11 +196,74 @@ internal fun AiPulseScreen(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PulsePeriods(period: ListeningPeriod, onPeriod: (ListeningPeriod) -> Unit, modifier: Modifier = Modifier) {
+    val accent = readablePulseAccent()
+    val colors = LocalAppColors.current
+    val style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
+    val textMeasurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val minimum = remember(textMeasurer, style, density) {
+        val labelWidth = ListeningPeriod.entries.maxOf { textMeasurer.measure(AnnotatedString(it.label), style).size.width }
+        with(density) { labelWidth.toDp() } + 14.dp
+    }
+    val shape = RoundedCornerShape(20.dp)
+    BoxWithConstraints(modifier.fillMaxWidth().clip(shape).background(colors.cardBackground)
+        .border(1.dp, accent.copy(alpha = .23f), shape).padding(4.dp)) {
+        val fits = maxWidth >= minimum * ListeningPeriod.entries.size + 12.dp
+        Row(Modifier.fillMaxWidth().selectableGroup().then(if (fits) Modifier else Modifier.horizontalScroll(rememberScrollState()))
+            .testTag("pulse_periods"), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            ListeningPeriod.entries.forEach { option ->
+                val selected = option == period
+                val pill = RoundedCornerShape(16.dp)
+                Box((if (fits) Modifier.weight(1f) else Modifier.width(minimum))
+                    .heightIn(min = 48.dp).clip(pill)
+                    .background(if (selected) accent.copy(alpha = .19f) else Color.Transparent)
+                    .selectable(selected, role = Role.Tab, onClick = { onPeriod(option) })
+                    .testTag("pulse_period_${option.name}").padding(horizontal = 6.dp, vertical = 8.dp),
+                    contentAlignment = Alignment.Center) {
+                    Text(option.label, style = style, color = if (selected) accent else colors.textSecondary,
+                        maxLines = 1, softWrap = false)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PulseDiscoveryModes(mode: PulseMode, onMode: (PulseMode) -> Unit) {
+    val colors = LocalAppColors.current
+    val accent = readablePulseAccent()
+    val shape = RoundedCornerShape(14.dp)
+    Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        PulseMode.entries.chunked(2).forEach { options ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                options.forEach { option ->
+                    val selected = option == mode
+                    val icon = when (option) {
+                        PulseMode.COMFORT -> Icons.Rounded.FavoriteBorder
+                        PulseMode.BEYOND -> Icons.Rounded.Explore
+                        PulseMode.GEMS -> Icons.Rounded.AutoAwesome
+                        PulseMode.REDISCOVER -> Icons.Rounded.History
+                    }
+                    Row(Modifier.weight(1f).heightIn(min = 54.dp).clip(shape)
+                        .background(if (selected) accent.copy(alpha = .15f) else colors.cardBackgroundElevated)
+                        .border(1.dp, accent.copy(alpha = if (selected) .56f else .15f), shape)
+                        .selectable(selected, role = Role.RadioButton, onClick = { onMode(option) })
+                        .testTag("pulse_mode_${option.name}").padding(9.dp),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(icon, null, Modifier.size(17.dp), tint = accent)
+                        Text(option.title, color = colors.textPrimary, style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun PulseHighlights(period: ListeningPeriod, facts: PulseFacts?, cachedSummary: ListeningSummary?,
-    failed: Boolean, status: PulseResult<PulseInsight>?, writing: PulseInsight?, onRetry: () -> Unit,
-    onShare: (PulsePoster) -> Unit, sharing: Boolean) {
+    failed: Boolean, status: PulseResult<PulseInsight>?, writing: PulseInsight?, onRetry: () -> Unit) {
     var expanded by rememberSaveable(period) { mutableStateOf(false) }
     val summary = facts?.summary ?: cachedSummary
     val title = stringResource(when (period) {
@@ -209,15 +278,15 @@ private fun PulseHighlights(period: ListeningPeriod, facts: PulseFacts?, cachedS
         stringResource(R.string.pulse_top_artist, it)
     }
     PulseCard(featured = true) {
-        Text(title, color = readablePulseAccent(), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-        PulseHeading(headline, large = true)
-        details?.let { PulseBody(it) }
+        PulseSection(title, Icons.Rounded.GraphicEq)
+        PulseHeading(headline)
+        details?.let { Text(it, color = LocalAppColors.current.textSecondary, style = MaterialTheme.typography.bodyMedium) }
         if (summary != null && (summary.plays > 0 || summary.millis > 0)) {
             val duration = listeningTime(summary.millis)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PulseStat(duration.first, duration.second)
-                PulseStat(summary.songCount.toString(), stringResource(R.string.pulse_recordings))
-                PulseStat(summary.artistCount.toString(), stringResource(R.string.pulse_artists))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                PulseStat(duration.first, duration.second, Modifier.weight(1f))
+                PulseStat(summary.songCount.toString(), stringResource(R.string.pulse_recordings), Modifier.weight(1f))
+                PulseStat(summary.artistCount.toString(), stringResource(R.string.pulse_artists), Modifier.weight(1f))
             }
             if (facts != null) {
                 TextButton(onClick = { expanded = !expanded }, modifier = Modifier.testTag("pulse_expand_facts")) {
@@ -230,14 +299,6 @@ private fun PulseHighlights(period: ListeningPeriod, facts: PulseFacts?, cachedS
                             PulseBody(stringResource(R.string.pulse_completion, facts.measuredPlays, it, facts.skipPercent ?: 0))
                         }
                     }
-                }
-                val section = title
-                val text = details ?: stringResource(R.string.pulse_show_facts)
-                val posterFacts = listOf("${duration.first} ${duration.second}",
-                    stringResource(R.string.pulse_repeats, facts.repeatPlays, summary.plays),
-                    stringResource(R.string.pulse_artist_total, summary.artistCount))
-                PulseShareButton(stringResource(R.string.pulse_share_highlights), enabled = !sharing) {
-                    onShare(PulsePoster(section, headline, text, posterFacts))
                 }
             }
         }
@@ -255,20 +316,17 @@ private fun PulseHighlights(period: ListeningPeriod, facts: PulseFacts?, cachedS
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SonicDna(facts: PulseFacts, period: ListeningPeriod, explanation: String?,
-    onShare: (PulsePoster) -> Unit, sharing: Boolean) {
+private fun SonicDna(facts: PulseFacts, period: ListeningPeriod, explanation: String?) {
     var selected by rememberSaveable(period) { mutableStateOf<String?>(null) }
     val total = facts.genres.sumOf { it.millis }.coerceAtLeast(1L)
-    val section = stringResource(R.string.pulse_dna)
     PulseCard(featured = true) {
-        Text(section, color = readablePulseAccent(), style = MaterialTheme.typography.labelLarge)
-        PulseHeading(facts.identity.title, large = true)
+        PulseSection(stringResource(R.string.pulse_dna), Icons.Rounded.Waves)
+        PulseHeading(facts.identity.title)
         PulseBody(explanation ?: facts.identity.description)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PulseStat(facts.summary.artistCount.toString(), stringResource(R.string.pulse_artists))
-            PulseStat(facts.repeatPlays.toString(), stringResource(R.string.pulse_repeat_label))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            PulseStat(facts.summary.artistCount.toString(), stringResource(R.string.pulse_artists), Modifier.weight(1f))
+            PulseStat(facts.repeatPlays.toString(), stringResource(R.string.pulse_repeat_label), Modifier.weight(1f))
         }
         if (facts.genres.isEmpty()) {
             PulseBody(stringResource(R.string.pulse_no_genres))
@@ -289,19 +347,13 @@ private fun SonicDna(facts: PulseFacts, period: ListeningPeriod, explanation: St
                 }
             }
         }
-        val posterFacts = listOf(stringResource(R.string.pulse_artist_total, facts.summary.artistCount),
-            stringResource(R.string.pulse_repeats, facts.repeatPlays, facts.summary.plays)) +
-            facts.genres.firstOrNull()?.name?.let { listOf(it) }.orEmpty()
-        PulseShareButton(stringResource(R.string.pulse_share_dna), enabled = !sharing) {
-            onShare(PulsePoster(section, facts.identity.title, explanation ?: facts.identity.description, posterFacts))
-        }
     }
 }
 
 @Composable
 private fun TasteEvolution(facts: PulseFacts, explanation: String?) {
     PulseCard {
-        PulseHeading(stringResource(R.string.pulse_evolution))
+        PulseSection(stringResource(R.string.pulse_evolution), Icons.Rounded.Timeline)
         val change = facts.evolution
         if (change == null) {
             PulseBody(stringResource(R.string.pulse_no_comparison))
@@ -346,22 +398,40 @@ private fun PulseTrack(suggestion: PulseSuggestion, onPlay: () -> Unit) {
             PulseBody(track.artist)
             PulseBody(suggestion.reason, Modifier.padding(top = 4.dp))
         }
-        Icon(Icons.Rounded.PlayArrow, contentDescription = stringResource(R.string.pulse_play_track), tint = readablePulseAccent())
+        val accent = readablePulseAccent()
+        Box(Modifier.size(36.dp).background(accent.copy(alpha = .14f), CircleShape), contentAlignment = Alignment.Center) {
+            Icon(Icons.Rounded.PlayArrow, contentDescription = stringResource(R.string.pulse_play_track), tint = accent)
+        }
     }
 }
 
 @Composable
 private fun PulseCard(featured: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
     val colors = LocalAppColors.current
-    Column(Modifier.fillMaxWidth().liquidGlassCard(colors, shape = RoundedCornerShape(24.dp), elevation = 2.dp,
-        tintAccent = featured).then(if (featured) Modifier.pulseGlow() else Modifier).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(9.dp), content = content)
+    val shape = RoundedCornerShape(25.dp)
+    val highlight = if (featured) Modifier.pulseGlow() else Modifier
+    Column(Modifier.fillMaxWidth().liquidGlassCard(colors, shape = shape, elevation = 1.dp)
+        .then(highlight).padding(16.dp), verticalArrangement = Arrangement.spacedBy(11.dp), content = content)
+}
+
+@Composable
+private fun PulseSection(title: String, icon: ImageVector) {
+    val accent = readablePulseAccent()
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+        Box(Modifier.size(32.dp).background(accent.copy(alpha = .13f), CircleShape), contentAlignment = Alignment.Center) {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp), tint = accent)
+        }
+        Text(title, color = LocalAppColors.current.textPrimary, style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold)
+    }
 }
 
 @Composable
 private fun PulseMark(size: Int) {
     val accent = readablePulseAccent()
-    Box(Modifier.size(size.dp).clip(CircleShape).background(accent.copy(alpha = .15f)),
+    Box(Modifier.size(size.dp).clip(CircleShape).background(Brush.linearGradient(
+        listOf(accent.copy(alpha = .29f), accent.copy(alpha = .08f))))
+        .border(1.dp, accent.copy(alpha = .29f), CircleShape),
         contentAlignment = Alignment.Center) {
         Icon(if (size > 40) Icons.Rounded.AutoAwesome else Icons.Rounded.GraphicEq, null,
             Modifier.size((size * .55f).dp), tint = accent)
@@ -371,19 +441,22 @@ private fun PulseMark(size: Int) {
 @Composable
 private fun Modifier.pulseGlow(): Modifier {
     val colors = LocalAppColors.current
-    val accent = colors.primaryAccent
+    val accent = pulseAccent()
     return drawWithCache {
-        val glow = Brush.radialGradient(listOf(accent.copy(alpha = if (colors.isDark) .23f else .16f), Color.Transparent),
-            center = Offset(size.width * .9f, 0f), radius = size.width * .65f)
+        val center = Offset(size.width * .89f, 8.dp.toPx())
+        val glow = Brush.radialGradient(listOf(accent.copy(alpha = if (colors.isDark) .28f else .20f), Color.Transparent),
+            center = center, radius = size.width * .70f)
         onDrawBehind {
             drawRect(glow)
-            val start = size.width * .69f
+            drawCircle(accent.copy(alpha = .12f), radius = size.width * .22f, center = center,
+                style = Stroke(1.dp.toPx()))
+            val start = size.width * .73f
             val end = size.width * .97f
             for (index in 0..18) {
                 val x = start + (end - start) * index / 18f
                 val height = (4f + 14f * kotlin.math.abs(sin(index * .63f))).dp.toPx()
-                val mid = 22.dp.toPx()
-                drawLine(accent.copy(alpha = .23f), Offset(x, mid - height / 2), Offset(x, mid + height / 2),
+                val mid = 26.dp.toPx()
+                drawLine(accent.copy(alpha = .30f), Offset(x, mid - height / 2), Offset(x, mid + height / 2),
                     strokeWidth = 1.dp.toPx(), cap = StrokeCap.Round)
             }
         }
@@ -391,20 +464,29 @@ private fun Modifier.pulseGlow(): Modifier {
 }
 
 @Composable
+private fun pulseAccent(): Color {
+    val colors = LocalAppColors.current
+    val accent = colors.primaryAccent
+    val spread = maxOf(accent.red, accent.green, accent.blue) - minOf(accent.red, accent.green, accent.blue)
+    return if (spread > .09f) accent else if (colors.isDark) Color(0xFFB6A6FF) else Color(0xFF5C42A6)
+}
+
+@Composable
 private fun readablePulseAccent(): Color {
     val colors = LocalAppColors.current
+    val accent = pulseAccent()
     val background = colors.cardBackground
-    return remember(colors) {
-        val tint = colors.primaryAccent.copy(alpha = .22f).compositeOver(background)
-        LiquidGlass.contrastColor(colors.primaryAccent, listOf(background, tint),
+    return remember(colors, accent) {
+        val tint = accent.copy(alpha = .22f).compositeOver(background)
+        LiquidGlass.contrastColor(accent, listOf(background, tint),
             if (colors.highContrastTypography) 7f else 4.5f)
     }
 }
 
 @Composable
-private fun PulseHeading(text: String, large: Boolean = false) {
+private fun PulseHeading(text: String) {
     Text(text, color = LocalAppColors.current.textPrimary, fontWeight = FontWeight.Bold,
-        style = if (large) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleLarge)
+        style = MaterialTheme.typography.headlineSmall)
 }
 
 @Composable
@@ -413,10 +495,14 @@ private fun PulseBody(text: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun PulseStat(value: String, label: String) {
-    Column(Modifier.clip(RoundedCornerShape(12.dp)).background(LocalAppColors.current.cardBackgroundElevated)
-        .padding(horizontal = 10.dp, vertical = 7.dp)) {
-        Text(value, color = LocalAppColors.current.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+private fun PulseStat(value: String, label: String, modifier: Modifier = Modifier) {
+    val colors = LocalAppColors.current
+    val accent = readablePulseAccent()
+    val shape = RoundedCornerShape(13.dp)
+    Column(modifier.clip(shape).background(colors.cardBackgroundElevated.copy(alpha = .74f))
+        .border(1.dp, accent.copy(alpha = .18f), shape).padding(horizontal = 8.dp, vertical = 9.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(value, color = accent, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
         PulseBody(label)
     }
 }
@@ -458,14 +544,5 @@ private fun PulseLoading(label: String, skeleton: Boolean = false) {
             Box(Modifier.fillMaxWidth(.75f).height(9.dp).clip(CircleShape).background(fill))
             Box(Modifier.fillMaxWidth(.50f).height(9.dp).clip(CircleShape).background(fill))
         } else LinearProgressIndicator(Modifier.fillMaxWidth())
-    }
-}
-
-@Composable
-private fun PulseShareButton(label: String, enabled: Boolean, onClick: () -> Unit) {
-    OutlinedButton(onClick = onClick, enabled = enabled) {
-        Icon(Icons.Rounded.Share, null, Modifier.size(16.dp))
-        Spacer(Modifier.width(8.dp))
-        Text(label)
     }
 }

@@ -1,6 +1,5 @@
 package com.example.ui.screens
 
-import android.content.Intent
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.*
@@ -21,7 +20,6 @@ import com.example.data.repository.ListeningStatsRepository
 import com.example.performance.AppDispatchers
 import com.example.ui.components.CreatePlaylistDialog
 import com.example.ui.theme.LocalAppColors
-import com.example.ui.util.ListeningStatsImage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
@@ -116,31 +114,24 @@ internal fun AiPulseRoute(
     val colors = LocalAppColors.current
     var playlistTracks by remember(revision) { mutableStateOf<List<MusicTrack>?>(null) }
     var saving by remember { mutableStateOf(false) }
-    var sharing by remember { mutableStateOf(false) }
     val activeDiscovery = results[mode]
     AiPulseScreen(
-        available = revision != null, period = period, onPeriod = { period = it }, onClose = onClose, handleBack = isVisible,
+        available = revision != null, period = period,
+        onPeriod = { next ->
+            if (period != next) {
+                period = next
+                scope.launch { scroll.scrollToItem(0) }
+            }
+        },
+        onClose = onClose, handleBack = isVisible,
         facts = facts, cachedSummary = history.peek(period), localFailed = localFailed, insight = insight,
         onRetryInsight = { if (localFailed) localRetry++ else insightRetry++ },
         mode = mode, onMode = { mode = it; discover = true },
         suggestions = savedResults[mode].orEmpty(), discovery = activeDiscovery,
         discoveryLoading = discover && activeDiscovery == null,
         onRefresh = { discover = true; discoveryRetry = (refreshes[mode] ?: 0) + 1 },
-        onPlay = onPlay, saving = saving, sharing = sharing, snackbar = snackbar, scroll = scroll,
-        onSave = { playlistTracks = it },
-        onShare = { poster ->
-            if (!sharing) {
-                sharing = true
-                scope.launch {
-                    try {
-                        val image = ListeningStatsImage.createPulse(app, poster, colors.isDark)
-                        context.startActivity(Intent.createChooser(ListeningStatsImage.shareIntent(context, image, "WavTape AI Pulse"), null))
-                    } catch (cancelled: CancellationException) { throw cancelled }
-                    catch (_: Exception) { snackbar.showSnackbar(context.getString(R.string.pulse_share_failed)) }
-                    finally { sharing = false }
-                }
-            }
-        }
+        onPlay = onPlay, saving = saving, snackbar = snackbar, scroll = scroll,
+        onSave = { playlistTracks = it }
     )
     playlistTracks?.let { tracks ->
         CreatePlaylistDialog(isDarkMode = colors.isDark, onDismiss = { playlistTracks = null }, onConfirm = { name, description ->
