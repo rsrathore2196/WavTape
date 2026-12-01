@@ -6,6 +6,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
@@ -16,7 +17,6 @@ import com.example.ui.components.LocalDynamicGlassEnabled
 import com.example.ui.components.LocalVisualEffectsActive
 import com.example.ui.screens.*
 import com.example.ui.theme.*
-import com.example.ui.util.ListeningStatsImage
 import com.example.ui.util.LocalArtworkRequestsActive
 import com.github.takahirom.roborazzi.*
 import org.junit.Assert.*
@@ -195,47 +195,46 @@ class ListeningStatsUiTest {
         compose.onNodeWithText("Top Artists").assertExists()
     }
 
-    @Test fun portraitStatsUsesTheShareGradients() = assertStatsMatchesShareGradients()
+    @Test fun portraitStatsUsesTheActiveAppBackground() = assertStatsMatchesAppBackground()
 
     @Test
     @Config(qualifiers = "w740dp-h420dp-land")
-    fun landscapeStatsUsesTheShareGradients() = assertStatsMatchesShareGradients()
+    fun landscapeStatsUsesTheActiveAppBackground() = assertStatsMatchesAppBackground()
 
     @OptIn(ExperimentalRoborazziApi::class)
-    private fun assertStatsMatchesShareGradients() {
+    private fun assertStatsMatchesAppBackground() {
         val summary = ListeningSummary(0, 0, emptyList(), emptyList())
         val period = ListeningPeriod.WEEKLY
-        var light by mutableStateOf(true)
+        val themes = listOf(
+            LightAppColors,
+            DarkAppColors,
+            resolveAppThemeColors(false, ThemePresets.CherryBlossom.toCustomThemeState()),
+            DarkAppColors.copy(isAmoled = true, scaffoldBackground = Color.Black)
+        )
+        var theme by mutableStateOf(themes.first())
         compose.setContent {
             MaterialTheme {
-                CompositionLocalProvider(LocalAppColors provides if (light) LightAppColors else DarkAppColors) {
+                CompositionLocalProvider(LocalAppColors provides theme) {
                     ListeningStatsContent(summary, period, {}, {}, { _, _ -> }, {}, embedded = true,
                         listState = scrollingFixture())
                 }
             }
         }
         val capture = java.io.File.createTempFile("listening-stats-screen-", ".png")
-        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
         try {
-            for (isLight in listOf(true, false)) {
-                compose.runOnIdle { light = isLight }
-                val poster = ListeningStatsImage.render(context,
-                    ListeningStatsImage.requestForMode(summary, period, isDark = !isLight), "")
-                try {
-                    compose.onNodeWithTag("listening_stats_page").captureRoboImage(capture.absolutePath,
-                        roborazziOptions = RoborazziOptions(taskType = RoborazziTaskType.Record))
-                    val page = javax.imageio.ImageIO.read(capture)
-                    // The gutters show the background all the way to the bottom, clear of text and cards.
-                    for (x in listOf(.015, .985)) for (y in listOf(.25, .62, .92)) {
-                        val live = java.awt.Color(page.getRGB((page.width * x).toInt(), (page.height * y).toInt()))
-                        val exported = java.awt.Color(poster.getPixel((poster.width * x).toInt(), (poster.height * y).toInt()))
-                        val sample = "at ($x, $y), light=$isLight"
-                        assertEquals("Red $sample", exported.red.toDouble(), live.red.toDouble(), 12.0)
-                        assertEquals("Green $sample", exported.green.toDouble(), live.green.toDouble(), 12.0)
-                        assertEquals("Blue $sample", exported.blue.toDouble(), live.blue.toDouble(), 12.0)
-                    }
-                } finally {
-                    poster.recycle()
+            for (colors in themes) {
+                compose.runOnIdle { theme = colors }
+                compose.onNodeWithTag("listening_stats_page").captureRoboImage(capture.absolutePath,
+                    roborazziOptions = RoborazziOptions(taskType = RoborazziTaskType.Record))
+                val page = javax.imageio.ImageIO.read(capture)
+                // The gutters show the app background, clear of the text and cards.
+                val expected = java.awt.Color(colors.scaffoldBackground.toArgb())
+                for (x in listOf(.015, .985)) for (y in listOf(.25, .62, .92)) {
+                    val pixel = java.awt.Color(page.getRGB((page.width * x).toInt(), (page.height * y).toInt()))
+                    // A landscape card's shadow can darken the nearest gutter by one level.
+                    assertEquals("Scaffold red at ($x, $y)", expected.red.toDouble(), pixel.red.toDouble(), 2.0)
+                    assertEquals("Scaffold green at ($x, $y)", expected.green.toDouble(), pixel.green.toDouble(), 2.0)
+                    assertEquals("Scaffold blue at ($x, $y)", expected.blue.toDouble(), pixel.blue.toDouble(), 2.0)
                 }
             }
         } finally {

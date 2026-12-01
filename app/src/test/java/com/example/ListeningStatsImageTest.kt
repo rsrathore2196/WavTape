@@ -169,6 +169,12 @@ class ListeningStatsImageTest {
             assertTrue("Light Tideglass poster must have a muted blue midtone (lum=$lightLum)", lightLum in 0.43..0.54)
             assertTrue("Dark Tideglass poster must have visible blue depth (lum=$darkLum)", darkLum in 0.078..0.15)
             assertNotEquals("Dark and light Tideglass posters must differ", lightBg, darkBg)
+            for (poster in listOf(lightBaseline, darkBaseline)) {
+                val upperOcean = poster.getPixel(20, 160)
+                val lowerTeal = poster.getPixel(poster.width - 21, (poster.height * .94f).toInt())
+                assertTrue("The gradient begins with ocean blue", Color.blue(upperOcean) - Color.green(upperOcean) >= 12)
+                assertTrue("The gradient ends with sea-green teal", Color.green(lowerTeal) - Color.blue(lowerTeal) >= 6)
+            }
 
             // Non-Tideglass themes/accents must still render the exact Tideglass light or dark poster.
             val otherLight = listOf(
@@ -237,6 +243,28 @@ class ListeningStatsImageTest {
                         assertTrue("Unexpected line in the lower background at ($x, $y), dark=$dark", jump <= 3)
                     }
                 }
+            } finally {
+                poster.recycle()
+            }
+        }
+    }
+
+    @Test fun featuredBoxesShareTheSameOceanToTealGradientWithGlassHighlights() {
+        val summary = ListeningSummary(0, 0, emptyList(), emptyList())
+        for (dark in listOf(true, false)) {
+            val request = ListeningStatsImage.requestForMode(summary, ListeningPeriod.WEEKLY, isDark = dark)
+            val poster = ListeningStatsImage.render(context, request, "Maya")
+            try {
+                fun pixel(x: Int, y: Int) = poster.getPixel((x * 1.5).toInt(), (y * 1.5).toInt())
+                val upper = pixel(119, 906)
+                val lower = pixel(312, 1070)
+                assertEquals("Both boxes begin with the same tone", upper, pixel(459, 906))
+                assertEquals("Both boxes end with the same tone", lower, pixel(652, 1070))
+                assertTrue("The upper tone is ocean blue", Color.blue(upper) - Color.green(upper) >= 12)
+                assertTrue("The lower tone is sea-green teal", Color.green(lower) - Color.blue(lower) >= 4)
+                val top = androidx.core.graphics.ColorUtils.calculateLuminance(pixel(285, 906))
+                val center = androidx.core.graphics.ColorUtils.calculateLuminance(pixel(285, 979))
+                assertTrue("A glass highlight should be visible near the top", top > center + .008)
             } finally {
                 poster.recycle()
             }

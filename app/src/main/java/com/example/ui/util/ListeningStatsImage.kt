@@ -210,7 +210,7 @@ internal object ListeningStatsImage {
                 statsCardDecorAccent(androidx.compose.ui.graphics.Color(resolvedAccent),
                     androidx.compose.ui.graphics.Color(posterSurface)).toArgb()
             } else resolvedAccent
-            val contrastSurface = statsBackdropContrastSurface(isDark = !lightPoster)
+            val contrastSurface = statsPosterContrastSurface(isDark = !lightPoster)
             val minContrast = 4.5
             val blendTarget = if (lightPoster) LIGHT_PRIMARY_TEXT else Color.WHITE
             if (ColorUtils.calculateContrast(accent, contrastSurface) < minContrast) {
@@ -220,8 +220,6 @@ internal object ListeningStatsImage {
                     if (ColorUtils.calculateContrast(accent, contrastSurface) >= minContrast) break
                 }
             }
-            val frameAccent = if (lightPoster) 0xFF0077FF.toInt() else 0xFF00D8FF.toInt()
-            val featureCardSurface = if (lightPoster) 0xFFF2FAFF.toInt() else 0xFF081C40.toInt()
             val coverPlaceholderBg = if (lightPoster) 0xFFE3F3FF.toInt() else 0xFF0F2852.toInt()
 
             drawStatsPosterBackground(canvas, lightPoster, output.height / 1.5f)
@@ -261,8 +259,8 @@ internal object ListeningStatsImage {
             }
             if (summary.songs.isEmpty()) canvas.label("No qualified plays yet", 47f, 493f, 16f, 285f, secondaryText)
             if (summary.artists.isEmpty()) canvas.label("No listening activity yet", 378f, 493f, 16f, 300f, secondaryText)
-            canvas.featureCard(artistFeature, 29f, frameAccent, featureCardSurface, secondaryText, coverPlaceholderBg, images, featureHeight)
-            canvas.featureCard(songFeature, 369f, frameAccent, featureCardSurface, secondaryText, coverPlaceholderBg, images, featureHeight)
+            canvas.featureCard(artistFeature, 29f, lightPoster, secondaryText, images, featureHeight)
+            canvas.featureCard(songFeature, 369f, lightPoster, secondaryText, images, featureHeight)
             return output
         } catch (error: Exception) { output.recycle(); throw error }
     }
@@ -346,17 +344,22 @@ internal object ListeningStatsImage {
         return FeatureLayout(row, artist, name, subtitle, time, height)
     }
 
-    private fun Canvas.featureCard(feature: FeatureLayout, x: Float, accent: Int, cardSurface: Int,
-        secondaryText: Int, coverPlaceholderBg: Int, images: Map<String, Bitmap>, height: Int) {
-        drawStatsCardFrame(this, RectF(x, 893f, x + 324f, 893f + height), accent, cardSurface, 28f)
+    private fun Canvas.featureCard(feature: FeatureLayout, x: Float, lightPoster: Boolean,
+        secondaryText: Int, images: Map<String, Bitmap>, height: Int) {
+        val ocean = if (lightPoster) 0xFFABCFE4.toInt() else 0xFF214A70.toInt()
+        val teal = if (lightPoster) 0xFF9BCDB6.toInt() else 0xFF195444.toInt()
+        val accent = if (lightPoster) 0xFF2690A3.toInt() else 0xFF449AA4.toInt()
+        drawStatsCardFrame(this, RectF(x, 893f, x + 324f, 893f + height), accent, ocean, teal, 28f)
         label(if (feature.artist) "TOP ARTIST" else "MOST PLAYED SONG", x + 26f, 932f, 15f, 276f, secondaryText, false, .16f)
         val row = feature.row
         if (row == null) {
             label(if (feature.artist) "No listening activity yet" else "No qualified plays yet", x + 26f, 1015f, 18f, 276f, secondaryText)
             return
         }
+        val coverSurface = if (lightPoster) ColorUtils.blendARGB(ocean, Color.WHITE, .26f)
+            else ColorUtils.blendARGB(ocean, accent, .13f)
         cover(images[(if (feature.artist) "artist:" else "song:") + row.identity], if (feature.artist) row.artist else row.title,
-            x + 26f, 949f, 72f, feature.artist, accent, coverPlaceholderBg, secondaryText)
+            x + 26f, 949f, 72f, feature.artist, accent, coverSurface, secondaryText)
         var y = 1033f
         fun drawText(layout: StaticLayout) {
             save(); translate(x + 26f, y); layout.draw(this); restore()

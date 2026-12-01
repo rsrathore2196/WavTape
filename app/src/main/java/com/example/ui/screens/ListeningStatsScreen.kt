@@ -49,7 +49,6 @@ import com.example.data.repository.*
 import com.example.ui.components.ArtistPortrait
 import com.example.ui.components.AppDynamicLogo
 import com.example.ui.theme.onAccentGradient
-import com.example.ui.theme.AppThemeColors
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.LiquidGlass
 import com.example.ui.util.landscapeSafeHorizontalPadding
@@ -57,8 +56,6 @@ import com.example.ui.util.rememberOptimizedImageRequest
 import com.example.ui.util.ListeningStatsImage
 import com.example.ui.util.ListeningStatsImageRequest
 import com.example.ui.util.isLightStatsSurface
-import com.example.ui.util.listeningStatsPageBackground
-import com.example.ui.util.statsBackdropContrastSurface
 import com.example.ui.util.statsCardDecorAccent
 import com.example.ui.util.statsCardBase
 import com.example.ui.util.statsCardHighlight
@@ -121,22 +118,13 @@ internal fun ListeningStatsContent(summary: ListeningSummary?, period: Listening
     embedded: Boolean = false, modifier: Modifier = Modifier,
     onOpenPulse: (() -> Unit)? = null,
     onShare: (ListeningSummary, ListeningPeriod) -> Unit = { _, _ -> }) {
-    val theme = LocalAppColors.current
-    val colors = remember(theme) {
-        val backgrounds = listOf(Color(statsBackdropContrastSurface(theme.isDark)))
-        val contrast = if (theme.highContrastTypography) 7f else 4.5f
-        theme.copy(
-            textPrimary = LiquidGlass.contrastColor(theme.textPrimary, backgrounds, contrast),
-            textSecondary = LiquidGlass.contrastColor(theme.textSecondary, backgrounds, contrast)
-        )
-    }
+    val colors = LocalAppColors.current
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     BackHandler(onBack = onBack)
     val queue = remember(summary?.songs) { summary?.songs.orEmpty().map { it.track() } }
 
     if (landscape) {
         LandscapeListeningStatsContent(
-            colors = colors,
             summary = summary,
             queue = queue,
             period = period,
@@ -154,7 +142,7 @@ internal fun ListeningStatsContent(summary: ListeningSummary?, period: Listening
         return
     }
 
-    Box(modifier.fillMaxSize().listeningStatsPageBackground(colors.isDark), contentAlignment = Alignment.TopCenter) {
+    Box(modifier.fillMaxSize().background(colors.scaffoldBackground), contentAlignment = Alignment.TopCenter) {
     LazyColumn(state = listState, modifier = Modifier.widthIn(max = 720.dp).fillMaxSize()
         .then(if (embedded) Modifier else Modifier.statusBarsPadding()).testTag("listening_stats_page"),
         contentPadding = PaddingValues(20.dp, 12.dp, 20.dp, 180.dp),
@@ -218,7 +206,6 @@ internal fun ListeningStatsContent(summary: ListeningSummary?, period: Listening
 
 @Composable
 private fun LandscapeListeningStatsContent(
-    colors: AppThemeColors,
     summary: ListeningSummary?,
     queue: List<MusicTrack>,
     period: ListeningPeriod,
@@ -233,13 +220,14 @@ private fun LandscapeListeningStatsContent(
     onOpenPulse: (() -> Unit)?,
     onShare: (ListeningSummary, ListeningPeriod) -> Unit
 ) {
+    val colors = LocalAppColors.current
     val songs = summary?.songs.orEmpty()
     val artists = summary?.artists.orEmpty()
 
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .listeningStatsPageBackground(colors.isDark)
+            .background(colors.scaffoldBackground)
             .then(if (embedded) Modifier else Modifier.landscapeSafeHorizontalPadding(true)),
         contentAlignment = Alignment.TopCenter
     ) {
