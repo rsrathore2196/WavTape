@@ -7,6 +7,7 @@ import com.example.connections.ConnectionStore
 import com.example.data.local.*
 import com.example.data.model.MusicTrack
 import com.example.data.repository.*
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
@@ -149,11 +150,64 @@ class AiPulseTest {
         assertTrue(verifiedPulseSuggestions(candidates, catalogue, { true }, listOf(song)).isEmpty())
     }
 
+    @Test fun discoveryKeepsSixVerifiedTracksAfterRejectingUnplayableSuggestions() {
+        val tracks = (1..7).map { music("yt_${it.toString().padStart(11, '0')}", "Recording $it", "Artist $it") }
+        val candidates = listOf(PulseCandidate(CatalogueQuery("Missing", "Unlisted Artist"), "Familiar style")) +
+            tracks.map { PulseCandidate(CatalogueQuery(it.title, it.artist), "Familiar style") }
+        val picks = verifiedPulseSuggestions(candidates, tracks, { true })
+        assertEquals(tracks.take(6), picks.map(PulseSuggestion::track))
+    }
+
+    @Test fun shortDiscoveryCacheIsFilledWithNewVerifiedTracksAcrossTwoPasses() = runTest {
+        val tracks = (1..8).map { music("yt_${it.toString().padStart(11, '0')}", "Recording $it", "Artist $it") }
+        fun candidate(track: MusicTrack) = PulseCandidate(CatalogueQuery(track.title, track.artist), "A similar sound")
+        val initial = tracks.take(2).map { PulseSuggestion(it, "Familiar style") }
+        val rejected = candidate(tracks[2])
+        val ineligible = tracks[3]
+        val firstNew = tracks[4]
+        var passes = 0
+        val result = fillPulseDiscovery(initial, emptyList(), 6, { it != ineligible }) { excluded, checked ->
+            passes++
+            when (passes) {
+                1 -> {
+                    val candidates = listOf(rejected, candidate(ineligible), candidate(firstNew), candidate(tracks[5]))
+                    candidates to PulseCatalogueMatches(listOf(ineligible, firstNew), candidates.take(3).map { it.query }.toSet())
+                }
+                else -> {
+                    assertTrue(firstNew in excluded)
+                    assertTrue(rejected.query in checked)
+                    val rest = tracks.drop(5)
+                    assertFalse(candidate(rest.first()).query in checked)
+                    val candidates = listOf(rejected) + rest.map(::candidate)
+                    candidates to PulseCatalogueMatches(listOf(tracks[2]) + rest, candidates.map { it.query }.toSet())
+                }
+            }
+        }
+        assertEquals(2, passes)
+        assertEquals(tracks.take(2) + tracks.drop(4), result?.map(PulseSuggestion::track))
+    }
+
+    @Test fun catalogueBudgetDistinguishesAnUnfinishedSearchFromAnUnmatchedRecording() = runTest {
+        val matched = CatalogueQuery(song.title, song.artist)
+        val missing = CatalogueQuery("Missing", "Unlisted Artist")
+        val pending = CatalogueQuery(other.title, other.artist)
+        val result = AssistantCatalogue.pulseRecommendations(listOf(matched, missing, pending),
+            "US", "en", searchBudgetMs = 20L) { query, _, _ ->
+            when (query) {
+                "${song.title} ${song.artist}" -> listOf(song)
+                "${other.title} ${other.artist}" -> { delay(100L); listOf(other) }
+                else -> emptyList()
+            }
+        }
+        assertEquals(listOf(song), result.tracks)
+        assertEquals(setOf(matched, missing), result.completed)
+    }
+
     @Test fun aRecordingWithARecentlyHeardCatalogueAliasIsNotAnOlderFavorite() {
         val alias = song.copy(id = "yt_cdefghijklm", album = "Another Release")
         val taste = PulseTaste(PulseDiscoveryHistory(listOf(row(song, 3), row(alias, 1)),
             mapOf(song.id to "2026-08-01", alias.id to today.toString()), listOf(song), emptyList()), today)
-        assertFalse(taste.hasOlder)
+        assertEquals(0, taste.olderCount)
         assertFalse(taste.accepts(song, PulseMode.REDISCOVER))
     }
 

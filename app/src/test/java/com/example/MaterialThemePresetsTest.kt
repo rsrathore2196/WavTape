@@ -83,8 +83,8 @@ class MaterialThemePresetsTest {
             }
         }
         val default = checkNotNull(MaterialThemePresets.roles(MaterialThemePresets.DEFAULT_ID, dark = false))
-        assertTrue(Hct.fromInt(default.primary.toArgb()).hue in 250.0..280.0)
-        assertTrue(Hct.fromInt(default.secondary.toArgb()).hue in 185.0..220.0)
+        assertTrue(Hct.fromInt(default.primary.toArgb()).hue in 165.0..200.0)
+        assertTrue(Hct.fromInt(default.secondary.toArgb()).hue in 245.0..275.0)
     }
 
     @Test fun nightInkHasTrueBlackDarkSurfacesAndAReadableNeutralLightCompanion() {

@@ -92,6 +92,22 @@ class ThemePreferencesTest {
         }
     }
 
+    @Test fun savedTideglassPicksUpTheNewPaletteButAnEditedOneRetainsItsColors() = runBlocking {
+        ReactiveSettingsRepository(app).use { repository ->
+            repository.preload()
+            val context = client(repository)
+            val previous = MaterialThemePresets.previousTideglass(dark = true).toCustomThemeState()
+            ThemePreferences.saveThemeSelection(context, AppThemeMode.DARK, previous)
+            assertEquals(ThemePresets.default(true).toCustomThemeState(), ThemePreferences.getCustomThemeState(context))
+            assertEquals(ThemePresets.default(false).toCustomThemeState(), ThemePreferences.getThemeForDarkMode(context, false))
+
+            val edited = previous.copy(accentColorHex = "#31B9AB")
+            ThemePreferences.saveThemeSelection(context, AppThemeMode.DARK, edited)
+            assertEquals(edited, ThemePreferences.getCustomThemeState(context))
+            repository.awaitPendingWrites()
+        }
+    }
+
     @Test fun partialCurrentVersionLightSelectionUsesTheLightVariantDefaults() = runBlocking {
         ReactiveSettingsRepository(app).use { repository ->
             repository.preload()

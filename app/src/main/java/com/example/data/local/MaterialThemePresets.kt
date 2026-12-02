@@ -3,6 +3,8 @@ package com.example.data.local
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import com.example.ui.theme.TonalThemeColors
+import com.example.ui.theme.WavTapeOcean
+import com.example.ui.theme.WavTapeTeal
 import com.example.ui.theme.colorutilities.hct.Hct
 import com.example.ui.theme.colorutilities.palettes.TonalPalette
 import java.util.Locale
@@ -30,7 +32,8 @@ object MaterialThemePresets {
         val secondaryChroma: Double,
         val tertiaryHue: Double,
         val tertiaryChroma: Double,
-        val amoled: Boolean = false
+        val amoled: Boolean = false,
+        val tideglass: Boolean = false
     )
 
     private data class Resolved(val preset: AppThemePreset, val roles: TonalThemeColors)
@@ -44,14 +47,22 @@ object MaterialThemePresets {
         fun resolve(dark: Boolean): Resolved = if (dark) this.dark else light
     }
 
+    // Recognize the previous built-in snapshot without overwriting customized themes.
+    private val oldTideglass = PairedTheme(Recipe(
+        DEFAULT_ID, "Tideglass", "Ribbon blue, aqua and periwinkle", "Ribbon Blue",
+        Hct.fromInt(0xFF0875F9.toInt()).hue, 42.0,
+        Hct.fromInt(0xFF00D9E7.toInt()).hue, 32.0,
+        285.0, 28.0
+    ))
+
+    internal fun previousTideglass(dark: Boolean): AppThemePreset = oldTideglass.resolve(dark).preset
+
     private val themes = listOf(
         PairedTheme(Recipe(
-            DEFAULT_ID, "Tideglass", "Ribbon blue, aqua and periwinkle", "Ribbon Blue",
-            // Sampled from the WavTape mark: preserve its blue/cyan identity, with
-            // moderated chroma so controls and containers feel like Material surfaces.
-            Hct.fromInt(0xFF0875F9.toInt()).hue, 42.0,
-            Hct.fromInt(0xFF00D9E7.toInt()).hue, 32.0,
-            285.0, 28.0
+            DEFAULT_ID, "Tideglass", "Ocean blue and teal glass", "Ocean Teal",
+            Hct.fromInt(WavTapeTeal.toArgb()).hue, 41.0,
+            Hct.fromInt(WavTapeOcean.toArgb()).hue, 41.0,
+            221.0, 29.0, tideglass = true
         )),
         PairedTheme(Recipe(
             "material_mosslight", "Mosslight", "Soft fern, mint and warm linen", "Fern",
@@ -107,8 +118,9 @@ object MaterialThemePresets {
         val primary = TonalPalette.fromHueAndChroma(recipe.primaryHue, recipe.primaryChroma)
         val secondary = TonalPalette.fromHueAndChroma(recipe.secondaryHue, recipe.secondaryChroma)
         val tertiary = TonalPalette.fromHueAndChroma(recipe.tertiaryHue, recipe.tertiaryChroma)
-        val neutral = TonalPalette.fromHueAndChroma(recipe.primaryHue, if (recipe.amoled) 0.0 else 6.0)
-        val variant = TonalPalette.fromHueAndChroma(recipe.primaryHue, if (recipe.amoled) 0.0 else 8.0)
+        val surfaceHue = if (recipe.tideglass) 225.0 else recipe.primaryHue
+        val neutral = TonalPalette.fromHueAndChroma(surfaceHue, if (recipe.amoled) 0.0 else 6.0)
+        val variant = TonalPalette.fromHueAndChroma(surfaceHue, if (recipe.amoled) 0.0 else 8.0)
         fun TonalPalette.at(light: Int, night: Int) = Color(tone(if (dark) night else light))
         val amoled = recipe.amoled && dark
         val roles = TonalThemeColors(

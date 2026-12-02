@@ -69,8 +69,11 @@ import com.example.data.model.MusicTrack
 import com.example.data.repository.ListeningSummary
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.LiquidGlass
+import com.example.ui.theme.WavTapeOcean
+import com.example.ui.theme.WavTapeTeal
 import com.example.ui.theme.bouncyClickable
 import com.example.ui.theme.liquidGlassCard
+import com.example.ui.theme.wavTapeOceanGlow
 import com.example.ui.util.rememberOptimizedImageRequest
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -117,17 +120,8 @@ internal fun AiPulseScreen(
     Surface(Modifier.fillMaxSize().testTag("ai_pulse_page"), color = colors.scaffoldBackground) {
         AnimatedVisibility(visibleState = entrance,
             enter = fadeIn(tween(200)) + slideInVertically(tween(240)) { it / 34 }) {
-            Box(Modifier.fillMaxSize().drawWithCache {
-                val opacity = if (colors.isDark) .19f else .13f
-                val oceanGlow = Brush.radialGradient(listOf(PulseOcean.copy(alpha = opacity), Color.Transparent),
-                    center = Offset(size.width * .12f, 0f), radius = size.width * .88f)
-                val tealGlow = Brush.radialGradient(listOf(PulseTeal.copy(alpha = opacity), Color.Transparent),
-                    center = Offset(size.width * .92f, 0f), radius = size.width * .86f)
-                onDrawBehind {
-                    drawRect(oceanGlow)
-                    drawRect(tealGlow)
-                }
-            }.statusBarsPadding().navigationBarsPadding(), contentAlignment = Alignment.TopCenter) {
+            Box(Modifier.fillMaxSize().wavTapeOceanGlow(colors.isDark).statusBarsPadding().navigationBarsPadding(),
+                contentAlignment = Alignment.TopCenter) {
                 Column(Modifier.widthIn(max = 720.dp).fillMaxSize()) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 9.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -236,13 +230,13 @@ private fun PulseReplayEntryCard(onClick: () -> Unit) {
             .border(
                 width = 1.dp,
                 brush = Brush.linearGradient(
-                    listOf(PulseIce.copy(alpha = .55f), PulseTeal.copy(alpha = .39f), Color.White.copy(alpha = .15f))
+                    listOf(PulseIce.copy(alpha = .55f), WavTapeTeal.copy(alpha = .39f), Color.White.copy(alpha = .15f))
                 ),
                 shape = shape
             )
             .drawWithCache {
                 val glow = Brush.radialGradient(
-                    colors = listOf(PulseTeal.copy(alpha = .27f), PulseOcean.copy(alpha = .15f), Color.Transparent),
+                    colors = listOf(WavTapeTeal.copy(alpha = .27f), WavTapeOcean.copy(alpha = .15f), Color.Transparent),
                     center = Offset(size.width * 0.88f, size.height * 0.25f),
                     radius = size.width * 0.65f
                 )
@@ -564,10 +558,10 @@ private fun Modifier.pulseGlow(): Modifier {
     val colors = LocalAppColors.current
     return drawWithCache {
         val center = Offset(size.width * .89f, 8.dp.toPx())
-        val accent = PulseTeal
+        val accent = WavTapeTeal
         val opacity = if (colors.isDark) .31f else .22f
-        val glow = Brush.radialGradient(listOf(PulseTeal.copy(alpha = opacity),
-            PulseOcean.copy(alpha = opacity * .72f), Color.Transparent),
+        val glow = Brush.radialGradient(listOf(WavTapeTeal.copy(alpha = opacity),
+            WavTapeOcean.copy(alpha = opacity * .72f), Color.Transparent),
             center = center, radius = size.width * .70f)
         onDrawBehind {
             drawRect(glow)

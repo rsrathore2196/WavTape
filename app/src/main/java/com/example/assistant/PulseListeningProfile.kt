@@ -99,11 +99,11 @@ internal fun pulseFacts(history: PulseHistory): PulseFacts {
 
 internal enum class PulseMode(val title: String, val description: String, val instruction: String) {
     COMFORT("Your Comfort Zone", "Unheard songs close to your favorites.",
-        "Find original recordings the listener has not heard that fit their established artists or tagged genres."),
+        "Choose unfamiliar original songs by artists listed in public_taste_anchors. When suitable, include tagged recordings that match the supplied genres."),
     BEYOND("Beyond Your Bubble", "Fresh artists and neighboring styles.",
         "Find unfamiliar artists in adjacent styles. Connect each to an established genre, artist, or preferred music language."),
     GEMS("Hidden Gems", "Explore deeper cuts with a familiar connection.",
-        "Choose original album tracks with a musical connection to the anchors. Prefer a different album and avoid repeating anchor songs. Never make popularity or obscurity claims."),
+        "Choose original tracks by artists listed in public_taste_anchors, from different albums. Tagged recordings matching the supplied genres are also suitable. Never make popularity or obscurity claims."),
     REDISCOVER("Rediscover", "Older favorites you haven’t played lately.",
         "Select the strongest older favorites ONLY from older_favorites, retaining their exact recording names and performers.")
 }
@@ -155,7 +155,7 @@ internal class PulseTaste(history: PulseDiscoveryHistory, today: LocalDate) {
     private val olderIds = olderRows.mapTo(hashSetOf()) { it.trackId }
 
     val hasSeeds = qualified.isNotEmpty() || history.likes.isNotEmpty()
-    val hasOlder = olderRows.isNotEmpty()
+    val olderCount = olderRows.size
 
     fun accepts(track: MusicTrack, mode: PulseMode): Boolean {
         if (track.id in skippedIds) return false
@@ -176,7 +176,7 @@ internal class PulseTaste(history: PulseDiscoveryHistory, today: LocalDate) {
         avoid: List<MusicTrack> = emptyList()): JSONObject = JSONObject()
         .put("response_language", language).put("discovery_mode", mode.name)
         .put("public_taste_anchors", JSONArray(anchors.map(CatalogueQuery::json)))
-        .put("avoid_previously_suggested", JSONArray(avoid.take(18).mapNotNull { it.publicQuery()?.json() }))
+        .put("avoid_previously_suggested", JSONArray(avoid.mapNotNull { it.publicQuery() }.distinct().take(30).map(CatalogueQuery::json)))
         .apply {
             preferences.putHints(this)
             taste.putHints(this)

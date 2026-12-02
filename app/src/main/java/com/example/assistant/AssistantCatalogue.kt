@@ -56,6 +56,8 @@ internal fun matchingRecommendationSongs(query: CatalogueQuery, catalogue: List<
     return recordings
 }
 
+internal data class PulseCatalogueMatches(val tracks: List<MusicTrack>, val completed: Set<CatalogueQuery>)
+
 internal object AssistantCatalogue {
     private val network = Semaphore(2)
     private val starterNetwork = Semaphore(2)
@@ -107,6 +109,17 @@ internal object AssistantCatalogue {
         }): List<MusicTrack> = HomeRecommendationPolicy.originals(
         resolveBatch(queries.take(12), region, language, searchBudgetMs, searchSongs).filterNotNull().distinctBy(MusicTrack::id))
 
+    suspend fun pulseRecommendations(queries: List<CatalogueQuery>, region: String, language: String,
+        searchBudgetMs: Long, searchSongs: suspend (String, String, String) -> List<MusicTrack> = { query, country, locale ->
+            search(query, country, locale, starter = false)
+        }): PulseCatalogueMatches {
+        val batch = queries.take(12)
+        val completed = BooleanArray(batch.size)
+        val matches = resolveBatch(batch, region, language, searchBudgetMs, searchSongs) { completed[it] = true }
+        val tracks = HomeRecommendationPolicy.originals(matches.filterNotNull().distinctBy(MusicTrack::id))
+        return PulseCatalogueMatches(tracks, batch.filterIndexed { index, _ -> completed[index] }.toSet())
+    }
+
     /** Interleave themes before acquiring the shared search slots so each has a chance to find a radio seed. */
     suspend fun homeRecommendations(groups: List<List<CatalogueQuery>>, region: String, language: String,
         searchBudgetMs: Long, searchSongs: suspend (String, String, String) -> List<MusicTrack> = { query, country, locale ->
@@ -122,11 +135,14 @@ internal object AssistantCatalogue {
     }
 
     private suspend fun resolveBatch(queries: List<CatalogueQuery>, region: String, language: String, searchBudgetMs: Long?,
-        searchSongs: suspend (String, String, String) -> List<MusicTrack>): Array<MusicTrack?> {
+        searchSongs: suspend (String, String, String) -> List<MusicTrack>,
+        onResolved: (Int) -> Unit = {}
+    ): Array<MusicTrack?> {
         val matches = arrayOfNulls<MusicTrack>(queries.size)
         suspend fun resolve() = coroutineScope {
             queries.mapIndexed { index, query -> async(start = CoroutineStart.UNDISPATCHED) {
                 matches[index] = resolve(query, region, language, searchSongs)
+                onResolved(index)
             } }.awaitAll()
         }
         if (searchBudgetMs == null) resolve() else withTimeoutOrNull(searchBudgetMs) { resolve() }

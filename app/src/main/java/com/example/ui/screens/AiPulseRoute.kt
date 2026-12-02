@@ -97,7 +97,7 @@ internal fun AiPulseRoute(
             if (results[mode] == null || refresh) {
                 results.remove(mode)
                 val others = savedResults.filterKeys { it != mode }.values.flatten().map(PulseSuggestion::track)
-                val old = savedResults[mode].orEmpty().map(PulseSuggestion::track)
+                val old = savedResults[mode].orEmpty()
                 val next = try {
                     AiPulse.discover(connection, history, mode, preferences, language, refresh, others, old)
                 } catch (cancelled: CancellationException) { throw cancelled }

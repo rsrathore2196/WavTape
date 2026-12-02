@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import com.example.R
+import com.example.ui.theme.appPageBackground
 
 import androidx.compose.ui.res.stringResource
 import com.example.ui.screens.settings.localizedTitle
@@ -129,7 +130,7 @@ internal fun SettingsScreen(
     val themeColors = LocalAppColors.current
     val settingsColors = remember(themeColors) { LiquidGlass.settingsColors(themeColors) }
     val accentColor = settingsColors.primaryAccent
-    val screenBg = settingsColors.scaffoldBackground
+    val pageSurface = if (settingsColors.tideglass) Color.Transparent else settingsColors.scaffoldBackground
     val pageState = rememberSaveableStateHolder()
 
     var showEditProfileSheet by remember { mutableStateOf(false) }
@@ -179,7 +180,7 @@ internal fun SettingsScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(screenBg)
+            .appPageBackground(settingsColors)
             .landscapeContentBounds(LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE, maxWidthDp = null)
             .statusBarsPadding()
             .testTag("settings_screen")
@@ -200,7 +201,7 @@ internal fun SettingsScreen(
                     userProfile = userProfile,
                     isDarkMode = isDarkMode,
                     onEditDetailsClick = { showEditProfileSheet = true },
-                    modifier = Modifier.weight(1f).navigationBarsPadding().background(screenBg)
+                    modifier = Modifier.weight(1f).navigationBarsPadding().background(pageSurface)
                 )
             }
         } else {
@@ -238,7 +239,7 @@ internal fun SettingsScreen(
                 label = "SettingsCategoryTransition"
             ) { category ->
                 pageState.SaveableStateProvider(category?.name ?: "overview") {
-                    Box(Modifier.fillMaxSize().background(screenBg).testTag("settings_page_${category?.name ?: "overview"}")) {
+                    Box(Modifier.fillMaxSize().background(pageSurface).testTag("settings_page_${category?.name ?: "overview"}")) {
                         if (category == null) {
                             // Categorized Overview (Matching screenshot structure)
                             SettingsOverviewList(

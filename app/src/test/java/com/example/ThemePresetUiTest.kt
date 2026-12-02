@@ -19,6 +19,7 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.ColorUtils
 import com.example.data.local.ThemePresets
+import com.example.ui.components.TabHeaderScaffold
 import com.example.ui.screens.settings.*
 import com.example.ui.theme.*
 import com.example.ui.theme.colorutilities.hct.Hct
@@ -87,6 +88,33 @@ class ThemePresetUiTest {
 
         compose.onNodeWithText(initial.name).performScrollTo().performClick()
         assertEquals(ThemePresets.forMode(initial, true), selected)
+    }
+
+    @Test fun tideglassDrawsOceanAndTealBehindMainTabContentInBothModes() {
+        var preset by mutableStateOf(ThemePresets.default(true))
+        compose.setContent {
+            val colors = resolveAppThemeColors(preset.isDark, preset.toCustomThemeState())
+            CompositionLocalProvider(LocalAppColors provides colors) {
+                TabHeaderScaffold(Modifier.size(260.dp, 340.dp).testTag("theme_tab_canvas"),
+                    header = { Spacer(Modifier.height(56.dp)) }) {}
+            }
+        }
+        for (dark in listOf(true, false)) {
+            compose.runOnIdle { preset = ThemePresets.default(dark) }
+            val image = capture("theme_tab_canvas", if (dark) "tideglass-dark-tab" else "tideglass-light-tab")
+            val belowHeader = with(compose.density) { 56.dp.roundToPx() } + 8
+            val ocean = java.awt.Color(image.getRGB(image.width / 8, belowHeader))
+            val teal = java.awt.Color(image.getRGB(image.width * 7 / 8, belowHeader))
+            val base = resolveAppThemeColors(dark, preset.toCustomThemeState()).scaffoldBackground
+            assertEquals(base.toArgb(), image.getRGB(image.width / 8, 8))
+            assertTrue(ocean.blue - ocean.green > teal.blue - teal.green + 4)
+            assertNotEquals(ocean.rgb, image.getRGB(image.width / 8, image.height - 8))
+        }
+        val mosslight = ThemePresets.allPresets[1]
+        compose.runOnIdle { preset = mosslight }
+        val image = capture("theme_tab_canvas", "mosslight-tab")
+        assertEquals(resolveAppThemeColors(true, mosslight.toCustomThemeState()).scaffoldBackground.toArgb(),
+            image.getRGB(image.width / 8, 8))
     }
 
     @Test fun settingsUsesTonalGlassWithReadableLabelsAndFunctionalAccentControls() {

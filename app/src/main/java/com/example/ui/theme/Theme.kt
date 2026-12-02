@@ -25,6 +25,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 import androidx.core.graphics.ColorUtils
 import com.example.data.local.CustomThemeState
+import com.example.data.local.MaterialThemePresets
 import com.example.data.local.ThemePreferences
 import com.example.data.local.ThemePresets
 import kotlin.math.pow
@@ -204,7 +205,8 @@ fun resolveAppThemeColors(darkTheme: Boolean, custom: CustomThemeState, highCont
         dividerColor = if (isAmoled) Color(0xFF1A1A1A) else cardBorder.copy(alpha = 0.5f),
         neutralSurfaces = neutralSurfaces,
         highContrastTypography = highContrastTypography,
-        tonalPalette = tones
+        tonalPalette = tones,
+        tideglass = neutralSurfaces && effectiveCustom.presetId == MaterialThemePresets.DEFAULT_ID
     )
 }
 

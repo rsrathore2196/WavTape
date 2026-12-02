@@ -30,6 +30,10 @@ object ThemePresets {
 
     internal fun upgradeLegacy(state: CustomThemeState): CustomThemeState {
         if (isBuiltIn(state)) return state
+        if (state.presetId == MaterialThemePresets.DEFAULT_ID &&
+            MaterialThemePresets.previousTideglass(state.isPresetDark).toCustomThemeState() == state) {
+            return default(state.isPresetDark).toCustomThemeState()
+        }
         val old = HistoricalThemePresets.upgradeLegacy(state)
         if (!HistoricalThemePresets.isBuiltIn(old)) return state
         return (if (old.isAmoled) checkNotNull(MaterialThemePresets.findById(MaterialThemePresets.AMOLED_ID, old.isPresetDark))

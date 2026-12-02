@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import com.example.R
+import com.example.ui.theme.appPageBackground
 
 import androidx.compose.ui.res.stringResource
 
@@ -226,7 +227,7 @@ private fun GenreResultsPage(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .background(colors.scaffoldBackground)
+            .appPageBackground(colors)
             .landscapeContentBounds(landscape, maxWidthDp = null)
             .statusBarsPadding()
     ) {
@@ -855,7 +856,7 @@ fun SearchScreen(
     }
 
     com.example.ui.components.TabHeaderScaffold(
-        modifier = modifier.fillMaxSize().background(appColors.scaffoldBackground),
+        modifier = modifier.fillMaxSize(),
         header = {
             com.example.ui.components.AccentPageHeader(stringResource(R.string.search_title),
                 stringResource(R.string.search_subtitle), "search_fixed_header")

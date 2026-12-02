@@ -12,6 +12,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.time.LocalDate
 
@@ -24,6 +25,8 @@ internal sealed interface PulseResult<out T> {
     data object Empty : PulseResult<Nothing>
     data object Unavailable : PulseResult<Nothing>
 }
+
+private const val PULSE_DISCOVERY_TARGET = 6
 
 private val disallowedText = Regex("(?i)https?://|www\\.|<[a-z/]|\\b(?:diagnos\\w*|mental health|personality|stress level|depress\\w*|anxiety)\\b")
 private val unsupportedPopularity = Regex("(?i)\\b(?:chart.topper|number one hit|viral hit|underrated|obscure|under.the.radar)\\b")
@@ -57,7 +60,27 @@ internal fun verifiedPulseSuggestions(candidates: List<PulseCandidate>, catalogu
             ?.takeIf { HomeRecommendationPolicy.verified(it) && eligible(it) && ids.add(it.id) && seen.add(it) }
             ?: return@mapNotNull null
         PulseSuggestion(track, candidate.reason)
-    }.take(8)
+    }.take(PULSE_DISCOVERY_TARGET)
+}
+
+internal suspend fun fillPulseDiscovery(
+    initial: List<PulseSuggestion>,
+    avoided: List<MusicTrack>,
+    limit: Int,
+    eligible: (MusicTrack) -> Boolean,
+    load: suspend (excluded: List<MusicTrack>, checked: Set<CatalogueQuery>) -> Pair<List<PulseCandidate>, PulseCatalogueMatches>?
+): List<PulseSuggestion>? {
+    val picks = initial.take(limit).toMutableList()
+    val checked = mutableSetOf<CatalogueQuery>()
+    repeat(2) {
+        if (picks.size == limit) return picks
+        val excluded = picks.map(PulseSuggestion::track) + avoided
+        val (candidates, catalogue) = load(excluded, checked) ?: return picks.takeIf { it.isNotEmpty() }
+        val unchecked = candidates.filterNot { it.query in checked }
+        picks += verifiedPulseSuggestions(unchecked, catalogue.tracks, eligible, excluded).take(limit - picks.size)
+        checked += catalogue.completed
+    }
+    return picks
 }
 
 internal class PulseCache<T : Any>(size: Int, private val ttlMs: Long, private val clock: () -> Long = SystemClock::elapsedRealtime) {
@@ -107,11 +130,14 @@ internal object AiPulse {
 
     suspend fun discover(store: ConnectionStore, history: ListeningStatsRepository, mode: PulseMode,
         preferences: AssistantMusicPreferences, language: String, refresh: Boolean, avoided: List<MusicTrack>,
-        previouslyShown: List<MusicTrack>): PulseResult<List<PulseSuggestion>> = withContext(AppDispatchers.Io) {
+        previouslyShown: List<PulseSuggestion>): PulseResult<List<PulseSuggestion>> = withContext(AppDispatchers.Io) {
         val identity = store.state.value.assistant.takeIf { it.available }?.revision ?: return@withContext PulseResult.Unavailable
         val local = history.pulseDiscoveryHistory()
         val taste = withContext(AppDispatchers.CpuBounded) { PulseTaste(local, LocalDate.now()) }
-        if (!taste.hasSeeds || mode == PulseMode.REDISCOVER && !taste.hasOlder) return@withContext PulseResult.Empty
+        val target = if (mode == PulseMode.REDISCOVER) taste.olderCount.coerceAtMost(PULSE_DISCOVERY_TARGET)
+            else PULSE_DISCOVERY_TARGET
+        if (!taste.hasSeeds || target == 0) return@withContext PulseResult.Empty
+        fun connected() = store.state.value.assistant.let { it.available && it.revision == identity }
         val key = key(identity, mode.name, taste.input(mode, preferences, language))
         fun eligible(track: MusicTrack) = taste.accepts(track, mode) && (mode != PulseMode.GEMS || hasYouTubeAlbumCredits(track))
         val otherRecordings = HomeRecommendationPolicy.Recordings().apply { avoided.forEach(::add) }
@@ -120,33 +146,41 @@ internal object AiPulse {
             it.track.id !in otherIds && !otherRecordings.contains(it.track) && eligible(it.track)
         }
         discoverySlot.withLock {
-            if (store.state.value.assistant.let { !it.available || it.revision != identity }) return@withLock PulseResult.Unavailable
+            if (!connected()) return@withLock PulseResult.Unavailable
             val cached = recommendations.get(key)?.let(::unique).orEmpty()
-            if (!refresh && cached.isNotEmpty()) return@withLock PulseResult.Ready(cached)
-            val avoid = avoided + if (refresh) previouslyShown else emptyList()
-            val new = store.withAiTool(24_000L) { connection ->
-                if (connection.revision != identity) return@withAiTool null
-                val input = taste.input(mode, preferences, language, avoid)
-                val response = GeminiAssistant.structured(connection,
-                    "${mode.instruction} Suggest up to twelve real recordings in the preferred music languages. " +
-                        "Use exact original track titles and performing artists suitable for a catalogue search. " +
-                        "Avoid repeated suggestions, karaoke, covers, and live or remix versions unless explicitly " +
-                        "present among older_favorites. Return a concrete musical connection in response_language for each " +
-                        "recommendation in at most 160 characters. Do not guess personal attributes or claim chart position, " +
-                        "popularity or listening activity. Leave the list empty if there are no valid suggestions.",
-                    input, jsonObject("recordings" to jsonArray(jsonObject("song_name" to jsonString(),
-                        "artist_name" to jsonString(), "why" to jsonString()), 12)), 2_048)
-                val candidates = decodePulseCandidates(response)
-                if (candidates.isEmpty()) return@withAiTool emptyList()
-                val matches = AssistantCatalogue.recommendations(candidates.map { it.query }, preferences.region,
-                    preferences.catalogueLanguage, searchBudgetMs = 9_000L)
-                verifiedPulseSuggestions(candidates, matches, ::eligible, avoid)
+            val initial = if (refresh) emptyList() else cached
+            if (initial.size >= target) return@withLock PulseResult.Ready(initial.take(target))
+            val avoid = if (refresh) previouslyShown.map(PulseSuggestion::track) + avoided else avoided
+            val new = fillPulseDiscovery(initial, avoid, target, ::eligible) { excluded, checked ->
+                store.withAiTool(30_000L) { connection ->
+                    if (connection.revision != identity) return@withAiTool null
+                    val input = taste.input(mode, preferences, language, excluded)
+                        .put("avoid_already_checked", JSONArray(checked.map(CatalogueQuery::json)))
+                    val response = GeminiAssistant.structured(connection,
+                        "${mode.instruction} Aim for twelve distinct playable recordings so the app can verify $target. " +
+                            "Use fewer only when the eligible pool is smaller. Use the preferred music languages and " +
+                            "exact original track titles and performing artists suitable for a catalogue search. " +
+                            "Exclude every recording in both avoid lists, anchor songs, karaoke, covers, and live or remix versions. " +
+                            "When selecting older_favorites, anchor songs and the existing versions listed there are eligible. " +
+                            "Return a concrete musical connection in response_language for each recommendation in at most " +
+                            "160 characters. Do not guess personal attributes or claim chart position, popularity or listening activity. " +
+                            "Leave the list empty if there are no valid suggestions.",
+                        input, jsonObject("recordings" to jsonArray(jsonObject("song_name" to jsonString(),
+                            "artist_name" to jsonString(), "why" to jsonString()), 12)), 3_072)
+                    val candidates = decodePulseCandidates(response).filterNot { it.query in checked }
+                    val matches = AssistantCatalogue.pulseRecommendations(candidates.map { it.query }, preferences.region,
+                        preferences.catalogueLanguage, searchBudgetMs = 16_000L)
+                    candidates to matches
+                }
             }
             ensureActive()
             when {
-                new == null -> PulseResult.Unavailable
+                !connected() || new == null -> PulseResult.Unavailable
                 new.isEmpty() -> PulseResult.Empty
-                else -> PulseResult.Ready(new.also { recommendations.put(key, it) })
+                else -> {
+                    val selection = if (refresh) (new + unique(previouslyShown)).take(target) else new
+                    PulseResult.Ready(selection.also { recommendations.put(key, it) })
+                }
             }
         }
     }

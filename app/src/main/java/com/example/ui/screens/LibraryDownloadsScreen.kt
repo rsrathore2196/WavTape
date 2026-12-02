@@ -48,6 +48,7 @@ import com.example.ui.theme.liquidGlassButton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.example.ui.theme.appPageBackground
 
 private val DownloadsArtwork = Brush.linearGradient(listOf(Color(0xFF087F8C), Color(0xFF2563EB)))
 internal fun downloadsArtworkBrush(): Brush = DownloadsArtwork
@@ -139,7 +140,7 @@ fun LibraryDownloadsScreen(
             textContentColor = colors.textSecondary
         )
     }
-    Box(Modifier.fillMaxSize().background(colors.scaffoldBackground).testTag("library_downloads_page")) {
+    Box(Modifier.fillMaxSize().appPageBackground(colors).testTag("library_downloads_page")) {
         val ready = collection
         if (loading || ready == null) {
             CircularProgressIndicator(Modifier.align(Alignment.Center))

@@ -65,6 +65,7 @@ import kotlin.math.roundToInt
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
+import com.example.ui.theme.appPageBackground
 
 private fun color(hex: String): Color = runCatching { Color(AndroidColor.parseColor(hex)) }.getOrDefault(Color.Gray)
 private fun Color.hex(): String = String.format(Locale.ROOT, "#%06X", toArgb() and 0xFFFFFF)
@@ -95,13 +96,12 @@ fun ThemePresetsPage(state: CustomThemeState, onApplyPreset: (AppThemePreset) ->
                 val selected = state.presetId == preset.id
                 val preview = remember(preset) { resolveAppThemeColors(preset.isDark, preset.toCustomThemeState()) }
                 val accent = preview.primaryAccent
-                val canvas = preview.scaffoldBackground
                 val card = preview.cardBackground
                 val foreground = preview.textPrimary
                 Column(Modifier.fillMaxWidth().liquidGlassCard(colors, shape = RoundedCornerShape(20.dp))
                     .border(if (selected) 2.dp else 1.dp, if (selected) colors.primaryAccent else colors.cardBorder,
                         RoundedCornerShape(20.dp)).clickable { onApplyPreset(preset) }.padding(12.dp)) {
-                    Box(Modifier.fillMaxWidth().height(138.dp).clip(RoundedCornerShape(14.dp)).background(canvas)
+                    Box(Modifier.fillMaxWidth().height(138.dp).clip(RoundedCornerShape(14.dp)).appPageBackground(preview)
                         .testTag("theme_preview_${preset.id}")) {
                         Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
