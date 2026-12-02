@@ -82,9 +82,13 @@ class MaterialThemePresetsTest {
                 assertTrue("${preset.name}: tinted neutrals", Hct.fromInt(roles.surfaceContainer.toArgb()).chroma in 3.0..9.0)
             }
         }
-        val default = checkNotNull(MaterialThemePresets.roles(MaterialThemePresets.DEFAULT_ID, dark = false))
-        assertTrue(Hct.fromInt(default.primary.toArgb()).hue in 165.0..200.0)
-        assertTrue(Hct.fromInt(default.secondary.toArgb()).hue in 245.0..275.0)
+        for (dark in listOf(false, true)) {
+            val default = checkNotNull(MaterialThemePresets.roles(MaterialThemePresets.DEFAULT_ID, dark))
+            val primary = Hct.fromInt(default.primary.toArgb())
+            val secondary = Hct.fromInt(default.secondary.toArgb())
+            assertTrue("Tideglass leads with ocean blue", primary.hue in 245.0..275.0)
+            assertTrue("Tideglass keeps teal as a softer accent", secondary.hue in 165.0..200.0 && primary.chroma > secondary.chroma)
+        }
     }
 
     @Test fun nightInkHasTrueBlackDarkSurfacesAndAReadableNeutralLightCompanion() {

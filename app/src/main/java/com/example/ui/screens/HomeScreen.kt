@@ -332,6 +332,7 @@ fun HomeScreenContent(
     val appColors = LocalAppColors.current
     val isDark = appColors.isDark
 
+    val screenBg = appColors.scaffoldBackground
     val cardBg = appColors.cardBackground
     val cardBorderColor = appColors.cardBorder
     val textPrimaryColor = appColors.textPrimary
@@ -380,7 +381,7 @@ fun HomeScreenContent(
 
     androidx.compose.runtime.CompositionLocalProvider(com.example.ui.util.LocalHomeThumbnailLoading provides true) {
     com.example.ui.components.TabHeaderScaffold(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier.fillMaxSize().background(screenBg),
         header = { HomeAppHeader(onOpenSettings = onOpenSettings) }
     ) { headerInsets ->
         val headerInset = headerInsets.calculateTopPadding()

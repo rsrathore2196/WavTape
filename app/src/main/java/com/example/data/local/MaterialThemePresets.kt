@@ -47,22 +47,31 @@ object MaterialThemePresets {
         fun resolve(dark: Boolean): Resolved = if (dark) this.dark else light
     }
 
-    // Recognize the previous built-in snapshot without overwriting customized themes.
-    private val oldTideglass = PairedTheme(Recipe(
-        DEFAULT_ID, "Tideglass", "Ribbon blue, aqua and periwinkle", "Ribbon Blue",
-        Hct.fromInt(0xFF0875F9.toInt()).hue, 42.0,
-        Hct.fromInt(0xFF00D9E7.toInt()).hue, 32.0,
-        285.0, 28.0
-    ))
-
-    internal fun previousTideglass(dark: Boolean): AppThemePreset = oldTideglass.resolve(dark).preset
-
-    private val themes = listOf(
+    // Recognize built-in snapshots from either prior palette while preserving edits.
+    private val retiredTideglass = listOf(
+        PairedTheme(Recipe(
+            DEFAULT_ID, "Tideglass", "Ribbon blue, aqua and periwinkle", "Ribbon Blue",
+            Hct.fromInt(0xFF0875F9.toInt()).hue, 42.0,
+            Hct.fromInt(0xFF00D9E7.toInt()).hue, 32.0,
+            285.0, 28.0
+        )),
         PairedTheme(Recipe(
             DEFAULT_ID, "Tideglass", "Ocean blue and teal glass", "Ocean Teal",
             Hct.fromInt(WavTapeTeal.toArgb()).hue, 41.0,
             Hct.fromInt(WavTapeOcean.toArgb()).hue, 41.0,
             221.0, 29.0, tideglass = true
+        ))
+    )
+
+    internal fun previousTideglass(dark: Boolean): List<AppThemePreset> =
+        retiredTideglass.map { it.resolve(dark).preset }
+
+    private val themes = listOf(
+        PairedTheme(Recipe(
+            DEFAULT_ID, "Tideglass", "Ocean blue with a soft teal accent", "Ocean Blue",
+            Hct.fromInt(WavTapeOcean.toArgb()).hue, 42.0,
+            Hct.fromInt(WavTapeTeal.toArgb()).hue, 29.0,
+            240.0, 27.0, tideglass = true
         )),
         PairedTheme(Recipe(
             "material_mosslight", "Mosslight", "Soft fern, mint and warm linen", "Fern",

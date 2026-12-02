@@ -4,7 +4,6 @@ import android.content.res.Configuration
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.assistant.aiToolAvailability
 import com.example.connections.ConnectionStore
-import com.example.ui.theme.appPageBackground
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
@@ -143,7 +142,7 @@ internal fun ListeningStatsContent(summary: ListeningSummary?, period: Listening
         return
     }
 
-    Box(modifier.fillMaxSize().appPageBackground(colors), contentAlignment = Alignment.TopCenter) {
+    Box(modifier.fillMaxSize().background(colors.scaffoldBackground), contentAlignment = Alignment.TopCenter) {
     LazyColumn(state = listState, modifier = Modifier.widthIn(max = 720.dp).fillMaxSize()
         .then(if (embedded) Modifier else Modifier.statusBarsPadding()).testTag("listening_stats_page"),
         contentPadding = PaddingValues(20.dp, 12.dp, 20.dp, 180.dp),
@@ -228,7 +227,7 @@ private fun LandscapeListeningStatsContent(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .appPageBackground(colors)
+            .background(colors.scaffoldBackground)
             .then(if (embedded) Modifier else Modifier.landscapeSafeHorizontalPadding(true)),
         contentAlignment = Alignment.TopCenter
     ) {

@@ -47,7 +47,6 @@ import com.example.ui.theme.liquidGlassCard
 import com.example.ui.theme.liquidGlassSwitchColors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
-import com.example.ui.theme.appPageBackground
 
 /**
  * Dedicated full-screen Sources screen for organizing playback source priorities,
@@ -94,7 +93,6 @@ fun SourcesScreen(
     }
 
     Scaffold(
-        modifier = if (colors.tideglass) Modifier.appPageBackground(colors) else Modifier,
         topBar = {
             TopAppBar(
                 title = {},
@@ -116,7 +114,7 @@ fun SourcesScreen(
                 )
             )
         },
-        containerColor = if (colors.tideglass) Color.Transparent else colors.scaffoldBackground
+        containerColor = colors.scaffoldBackground
     ) { paddingValues ->
         Column(
             modifier = Modifier

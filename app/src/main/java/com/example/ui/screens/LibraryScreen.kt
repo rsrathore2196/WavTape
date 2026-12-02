@@ -236,7 +236,7 @@ internal fun LibraryScreen(
     val configuration = LocalConfiguration.current
     val landscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
     com.example.ui.components.TabHeaderScaffold(
-        modifier.fillMaxSize(), header = {
+        modifier.fillMaxSize().background(appColors.scaffoldBackground), header = {
         com.example.ui.components.AccentPageHeader(stringResource(R.string.library_title),
             stringResource(R.string.library_subtitle), "library_fixed_header") {
             if (selectedTab == 0) {

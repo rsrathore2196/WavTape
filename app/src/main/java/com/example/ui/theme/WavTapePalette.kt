@@ -1,6 +1,5 @@
 package com.example.ui.theme
 
-import androidx.compose.foundation.background
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
@@ -21,6 +20,3 @@ internal fun Modifier.wavTapeOceanGlow(dark: Boolean): Modifier = drawWithCache 
         drawRect(teal)
     }
 }
-
-internal fun Modifier.appPageBackground(colors: AppThemeColors): Modifier =
-    background(colors.scaffoldBackground).then(if (colors.tideglass) Modifier.wavTapeOceanGlow(colors.isDark) else Modifier)

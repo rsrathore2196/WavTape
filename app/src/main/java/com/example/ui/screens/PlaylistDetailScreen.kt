@@ -3,7 +3,6 @@ package com.example.ui.screens
 import android.content.res.Configuration
 import androidx.compose.ui.platform.LocalConfiguration
 import com.example.ui.util.landscapeContentBounds
-import com.example.ui.theme.appPageBackground
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
@@ -318,7 +317,7 @@ fun PlaylistDetailScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .appPageBackground(appColors),
+            .background(appColors.scaffoldBackground),
         contentAlignment = Alignment.TopCenter
     ) {
         if (landscape) {

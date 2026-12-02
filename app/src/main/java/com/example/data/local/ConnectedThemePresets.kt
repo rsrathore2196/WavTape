@@ -31,7 +31,7 @@ object ThemePresets {
     internal fun upgradeLegacy(state: CustomThemeState): CustomThemeState {
         if (isBuiltIn(state)) return state
         if (state.presetId == MaterialThemePresets.DEFAULT_ID &&
-            MaterialThemePresets.previousTideglass(state.isPresetDark).toCustomThemeState() == state) {
+            MaterialThemePresets.previousTideglass(state.isPresetDark).any { it.toCustomThemeState() == state }) {
             return default(state.isPresetDark).toCustomThemeState()
         }
         val old = HistoricalThemePresets.upgradeLegacy(state)

@@ -90,7 +90,7 @@ class ThemePresetUiTest {
         assertEquals(ThemePresets.forMode(initial, true), selected)
     }
 
-    @Test fun tideglassDrawsOceanAndTealBehindMainTabContentInBothModes() {
+    @Test fun tideglassKeepsTheMainTabCanvasSolidInBothModes() {
         var preset by mutableStateOf(ThemePresets.default(true))
         compose.setContent {
             val colors = resolveAppThemeColors(preset.isDark, preset.toCustomThemeState())
@@ -103,12 +103,11 @@ class ThemePresetUiTest {
             compose.runOnIdle { preset = ThemePresets.default(dark) }
             val image = capture("theme_tab_canvas", if (dark) "tideglass-dark-tab" else "tideglass-light-tab")
             val belowHeader = with(compose.density) { 56.dp.roundToPx() } + 8
-            val ocean = java.awt.Color(image.getRGB(image.width / 8, belowHeader))
-            val teal = java.awt.Color(image.getRGB(image.width * 7 / 8, belowHeader))
-            val base = resolveAppThemeColors(dark, preset.toCustomThemeState()).scaffoldBackground
-            assertEquals(base.toArgb(), image.getRGB(image.width / 8, 8))
-            assertTrue(ocean.blue - ocean.green > teal.blue - teal.green + 4)
-            assertNotEquals(ocean.rgb, image.getRGB(image.width / 8, image.height - 8))
+            val base = resolveAppThemeColors(dark, preset.toCustomThemeState()).scaffoldBackground.toArgb()
+            assertEquals(base, image.getRGB(image.width / 8, 8))
+            assertEquals(base, image.getRGB(image.width / 8, belowHeader))
+            assertEquals(base, image.getRGB(image.width * 7 / 8, belowHeader))
+            assertEquals(base, image.getRGB(image.width / 8, image.height - 8))
         }
         val mosslight = ThemePresets.allPresets[1]
         compose.runOnIdle { preset = mosslight }

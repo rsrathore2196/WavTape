@@ -1,7 +1,6 @@
 package com.example.ui.screens
 
 import com.example.ui.util.localizedCatalogText
-import com.example.ui.theme.appPageBackground
 
 import android.content.res.Configuration
 import androidx.compose.foundation.BorderStroke
@@ -110,7 +109,7 @@ fun GenreDetailScreen(
         state = listState,
         modifier = Modifier
             .fillMaxSize()
-            .appPageBackground(colors)
+            .background(colors.scaffoldBackground)
             .landscapeContentBounds(landscape)
             .statusBarsPadding()
             .testTag("genre_detail_screen")
@@ -400,7 +399,7 @@ private fun LandscapeGenreDetailLayout(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .appPageBackground(colors),
+            .background(colors.scaffoldBackground),
         contentAlignment = Alignment.TopCenter
     ) {
         BoxWithConstraints(

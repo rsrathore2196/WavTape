@@ -1,7 +1,6 @@
 package com.example.ui.screens
 
 import com.example.ui.util.localizedCatalogText
-import com.example.ui.theme.appPageBackground
 
 import android.content.ActivityNotFoundException
 import android.content.Context
@@ -215,7 +214,7 @@ fun CatalogDetailScreen(state: CatalogDetailState, player: PlayerUiState, onBack
         )
         return
     }
-    LazyColumn(state = list, modifier = Modifier.fillMaxSize().testTag("catalog_detail_list").appPageBackground(colors)
+    LazyColumn(state = list, modifier = Modifier.fillMaxSize().testTag("catalog_detail_list").background(colors.scaffoldBackground)
         .then(if (state.destination is CatalogDestination.Artist) Modifier
             else if (state.destination is CatalogDestination.Album) Modifier.landscapeSafeHorizontalPadding(landscape)
             else Modifier.landscapeContentBounds(landscape).statusBarsPadding()).bouncyOverscroll(),
@@ -651,7 +650,7 @@ private fun LandscapeAlbumDetailLayout(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .appPageBackground(colors),
+            .background(colors.scaffoldBackground),
         contentAlignment = Alignment.TopCenter
     ) {
         BoxWithConstraints(
@@ -929,7 +928,7 @@ private fun LandscapeArtistDetailLayout(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .appPageBackground(colors)
+            .background(colors.scaffoldBackground)
     ) {
         val isLarge = maxWidth >= 960.dp
         val isWide = maxWidth >= 720.dp

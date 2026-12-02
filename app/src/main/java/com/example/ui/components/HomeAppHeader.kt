@@ -40,7 +40,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.theme.LocalAppColors
-import com.example.ui.theme.wavTapeOceanGlow
 import com.example.ui.util.landscapeSafeHorizontalPadding
 
 internal val TabHeaderBaseColor = Color(0xFF101013)
@@ -58,17 +57,13 @@ internal fun TabHeaderScaffold(
     content: @Composable (PaddingValues) -> Unit
 ) {
     val backdrop = rememberLiquidGlassBackdrop()
-    val colors = LocalAppColors.current
     Scaffold(modifier = modifier, containerColor = Color.Transparent,
         contentWindowInsets = WindowInsets(0.dp), topBar = {
             CompositionLocalProvider(LocalTabHeaderBackdrop provides backdrop, content = header)
         }) { insets ->
         Box(Modifier.fillMaxSize()
             .xtremeSharedBackdropSource(enabled = LocalVisualEffectsActive.current, backdrop = backdrop)
-            .background(colors.scaffoldBackground)) {
-            if (colors.tideglass) {
-                Spacer(Modifier.matchParentSize().padding(top = insets.calculateTopPadding()).wavTapeOceanGlow(colors.isDark))
-            }
+            .background(LocalAppColors.current.scaffoldBackground)) {
             content(insets)
         }
     }

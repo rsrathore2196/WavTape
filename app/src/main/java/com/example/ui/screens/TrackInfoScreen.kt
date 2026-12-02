@@ -1,7 +1,6 @@
 package com.example.ui.screens
 
 import com.example.ui.util.localizedCatalogText
-import com.example.ui.theme.appPageBackground
 
 import android.content.res.Configuration
 import androidx.compose.foundation.BorderStroke
@@ -191,7 +190,7 @@ fun TrackInfoScreen(
         state = listState,
         modifier = Modifier
             .fillMaxSize()
-            .appPageBackground(colors)
+            .background(colors.scaffoldBackground)
             .landscapeContentBounds(landscape)
             .testTag("track_info_screen")
             .bouncyOverscroll(),
@@ -651,7 +650,7 @@ private fun LandscapeTrackInfoLayout(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .appPageBackground(colors),
+            .background(colors.scaffoldBackground),
         contentAlignment = Alignment.TopCenter
     ) {
         BoxWithConstraints(
