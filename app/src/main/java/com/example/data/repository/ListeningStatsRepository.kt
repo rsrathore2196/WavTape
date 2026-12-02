@@ -375,26 +375,23 @@ class ListeningStatsRepository internal constructor(context: Context, suppliedDa
         }
     }
 
-    internal suspend fun pulseReplayRaw(year: Int): PulseReplayRaw = withContext(AppDispatchers.Database) {
+    internal suspend fun pulseReplayRaw(month: java.time.YearMonth): PulseReplayRaw = withContext(AppDispatchers.Database) {
         val zone = java.time.ZoneId.systemDefault()
-        val yearStart = "$year-01-01"
-        val yearEnd = "${year + 1}-01-01"
-        val yearStartMs = LocalDate.of(year, 1, 1).atStartOfDay(zone).toInstant().toEpochMilli()
-        val yearEndMs = LocalDate.of(year + 1, 1, 1).atStartOfDay(zone).toInstant().toEpochMilli()
+        val startDate = month.atDay(1)
+        val endDate = month.plusMonths(1).atDay(1)
+        val startMs = startDate.atStartOfDay(zone).toInstant().toEpochMilli()
+        val endMs = endDate.atStartOfDay(zone).toInstant().toEpochMilli()
         database.withTransaction {
             val dao = database.listeningStatsDao()
-            var songs = dao.range("song", 10, yearStart, yearEnd)
-            var artists = dao.range("artist", 10, yearStart, yearEnd)
-            var daily = dao.dailySongs(yearStart, yearEnd)
-            var occurrences = database.listeningEventDao().getPulseOccurrences(yearStartMs, yearEndMs, limit = 2000)
-            if (songs.isEmpty() && artists.isEmpty()) {
-                val (lifeStart, lifeEnd) = ListeningPeriod.LIFETIME.bounds(dateProvider())
-                songs = dao.range("song", lifeStart.length, lifeStart, lifeEnd)
-                artists = dao.range("artist", lifeStart.length, lifeStart, lifeEnd)
-                daily = dao.dailySongs("0000-01-01", "9999-12-31")
-                occurrences = database.listeningEventDao().getPulseOccurrences(0L, Long.MAX_VALUE, limit = 2000)
-            }
-            val trackIds = (songs.map { it.trackId } + occurrences.map { it.trackId })
+            val start = startDate.toString()
+            val end = endDate.toString()
+            val monthlySongs = dao.range("song", 7, month.toString(), month.plusMonths(1).toString())
+            val monthlyArtists = dao.range("artist", 7, month.toString(), month.plusMonths(1).toString())
+            val daily = dao.dailySongs(start, end)
+            val songs = monthlySongs.ifEmpty { daily }
+            val artists = monthlyArtists.ifEmpty { dao.range("artist", 10, start, end) }
+            val occurrences = database.listeningEventDao().getPulseOccurrences(startMs, endMs, limit = 2000)
+            val trackIds = (songs.map { it.trackId } + daily.map { it.trackId } + occurrences.map { it.trackId })
                 .filter { it.isNotBlank() }
                 .distinct()
                 .take(400)
@@ -402,7 +399,7 @@ class ListeningStatsRepository internal constructor(context: Context, suppliedDa
                 trackIds.chunked(200).flatMap { database.musicDao().getTracksByIds(it) }
             }
             PulseReplayRaw(
-                year = year,
+                year = month.year,
                 songs = songs,
                 artists = artists,
                 dailySongs = daily,

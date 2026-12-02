@@ -94,6 +94,17 @@ class AiRecommendationPolicyTest {
         assertEquals(listOf(cover), moodAlbumCoverUrls(listOf(videoImage, track, track)))
     }
 
+    @Test fun sparseMoodWarmupKeepsThreeDistinctVerifiedAlbumCoversEvenWithDuplicates() {
+        val tracks = (0..4).map { index ->
+            numberedSong(index).copy(coverUrl = "https://lh3.googleusercontent.com/cover-$index=w240-h240")
+        }
+        val sameAlbum = tracks[1].copy(coverUrl = tracks[0].coverUrl)
+        val videoCover = tracks[2].copy(coverUrl = "https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg")
+        val candidates = listOf(tracks[0], sameAlbum, videoCover, tracks[3], tracks[4])
+        assertEquals(listOf(tracks[0], tracks[3], tracks[4]), moodArtworkStarters(candidates))
+        assertEquals(3, moodAlbumCoverUrls(moodArtworkStarters(candidates)).size)
+    }
+
     @Test fun moodStartersRestoreAcrossProcessAndExpireWithinTheirProfileScope() = runTest {
         val track = song("yt_abcdefghijk", "Quiet Night", "Example Artist").copy(audioUrl = "https://example.test/signed")
         val root = directory.newFolder("starters")

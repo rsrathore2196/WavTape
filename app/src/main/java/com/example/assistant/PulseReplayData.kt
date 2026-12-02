@@ -43,7 +43,8 @@ internal data class PulseReplayAlbum(
     val title: String,
     val artist: String,
     val coverUrl: String,
-    val listenedMs: Long
+    val listenedMs: Long,
+    val trackId: String = ""
 )
 
 internal data class PulseReplayPeakDay(
@@ -89,22 +90,34 @@ internal data class PulseReplaySnapshot(
     val hasData: Boolean
         get() = totalMillis > 0L || totalPlays > 0L || topSongs.isNotEmpty() || topArtists.isNotEmpty()
 
-    val shortYear: String
-        get() = (year % 100).toString().padStart(2, '0')
+    val month: YearMonth get() = YearMonth.parse(snapshotMonth)
+    val monthLabel: String get() = month.month.getDisplayName(TextStyle.FULL, Locale.getDefault())
+    val periodLabel: String get() = month.format(DateTimeFormatter.ofPattern("MMM yyyy", Locale.getDefault()))
+}
+
+/** Monday-to-Sunday weeks, including partial weeks at either edge of the month. */
+internal fun replayMonthWeeks(month: YearMonth): List<List<LocalDate?>> {
+    val first = month.atDay(1)
+    val offset = first.dayOfWeek.value - 1
+    val weeks = (offset + month.lengthOfMonth() + 6) / 7
+    return List(weeks) { week -> List(7) { weekday ->
+        val day = week * 7 + weekday - offset + 1
+        day.takeIf { it in 1..month.lengthOfMonth() }?.let(month::atDay)
+    } }
 }
 
 /**
  * Builds and persists the monthly Pulse Replay snapshot derived from local Listening Stats.
- * Refreshes automatically on the 1st of every month (and on first open if empty).
+ * Refreshes daily from the active calendar month.
  */
 internal object PulseReplayStore {
-    private const val SNAPSHOT_FILE = "pulse_replay_monthly_v1.json"
+    private const val SNAPSHOT_FILE = "pulse_replay_monthly_v2.json"
 
     fun monthlyScheduleLabels(today: LocalDate = LocalDate.now()): Pair<String, String> {
         val locale = Locale.getDefault()
         val currentMonthShort = today.month.getDisplayName(TextStyle.SHORT, locale)
         val nextMonthShort = today.plusMonths(1).month.getDisplayName(TextStyle.SHORT, locale)
-        return "Updated $currentMonthShort 1" to "Next update $nextMonthShort 1"
+        return "Updated $currentMonthShort ${today.dayOfMonth}" to "Next month $nextMonthShort 1"
     }
 
     suspend fun loadOrRefresh(
@@ -114,13 +127,12 @@ internal object PulseReplayStore {
         today: LocalDate = LocalDate.now()
     ): PulseReplaySnapshot = withContext(AppDispatchers.Io) {
         val monthKey = YearMonth.from(today).toString()
-        val firstOfMonthEpoch = today.withDayOfMonth(1).toEpochDay()
         val file = File(context.applicationContext.noBackupFilesDir, SNAPSHOT_FILE)
 
         val cached = if (!forceRefresh) readSnapshot(file) else null
         val cacheValid = cached != null &&
             cached.snapshotMonth == monthKey &&
-            cached.builtOnEpochDay >= firstOfMonthEpoch &&
+            cached.builtOnEpochDay == today.toEpochDay() &&
             cached.hasData
 
         if (cacheValid) {
@@ -131,7 +143,7 @@ internal object PulseReplayStore {
             )
         }
 
-        val raw = repository.pulseReplayRaw(today.year)
+        val raw = repository.pulseReplayRaw(YearMonth.from(today))
         val built = withContext(AppDispatchers.CpuBounded) {
             buildSnapshot(raw, today)
         }
@@ -163,7 +175,8 @@ internal object PulseReplayStore {
             .map { group ->
                 group.first().copy(
                     listenedMs = group.sumOf { it.listenedMs },
-                    plays = group.sumOf { it.plays }
+                    plays = group.sumOf { it.plays },
+                    coverUrl = group.firstOrNull { it.coverUrl.isNotBlank() }?.coverUrl.orEmpty()
                 )
             }
             .filter { it.listenedMs > 0L || it.plays > 0L }
@@ -177,6 +190,7 @@ internal object PulseReplayStore {
         val topSongs = topSongRows.take(5).map { row ->
             val saved = raw.tracksById[row.trackId]
             val resolvedCover = row.coverUrl.ifBlank { saved?.coverUrl.orEmpty() }
+                .ifBlank { mergedSongRows.firstOrNull { it.identity == row.identity }?.coverUrl.orEmpty() }
             val resolvedAlbum = saved?.album?.takeIf { it.isNotBlank() }.orEmpty()
             PulseReplayTrack(
                 trackId = row.trackId,
@@ -246,17 +260,21 @@ internal object PulseReplayStore {
                     title = albumTitle,
                     artist = row.artist.ifBlank { saved?.artist.orEmpty() },
                     coverUrl = cover,
-                    listenedMs = row.listenedMs
+                    listenedMs = row.listenedMs,
+                    trackId = row.trackId
                 )
             } else {
                 existing.listenedMs += row.listenedMs
-                if (existing.coverUrl.isBlank() && cover.isNotBlank()) existing.coverUrl = cover
+                if (existing.coverUrl.isBlank() && cover.isNotBlank()) {
+                    existing.coverUrl = cover
+                    existing.trackId = row.trackId
+                }
             }
         }
         val topAlbums = albumTotals.values
             .sortedByDescending { it.listenedMs }
             .take(5)
-            .map { PulseReplayAlbum(it.title, it.artist, it.coverUrl, it.listenedMs) }
+            .map { PulseReplayAlbum(it.title, it.artist, it.coverUrl, it.listenedMs, it.trackId) }
 
         // Build daily heatmap map & biggest day + top track on that day.
         val dailyTotals = LinkedHashMap<String, Long>()
@@ -390,7 +408,8 @@ internal object PulseReplayStore {
         val title: String,
         val artist: String,
         var coverUrl: String,
-        var listenedMs: Long
+        var listenedMs: Long,
+        var trackId: String
     )
 
     private fun formatHour12(hour24: Int): String = when {
@@ -480,6 +499,7 @@ internal object PulseReplayStore {
                             put("artist", alb.artist)
                             put("coverUrl", alb.coverUrl)
                             put("listenedMs", alb.listenedMs)
+                            put("trackId", alb.trackId)
                         })
                     }
                 })
@@ -563,7 +583,8 @@ internal object PulseReplayStore {
                     title = o.optString("title"),
                     artist = o.optString("artist"),
                     coverUrl = o.optString("coverUrl"),
-                    listenedMs = o.optLong("listenedMs")
+                    listenedMs = o.optLong("listenedMs"),
+                    trackId = o.optString("trackId")
                 )
             }
         }.orEmpty()

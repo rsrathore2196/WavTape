@@ -2,17 +2,14 @@ package com.example.ui.util
 
 import android.content.Context
 import android.graphics.*
-import android.graphics.drawable.BitmapDrawable
 import android.text.TextPaint
 import android.text.TextUtils
 import androidx.core.graphics.ColorUtils
-import coil.imageLoader
-import coil.request.ImageRequest
-import coil.request.SuccessResult
 import com.example.R
 import com.example.assistant.PulseReplaySnapshot
+import com.example.data.model.MusicTrack
+import com.example.data.repository.ArtistPhotoRepository
 import com.example.performance.AppDispatchers
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -26,31 +23,21 @@ internal object PulseReplayShareImage {
     private val bold by lazy { Typeface.create("sans-serif", Typeface.BOLD) }
 
     suspend fun create(context: Context, snapshot: PulseReplaySnapshot): File = withContext(AppDispatchers.Io) {
-        val topArtistUrl = snapshot.topArtists.firstOrNull()?.imageUrl
-            ?.takeIf { it.isNotBlank() }
-            ?: snapshot.topSongs.firstOrNull()?.coverUrl.orEmpty()
-
-        val artistBitmap: Bitmap? = if (topArtistUrl.isNotBlank()) {
-            withTimeoutOrNull(2_000L) {
-                try {
-                    val result = context.imageLoader.execute(
-                        ImageRequest.Builder(context)
-                            .data(providerArtworkUrl(topArtistUrl, 360))
-                            .size(360)
-                            .allowHardware(false)
-                            .interceptorDispatcher(AppDispatchers.Io)
-                            .fetcherDispatcher(AppDispatchers.Io)
-                            .decoderDispatcher(AppDispatchers.CpuBounded)
-                            .build()
-                    )
-                    ((result as? SuccessResult)?.drawable as? BitmapDrawable)?.bitmap
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    null
+        val artistBitmap = withTimeoutOrNull(10_000L) {
+            val winner = snapshot.topArtists.firstOrNull()
+            val portrait = winner?.let { artist ->
+                loadListeningArtwork(context, artist.imageUrl, 360) ?: run {
+                    val cached = ArtistPhotoRepository.cachedArtist(artist.name)
+                    val reference = cached.copy(id = artist.artistId.ifBlank { cached.id })
+                    val url = listeningArtistPhotoUrl(context, reference, artist.imageUrl)
+                    loadListeningArtwork(context, url.orEmpty(), 360)
                 }
             }
-        } else null
+            portrait ?: snapshot.topSongs.firstOrNull()?.let { song ->
+                loadListeningArtwork(context, song.coverUrl, 360,
+                    MusicTrack(song.trackId, song.title, song.artist, song.album, 0, song.coverUrl, ""))
+            }
+        }
 
         ensureActive()
         var bitmap: Bitmap? = null
@@ -60,7 +47,7 @@ internal object PulseReplayShareImage {
                 bitmap = renderSummary(context, snapshot, artistBitmap)
             }
             val dir = File(context.cacheDir, "listening-stats").apply { check(isDirectory || mkdirs()) }
-            file = File.createTempFile("WavTape-PulseReplay-${snapshot.year}-", ".png", dir)
+            file = File.createTempFile("WavTape-PulseReplay-${snapshot.snapshotMonth}-", ".png", dir)
             file.outputStream().use {
                 check(checkNotNull(bitmap).compress(Bitmap.CompressFormat.PNG, 100, it)) {
                     "Pulse Replay image could not be saved"
@@ -112,11 +99,11 @@ internal object PulseReplayShareImage {
         )
         canvas.drawRect(0f, 0f, 720f, 1280f, paint)
 
-        // Top bar: "Pulse Replay 'XX" on left, WavTape lockup on right.
-        canvas.drawLabel("Pulse Replay '${snapshot.shortYear}", 48f, 98f, 22f, 340f, Color.WHITE, bold = true)
+        // Month label on the left, WavTape lockup on the right.
+        canvas.drawLabel("Pulse Replay · ${snapshot.periodLabel}", 48f, 98f, 22f, 340f, Color.WHITE, bold = true)
         drawLockup(canvas, context)
 
-        // Hero row: circular top artist avatar + "Your <Year>" stacked title.
+        // Hero row with the top artist portrait and current month.
         val cx = 148f
         val cy = 278f
         val r = 92f
@@ -147,7 +134,7 @@ internal object PulseReplayShareImage {
         canvas.restore()
 
         canvas.drawLabel("Your", 282f, 260f, 58f, 390f, Color.WHITE, bold = true)
-        canvas.drawLabel(snapshot.year.toString(), 282f, 336f, 76f, 390f, Color.rgb(112, 232, 255), bold = true)
+        canvas.drawLabel(snapshot.monthLabel, 282f, 336f, 56f, 390f, Color.rgb(112, 232, 255), bold = true)
 
         // Subtle divider line
         paint.color = ColorUtils.setAlphaComponent(Color.WHITE, 32)

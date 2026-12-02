@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.ui.util.LocalArtworkRequestsActive
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -95,7 +96,7 @@ internal fun PulseReplayDialog(
     var isMuted by remember { mutableStateOf(false) }
     var isSharing by remember { mutableStateOf(false) }
 
-    // Load or refresh the monthly snapshot (auto-updates on the 1st of every month).
+    // Load the current calendar month’s listening history.
     LaunchedEffect(repository) {
         loading = true
         val startMs = System.currentTimeMillis()
@@ -238,7 +239,7 @@ internal fun PulseReplayDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false
+            decorFitsSystemWindows = true
         )
     ) {
         BackHandler(onBack = onDismiss)
@@ -339,7 +340,7 @@ internal fun PulseReplayStory(
                 if (!inlineControls) ReplayProgress(slides.size, loading, activeIndex, progress)
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Pulse Replay '${snapshot?.shortYear ?: (java.time.LocalDate.now().year % 100)}",
+                    Text(snapshot?.let { "Pulse Replay · ${it.periodLabel}" } ?: "Pulse Replay",
                         color = Color.White.copy(alpha = .92f), fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
                         maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                     Image(painterResource(R.drawable.wavtape_lockup), "WavTape", contentScale = ContentScale.Fit,
@@ -353,7 +354,7 @@ internal fun PulseReplayStory(
                 when {
                     loading -> PulseReplayLoadingSlide()
                     snapshot == null || !snapshot.hasData || slides.isEmpty() ->
-                        PulseReplayEmptyState(snapshot?.nextUpdateLabel ?: "Updates on the 1st of every month")
+                        PulseReplayEmptyState(snapshot?.nextUpdateLabel ?: "For this month")
                     else -> {
                         AnimatedContent(
                             targetState = slides.getOrNull(activeIndex),
@@ -364,7 +365,9 @@ internal fun PulseReplayStory(
                             },
                             label = "pulse_replay_slide_content"
                         ) { slide ->
-                            ReplayStoryViewport(slide, snapshot, paused)
+                            CompositionLocalProvider(LocalArtworkRequestsActive provides true) {
+                                ReplayStoryViewport(slide, snapshot, paused)
+                            }
                         }
                     }
                 }
@@ -427,6 +430,11 @@ private fun ReplayStoryViewport(slide: PulseReplaySlide?, snapshot: PulseReplayS
             val wide = maxWidth >= 460.dp && compact
             Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).testTag("pulse_replay_story_scroll")) {
                 SummaryReplaySlide(snapshot, compact, wide, Modifier.heightIn(min = viewportHeight))
+            }
+        } else if (slide == PulseReplaySlide.BIGGEST_DAY && snapshot.peakDay != null) {
+            val viewportHeight = maxHeight
+            Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).testTag("pulse_replay_story_scroll")) {
+                BiggestDayReplaySlide(snapshot, snapshot.peakDay, compact, Modifier.heightIn(min = viewportHeight))
             }
         } else {
             val textAllowance = ((LocalDensity.current.fontScale - 1f).coerceAtLeast(0f) * 190).dp
@@ -494,7 +502,7 @@ private fun PulseReplayEmptyState(updatedLabel: String) {
         )
         Spacer(Modifier.height(10.dp))
         Text(
-            text = "Play a few songs in WavTape to unlock your animated listening story. Pulse Replay updates automatically on the 1st of every month.",
+            text = "Play a few songs in WavTape to unlock your animated listening story. Start listening to build this month’s Replay.",
             color = Color.White.copy(alpha = 0.80f),
             fontSize = 15.sp,
             lineHeight = 22.sp,

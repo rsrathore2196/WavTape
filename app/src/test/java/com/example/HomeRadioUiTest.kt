@@ -80,6 +80,9 @@ class HomeRadioUiTest {
         repeat(3) { index ->
             compose.onNodeWithTag("mood_radio_love_cover_$index", useUnmergedTree = true).assertIsDisplayed()
         }
+        val loveCard = compose.onNodeWithTag("mood_radio_love").fetchSemanticsNode().boundsInRoot
+        val loveTitle = compose.onNodeWithText("Love", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        assertEquals(loveCard.center.x, loveTitle.center.x, 1f)
         compose.onNodeWithTag("mood_radio_energetic_cover_0", useUnmergedTree = true).assertDoesNotExist()
         assertEquals(12, MoodRadio.entries.size)
         MoodRadio.entries.forEachIndexed { i, mood ->

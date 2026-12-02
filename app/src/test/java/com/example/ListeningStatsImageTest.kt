@@ -12,6 +12,8 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.ListeningPeriod
 import com.example.data.local.ListeningTotal
+import com.example.data.local.MusicDatabase
+import com.example.data.local.TrackEntity
 import com.example.data.repository.ListeningSummary
 import com.example.ui.util.*
 import coil.Coil
@@ -271,7 +273,7 @@ class ListeningStatsImageTest {
         }
     }
 
-    @Test fun generationLoadsRealArtworkOffMainAndReusesTheAppsImageCache() {
+    @Test fun generationRecoversSavedArtworkForBlankHistoryAndReusesTheAppsImageCache() {
         val previous = Coil.imageLoader(context)
         val fetches = AtomicInteger()
         val fetchedOnMain = AtomicBoolean()
@@ -286,7 +288,11 @@ class ListeningStatsImageTest {
             })
         }.build()
         Coil.setImageLoader(loader)
-        val row = song(1).copy(coverUrl = "https://art.test/the-actual-cover.png")
+        val row = song(1)
+        runBlocking {
+            MusicDatabase.getDatabase(context).musicDao().insertOrUpdateTrack(
+                TrackEntity.fromMusicTrack(row.track().copy(coverUrl = "https://art.test/the-actual-cover.png")))
+        }
         val request = ListeningStatsImageRequest(ListeningSummary(60_000, 2, listOf(row), emptyList()),
             ListeningPeriod.WEEKLY, Color.CYAN)
         fun generate(): File {

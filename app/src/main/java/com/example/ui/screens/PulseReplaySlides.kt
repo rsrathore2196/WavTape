@@ -37,6 +37,16 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.example.data.model.MusicTrack
+import com.example.data.repository.CatalogArtist
+import com.example.data.repository.ArtistPhotoRepository
+import com.example.ui.util.LocalArtworkRequestsActive
+import com.example.ui.util.listeningCoverUrl
+import com.example.ui.util.listeningArtistPhotoUrl
+import com.example.ui.util.youtubeArtworkAlternatives
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import com.example.assistant.PulseReplayAlbum
 import com.example.assistant.PulseReplayArtist
 import com.example.assistant.PulseReplayPeakDay
@@ -45,8 +55,8 @@ import com.example.assistant.PulseReplaySnapshot
 import com.example.assistant.PulseReplayTrack
 import com.example.ui.util.rememberOptimizedImageRequest
 import kotlinx.coroutines.delay
-import java.time.LocalDate
-import java.time.YearMonth
+import java.time.DayOfWeek
+import java.time.format.TextStyle
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.cos
@@ -215,7 +225,7 @@ internal fun CoverReplaySlide(
     modifier: Modifier = Modifier
 ) {
     val reveal = remember { Animatable(0f) }
-    val yearScale = remember { Animatable(0.76f) }
+    val monthScale = remember { Animatable(0.76f) }
     val subAlpha = remember { Animatable(0f) }
     val drift = rememberInfiniteTransition(label = "collage_drift")
     val shiftX by drift.animateFloat(
@@ -228,14 +238,15 @@ internal fun CoverReplaySlide(
     LaunchedEffect(Unit) {
         reveal.animateTo(1f, tween(650, easing = FastOutSlowInEasing))
         delay(220)
-        yearScale.animateTo(1f, spring(dampingRatio = 0.62f, stiffness = 260f))
+        monthScale.animateTo(1f, spring(dampingRatio = 0.62f, stiffness = 260f))
         delay(180)
         subAlpha.animateTo(1f, tween(500))
     }
 
-    val covers = remember(snapshot.collageArtworkUrls) {
-        val base = snapshot.collageArtworkUrls
-        if (base.isEmpty()) List(12) { "" } else List(15) { base[it % base.size] }
+    val covers = remember(snapshot) {
+        val base = snapshot.collageArtworkUrls.map { url -> url to snapshot.topSongs.find { it.coverUrl == url } } +
+            snapshot.topSongs.filter { it.coverUrl.isBlank() }.map { "" to it }
+        if (base.isEmpty()) List(12) { "" to null } else List(15) { base[it % base.size] }
     }
 
     Box(modifier = modifier.fillMaxSize().testTag("pulse_replay_slide_cover")) {
@@ -260,7 +271,7 @@ internal fun CoverReplaySlide(
                         modifier = Modifier.graphicsLayer { translationX = shiftX * dir },
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        rowUrls.forEach { url ->
+                        rowUrls.forEach { (url, song) ->
                             Box(
                                 modifier = Modifier
                                     .size(if (isCompactHeight) 62.dp else 94.dp)
@@ -268,16 +279,8 @@ internal fun CoverReplaySlide(
                                     .background(Color.White.copy(alpha = 0.12f)),
                                 contentAlignment = Alignment.Center
                             ) {
-                                if (url.isNotBlank()) {
-                                    AsyncImage(
-                                        model = rememberOptimizedImageRequest(url, targetSize = 240),
-                                        contentDescription = null,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                } else {
-                                    Icon(Icons.Rounded.MusicNote, null, tint = Color.White.copy(alpha = 0.45f))
-                                }
+                                Icon(Icons.Rounded.MusicNote, null, tint = Color.White.copy(alpha = 0.45f))
+                                ReplayArtworkImage(url, 240, song?.let(::replayTrack))
                             }
                         }
                     }
@@ -299,7 +302,7 @@ internal fun CoverReplaySlide(
                 }
             ) {
                 Text(
-                    text = "Your ${snapshot.year} in\nWavTape",
+                    text = "Your month in\nWavTape",
                     color = Color.White,
                     fontSize = if (isCompactHeight) 28.sp else 36.sp,
                     lineHeight = if (isCompactHeight) 32.sp else 42.sp,
@@ -313,13 +316,14 @@ internal fun CoverReplaySlide(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = snapshot.year.toString(),
+                    text = snapshot.monthLabel,
                     color = Color.White,
-                    fontSize = if (isCompactHeight) 72.sp else 104.sp,
+                    fontSize = if (isCompactHeight) 42.sp else 58.sp,
+                    lineHeight = if (isCompactHeight) 46.sp else 62.sp,
                     fontWeight = FontWeight.Black,
                     letterSpacing = (-3).sp,
                     modifier = Modifier
-                        .scale(yearScale.value)
+                        .scale(monthScale.value)
                         .alpha(reveal.value)
                 )
             }
@@ -398,7 +402,7 @@ internal fun MinutesReplaySlide(
             verticalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                text = "This year you listened\nfor",
+                text = "This month you listened\nfor",
                 color = Color.White,
                 fontSize = if (isCompactHeight) 26.sp else 34.sp,
                 lineHeight = if (isCompactHeight) 30.sp else 40.sp,
@@ -455,7 +459,7 @@ internal fun MinutesReplaySlide(
     }
 }
 
-/** Slide 2: Biggest day + full 12-month calendar heatmap (J..D) with pulsing peak ripple + "Mostly <Track>". */
+/** Slide 2: Biggest day and the month’s listening calendar. */
 @Composable
 internal fun BiggestDayReplaySlide(
     snapshot: PulseReplaySnapshot,
@@ -481,19 +485,16 @@ internal fun BiggestDayReplaySlide(
         footerAnim.animateTo(1f, tween(450))
     }
 
-    val peakDate = remember(peakDay.dateIso) { runCatching { LocalDate.parse(peakDay.dateIso) }.getOrNull() }
-    val peakMonthIdx = (peakDate?.monthValue ?: 1) - 1
-    val peakDayIdx = (peakDate?.dayOfMonth ?: 1) - 1
+    val weeks = remember(snapshot.snapshotMonth) { com.example.assistant.replayMonthWeeks(snapshot.month) }
     val maxDayMs = remember(snapshot.dailyMillis) { (snapshot.dailyMillis.values.maxOrNull() ?: 1L).coerceAtLeast(1L) }
     val dayMinutes = (peakDay.listenedMs / 60_000.0).roundToInt().coerceAtLeast(1)
-    val monthLetters = listOf("J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D")
 
     Column(
         modifier = modifier
-            .fillMaxSize()
+            .fillMaxWidth()
             .padding(horizontal = 24.dp, vertical = if (isCompactHeight) 6.dp else 18.dp)
             .testTag("pulse_replay_slide_biggest_day"),
-        verticalArrangement = Arrangement.SpaceBetween
+        verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 12.dp else 26.dp, Alignment.CenterVertically)
     ) {
         Column {
             Text(
@@ -528,84 +529,44 @@ internal fun BiggestDayReplaySlide(
             }
         }
 
-        // Full 12-month heatmap grid (J..D rows x 31 day cells)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(if (isCompactHeight) 118.dp else 186.dp)
-                .alpha(gridAnim.value),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(
-                modifier = Modifier.fillMaxHeight().width(16.dp),
-                verticalArrangement = Arrangement.SpaceBetween
-            ) {
-                monthLetters.forEach { letter ->
-                    Text(
-                        text = letter,
-                        color = Color.White.copy(alpha = 0.50f),
-                        fontSize = if (isCompactHeight) 8.sp else 10.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        textAlign = TextAlign.Center
-                    )
+        Column(Modifier.fillMaxWidth().alpha(gridAnim.value), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Spacer(Modifier.width(58.dp))
+                DayOfWeek.entries.forEach { weekday ->
+                    Text(weekday.getDisplayName(TextStyle.NARROW, Locale.getDefault()),
+                        modifier = Modifier.weight(1f), color = Color.White.copy(alpha = .68f),
+                        fontSize = 11.sp, textAlign = TextAlign.Center)
                 }
             }
-            Spacer(Modifier.width(8.dp))
-            Canvas(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                val rows = 12
-                val cols = 31
-                val cellGapX = 3.dp.toPx()
-                val cellGapY = 3.dp.toPx()
-                val cellW = ((size.width - cellGapX * (cols - 1)) / cols).coerceAtLeast(2f)
-                val cellH = ((size.height - cellGapY * (rows - 1)) / rows).coerceAtLeast(2f)
-                val cellSize = minOf(cellW, cellH)
-                val stepX = (size.width - cellSize) / (cols - 1).coerceAtLeast(1)
-                val stepY = (size.height - cellSize) / (rows - 1).coerceAtLeast(1)
-                val corner = CornerRadius(cellSize * 0.25f)
-
-                var peakCenter = Offset.Zero
-                for (m in 0 until rows) {
-                    val daysInMonth = runCatching { YearMonth.of(snapshot.year, m + 1).lengthOfMonth() }.getOrDefault(31)
-                    for (d in 0 until daysInMonth) {
-                        val key = String.format(Locale.ROOT, "%04d-%02d-%02d", snapshot.year, m + 1, d + 1)
-                        val ms = snapshot.dailyMillis[key] ?: 0L
-                        val x = d * stepX
-                        val y = m * stepY
-                        val isPeak = m == peakMonthIdx && d == peakDayIdx
-                        val cellColor = when {
-                            isPeak -> Color.White
-                            ms > 0L -> {
-                                val intensity = (ms.toFloat() / maxDayMs.toFloat()).coerceIn(0.28f, 0.92f)
-                                PulseIce.copy(alpha = intensity)
+            weeks.forEachIndexed { index, week ->
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Week ${index + 1}", modifier = Modifier.width(58.dp), color = Color.White.copy(alpha = .68f),
+                        fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    week.forEach { date ->
+                        val ms = date?.let { snapshot.dailyMillis[it.toString()] } ?: 0L
+                        val peak = date?.toString() == peakDay.dateIso
+                        Box(Modifier.weight(1f).height(if (isCompactHeight) 19.dp else 23.dp),
+                            contentAlignment = Alignment.Center) {
+                            if (date != null) Canvas(Modifier.size(if (isCompactHeight) 12.dp else 15.dp).semantics {
+                                val minutes = (ms / 60_000.0).roundToInt()
+                                val day = date.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.getDefault())
+                                contentDescription = "$day ${date.dayOfMonth}, $minutes minutes listened" +
+                                    if (peak) ", most listened day" else ""
+                            }) {
+                                val fill = when {
+                                    peak -> Color.White
+                                    ms > 0 -> PulseIce.copy(alpha = (ms.toFloat() / maxDayMs).coerceIn(.28f, .92f))
+                                    else -> Color.White.copy(alpha = .14f)
+                                }
+                                drawRoundRect(fill, cornerRadius = CornerRadius(size.minDimension * .25f))
+                                if (peak) drawCircle(
+                                    Color.White.copy(alpha = (1f - ripple) * .45f),
+                                    radius = size.minDimension * (.6f + ripple),
+                                    style = Stroke(width = 1.4.dp.toPx())
+                                )
                             }
-                            else -> Color.White.copy(alpha = 0.14f)
-                        }
-                        drawRoundRect(
-                            color = cellColor,
-                            topLeft = Offset(x, y),
-                            size = Size(cellSize, cellSize),
-                            cornerRadius = corner
-                        )
-                        if (isPeak) {
-                            peakCenter = Offset(x + cellSize / 2f, y + cellSize / 2f)
                         }
                     }
-                }
-                if (peakCenter != Offset.Zero) {
-                    val r1 = cellSize * 0.9f + ripple * 42.dp.toPx()
-                    val r2 = cellSize * 0.9f + ((ripple + 0.45f) % 1f) * 42.dp.toPx()
-                    drawCircle(
-                        color = Color.White.copy(alpha = (1f - ripple) * 0.45f),
-                        radius = r1,
-                        center = peakCenter,
-                        style = Stroke(width = 1.4.dp.toPx())
-                    )
-                    drawCircle(
-                        color = PulseIce.copy(alpha = (1f - ((ripple + 0.45f) % 1f)) * 0.35f),
-                        radius = r2,
-                        center = peakCenter,
-                        style = Stroke(width = 1.2.dp.toPx())
-                    )
                 }
             }
         }
@@ -613,7 +574,6 @@ internal fun BiggestDayReplaySlide(
         // Bottom callout: "X minutes of music in one day" + cover + "Mostly <Song>"
         Column(
             modifier = Modifier
-                .padding(bottom = if (isCompactHeight) 6.dp else 44.dp)
                 .alpha(footerAnim.value),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -630,6 +590,7 @@ internal fun BiggestDayReplaySlide(
                 ) {
                     ReplayArtworkThumb(
                         url = peakDay.topTrackCoverUrl,
+                        track = MusicTrack(peakDay.topTrackId, peakDay.topTrackTitle, "", "", 0, peakDay.topTrackCoverUrl, ""),
                         size = 44.dp,
                         circular = false
                     )
@@ -779,7 +740,7 @@ internal fun TopGenresReplaySlide(
         verticalArrangement = Arrangement.SpaceBetween
     ) {
         Text(
-            text = "Your sound this year",
+            text = "Your sound this month",
             color = Color.White,
             fontSize = if (isCompactHeight) 26.sp else 32.sp,
             fontWeight = FontWeight.ExtraBold,
@@ -895,7 +856,7 @@ internal fun TopArtistRevealSlide(
             verticalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                text = "Your top artist this\nyear was...",
+                text = "Your top artist this\nmonth was...",
                 color = Color.White,
                 fontSize = if (isCompactHeight) 26.sp else 34.sp,
                 lineHeight = if (isCompactHeight) 30.sp else 40.sp,
@@ -921,6 +882,7 @@ internal fun TopArtistRevealSlide(
                 } else if (revealed) {
                     ReplayArtworkThumb(
                         url = winner.imageUrl,
+                        artist = replayArtist(winner),
                         size = if (isCompactHeight) 142.dp else 212.dp,
                         circular = true,
                         modifier = Modifier
@@ -1010,6 +972,7 @@ internal fun TopArtistsListSlide(
                     )
                     ReplayArtworkThumb(
                         url = artist.imageUrl,
+                        artist = replayArtist(artist),
                         size = when {
                             isFirst && isCompactHeight -> 48.dp
                             isFirst -> 68.dp
@@ -1086,7 +1049,7 @@ internal fun TopSongRevealSlide(
             verticalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                text = "And your song of the\nyear...",
+                text = "And your song of the\nmonth...",
                 color = Color.White,
                 fontSize = if (isCompactHeight) 26.sp else 34.sp,
                 lineHeight = if (isCompactHeight) 30.sp else 40.sp,
@@ -1121,6 +1084,7 @@ internal fun TopSongRevealSlide(
                     } else {
                         ReplayArtworkThumb(
                             url = song.coverUrl,
+                            track = replayTrack(song),
                             size = cardSize,
                             circular = false
                         )
@@ -1218,6 +1182,7 @@ internal fun RestOfTopSongsSlide(
                     )
                     ReplayArtworkThumb(
                         url = song.coverUrl,
+                            track = replayTrack(song),
                         size = when {
                             isLead && isCompactHeight -> 48.dp
                             isLead -> 66.dp
@@ -1304,6 +1269,7 @@ internal fun TopAlbumsSlide(
                     )
                     ReplayArtworkThumb(
                         url = album.coverUrl,
+                        track = MusicTrack(album.trackId, "", album.artist, album.title, 0, album.coverUrl, ""),
                         size = when {
                             isFirst && isCompactHeight -> 48.dp
                             isFirst -> 66.dp
@@ -1336,7 +1302,7 @@ internal fun TopAlbumsSlide(
     }
 }
 
-/** Slide 10: Discovery counters ("This year you explored" -> X songs, Y artists, Z albums). */
+/** Slide 10: Discovery counters ("This month you explored" -> X songs, Y artists, Z albums). */
 @Composable
 internal fun ExploredCountsSlide(
     snapshot: PulseReplaySnapshot,
@@ -1370,7 +1336,7 @@ internal fun ExploredCountsSlide(
         verticalArrangement = Arrangement.SpaceBetween
     ) {
         Text(
-            text = "This year you\nexplored",
+            text = "This month you\nexplored",
             color = Color.White,
             fontSize = if (isCompactHeight) 26.sp else 34.sp,
             lineHeight = if (isCompactHeight) 30.sp else 40.sp,
@@ -1457,14 +1423,15 @@ internal fun SummaryReplaySlide(
         footerAnim.animateTo(1f, tween(450, easing = FastOutSlowInEasing))
     }
 
-    val topArtistPhoto = snapshot.topArtists.firstOrNull()?.imageUrl?.takeIf(String::isNotBlank)
-        ?: snapshot.topSongs.firstOrNull()?.coverUrl.orEmpty()
+    val topArtist = snapshot.topArtists.firstOrNull()
+    val topSong = snapshot.topSongs.firstOrNull()
+    val topArtistPhoto = topArtist?.imageUrl?.takeIf(String::isNotBlank) ?: topSong?.coverUrl.orEmpty()
     val spacing = if (compact) 16.dp else 34.dp
     val layout = modifier.fillMaxWidth()
         .padding(horizontal = if (compact) 16.dp else 24.dp, vertical = 8.dp)
         .testTag("pulse_replay_slide_summary")
     val hero: @Composable () -> Unit = {
-        ReplaySummaryHero(snapshot.year, topArtistPhoto, compact, wide, Modifier.graphicsLayer {
+        ReplaySummaryHero(snapshot.monthLabel, topArtistPhoto, topArtist, topSong, compact, wide, Modifier.graphicsLayer {
             alpha = headerAnim.value
             translationY = (1f - headerAnim.value) * 18f
         })
@@ -1503,16 +1470,18 @@ internal fun SummaryReplaySlide(
 }
 
 @Composable
-private fun ReplaySummaryHero(year: Int, artwork: String, compact: Boolean, wide: Boolean, modifier: Modifier) {
+private fun ReplaySummaryHero(month: String, artwork: String, artist: PulseReplayArtist?, song: PulseReplayTrack?,
+    compact: Boolean, wide: Boolean, modifier: Modifier) {
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 18.dp)) {
         ReplayArtworkThumb(artwork, if (wide) 56.dp else if (compact) 74.dp else 112.dp, circular = true,
+            track = song?.let(::replayTrack), artist = artist?.let(::replayArtist),
             modifier = Modifier.border(2.dp, PulseIce.copy(alpha = .55f), CircleShape))
         Column(Modifier.weight(1f)) {
             Text("Your", color = Color.White, fontSize = if (compact) 27.sp else 42.sp,
                 lineHeight = if (compact) 29.sp else 44.sp, fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(year.toString(), color = PulseMint, fontSize = if (compact) 31.sp else 48.sp,
-                lineHeight = if (compact) 33.sp else 50.sp, fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(month, color = PulseMint, fontSize = if (compact) 27.sp else 40.sp,
+                lineHeight = if (compact) 29.sp else 43.sp, fontWeight = FontWeight.Black, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -1544,12 +1513,21 @@ private fun ReplaySummaryMetric(title: String, value: String, color: Color, comp
     }
 }
 
+private fun replayTrack(song: PulseReplayTrack) =
+    MusicTrack(song.trackId, song.title, song.artist, song.album, 0, song.coverUrl, "")
+
+private fun replayArtist(artist: PulseReplayArtist) = ArtistPhotoRepository.cachedArtist(artist.name).let {
+    it.copy(id = artist.artistId.ifBlank { it.id })
+}
+
 @Composable
 private fun ReplayArtworkThumb(
     url: String,
     size: Dp,
     circular: Boolean,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    track: MusicTrack? = null,
+    artist: CatalogArtist? = null
 ) {
     val shape = if (circular) CircleShape else RoundedCornerShape(12.dp)
     Box(
@@ -1565,13 +1543,33 @@ private fun ReplayArtworkThumb(
             tint = Color.White.copy(alpha = 0.55f),
             modifier = Modifier.size(size * 0.45f)
         )
-        if (url.isNotBlank()) {
-            AsyncImage(
-                model = rememberOptimizedImageRequest(url, targetSize = 360),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
-        }
+        ReplayArtworkImage(url, 360, track, artist)
+    }
+}
+
+@Composable
+private fun ReplayArtworkImage(url: String, targetSize: Int, track: MusicTrack? = null, artist: CatalogArtist? = null) {
+    val context = LocalContext.current
+    val active = LocalArtworkRequestsActive.current
+    var failed by remember(url, track?.id, artist?.id) { mutableStateOf(false) }
+    var replacement by remember(url, track?.id, artist?.id) { mutableStateOf<String?>(null) }
+    LaunchedEffect(active, url, track, artist, failed) {
+        if (!active || (!failed && url.isNotBlank())) return@LaunchedEffect
+        val portrait = artist?.let { listeningArtistPhotoUrl(context, it, url.takeIf { failed }.orEmpty()) }
+        replacement = portrait?.takeUnless { it == url }
+            ?: track?.takeIf { it.id.isNotBlank() }?.let {
+                listeningCoverUrl(it)?.takeUnless { cover -> cover == url }
+                    ?: youtubeArtworkAlternatives(it.id, emptyList()).firstOrNull { cover -> cover != url }
+            }
+    }
+    val image = replacement ?: url
+    if (image.isNotBlank()) {
+        AsyncImage(
+            model = rememberOptimizedImageRequest(image, targetSize = targetSize, track = track),
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            onError = { failed = true },
+            modifier = Modifier.fillMaxSize()
+        )
     }
 }

@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.ContentValues
 import android.content.Intent
 import android.graphics.*
-import android.graphics.drawable.BitmapDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -17,12 +16,10 @@ import android.text.StaticLayout
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.content.FileProvider
 import androidx.core.graphics.ColorUtils
-import coil.imageLoader
-import coil.request.ImageRequest
-import coil.request.SuccessResult
 import com.example.R
 import com.example.data.local.ListeningPeriod
 import com.example.data.local.ListeningTotal
+import com.example.data.local.MusicDatabase
 import com.example.data.repository.ArtistPhotoRepository
 import com.example.data.repository.ListeningSummary
 import com.example.performance.AppDispatchers
@@ -98,30 +95,38 @@ internal object ListeningStatsImage {
 
     suspend fun create(context: Context, request: ListeningStatsImageRequest, name: String): File = withContext(AppDispatchers.Io) {
         val images = ConcurrentHashMap<String, Bitmap>()
-        val sources = buildList {
-            request.summary.songs.take(5).forEach { add("song:" + it.identity to it.coverUrl) }
-            request.summary.artists.take(5).forEach { row ->
-                val cached = ArtistPhotoRepository.cachedArtist(row.artist)
-                val artist = if (cached.id.isBlank() && row.artistId.startsWith("UC")) cached.copy(id = row.artistId) else cached
-                ArtistPhotoRepository.initialPhoto(artist)?.let { add("artist:" + row.identity to it) }
-            }
-        }.filter { it.second.isNotBlank() }.distinctBy { it.first }
-        val permits = Semaphore(2)
-        // Reuse the existing provider URLs and Coil caches. A missing portrait never blocks sharing.
-        withTimeoutOrNull(2_500L) {
+        val songs = request.summary.songs.take(5)
+        val artists = request.summary.artists.take(5)
+        val trackIds = songs.map { it.trackId }.filter(String::isNotBlank).distinct()
+        val savedCovers = if (trackIds.isEmpty()) emptyMap() else try {
+            MusicDatabase.getDatabase(context).musicDao().getTracksByIds(trackIds).associate { it.id to it.coverUrl }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            emptyMap()
+        }
+        val permits = Semaphore(4)
+        // Spend the shared budget on both the top-ranked songs and portraits first.
+        withTimeoutOrNull(12_000L) {
             coroutineScope {
-                sources.forEach { (key, url) -> launch {
-                    permits.withPermit {
-                        try {
-                            val result = context.imageLoader.execute(ImageRequest.Builder(context)
-                                .data(providerArtworkUrl(url, 200)).size(200).allowHardware(false)
-                                .interceptorDispatcher(AppDispatchers.Io).fetcherDispatcher(AppDispatchers.Io)
-                                .decoderDispatcher(AppDispatchers.CpuBounded).build())
-                            ((result as? SuccessResult)?.drawable as? BitmapDrawable)?.bitmap?.let { images[key] = it }
-                        } catch (cancelled: CancellationException) { throw cancelled }
-                          catch (_: Exception) { /* Keep actual names/initials when artwork is unavailable. */ }
-                    }
-                } }
+                for (index in 0 until maxOf(songs.size, artists.size)) {
+                    songs.getOrNull(index)?.let { row -> launch {
+                        permits.withPermit {
+                            loadListeningArtwork(context, row.coverUrl, 240, row.track(), savedCovers[row.trackId].orEmpty())
+                                ?.let { images["song:" + row.identity] = it }
+                        }
+                    } }
+                    artists.getOrNull(index)?.let { row -> launch {
+                        permits.withPermit {
+                            val cached = ArtistPhotoRepository.cachedArtist(row.artist)
+                            val artist = if (cached.id.isBlank() && row.artistId.startsWith("UC")) cached.copy(id = row.artistId) else cached
+                            val initial = ArtistPhotoRepository.initialPhoto(artist).orEmpty()
+                            val photo = loadListeningArtwork(context, initial, 240)
+                                ?: loadListeningArtwork(context, listeningArtistPhotoUrl(context, artist, initial).orEmpty(), 240)
+                            photo?.let { images["artist:" + row.identity] = it }
+                        }
+                    } }
+                }
             }
         }
         ensureActive()

@@ -10,11 +10,13 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import com.example.assistant.PulseReplayArtist
+import com.example.assistant.PulseReplayPeakDay
 import com.example.assistant.PulseReplaySnapshot
 import com.example.assistant.PulseReplayTrack
 import com.example.ui.screens.PulseReplaySlide
@@ -56,6 +58,27 @@ class PulseReplayLayoutUiTest {
         assertEquals(originalBounds, share.fetchSemanticsNode().boundsInRoot)
     }
 
+    @Test
+    @Config(qualifiers = "en-rUS-w740dp-h360dp-land")
+    fun monthlyHeatmapScrollsToTheActualPeakWithShareStillVisible() {
+        val date = "2026-11-29"
+        val snapshot = replayFixture().copy(dailyMillis = mapOf(date to 4_620_000L),
+            peakDay = PulseReplayPeakDay(date, 29, "November", 4_620_000L, "Track 1", "", "track1"))
+        var shares = 0
+        render(690, 225, PulseReplaySlide.BIGGEST_DAY, snapshot) { shares++ }
+        compose.mainClock.advanceTimeBy(1_650)
+        val share = compose.onNodeWithTag("pulse_replay_share").assertIsDisplayed()
+        val originalBounds = share.fetchSemanticsNode().boundsInRoot
+        compose.onNodeWithText("Pulse Replay · Nov 2026").assertIsDisplayed()
+        compose.onNodeWithText("Week 1").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithContentDescription("Sunday 29, 77 minutes listened, most listened day")
+            .performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Mostly Track 1").performScrollTo().assertIsDisplayed()
+        assertEquals(originalBounds, share.fetchSemanticsNode().boundsInRoot)
+        share.performClick()
+        assertEquals(1, shares)
+    }
+
     private fun assertSummaryFits(width: Int, height: Int) {
         var shares = 0
         render(width, height) { shares++ }
@@ -71,13 +94,14 @@ class PulseReplayLayoutUiTest {
         assertEquals(1, shares)
     }
 
-    private fun render(width: Int, height: Int, onShare: () -> Unit = {}) {
+    private fun render(width: Int, height: Int, slide: PulseReplaySlide = PulseReplaySlide.SUMMARY,
+        snapshot: PulseReplaySnapshot = replayFixture(), onShare: () -> Unit = {}) {
         compose.setContent {
             MaterialTheme {
                 Box(Modifier.width(width.dp).height(height.dp)) {
-                    PulseReplayStory(replayFixture(), listOf(PulseReplaySlide.SUMMARY), 0, .6f, loading = false,
+                    PulseReplayStory(snapshot, listOf(slide), 0, .6f, loading = false,
                         paused = true, muted = true, sharing = false,
-                        background = Brush.verticalGradient(pulseReplayGradientFor(PulseReplaySlide.SUMMARY)),
+                        background = Brush.verticalGradient(pulseReplayGradientFor(slide)),
                         onMute = {}, onClose = {}, onShare = onShare)
                 }
             }

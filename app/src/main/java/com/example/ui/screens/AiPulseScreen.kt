@@ -216,7 +216,7 @@ internal fun AiPulseScreen(
 @Composable
 private fun PulseReplayEntryCard(onClick: () -> Unit) {
     val today = remember { LocalDate.now() }
-    val shortYear = remember(today) { (today.year % 100).toString().padStart(2, '0') }
+    val shortMonth = remember(today) { today.format(DateTimeFormatter.ofPattern("MMM")) }
     val (updatedLabel, _) = remember(today) { PulseReplayStore.monthlyScheduleLabels(today) }
     val shape = RoundedCornerShape(24.dp)
     val bgBrush = remember { Brush.linearGradient(pulseReplayColors(.12f)) }
@@ -293,7 +293,7 @@ private fun PulseReplayEntryCard(onClick: () -> Unit) {
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Text(
-                    text = stringResource(R.string.pulse_replay_pill, shortYear),
+                    text = stringResource(R.string.pulse_replay_pill, shortMonth),
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.ExtraBold,
                     color = PulseInk

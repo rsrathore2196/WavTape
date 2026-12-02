@@ -35,11 +35,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -61,6 +57,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
@@ -68,27 +65,11 @@ import com.example.R
 import com.example.recommendation.MoodRadio
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.util.rememberOptimizedImageRequest
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.distinctUntilChanged
 
 @Composable
 internal fun MoodRadioShelf(listState: LazyListState, inset: Dp, startingMood: MoodRadio?, failed: Boolean,
     titleColor: Color, secondaryColor: Color, onPlay: (MoodRadio) -> Unit,
-    onWarm: (suspend (List<MoodRadio>) -> Unit)? = null,
     artwork: Map<MoodRadio, List<String>> = emptyMap()) {
-    val warm by rememberUpdatedState(onWarm)
-    LaunchedEffect(listState, onWarm, startingMood) {
-        if (warm == null || startingMood != null) return@LaunchedEffect
-        snapshotFlow {
-            listState.layoutInfo.visibleItemsInfo.mapNotNull { MoodRadio.entries.getOrNull(it.index) }
-        }.distinctUntilChanged().collectLatest { moods ->
-            if (moods.isNotEmpty()) {
-                delay(500L)
-                warm?.invoke(moods)
-            }
-        }
-    }
     Column(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 10.dp).testTag("home_mood_radio")) {
         Column(Modifier.padding(start = inset, end = inset, bottom = 10.dp)) {
             Text(stringResource(R.string.mood_radio_title), style = MaterialTheme.typography.titleMedium,
@@ -177,10 +158,10 @@ private fun MoodRadioCard(mood: MoodRadio, covers: List<String>, loading: Boolea
                 }
             }
         }
-        Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 6.dp), contentAlignment = Alignment.CenterStart) {
+        Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 6.dp), contentAlignment = Alignment.Center) {
             Text(stringResource(mood.titleRes), color = colors.textPrimary,
                 style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold,
-                maxLines = 2, overflow = TextOverflow.Ellipsis)
+                textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }
 }

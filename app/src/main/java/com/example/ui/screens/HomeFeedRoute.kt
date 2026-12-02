@@ -13,6 +13,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import coil.imageLoader
 import com.example.XtremeMusicApp
 import com.example.assistant.AssistantMusicPreferences
 import com.example.connections.ConnectionStore
@@ -24,7 +25,12 @@ import com.example.recommendation.MoodRadio
 import com.example.recommendation.MoodRadioRequest
 import com.example.ui.viewmodel.HomeViewModel
 import com.example.ui.viewmodel.MostListenedArtist
+import com.example.ui.util.buildOptimizedImageRequest
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -55,7 +61,7 @@ internal fun HomeFeedRoute(
     onAddToQueue: (MusicTrack) -> Unit,
     onPlayArtistRadio: (MostListenedArtist) -> Unit,
     onPlayMoodRadio: (MoodRadio) -> Unit,
-    onWarmMoodRadio: suspend (List<MoodRadio>) -> Map<MoodRadio, List<String>>,
+    onWarmMoodRadio: suspend (List<MoodRadio>, Boolean) -> Map<MoodRadio, List<String>>,
     moodRadioRequest: StateFlow<MoodRadioRequest>,
     isStartingRadio: Boolean,
     onOpenCatalog: (com.example.data.repository.CatalogDestination) -> Unit = {},
@@ -76,12 +82,33 @@ internal fun HomeFeedRoute(
     val preferences = AssistantMusicPreferences.from(profile, AppLanguage.catalogTag)
     var moodArtwork by remember(revision, preferences) { mutableStateOf(emptyMap<MoodRadio, List<String>>()) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val warmVisibleMoods: suspend (List<MoodRadio>) -> Unit = remember(lifecycle, onWarmMoodRadio, revision, preferences) {
-        { moods -> lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            for (batch in moods.chunked(3)) {
-                moodArtwork = moodArtwork + onWarmMoodRadio(batch)
+    val homePrepared by feed.initialHomePreparedAt.collectAsStateWithLifecycle()
+    val mayWarmMoods = isVisible && showMoodRadio && homePrepared != null && !player.isLoading && moodRequest.loading == null
+    LaunchedEffect(lifecycle, revision, preferences, mayWarmMoods, onWarmMoodRadio) {
+        if (!mayWarmMoods) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            val imagePermits = Semaphore(3)
+            fun publish(warmed: Map<MoodRadio, List<String>>) {
+                val urls = warmed.values.flatten().distinct() - moodArtwork.values.flatten().toSet()
+                moodArtwork = moodArtwork + warmed.filterValues { it.isNotEmpty() }
+                for (url in urls) launch {
+                    imagePermits.withPermit {
+                        context.imageLoader.execute(buildOptimizedImageRequest(context, url, 192, track = null,
+                            visibleThumbnail = true, requireSquareSongArtwork = true).newBuilder().size(192).build())
+                    }
+                }
             }
-        } }
+            fun incompleteMoods() = MoodRadio.entries.filter { moodArtwork[it].orEmpty().size < 3 }
+            suspend fun warmMissing() {
+                for (batch in incompleteMoods().chunked(3)) publish(onWarmMoodRadio(batch, true))
+            }
+            publish(onWarmMoodRadio(MoodRadio.entries, false))
+            warmMissing()
+            if (incompleteMoods().isNotEmpty()) {
+                delay(60_000L)
+                warmMissing()
+            }
+        }
     }
     LaunchedEffect(feed, lifecycle, isVisible) {
         if (isVisible) lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
@@ -110,7 +137,6 @@ internal fun HomeFeedRoute(
         startingMood = moodRequest.loading,
         moodRadioFailed = moodRequest.failed,
         moodArtwork = moodArtwork,
-        onWarmMoodRadio = warmVisibleMoods.takeIf { isVisible && showMoodRadio && !player.isLoading },
         isStartingRadio = isStartingRadio
     )
 }

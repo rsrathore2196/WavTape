@@ -19,6 +19,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.time.LocalDate
+import java.time.YearMonth
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
@@ -99,6 +100,47 @@ class AiPulseTest {
             assertTrue(id > 0)
             val saved = music.getPlaylistWithTracks(id).first()
             assertEquals(listOf(other.id, song.id), saved?.musicTracks?.map { it.id })
+        } finally {
+            repository.close(); db.close(); file.delete()
+        }
+    }
+
+    @Test fun replayUsesOnlyTheActiveMonthAndGroupsActualDatesIntoWeeks() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = MusicDatabase.createInMemoryDatabase(context)
+        val file = java.io.File.createTempFile("pulse-month-", ".json", context.cacheDir).apply { delete() }
+        val repository = ListeningStatsRepository(context, db, pendingFile = file, dateProvider = { today })
+        try {
+            val totals = db.listeningStatsDao()
+            totals.put(row(other, 20).copy(bucket = "2026-10"))
+            totals.put(row(other, 20).copy(bucket = "2026-10-31"))
+            totals.put(row(other, 25).copy(bucket = "2026-12"))
+            totals.put(row(other, 25).copy(bucket = "2026-12-01"))
+            totals.put(row(song, 2).copy(bucket = "2026-11-01"))
+            totals.put(row(song, 3).copy(bucket = "2026-11-29"))
+            val month = YearMonth.from(today)
+            val fallback = PulseReplayStore.buildSnapshot(repository.pulseReplayRaw(month), today)
+            assertEquals(5L, fallback.totalPlays)
+            assertEquals("2026-11-29", fallback.peakDay?.dateIso)
+            assertEquals(setOf("2026-11-01", "2026-11-29"), fallback.dailyMillis.keys)
+
+            totals.put(row(song, 5).copy(bucket = "2026-11"))
+            totals.put(artist(song).copy(bucket = "2026-11"))
+            val monthly = repository.pulseReplayRaw(month)
+            val snapshot = PulseReplayStore.buildSnapshot(monthly, today)
+            assertEquals(5L, snapshot.totalPlays)
+            assertEquals(song.id, snapshot.topSongs.single().trackId)
+            assertEquals(song.artist, snapshot.topArtists.single().name)
+            assertFalse(PulseReplayStore.buildSnapshot(repository.pulseReplayRaw(month.plusMonths(2)),
+                today.plusMonths(2)).hasData)
+
+            val weeks = replayMonthWeeks(month)
+            assertEquals(6, weeks.size)
+            assertTrue(weeks.all { it.size == 7 })
+            assertEquals(LocalDate.parse("2026-11-01"), weeks.first().last())
+            assertEquals(LocalDate.parse("2026-11-29"), weeks[4].last())
+            assertEquals(today, weeks.last().first())
+            assertEquals((1..30).map(month::atDay), weeks.flatten().filterNotNull())
         } finally {
             repository.close(); db.close(); file.delete()
         }
