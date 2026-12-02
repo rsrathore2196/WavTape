@@ -127,7 +127,7 @@ fun ThemePresetsPage(state: CustomThemeState, onApplyPreset: (AppThemePreset) ->
                     Text(preset.name, color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(top = 12.dp), maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(preset.subtitle, color = colors.textMuted, fontSize = 11.sp, lineHeight = 15.sp,
-                        maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+                        minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
                 }
             }
         }
