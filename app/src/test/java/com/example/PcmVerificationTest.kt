@@ -4,6 +4,7 @@ import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
 import com.example.playback.*
+import com.example.playback.nativeaudio.NativePcmKind
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Test
@@ -45,6 +46,35 @@ class PcmVerificationTest {
         assertEquals(PcmVerification.NEGOTIATING, verified.copy(outputRateHz = 0).pcmVerification)
         assertEquals(PcmVerification.PRECISION_REDUCED, verified.copy(decoderEncoding = C.ENCODING_PCM_16BIT).pcmVerification)
         assertEquals(PcmVerification.FAILED, verified.copy(pcmVerificationFailed = true).pcmVerification)
+    }
+
+    @Test fun usbIntegrityAndExclusiveStreamRemainDistinctFromAndroidAndPhysicalProof() {
+        val candidate = verifiedPath()
+        val usb = candidate.copy(nativeKind = NativePcmKind.USB, directApproved = false, nativeTransportHealthy = true)
+        assertEquals(PcmVerification.USB_TRANSPORT_VERIFIED, usb.pcmVerification)
+        assertFalse(usb.copy(nativeTransportHealthy = false).bitPerfect)
+        assertFalse(usb.copy(nativeValidBits = 16).bitPerfect)
+
+        val exclusive = usb.copy(nativeKind = NativePcmKind.AAUDIO)
+        assertEquals(PcmVerification.EXCLUSIVE_STREAM, exclusive.pcmVerification)
+        assertFalse(exclusive.bitPerfect)
+        assertEquals(PcmVerification.DAC_LIMITED, usb.copy(dacLimited = true, outputRateHz = 48_000).pcmVerification)
+        assertFalse(usb.copy(appVolume = .25f).bitPerfect)
+    }
+
+    @Test fun decoderRecoveryChangesCodecOnlyForRecoverableFlacPrecision() {
+        val source = Format.Builder().setSampleMimeType(MimeTypes.AUDIO_FLAC)
+            .setPcmEncoding(C.ENCODING_PCM_24BIT).setSampleRate(96_000).setChannelCount(2).build()
+        assertTrue(FlacPrecisionRecovery.shouldDrainAndReopen(source, "OMX.google.flac.decoder",
+            C.ENCODING_PCM_16BIT, available = true, attempted = false))
+        assertFalse(FlacPrecisionRecovery.shouldDrainAndReopen(source, "OMX.google.flac.decoder",
+            C.ENCODING_PCM_FLOAT, available = true, attempted = false))
+        assertFalse(FlacPrecisionRecovery.shouldDrainAndReopen(source, FlacPrecisionRecovery.DECODER_NAME,
+            C.ENCODING_PCM_16BIT, available = true, attempted = false))
+        assertFalse(FlacPrecisionRecovery.shouldDrainAndReopen(source, "OMX.google.flac.decoder",
+            C.ENCODING_PCM_16BIT, available = true, attempted = true))
+        assertFalse(FlacPrecisionRecovery.shouldDrainAndReopen(source.buildUpon().setPcmEncoding(C.ENCODING_PCM_32BIT).build(),
+            "OMX.google.flac.decoder", C.ENCODING_PCM_FLOAT, available = true, attempted = false))
     }
 
     @Test fun seekAndSameTrackSourceSwitchInvalidateAnOldSubmission() {

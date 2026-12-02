@@ -4,6 +4,7 @@ import com.example.playback.isAudioPipelineFailure
 import com.example.playback.canRetryAudioOutput
 import com.example.playback.restartAudioOutput
 import com.example.playback.PlaybackRecoveryGuard
+import com.example.playback.FlacPrecisionRecovery
 import com.example.playback.keepResolvedSource
 import com.example.playback.PlaybackDiagnostics
 import com.example.playback.PlaybackDiagnostics.StartupStage
@@ -820,6 +821,7 @@ class MusicService : MediaLibraryService() {
         super.onCreate()
         serviceScope.launch(AppDispatchers.Io) {
             com.example.playback.AudioEffectsManager.initializePreferences(this@MusicService)
+            com.example.playback.nativeaudio.PhysicalPcmEvidenceStore.preload(this@MusicService)
             com.example.playback.AudioDeviceManager.init(this@MusicService)
         }
 
@@ -870,17 +872,54 @@ class MusicService : MediaLibraryService() {
                 com.example.playback.BitPerfectAudioSink(context, reportSignalPath = reportSignalPath,
                     allowDirect = { reportSignalPath && (bitPerfect.get() || crossfade?.enabled != true) },
                     outputPrecision = { outputPrecision.get() },
-                    bitPerfectRequested = { reportSignalPath && bitPerfect.get() })
+                    bitPerfectRequested = { reportSignalPath && bitPerfect.get() },
+                    pauseForLostRoute = if (reportSignalPath) {
+                        { serviceScope.launch { exoPlayer?.pause() } }
+                    } else null)
             override fun buildAudioRenderers(context: android.content.Context, extensionRendererMode: Int,
                 mediaCodecSelector: MediaCodecSelector, enableDecoderFallback: Boolean,
                 audioSink: androidx.media3.exoplayer.audio.AudioSink, eventHandler: android.os.Handler,
                 eventListener: androidx.media3.exoplayer.audio.AudioRendererEventListener, out: java.util.ArrayList<Renderer>) {
-                // Request native integer decoding only for an exact supported USB profile.
-                // The sink converts the decoder's PCM to the selected output
-                // precision, allowing live changes without recreating the decoder.
+                // Ordinary route switches keep the current codec. A known FLAC
+                // precision recovery can drain and reopen it within this renderer.
                 out.add(object : androidx.media3.exoplayer.audio.MediaCodecAudioRenderer(context, codecAdapterFactory,
                     mediaCodecSelector, enableDecoderFallback, eventHandler, eventListener, audioSink) {
                     private val analysisPeriods = LinkedHashMap<Pair<Long, Long>, Any>()
+
+                    private var recoveryCandidate: Format? = null
+                    private var attemptedRecovery: Format? = null
+                    private var encodedAudio: Format? = null
+                    private var activeCodec: String? = null
+                    private var decodedPcm = C.ENCODING_INVALID
+
+                    override fun getDecoderInfos(selector: MediaCodecSelector, format: Format, requiresSecureDecoder: Boolean):
+                        List<androidx.media3.exoplayer.mediacodec.MediaCodecInfo> {
+                        val decoders = super.getDecoderInfos(selector, format, requiresSecureDecoder)
+                        val candidate = if (reportSignalPath && !requiresSecureDecoder && FlacPrecisionRecovery.eligible(format)) {
+                            decoders.firstOrNull { it.name == FlacPrecisionRecovery.DECODER_NAME && it.isFormatSupported(format) }
+                        } else null
+                        recoveryCandidate = format.takeIf { candidate != null }
+                        return if (candidate != null && bitPerfect.get()) listOf(candidate) + decoders.filterNot { it === candidate }
+                            else decoders
+                    }
+
+                    override fun onCodecInitialized(name: String,
+                        configuration: androidx.media3.exoplayer.mediacodec.MediaCodecAdapter.Configuration,
+                        initializedTimestampMs: Long, initializationDurationMs: Long) {
+                        activeCodec = name
+                        decodedPcm = C.ENCODING_INVALID
+                        super.onCodecInitialized(name, configuration, initializedTimestampMs, initializationDurationMs)
+                    }
+
+                    override fun shouldReinitCodec(): Boolean {
+                        if (!reportSignalPath || !bitPerfect.get()) return false
+                        val source = encodedAudio ?: return false
+                        if (!FlacPrecisionRecovery.shouldDrainAndReopen(source, activeCodec, decodedPcm,
+                                available = recoveryCandidate == source, attempted = attemptedRecovery == source)) return false
+                        attemptedRecovery = source
+                        com.example.playback.AudioSignalPath.update { it.copy(submittedPcm = null, physicalEvidence = null) }
+                        return true
+                    }
 
                     override fun onStreamChanged(formats: Array<Format>, startPositionUs: Long, offsetUs: Long,
                         mediaPeriodId: androidx.media3.exoplayer.source.MediaSource.MediaPeriodId) {
@@ -901,6 +940,11 @@ class MusicService : MediaLibraryService() {
 
                     override fun onDisabled() {
                         analysisPeriods.clear()
+                        recoveryCandidate = null
+                        attemptedRecovery = null
+                        encodedAudio = null
+                        activeCodec = null
+                        decodedPcm = C.ENCODING_INVALID
                         (audioSink as? com.example.playback.BitPerfectAudioSink)?.setAdaptivePeriod(null)
                         super.onDisabled()
                     }
@@ -912,6 +956,13 @@ class MusicService : MediaLibraryService() {
                             }
                         }
                     override fun onOutputFormatChanged(format: Format, mediaFormat: android.media.MediaFormat?) {
+                        if (reportSignalPath) {
+                            encodedAudio = format
+                            decodedPcm = if (mediaFormat == null) format.pcmEncoding else {
+                                val key = android.media.MediaFormat.KEY_PCM_ENCODING
+                                if (mediaFormat.containsKey(key)) mediaFormat.getInteger(key) else C.ENCODING_PCM_16BIT
+                            }
+                        }
                         (audioSink as? com.example.playback.BitPerfectAudioSink)?.sourceFormat(format)
                         super.onOutputFormatChanged(format, mediaFormat)
                     }

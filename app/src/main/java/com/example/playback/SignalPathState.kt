@@ -4,6 +4,8 @@ import androidx.compose.runtime.Immutable
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
+import com.example.playback.nativeaudio.NativePcmKind
+import com.example.playback.nativeaudio.PhysicalPcmEvidence
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -103,13 +105,21 @@ data class SignalPathState(
     internal val outputPeriod: Any? = null,
     internal val pcmGeneration: Long = 0,
     internal val submittedPcm: SubmittedPcm? = null,
-    internal val pcmVerificationFailed: Boolean = false
+    internal val pcmVerificationFailed: Boolean = false,
+    val nativeKind: NativePcmKind? = null,
+    internal val nativeTransportHealthy: Boolean = false,
+    val nativeValidBits: Int = 0,
+    internal val dacLimited: Boolean = false,
+    internal val physicalEvidence: PhysicalPcmEvidence? = null
 ) {
     internal val pcmIdentity: PcmPlaybackIdentity? get() = outputPeriod?.takeIf { trackId.isNotBlank() }?.let {
         PcmPlaybackIdentity(it, trackId, streamUri, pcmGeneration)
     }
     internal val pcmVerification: PcmVerification get() = verifyPcm()
-    val bitPerfect: Boolean get() = pcmVerification == PcmVerification.ANDROID_VERIFIED
+    val bitPerfect: Boolean get() = when (pcmVerification) {
+        PcmVerification.ANDROID_VERIFIED, PcmVerification.USB_TRANSPORT_VERIFIED, PcmVerification.PHYSICAL_VERIFIED -> true
+        else -> false
+    }
 
     val status: String get() = when { bitPerfect -> "Bit-Perfect"; dspActive -> "Enhanced"; else -> "High Quality" }
     val outputFormat: String get() {
@@ -125,7 +135,8 @@ data class SignalPathState(
         if (!quality.verified || !quality.lossless || quality.bitDepth <= 0) return false
         val decoderBits = BitPerfectPcm.precisionBits(decoderEncoding).takeIf { it > 0 } ?: Int.MAX_VALUE
         val outputBits = BitPerfectPcm.precisionBits(outputEncoding).takeIf { it > 0 } ?: Int.MAX_VALUE
-        return minOf(decoderBits, outputBits) < quality.bitDepth
+        val transportBits = nativeValidBits.takeIf { it > 0 } ?: Int.MAX_VALUE
+        return minOf(decoderBits, outputBits, transportBits) < quality.bitDepth
     }
 
     companion object {
@@ -149,7 +160,7 @@ object AudioSignalPath {
     internal fun reset() { mutable.value = SignalPathState() }
     internal fun selectOutputPeriod(period: Any?, discontinuity: Boolean) = update { old ->
         if (old.outputPeriod == period && !discontinuity) old else old.copy(outputPeriod = period,
-            pcmGeneration = old.pcmGeneration + 1, submittedPcm = null, pcmVerificationFailed = false)
+            pcmGeneration = old.pcmGeneration + 1, submittedPcm = null, pcmVerificationFailed = false, physicalEvidence = null)
     }
     internal fun source(id: String, provider: String, sourceId: String = "", originalSourceId: String = "", uri: String = "", originalUri: String = "", originalPolicyKey: String = "") = update { old ->
         if (old.trackId == id && old.streamUri == uri) {
@@ -165,7 +176,7 @@ object AudioSignalPath {
             sourceTransitionOwner = old.sourceTransitionOwner.takeIf { old.trackId == id }.orEmpty(),
             streamUri = uri, quality = StreamQualityBadge(), glitches = 0, enhancerPolicyKey = originalPolicyKey,
             sourceChannels = 0, decoderName = "", pcmGeneration = old.pcmGeneration + 1,
-            submittedPcm = null, pcmVerificationFailed = false)
+            submittedPcm = null, pcmVerificationFailed = false, physicalEvidence = null)
     }
     internal fun format(id: String, value: Format, bitrate: Int) = update { old ->
         if (old.trackId != id) old else old.copy(quality = StreamQualityBadge.from(value, bitrate), sourceChannels = value.channelCount.coerceAtLeast(0))
@@ -184,7 +195,8 @@ object AudioSignalPath {
             glitches = if (old.trackId == id) old.glitches else 0,
             pcmGeneration = if (sameSource) old.pcmGeneration else old.pcmGeneration + 1,
             submittedPcm = old.submittedPcm.takeIf { sameSource },
-            pcmVerificationFailed = sameSource && old.pcmVerificationFailed)
+            pcmVerificationFailed = sameSource && old.pcmVerificationFailed,
+            physicalEvidence = old.physicalEvidence.takeIf { sameSource })
     }
     internal fun sourceRequest(id: String, pending: Boolean, owner: String = "", upgrading: Boolean = false) = update { old ->
         if (old.trackId == id && (pending || owner.isBlank() || old.sourceTransitionOwner == owner))

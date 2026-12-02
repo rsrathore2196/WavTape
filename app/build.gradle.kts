@@ -43,6 +43,10 @@ android {
     versionCode = 13
     versionName = "2.3"
 
+    externalNativeBuild {
+      cmake { arguments += "-DANDROID_STL=c++_static" }
+    }
+
     // Optional authenticated lyrics routes; public providers work without these values.
     for (keyName in listOf("PAXSENIX_API_KEY", "MUSIXMATCH_API_KEY")) {
       val value = providers.gradleProperty(keyName).orElse(providers.environmentVariable(keyName)).orElse("").get()
@@ -74,6 +78,14 @@ android {
     }
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+  }
+
+  ndkVersion = "28.2.13676358"
+  externalNativeBuild {
+    cmake {
+      path = file("src/main/cpp/audio/CMakeLists.txt")
+      version = "3.22.1"
+    }
   }
 
   bundle {

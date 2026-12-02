@@ -1,0 +1,92 @@
+package com.example.playback.nativeaudio
+
+import androidx.media3.common.C
+import org.junit.Assert.*
+import org.junit.Test
+
+class UsbPcmDescriptorsTest {
+    private fun bytes(vararg values: Int) = ByteArray(values.size) { values[it].toByte() }
+
+    private fun configuration(id: Int, vararg descriptors: ByteArray): ByteArray {
+        val total = 9 + descriptors.sumOf { it.size }
+        return bytes(9, 2, total and 255, total shr 8, 2, id, 0, 0x80, 50) +
+            descriptors.fold(ByteArray(0)) { all, descriptor -> all + descriptor }
+    }
+
+    private fun intf(number: Int, alt: Int, endpoints: Int, subclass: Int, protocol: Int) =
+        bytes(9, 4, number, alt, endpoints, 1, subclass, protocol, 0)
+
+    private fun uac1(syncType: Int = 1, feedback: Boolean = true, masterControls: Int = 3, channelsMask: Int = 3): ByteArray =
+        configuration(1,
+            intf(0, 0, 0, 1, 0),
+            bytes(9, 0x24, 1, 0, 1, 30, 0, 1, 1),
+            bytes(12, 0x24, 2, 1, 1, 1, 0, 2, channelsMask, 0, 0, 0),
+            bytes(10, 0x24, 6, 2, 1, 1, masterControls, 0, 0, 0),
+            bytes(9, 0x24, 3, 3, 1, 3, 0, 2, 0),
+            intf(1, 0, 0, 2, 0),
+            intf(1, 1, if (feedback) 2 else 1, 2, 0),
+            bytes(7, 0x24, 1, 1, 1, 1, 0),
+            bytes(14, 0x24, 2, 1, 2, 3, 24, 2, 0x44, 0xac, 0, 0x80, 0xbb, 0),
+            bytes(9, 5, 1, 1 or (syncType shl 2), 0x20, 1, 1, 0, if (feedback) 0x81 else 0),
+            if (feedback) bytes(9, 5, 0x81, 0x11, 3, 0, 1, 0, 0) else ByteArray(0)
+        )
+
+    private fun uac2(clockType: Int = 0x0a, featureFlags: Int = 0x0f, validBits: Int = 24): ByteArray =
+        configuration(2,
+            bytes(8, 0x0b, 4, 2, 1, 0, 0x20, 0),
+            intf(4, 0, 0, 1, 0x20),
+            bytes(9, 0x24, 1, 0, 2, 1, 61, 0, 0),
+            bytes(8, 0x24, clockType, 8, 3, 3, 0, 0),
+            bytes(17, 0x24, 2, 1, 1, 1, 0, 8, 2, 3, 0, 0, 0, 0, 0, 0, 0),
+            bytes(18, 0x24, 6, 2, 1, featureFlags, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+            bytes(12, 0x24, 3, 3, 2, 3, 0, 2, 8, 0, 0, 0),
+            intf(5, 0, 0, 2, 0x20),
+            intf(5, 2, 2, 2, 0x20),
+            bytes(16, 0x24, 1, 1, 0, 1, 1, 0, 0, 0, 2, 3, 0, 0, 0, 0),
+            bytes(6, 0x24, 2, 1, 4, validBits),
+            bytes(7, 5, 2, 5, 0, 4, 1),
+            bytes(7, 5, 0x82, 0x11, 4, 0, 4)
+        )
+
+    @Test fun classOneMatchesDiscreteRatesAndLinkedFeedback() {
+        val profile = UsbPcmDescriptors.find(uac1(), 1, 44100, 2, listOf(C.ENCODING_PCM_24BIT), 24).single()
+        assertEquals(1, profile.protocol)
+        assertEquals(1, profile.endpoint)
+        assertEquals(0x81, profile.feedbackEndpoint)
+        assertEquals(0, profile.controlInterface)
+        assertEquals(2, profile.volumeUnit)
+        assertEquals(6, profile.bytesPerFrame)
+        assertTrue(UsbPcmDescriptors.find(uac1(), 1, 96000, 2, listOf(C.ENCODING_PCM_24BIT), 24).isEmpty())
+    }
+
+    @Test fun clockAndMasterControlsMustBeUnambiguous() {
+        val profile = UsbPcmDescriptors.find(uac2(), 2, 192000, 2, listOf(C.ENCODING_PCM_32BIT), 24).single()
+        assertEquals(8, profile.clockId)
+        assertEquals(4, profile.controlInterface)
+        assertEquals(24, profile.validBits)
+        assertEquals(0x82, profile.feedbackEndpoint)
+        assertEquals(4, profile.feedbackInterval)
+        assertEquals(8, profile.bytesPerFrame)
+        assertTrue(UsbPcmDescriptors.find(uac2(clockType = 0x0b), 2, 96000, 2, listOf(C.ENCODING_PCM_32BIT), 24).isEmpty())
+        assertTrue(UsbPcmDescriptors.find(uac2(featureFlags = 7), 2, 96000, 2, listOf(C.ENCODING_PCM_32BIT), 24).isEmpty())
+        assertTrue(UsbPcmDescriptors.find(uac2(validBits = 16), 2, 96000, 2, listOf(C.ENCODING_PCM_32BIT), 24).isEmpty())
+    }
+
+    @Test fun unsupportedFeedbackRoutesAndUnsafeFixedVolumeFailClosed() {
+        val need = listOf(C.ENCODING_PCM_24BIT)
+        assertTrue(UsbPcmDescriptors.find(uac1(feedback = false), 1, 48000, 2, need, 24).isEmpty())
+        assertTrue(UsbPcmDescriptors.find(uac1(masterControls = 1), 1, 48000, 2, need, 24).isEmpty())
+        assertTrue(UsbPcmDescriptors.find(uac1(channelsMask = 0x30), 1, 48000, 2, need, 24).isEmpty())
+        assertEquals(0, UsbPcmDescriptors.find(uac1(syncType = 3, feedback = false), 1, 48000, 2, need, 24).single().feedbackEndpoint)
+    }
+
+    @Test fun activeConfigurationAndDescriptorBoundsAreEnforced() {
+        val need = listOf(C.ENCODING_PCM_32BIT)
+        val raw = uac1() + uac2()
+        assertTrue(UsbPcmDescriptors.find(raw, 1, 48000, 2, need, 24).isEmpty())
+        assertEquals(2, UsbPcmDescriptors.find(raw, 2, 48000, 2, need, 24).single().protocol)
+        assertTrue(UsbPcmDescriptors.find(raw.copyOf(raw.size - 1), 2, 48000, 2, need, 24).isEmpty())
+        val malformed = uac2().apply { this[9] = 0 }
+        assertTrue(UsbPcmDescriptors.find(malformed, 2, 48000, 2, need, 24).isEmpty())
+    }
+}

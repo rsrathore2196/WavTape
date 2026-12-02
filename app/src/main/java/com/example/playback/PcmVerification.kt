@@ -1,8 +1,10 @@
 package com.example.playback
 
 import androidx.media3.common.C
+import com.example.playback.nativeaudio.NativePcmKind
 
-internal enum class PcmVerification { UNAVAILABLE, NEGOTIATING, APP_PCM_PRESERVED, ANDROID_VERIFIED, PRECISION_REDUCED, FAILED }
+internal enum class PcmVerification { UNAVAILABLE, NEGOTIATING, APP_PCM_PRESERVED, ANDROID_VERIFIED,
+    USB_TRANSPORT_VERIFIED, PHYSICAL_VERIFIED, EXCLUSIVE_STREAM, DAC_LIMITED, PRECISION_REDUCED, FAILED }
 
 /** Scope submitted PCM to the active renderer period and source, including seeks within a period. */
 internal data class PcmPlaybackIdentity(val period: Any, val trackId: String, val uri: String, val generation: Long) {
@@ -33,14 +35,26 @@ data class SubmittedPcm internal constructor(
 }
 
 internal fun SignalPathState.verifyPcm(): PcmVerification {
-    if (sourcePrecisionReduced) return PcmVerification.PRECISION_REDUCED
     if (pcmVerificationFailed) return PcmVerification.FAILED
+    if (dacLimited) return PcmVerification.DAC_LIMITED
+    if (sourcePrecisionReduced) return PcmVerification.PRECISION_REDUCED
     if (appVolume == 1f && !dspActive && !skipSilenceActive && !spatialActive && !eqActive &&
         !appResampling && playbackSpeed == 1f && pitch == 1f && submittedPcm?.matches(this) == true &&
         outputEncoding != C.ENCODING_INVALID) {
-        return if (directApproved && outputRouteVerified) PcmVerification.ANDROID_VERIFIED else PcmVerification.APP_PCM_PRESERVED
+        if (outputRouteVerified) {
+            when (nativeKind) {
+                NativePcmKind.USB -> if (nativeTransportHealthy) {
+                    return if (physicalEvidence != null) PcmVerification.PHYSICAL_VERIFIED
+                        else PcmVerification.USB_TRANSPORT_VERIFIED
+                }
+                NativePcmKind.AAUDIO -> if (nativeTransportHealthy) return PcmVerification.EXCLUSIVE_STREAM
+                NativePcmKind.ANDROID_MIXER, null -> if (directApproved) return PcmVerification.ANDROID_VERIFIED
+            }
+        }
+        return PcmVerification.APP_PCM_PRESERVED
     }
     if (bitPerfectRequested && (!bitPerfectBypassActive || outputRateHz <= 0 ||
-            (mode == "Direct" && !outputRouteVerified))) return PcmVerification.NEGOTIATING
+            (mode == "Direct" && !outputRouteVerified) ||
+            (nativeKind in setOf(NativePcmKind.USB, NativePcmKind.AAUDIO) && !nativeTransportHealthy))) return PcmVerification.NEGOTIATING
     return PcmVerification.UNAVAILABLE
 }

@@ -1,0 +1,59 @@
+#include "usb_pcm_policy.h"
+#include <array>
+#include <cassert>
+#include <cstdint>
+#include <numeric>
+
+using namespace wavtape::usb;
+
+int main() {
+    for (const auto rate : {44100, 48000, 96000, 192000, 384000, 768000}) {
+        PacketCadence hs(rate, 125);
+        int frames = 0;
+        for (int i = 0; i < 8000; ++i) frames += hs.nextFrames();
+        assert(frames == rate);
+    }
+    PacketCadence fs(48000, 1000);
+    const std::array<uint8_t, 3> fsFeedback{0, 0, 12}; // 48 frames/ms, 10.14
+    assert(fs.acceptFeedback(fsFeedback.data(), fsFeedback.size(), false));
+    assert(fs.nextFrames() == 48);
+    const std::array<uint8_t, 4> hsFeedback{0, 0, 6, 0}; // 6 frames/microframe, 16.16
+    PacketCadence hs(48000, 500);
+    assert(hs.acceptFeedback(hsFeedback.data(), hsFeedback.size(), true));
+    assert(hs.nextFrames() == 24);
+    assert(!hs.acceptFeedback(fsFeedback.data(), fsFeedback.size(), true));
+    const std::array<uint8_t, 4> invalidFeedback{0xff, 0xff, 0xff, 0xff};
+    assert(!hs.acceptFeedback(invalidFeedback.data(), invalidFeedback.size(), true));
+    assert(!hs.acceptFeedback(nullptr, 4, true));
+
+    assert(safeCeiling(-90 * 256, 0, 128, -20 * 256) == -40 * 256);
+    assert(safeCeiling(-90 * 256, 0, 256, -48 * 256) == -48 * 256);
+    assert(!safeCeiling(-24 * 256, 0, 256, 0));
+    assert(!safeCeiling(-90 * 256, 0, 0, -60 * 256));
+    assert(!safeCeiling(-90 * 256, 0, 256, 1));
+    assert(boundedVolume(0.5f, -60 * 256, -40 * 256, 256) == -50 * 256);
+    assert(!boundedVolume(1.1f, -60 * 256, -40 * 256, 256));
+    assert(!boundedVolume(-0.1f, -60 * 256, -40 * 256, 256));
+
+    auto full = validateCompletion(true, 480, 480, 400, 4);
+    assert(full.exact && full.confirmedFrames == 100);
+    auto shortPacket = validateCompletion(true, 480, 399, 400, 4);
+    assert(!shortPacket.exact && shortPacket.confirmedFrames == 99);
+    assert(!validateCompletion(false, 480, 480, 480, 4).exact);
+    assert(!validateCompletion(true, 480, 484, 480, 4).exact);
+    assert(!validateCompletion(true, 481, 481, 480, 4).exact);
+    assert(!validateCompletion(true, 480, 480, 480, 0).exact);
+
+    PcmRing ring(12);
+    const std::array<uint8_t, 8> first{1, 2, 3, 4, 5, 6, 7, 8};
+    std::array<uint8_t, 8> playback{};
+    assert(ring.write(first.data(), first.size()) == 8);
+    assert(ring.read(playback.data(), 4) == 4);
+    assert(playback[0] == 1 && playback[3] == 4);
+    assert(ring.write(first.data(), first.size()) == 8);
+    assert(ring.write(first.data(), first.size()) == 0);
+    assert(ring.read(playback.data(), 8) == 8);
+    assert(playback[0] == 5 && playback[3] == 8 && playback[4] == 1 && playback[7] == 4);
+    ring.clear();
+    assert(ring.size() == 0);
+}

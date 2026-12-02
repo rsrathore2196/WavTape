@@ -1,0 +1,13 @@
+Oboe 1.11.0 is distributed under Apache-2.0. Corresponding source
+https://github.com/google/oboe/tree/1.11.0
+
+libusb 1.0.29 is distributed under LGPL-2.1-or-later. WavTape distributes
+the unmodified library as libwavtape_libusb.so. Corresponding source
+https://github.com/libusb/libusb/tree/v1.0.29
+
+The libusb sources and Android build instructions are included in the
+pinned source archive used by the app build. To use a modified compatible
+libusb, rebuild the shared library with the app's CMake build, replace
+libwavtape_libusb.so for your ABI, and re-sign the APK for installation.
+You may modify the library and reverse engineer the application for
+debugging those modifications as allowed by the LGPL.

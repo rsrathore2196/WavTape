@@ -128,7 +128,7 @@ class SignalPathUiTest {
         compose.runOnIdle { AudioSignalPath.update { it.copy(outputType = "USB DAC", outputEncoding = C.ENCODING_PCM_24BIT,
             mode = "Direct", directApproved = true,
             submittedPcm = SubmittedPcm(it.pcmIdentity!!, it.quality, C.ENCODING_PCM_FLOAT, C.ENCODING_PCM_24BIT, 96_000, 2)) } }
-        mode.performScrollTo().assertTextEquals("Bit-Perfect: Mode on • Bit-Exact Verified")
+        mode.performScrollTo().assertTextEquals("Bit-Perfect: Mode on • Android Bit-Perfect Verified")
         compose.onNodeWithTag("pipeline_4_AudioTrack").performScrollTo().assertTextEquals("AudioTrack: 24-bit PCM • 96.0 kHz • Stereo")
         compose.onNodeWithTag("pipeline_2_PCM Conversion").performScrollTo().assertTextEquals("PCM Conversion: Exact 24-bit packing")
         compose.runOnIdle { AudioSignalPath.update { it.copy(outputEncoding = C.ENCODING_PCM_16BIT) } }

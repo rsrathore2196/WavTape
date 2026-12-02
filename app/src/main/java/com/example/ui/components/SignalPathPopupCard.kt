@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.C
+import com.example.playback.nativeaudio.NativePcmKind
 import com.example.playback.BitPerfectPcm
 import com.example.playback.PcmVerification
 import com.example.playback.AudioSignalPath
@@ -150,7 +151,11 @@ fun SignalPathPopupCard(state: SignalPathState, modifier: Modifier = Modifier, o
     val bitPerfectStatus = when {
         !state.bitPerfectRequested && state.bitPerfect -> "Mode off • Bit-Exact Verified"
         !state.bitPerfectRequested -> "Mode off"
-        state.bitPerfect -> "Mode on • Bit-Exact Verified"
+        verification == PcmVerification.ANDROID_VERIFIED -> "Mode on • Android Bit-Perfect Verified"
+        verification == PcmVerification.PHYSICAL_VERIFIED -> "Mode on • Bit-Exact Verified • Physical Test Passed"
+        verification == PcmVerification.USB_TRANSPORT_VERIFIED -> "Mode on • Bit-Exact Verified"
+        verification == PcmVerification.EXCLUSIVE_STREAM -> "Mode on • Exclusive Output (Hardware Unverified)"
+        verification == PcmVerification.DAC_LIMITED -> "Mode on • DAC Limited"
         verification == PcmVerification.NEGOTIATING -> "Mode on • Negotiating"
         verification == PcmVerification.PRECISION_REDUCED -> "Mode on • Precision Reduced"
         verification == PcmVerification.FAILED -> "Mode on • Verification Failed"
@@ -198,6 +203,7 @@ fun SignalPathPopupCard(state: SignalPathState, modifier: Modifier = Modifier, o
         "I/O Rate" to "${rate(state.inputRateHz)} → ${rate(state.outputRateHz)}",
         "Type" to when {
             !ratesKnown -> "—"
+            state.dacLimited && !sameRate -> "DAC rate conversion"
             state.appResampling -> "Speed / pitch processing"
             sameRate -> "None detected in app"
             else -> "Conversion unverified"
@@ -205,6 +211,7 @@ fun SignalPathPopupCard(state: SignalPathState, modifier: Modifier = Modifier, o
         "Cutoff" to "—",
         "Quality" to when {
             !ratesKnown -> "—"
+            state.dacLimited && !sameRate -> "Windowed-sinc conversion"
             state.appResampling -> "Processed in app"
             state.bitPerfect -> "Verified passthrough"
             sameRate -> "Matched at AudioTrack"
@@ -222,6 +229,17 @@ fun SignalPathPopupCard(state: SignalPathState, modifier: Modifier = Modifier, o
             else -> "${encoding(state.decoderEncoding)} → ${encoding(state.outputEncoding)}"
         }
     )
+    val outputApi = when (state.nativeKind) {
+        NativePcmKind.USB -> "Native USB"
+        NativePcmKind.AAUDIO -> "AAudio"
+        else -> "AudioTrack"
+    }
+    val pcmRowLabel = if (state.nativeKind == NativePcmKind.USB) "USB PCM" else outputApi
+    val outputTransport = when (state.nativeKind) {
+        NativePcmKind.USB -> "Independent USB Audio"
+        NativePcmKind.AAUDIO -> "AAudio Exclusive"
+        else -> "AudioTrack ${state.mode}"
+    }
     val dspRows = listOf(
         "PCM Format" to encoding(state.dspEncoding),
         "Sample Rate" to rate(state.dspRateHz),
@@ -243,25 +261,31 @@ fun SignalPathPopupCard(state: SignalPathState, modifier: Modifier = Modifier, o
         },
         "Tempo" to if (dspKnown) String.format(Locale.ROOT, "%.2f× • pitch %.2f×", state.playbackSpeed, state.pitch) else "—",
         "Buffers" to buffer,
-        "Output API" to if (outputKnown) "AudioTrack" else "—",
+        "Output API" to if (outputKnown) outputApi else "—",
         "Bit-Perfect" to bitPerfectStatus
     )
     val outputRows = listOf(
         "Device Name" to if (state.outputRouteVerified) state.outputDevice.ifBlank { "—" } else "—",
         "Route" to if (state.outputRouteVerified) state.outputType else "—",
-        "Transport" to if (outputKnown) "AudioTrack ${state.mode}" else "—",
+        "Transport" to if (outputKnown) outputTransport else "—",
         "Direct" to when {
             !outputKnown -> "—"
+            state.nativeKind == NativePcmKind.USB && state.nativeTransportHealthy -> "Active (USB transport)"
+            state.nativeKind == NativePcmKind.AAUDIO && state.nativeTransportHealthy -> "Active (AAudio exclusive)"
             directRoute -> "Active (Android mixer verified)"
             !state.outputRouteVerified -> "Not yet verified"
             else -> "Not active (${state.mode.lowercase(Locale.ROOT)} path)"
         },
-        "AudioTrack" to if (state.submittedPcm?.matches(state) == true && verifiedDepth != null &&
+        pcmRowLabel to if (state.nativeValidBits > 0) {
+            "${state.outputFormat} • ${state.nativeValidBits} valid bits"
+        } else if (state.submittedPcm?.matches(state) == true && verifiedDepth != null &&
             verifiedDepth < BitPerfectPcm.precisionBits(state.outputEncoding)) {
             "${state.outputFormat} • $verifiedDepth valid bits"
         } else state.outputFormat,
         "System" to when {
             !outputKnown -> "—"
+            state.nativeKind == NativePcmKind.USB && state.nativeTransportHealthy -> "Independent USB • system mixer bypassed"
+            state.nativeKind == NativePcmKind.AAUDIO && state.nativeTransportHealthy -> "Exclusive stream • hardware format unverified"
             directRoute -> "Android Bit-Perfect mixer"
             else -> "Mixer / HAL format not exposed by Android"
         }
