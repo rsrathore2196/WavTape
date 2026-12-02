@@ -506,22 +506,26 @@ private fun StatCard(
     val savedSurface = if (colors.neutralSurfaces) colors.cardBackgroundElevated else colors.cardBackground
     val neutralAmoled = colors.isDark && colors.isAmoled
     val cardAccent = if (neutralAmoled) Color(0xFF353535) else colors.primaryAccent
-    val blueSlate = colors.isDark && !neutralAmoled
-    val cardColor = remember(colors.primaryAccent, savedSurface, neutralAmoled, blueSlate) {
-        if (neutralAmoled) Color(0xFF101010)
-        else {
-            val base = statsCardBase(colors.primaryAccent, savedSurface)
-            if (blueSlate) lerp(Color(0xFF153450), base, .25f) else base
-        }
+    val secondaryAccent = if (neutralAmoled) cardAccent else colors.secondaryAccent
+    val cardColor = remember(cardAccent, savedSurface, neutralAmoled) {
+        if (neutralAmoled) Color(0xFF101010) else statsCardBase(cardAccent, savedSurface)
     }
     val lightCard = remember(cardColor) { isLightStatsSurface(cardColor.toArgb()) }
     val decorAccent = remember(cardAccent, cardColor) { statsCardDecorAccent(cardAccent, cardColor) }
     val minimumContrast = if (colors.highContrastTypography) 7f else 4.5f
-    val surfaces = remember(cardColor, cardAccent, decorAccent, lightCard, blueSlate) {
-        val highlight = if (blueSlate) decorAccent.copy(alpha = .21f).compositeOver(cardColor)
-            else statsCardHighlight(cardAccent, cardColor)
-        val shade = decorAccent.copy(alpha = if (lightCard) .16f else .12f).compositeOver(cardColor)
-        listOf(cardColor, highlight, shade)
+    val surfaces = remember(cardColor, cardAccent, secondaryAccent, savedSurface, lightCard, neutralAmoled) {
+        val secondaryBase = if (neutralAmoled) cardColor else statsCardBase(secondaryAccent, savedSurface)
+        val secondaryTint = statsCardDecorAccent(secondaryAccent, secondaryBase)
+        val secondaryStrength = when {
+            neutralAmoled -> .12f
+            lightCard -> .16f
+            else -> .26f
+        }
+        listOf(
+            statsCardHighlight(cardAccent, cardColor),
+            lerp(cardColor, secondaryBase, .5f),
+            secondaryTint.copy(alpha = secondaryStrength).compositeOver(secondaryBase)
+        )
     }
     val textColor = remember(colors.textPrimary, surfaces, minimumContrast) {
         LiquidGlass.contrastColor(colors.textPrimary, surfaces, minimumContrast)
@@ -530,7 +534,7 @@ private fun StatCard(
         LiquidGlass.contrastColor(colors.textSecondary, surfaces, minimumContrast)
     }
     val fill = remember(surfaces) {
-        Brush.linearGradient(0f to surfaces[1], .54f to surfaces[0], 1f to surfaces[2])
+        Brush.linearGradient(0f to surfaces[0], .54f to surfaces[1], 1f to surfaces[2])
     }
     val border = remember(lightCard, decorAccent) {
         Brush.linearGradient(listOf(
@@ -539,7 +543,6 @@ private fun StatCard(
             decorAccent.copy(alpha = .42f)
         ))
     }
-    val badgeColor = decorAccent.copy(alpha = if (lightCard) .10f else .19f).compositeOver(cardColor)
     val mediaPlaceholderBg = remember(lightCard, cardColor, colors.cardBackground) {
         if (lightCard) Color.White.copy(alpha = .72f).compositeOver(cardColor) else colors.cardBackground
     }
@@ -560,10 +563,9 @@ private fun StatCard(
                         style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold,
                         letterSpacing = if (isLandscapeCard && compact) 0.7.sp else 1.1.sp,
                         maxLines = if (isLandscapeCard) 1 else 2, overflow = TextOverflow.Ellipsis)
-                    Box(Modifier.size(if (compact) 22.dp else 28.dp)
-                        .background(badgeColor, RoundedCornerShape(8.dp)).padding(3.dp)) {
+                    Box(Modifier.size(if (compact) 22.dp else 28.dp).padding(3.dp)) {
                         AppDynamicLogo(Modifier.fillMaxSize().testTag("stats_logo_$label"),
-                            cutoutColor = badgeColor, showGlow = false, adaptForLightSurface = lightCard)
+                            showGlow = false, adaptForLightSurface = lightCard, showLightSurfaceShadow = false)
                     }
                 }
                 if (media) {

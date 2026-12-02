@@ -50,13 +50,14 @@ fun AppDynamicLogo(
     cutoutColor: Color = LocalAppColors.current.scaffoldBackground,
     contentDescriptionText: String = "WavTape Logo",
     showGlow: Boolean = true,
-    adaptForLightSurface: Boolean = false
+    adaptForLightSurface: Boolean = false,
+    showLightSurfaceShadow: Boolean = true
 ) {
     BoxWithConstraints(modifier.semantics { contentDescription = contentDescriptionText }) {
         // Small chrome avoids decoding the large onboarding/about asset.
         val asset = if (maxWidth <= 80.dp && maxHeight <= 80.dp) R.drawable.wavtape_logo_small else R.drawable.wavtape_logo
         val painter = painterResource(asset)
-        if (adaptForLightSurface) {
+        if (adaptForLightSurface && showLightSurfaceShadow) {
             Image(
                 painter = painter,
                 contentDescription = null,

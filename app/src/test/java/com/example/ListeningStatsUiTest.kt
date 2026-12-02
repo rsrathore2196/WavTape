@@ -195,6 +195,50 @@ class ListeningStatsUiTest {
         compose.onNodeWithText("Top Artists").assertExists()
     }
 
+    @Test @OptIn(ExperimentalRoborazziApi::class)
+    fun statsCardUsesBothThemeColorsAndKeepsTheLogoOnTheCardSurface() {
+        var theme by mutableStateOf(LightAppColors)
+        compose.setContent {
+            MaterialTheme {
+                CompositionLocalProvider(LocalAppColors provides theme) {
+                    ListeningStatsContent(ListeningSummary(0, 0, emptyList(), emptyList()), ListeningPeriod.WEEKLY,
+                        {}, {}, { _, _ -> }, {}, embedded = true, listState = scrollingFixture())
+                }
+            }
+        }
+        val card = compose.onNodeWithTag("stats_card_Minutes Played").assertIsDisplayed()
+        val bounds = card.fetchSemanticsNode().boundsInRoot
+        val logo = compose.onNodeWithTag("stats_logo_Minutes Played").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val file = java.io.File.createTempFile("listening-card-", ".png")
+        fun captureCard(): java.awt.image.BufferedImage {
+            card.captureRoboImage(file.absolutePath, roborazziOptions = RoborazziOptions(taskType = RoborazziTaskType.Record))
+            return javax.imageio.ImageIO.read(file)
+        }
+        try {
+            val original = captureCard()
+            val x = (logo.left - bounds.left).toInt()
+            val y = (logo.center.y - bounds.top).toInt()
+            val edge = with(compose.density) { 2.dp.roundToPx() }
+            val gap = with(compose.density) { 5.dp.roundToPx() }
+            val nearLogo = java.awt.Color(original.getRGB(x - edge, y))
+            val cardSurface = java.awt.Color(original.getRGB(x - gap, y))
+            assertEquals("The gradient continues behind the logo", cardSurface.red.toDouble(), nearLogo.red.toDouble(), 5.0)
+            assertEquals(cardSurface.green.toDouble(), nearLogo.green.toDouble(), 5.0)
+            assertEquals(cardSurface.blue.toDouble(), nearLogo.blue.toDouble(), 5.0)
+
+            compose.runOnIdle {
+                theme = theme.copy(secondaryAccent = Color(0xFF8C48B2))
+            }
+            val recolored = captureCard()
+            val sampleX = original.width * 4 / 5
+            val sampleY = original.height * 3 / 5
+            assertNotEquals("Changing the secondary theme color recolors the card gradient",
+                original.getRGB(sampleX, sampleY), recolored.getRGB(sampleX, sampleY))
+        } finally {
+            file.delete()
+        }
+    }
+
     @Test fun portraitStatsUsesTheActiveAppBackground() = assertStatsMatchesAppBackground()
 
     @Test
