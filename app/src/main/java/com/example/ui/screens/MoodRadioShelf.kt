@@ -8,15 +8,18 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bedtime
-import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Celebration
 import androidx.compose.material.icons.rounded.Coffee
 import androidx.compose.material.icons.rounded.DirectionsCar
@@ -41,30 +44,30 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import com.example.R
 import com.example.recommendation.MoodRadio
+import com.example.ui.theme.LocalAppColors
+import com.example.ui.util.rememberOptimizedImageRequest
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -72,12 +75,13 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 @Composable
 internal fun MoodRadioShelf(listState: LazyListState, inset: Dp, startingMood: MoodRadio?, failed: Boolean,
     titleColor: Color, secondaryColor: Color, onPlay: (MoodRadio) -> Unit,
-    onWarm: (suspend (List<MoodRadio>) -> Unit)? = null) {
+    onWarm: (suspend (List<MoodRadio>) -> Unit)? = null,
+    artwork: Map<MoodRadio, List<String>> = emptyMap()) {
     val warm by rememberUpdatedState(onWarm)
-    LaunchedEffect(listState, onWarm != null, startingMood) {
+    LaunchedEffect(listState, onWarm, startingMood) {
         if (warm == null || startingMood != null) return@LaunchedEffect
         snapshotFlow {
-            listState.layoutInfo.visibleItemsInfo.mapNotNull { MoodRadio.entries.getOrNull(it.index) }.take(3)
+            listState.layoutInfo.visibleItemsInfo.mapNotNull { MoodRadio.entries.getOrNull(it.index) }
         }.distinctUntilChanged().collectLatest { moods ->
             if (moods.isNotEmpty()) {
                 delay(500L)
@@ -95,7 +99,7 @@ internal fun MoodRadioShelf(listState: LazyListState, inset: Dp, startingMood: M
         LazyRow(state = listState, contentPadding = PaddingValues(horizontal = inset),
             horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.testTag("mood_radio_row")) {
             items(MoodRadio.entries, key = { it.name }) { mood ->
-                MoodRadioCard(mood, startingMood == mood) { onPlay(mood) }
+                MoodRadioCard(mood, artwork[mood].orEmpty(), startingMood == mood) { onPlay(mood) }
             }
         }
         if (failed) {
@@ -105,69 +109,88 @@ internal fun MoodRadioShelf(listState: LazyListState, inset: Dp, startingMood: M
     }
 }
 
-private val MoodShape = RoundedCornerShape(20.dp)
-private val MoodEmblemShape = RoundedCornerShape(25.dp)
+private val MoodShape = RoundedCornerShape(19.dp)
+private val MoodArtworkShape = RoundedCornerShape(13.dp)
+private val MoodCoverShape = RoundedCornerShape(6.dp)
+private val MoodEmblemShape = RoundedCornerShape(12.dp)
+private val MoodHeartShape = GenericShape { size, _ ->
+    val w = size.width
+    val h = size.height
+    moveTo(w * .5f, h * .96f)
+    cubicTo(w * .25f, h * .79f, 0f, h * .57f, 0f, h * .33f)
+    cubicTo(0f, h * .06f, w * .29f, -h * .03f, w * .5f, h * .19f)
+    cubicTo(w * .71f, -h * .03f, w, h * .06f, w, h * .33f)
+    cubicTo(w, h * .57f, w * .75f, h * .79f, w * .5f, h * .96f)
+    close()
+}
 
 @Composable
-private fun MoodRadioCard(mood: MoodRadio, loading: Boolean, onClick: () -> Unit) {
+private fun MoodRadioCard(mood: MoodRadio, covers: List<String>, loading: Boolean, onClick: () -> Unit) {
     val visual = remember(mood) { mood.visual() }
+    val colors = LocalAppColors.current
     val loadingLabel = stringResource(R.string.mood_radio_loading)
-    Box(Modifier.size(HomeSquareCardSize).clip(MoodShape).background(visual.gradient)
-        .drawWithCache {
-            val sheen = Brush.radialGradient(listOf(Color.White.copy(alpha = .56f), Color.White.copy(alpha = .14f), Color.Transparent),
-                center = Offset(size.width * .16f, -size.height * .16f), radius = size.width * .88f)
-            val glow = Brush.radialGradient(listOf(visual.highlight.copy(alpha = .62f), Color.Transparent),
-                center = Offset(size.width * .94f, size.height * .72f), radius = size.width * .80f)
-            val contrast = Brush.verticalGradient(.48f to Color.Transparent, 1f to Color.Black.copy(alpha = .42f))
-            val orbit = Brush.horizontalGradient(listOf(Color.Transparent, Color.White.copy(alpha = .27f), Color.Transparent))
-            val phase = 17f * (mood.ordinal % 6)
-            val center = Offset(size.width * .5f, size.height * .44f)
-            onDrawBehind {
-                drawRect(glow)
-                drawRect(sheen)
-                drawRect(contrast)
-                for (index in 0..1) {
-                    val radius = size.width * (.38f + index * .085f)
-                    drawArc(orbit, 10f + phase + index * 145f, 158f, useCenter = false,
-                        topLeft = center - Offset(radius, radius), size = Size(radius * 2, radius * 2),
-                        style = Stroke((1.15f - index * .30f).dp.toPx(), cap = StrokeCap.Round))
-                }
-                drawCircle(Color.White.copy(alpha = .65f), 1.5.dp.toPx(), center + Offset(-size.width * .38f, -size.height * .12f))
-                drawCircle(visual.highlight.copy(alpha = .9f), 2.dp.toPx(), center + Offset(size.width * .35f, size.height * .15f))
-            }
-        }
-        .border(1.dp, Brush.linearGradient(listOf(Color.White.copy(alpha = .65f), Color.White.copy(alpha = .10f),
-            visual.highlight.copy(alpha = .65f))), MoodShape)
+    val tag = "mood_radio_${mood.name.lowercase(java.util.Locale.ROOT)}"
+    val surface = colors.cardBackgroundElevated
+    val shell = Brush.verticalGradient(listOf(lerp(surface, visual.highlight, if (colors.isDark) .28f else .20f), surface))
+    val rim = Brush.linearGradient(listOf(Color.White.copy(alpha = if (colors.isDark) .58f else .85f),
+        visual.highlight.copy(alpha = .30f), colors.textMuted.copy(alpha = .22f)))
+
+    Column(Modifier.size(HomeSquareCardSize).clip(MoodShape).background(shell).border(1.dp, rim, MoodShape)
         .clickable(enabled = !loading, role = Role.Button, onClick = onClick)
         .semantics { if (loading) stateDescription = loadingLabel }
-        .testTag("mood_radio_${mood.name.lowercase(java.util.Locale.ROOT)}")) {
-        val rim = Brush.linearGradient(listOf(Color.White.copy(alpha = .72f), Color.White.copy(alpha = .10f),
-            Color.White.copy(alpha = .32f)))
-        Box(Modifier.align(Alignment.Center).padding(bottom = 16.dp).size(80.dp)
-            .shadow(9.dp, MoodEmblemShape).clip(MoodEmblemShape)
-            .background(Brush.linearGradient(listOf(Color.White.copy(alpha = .32f), Color.White.copy(alpha = .10f),
-                Color.Black.copy(alpha = .12f))))
-            .border(1.dp, rim, MoodEmblemShape), contentAlignment = Alignment.Center) {
-            if (loading) {
-                CircularProgressIndicator(Modifier.size(38.dp), color = Color.White, strokeWidth = 3.dp)
+        .testTag(tag).padding(6.dp)) {
+        Box(Modifier.fillMaxWidth().height(109.dp).clip(MoodArtworkShape).background(visual.gradient)
+            .drawWithCache {
+                val center = Offset(size.width * .62f, size.height * .47f)
+                val glow = Brush.radialGradient(listOf(visual.highlight, Color.Transparent), center, size.width * .53f)
+                val shadow = Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .52f)))
+                val arc = Brush.horizontalGradient(listOf(Color.Transparent, Color.White.copy(alpha = .51f), Color.Transparent))
+                onDrawBehind {
+                    drawRect(glow)
+                    for (index in 0..3) {
+                        val radius = size.width * (.27f + index * .085f)
+                        drawArc(arc, -145f + index * 12f, 287f, useCenter = false,
+                            topLeft = center - Offset(radius, radius), size = Size(radius * 2, radius * 2),
+                            style = Stroke((if (index == 0) 1.6f else .7f).dp.toPx()))
+                    }
+                    drawRect(shadow)
+                }
+            }.testTag("${tag}_artwork")) {
+            if (covers.isEmpty()) {
+                Icon(visual.icon, null, Modifier.align(Alignment.Center).size(52.dp), tint = Color.White.copy(alpha = .73f))
             } else {
-                Icon(visual.icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(54.dp)
-                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                    .drawWithCache {
-                        val glaze = Brush.verticalGradient(listOf(Color.White, Color.White, lerp(visual.highlight, Color.White, .70f)))
-                        onDrawWithContent {
-                            drawContent()
-                            drawRect(glaze, blendMode = BlendMode.SrcIn)
-                        }
-                    })
+                covers.getOrNull(1)?.let { MoodCover(it, 64, Modifier.align(Alignment.Center).offset(x = (-29).dp, y = 4.dp).rotate(-15f), "${tag}_cover_1") }
+                covers.getOrNull(2)?.let { MoodCover(it, 64, Modifier.align(Alignment.Center).offset(x = 31.dp, y = 4.dp).rotate(15f), "${tag}_cover_2") }
+                MoodCover(covers.first(), 77, Modifier.align(Alignment.Center).offset(y = (-2).dp).rotate(5f), "${tag}_cover_0")
+            }
+            if (covers.isNotEmpty() || loading) {
+                val emblemShape = if (mood == MoodRadio.LOVE && !loading) MoodHeartShape else MoodEmblemShape
+                val emblemWidth = if (mood == MoodRadio.ENERGETIC && !loading) 45.dp else 36.dp
+                Box(Modifier.align(Alignment.BottomEnd).padding(end = 7.dp, bottom = 6.dp).size(emblemWidth, 36.dp)
+                    .shadow(4.dp, emblemShape).clip(emblemShape)
+                    .background(Brush.linearGradient(listOf(lerp(visual.highlight, Color.White, .36f),
+                        lerp(visual.highlight, Color.Black, .66f))))
+                    .border(1.dp, Brush.linearGradient(listOf(Color.White.copy(alpha = .75f), Color.White.copy(alpha = .15f))), emblemShape),
+                    contentAlignment = Alignment.Center) {
+                    if (loading) CircularProgressIndicator(Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
+                    else Icon(visual.icon, null, Modifier.size(21.dp), tint = Color.White)
+                }
             }
         }
-        Text(stringResource(mood.titleRes), color = Color.White,
-            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold,
-                shadow = Shadow(Color.Black.copy(alpha = .36f), Offset(0f, 1f), 5f)),
-            textAlign = TextAlign.Center, maxLines = 2,
-            modifier = Modifier.align(Alignment.BottomCenter).padding(horizontal = 8.dp, vertical = 14.dp))
+        Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 6.dp), contentAlignment = Alignment.CenterStart) {
+            Text(stringResource(mood.titleRes), color = colors.textPrimary,
+                style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
     }
+}
+
+@Composable
+private fun MoodCover(url: String, size: Int, modifier: Modifier, tag: String) {
+    AsyncImage(model = rememberOptimizedImageRequest(url, targetSize = 192, requireSquareSongArtwork = true), contentDescription = null,
+        contentScale = ContentScale.Crop, modifier = modifier.size(size.dp).shadow(4.dp, MoodCoverShape)
+            .clip(MoodCoverShape).background(Color.Black.copy(alpha = .30f))
+            .border(1.dp, Color.White.copy(alpha = .24f), MoodCoverShape).testTag(tag))
 }
 
 private data class MoodVisual(val gradient: Brush, val highlight: Color, val icon: ImageVector)
@@ -177,7 +200,7 @@ private fun moodVisual(top: Long, bottom: Long, icon: ImageVector) =
 
 private fun MoodRadio.visual(): MoodVisual = when (this) {
     MoodRadio.LOVE -> moodVisual(0xFFF44587, 0xFF760449, Icons.Rounded.Favorite)
-    MoodRadio.ENERGETIC -> moodVisual(0xFFFFA625, 0xFFA93106, Icons.Rounded.Bolt)
+    MoodRadio.ENERGETIC -> moodVisual(0xFFFFA625, 0xFFA93106, Icons.Rounded.GraphicEq)
     MoodRadio.SAD -> moodVisual(0xFF547DFA, 0xFF242269, Icons.Rounded.WaterDrop)
     MoodRadio.CHEERFUL -> moodVisual(0xFF5DCC7A, 0xFF11734F, Icons.Rounded.WbSunny)
     MoodRadio.RELAXED -> moodVisual(0xFF23C6AA, 0xFF075960, Icons.Rounded.Spa)

@@ -219,11 +219,14 @@ internal class PersonalRecommendations private constructor(context: Context) {
     }
 
     suspend fun warmMoodStarters(moods: List<MoodRadio>, profile: UserProfile) = withContext(AppDispatchers.Io) {
-        if (!isAiIdentity(identity())) return@withContext
-        val preferences = com.example.assistant.AssistantMusicPreferences.from(profile, AppLanguage.catalogTag)
-        DiscoveryRequestCoordinator.withPriority(kotlinx.coroutines.flow.MutableStateFlow(false)) {
+        val identity = identity()
+        if (!isAiIdentity(identity)) return@withContext emptyMap()
+        val language = AppLanguage.catalogTag
+        val preferences = com.example.assistant.AssistantMusicPreferences.from(profile, language)
+        val artwork = DiscoveryRequestCoordinator.withPriority(kotlinx.coroutines.flow.MutableStateFlow(false)) {
             ai.warmMoodStarters(moods, preferences)
         }
+        if (identity == identity() && language == AppLanguage.catalogTag) artwork else emptyMap()
     }
 
     suspend fun moodRadio(mood: MoodRadio, queued: List<MusicTrack>, excluded: Set<String>, limit: Int,

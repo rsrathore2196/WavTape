@@ -13,22 +13,23 @@ import org.json.JSONObject
 import java.io.File
 
 internal class AiMoodStarterCache(private val directory: File, private val now: () -> Long = System::currentTimeMillis) {
-    private data class Starter(val track: MusicTrack, val savedAt: Long)
+    private data class Starter(val tracks: List<MusicTrack>, val savedAt: Long)
     private val memory = LruCache<String, Map<MoodRadio, Starter>>(4)
     private val lock = Mutex()
 
-    suspend fun read(scope: String): Map<MoodRadio, MusicTrack> = lock.withLock {
-        load(scope).filterValues(::fresh).mapValues { it.value.track }
+    suspend fun read(scope: String): Map<MoodRadio, List<MusicTrack>> = lock.withLock {
+        load(scope).filterValues(::fresh).mapValues { it.value.tracks }
     }
 
-    suspend fun save(scope: String, mood: MoodRadio, track: MusicTrack, stillCurrent: () -> Boolean) = lock.withLock {
-        if (!stillCurrent() || !HomeRecommendationPolicy.verified(track)) return@withLock
-        val updated = load(scope).filterValues(::fresh) + (mood to Starter(track, now()))
+    suspend fun save(scope: String, mood: MoodRadio, candidates: List<MusicTrack>, stillCurrent: () -> Boolean) = lock.withLock {
+        val tracks = newMoodRadioRecordings(candidates, emptyList(), emptySet()).take(3)
+        if (!stillCurrent() || tracks.isEmpty()) return@withLock
+        val updated = load(scope).filterValues(::fresh) + (mood to Starter(tracks, now()))
         memory.put(scope, updated)
         val payload = JSONObject().apply {
             updated.forEach { (mood, starter) ->
                 put(mood.name, JSONObject().put("savedAt", starter.savedAt)
-                    .put("track", RecommendationTrackCodec.encodeArray(listOf(starter.track))))
+                    .put("track", RecommendationTrackCodec.encodeArray(starter.tracks)))
             }
         }
         val file = file(scope)
@@ -53,9 +54,9 @@ internal class AiMoodStarterCache(private val directory: File, private val now: 
             MoodRadio.entries.mapNotNull { mood ->
                 val row = payload.optJSONObject(mood.name) ?: return@mapNotNull null
                 val tracks = row.optJSONArray("track") ?: return@mapNotNull null
-                val track = RecommendationTrackCodec.decode(tracks, 1).singleOrNull()
-                    ?.takeIf(HomeRecommendationPolicy::verified) ?: return@mapNotNull null
-                mood to Starter(track, row.optLong("savedAt"))
+                val verified = RecommendationTrackCodec.decode(tracks, 3)
+                    .filter(HomeRecommendationPolicy::verified).takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+                mood to Starter(verified, row.optLong("savedAt"))
             }.toMap()
         }.getOrDefault(emptyMap())
         starters.also { memory.put(scope, it) }

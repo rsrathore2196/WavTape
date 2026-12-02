@@ -12,6 +12,7 @@ import com.example.data.local.MusicDatabase
 import com.example.data.model.MusicTrack
 import com.example.data.remote.hasYouTubeAlbumCredits
 import com.example.data.remote.YouTubeMusicApiService
+import com.example.data.remote.YouTubePlayerArtworkResolver
 import com.example.data.repository.CatalogNames
 import com.example.performance.AppDispatchers
 import com.example.recommendation.DiscoveryRequestCoordinator
@@ -108,6 +109,13 @@ internal fun newMoodRadioRecordings(candidates: List<MusicTrack>, queued: List<M
     val seen = HomeRecommendationPolicy.Recordings().apply { queued.forEach(::add) }
     return candidates.filter { it.id !in excluded && HomeRecommendationPolicy.verified(it) && seen.add(it) }
 }
+
+internal fun moodAlbumCoverUrls(tracks: List<MusicTrack>): List<String> = tracks.asSequence()
+    .map(MusicTrack::coverUrl)
+    .filter(YouTubePlayerArtworkResolver::validSongImageUrl)
+    .distinct()
+    .take(3)
+    .toList()
 
 private class AiHomeShelfCache(context: Context) {
     private val folder = File(context.noBackupFilesDir, "assistant_home_shelves")
@@ -314,7 +322,7 @@ internal class AiRecommendationAdapter(context: Context, private val store: Conn
             val recent = moodCache.get("$scope|${mood.name}")
                 ?.takeIf { SystemClock.elapsedRealtime() - it.at < AI_RADIO_TTL_MS }?.tracks.orEmpty()
             val ready = newMoodRadioRecordings(recent, emptyList(), skips).take(8).ifEmpty {
-                listOfNotNull(moodStarters.read(scope)[mood]?.takeUnless { it.id in skips })
+                listOfNotNull(moodStarters.read(scope)[mood].orEmpty().firstOrNull { it.id !in skips })
             }
             if (!isCurrent(connection)) return@recover emptyList()
             if (ready.isNotEmpty() || GeminiAssistant.isCoolingDown(connection)) return@recover ready
@@ -337,53 +345,73 @@ internal class AiRecommendationAdapter(context: Context, private val store: Conn
         }
     }
 
-    /** Prepare only the visible cards in one request, using the optional discovery lane for their catalogue lookups. */
-    suspend fun warmMoodStarters(moods: List<MoodRadio>, preferences: AssistantMusicPreferences) {
+    /** Warm playable starters and collect the covers from the same verified mood picks. */
+    suspend fun warmMoodStarters(moods: List<MoodRadio>, preferences: AssistantMusicPreferences): Map<MoodRadio, List<String>> {
         val connection = store.state.value.assistant
-        if (!isCurrent(connection) || GeminiAssistant.isCoolingDown(connection) || !moodWarmSlot.tryLock()) return
-        try {
-            val scope = moodScope(connection, preferences)
-            val now = SystemClock.elapsedRealtime()
-            val ready = moodStarters.read(scope).keys.toMutableSet()
-            for (mood in moods.distinct().take(3)) {
-                if (mood in ready) continue
-                val found = moodCache.get("$scope|${mood.name}")
-                    ?.takeIf { now - it.at < AI_RADIO_TTL_MS }?.tracks?.firstOrNull() ?: continue
-                moodStarters.save(scope, mood, found) { isCurrent(connection) }
-                ready.add(mood)
+        if (!isCurrent(connection)) return emptyMap()
+        val visible = moods.distinct().take(3)
+        val scope = moodScope(connection, preferences)
+        val now = SystemClock.elapsedRealtime()
+        suspend fun availableTracks(): Map<MoodRadio, List<MusicTrack>> {
+            val cached = moodStarters.read(scope)
+            val skips = taste?.second?.skipIds.orEmpty()
+            return visible.associateWith { mood ->
+                val recent = moodCache.get("$scope|${mood.name}")
+                    ?.takeIf { SystemClock.elapsedRealtime() - it.at < AI_RADIO_TTL_MS }?.tracks.orEmpty()
+                newMoodRadioRecordings(cached[mood].orEmpty() + recent, emptyList(), skips)
             }
-            val missing = moods.distinct().take(3).filter { mood ->
-                mood !in ready && (warmAttempts.get("$scope|${mood.name}")?.let { now - it >= 60_000L } != false)
-            }
-            if (missing.isEmpty()) return
-            missing.forEach { warmAttempts.put("$scope|${it.name}", now) }
-            recover<MusicTrack>(connection) {
-                currentRequest(connection, 13_000L) {
-                    val input = JSONObject().put("moods", JSONArray(missing.map { mood ->
-                        JSONObject().put("mood_id", mood.name).put("brief", mood.musicBrief)
-                    })).also(preferences::putHints)
-                    val answer = GeminiAssistant.structured(connection,
-                        "Pick one different, widely available original song for each mood. Match that mood closely, " +
-                            "use the preferred music languages when suitable and return the exact requested mood ID, title, and performing artist.",
-                        input, jsonObject("starters" to jsonArray(jsonObject("mood_id" to jsonString(),
-                            "song_name" to jsonString(), "artist_name" to jsonString()), missing.size)), 1_024)
-                    val rows = answer.optJSONArray("starters") ?: return@currentRequest emptyList()
-                    val queries = (0 until minOf(rows.length(), missing.size)).mapNotNull { index ->
-                        val row = rows.optJSONObject(index) ?: return@mapNotNull null
-                        val mood = MoodRadio.fromId(row.optString("mood_id"))?.takeIf(missing::contains) ?: return@mapNotNull null
-                        decodeCatalogueQuery(row)?.let { mood to it }
-                    }.distinctBy { it.first }
-                    coroutineScope {
-                        queries.map { (mood, query) -> async {
-                            val track = AssistantCatalogue.recommendations(listOf(query), preferences.region,
-                                preferences.catalogueLanguage, searchBudgetMs = 4_000L).firstOrNull() ?: return@async null
-                            moodStarters.save(scope, mood, track) { isCurrent(connection) }
-                            track
-                        } }.awaitAll().filterNotNull()
+        }
+        val available = availableTracks()
+        if (!GeminiAssistant.isCoolingDown(connection) && moodWarmSlot.tryLock()) {
+            try {
+                val missing = visible.filter { mood ->
+                    moodAlbumCoverUrls(available.getValue(mood)).isEmpty() &&
+                        (warmAttempts.get("$scope|${mood.name}")?.let { now - it >= 60_000L } != false)
+                }
+                if (missing.isNotEmpty()) {
+                    recover<MusicTrack>(connection) {
+                        currentRequest(connection, 13_000L) {
+                            val input = JSONObject().put("moods", JSONArray(missing.map { mood ->
+                                JSONObject().put("mood_id", mood.name).put("brief", mood.musicBrief)
+                            })).also(preferences::putHints)
+                            val answer = GeminiAssistant.structured(connection,
+                                "Pick up to three distinct, widely available original songs per mood. Match each mood closely, " +
+                                    "use the preferred music languages when suitable, and return the exact requested mood ID " +
+                                    "with recording titles and performing artists.",
+                                input, jsonObject("starters" to jsonArray(jsonObject("mood_id" to jsonString(),
+                                    "tracks" to jsonArray(catalogueQuerySchema(), 3)), missing.size)), 1_536)
+                            val rows = answer.optJSONArray("starters") ?: return@currentRequest emptyList()
+                            val groups = (0 until minOf(rows.length(), missing.size)).mapNotNull { index ->
+                                val row = rows.optJSONObject(index) ?: return@mapNotNull null
+                                val mood = MoodRadio.fromId(row.optString("mood_id"))?.takeIf(missing::contains) ?: return@mapNotNull null
+                                mood to decodeCatalogueQueries(row.optJSONArray("tracks"), 3)
+                            }.distinctBy { it.first }
+                            val resolved = AssistantCatalogue.homeRecommendations(groups.map { it.second },
+                                preferences.region, preferences.catalogueLanguage, searchBudgetMs = 4_000L)
+                            groups.zip(resolved).forEach { (group, tracks) ->
+                                if (tracks.isNotEmpty()) {
+                                    val existing = available.getValue(group.first).take(1)
+                                    moodStarters.save(scope, group.first, existing + tracks) { isCurrent(connection) }
+                                }
+                            }
+                            resolved.flatten()
+                        }.orEmpty()
                     }
-                }.orEmpty()
+                    val completedAt = SystemClock.elapsedRealtime()
+                    missing.forEach { warmAttempts.put("$scope|${it.name}", completedAt) }
+                }
+                val persisted = moodStarters.read(scope)
+                for ((mood, tracks) in available) {
+                    if (tracks.isNotEmpty() && persisted[mood] == null) {
+                        moodStarters.save(scope, mood, tracks) { isCurrent(connection) }
+                    }
+                }
+            } finally {
+                moodWarmSlot.unlock()
             }
-        } finally { moodWarmSlot.unlock() }
+        }
+        if (!isCurrent(connection)) return emptyMap()
+        return availableTracks().mapValues { (_, tracks) -> moodAlbumCoverUrls(tracks) }
     }
 
     suspend fun moodRadio(mood: MoodRadio, queued: List<MusicTrack>, excluded: Set<String>, limit: Int,

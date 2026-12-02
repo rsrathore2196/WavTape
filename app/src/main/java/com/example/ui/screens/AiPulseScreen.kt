@@ -82,7 +82,7 @@ internal fun AiPulseEntryCard(onClick: () -> Unit) {
     val colors = LocalAppColors.current
     val shape = RoundedCornerShape(24.dp)
     Row(Modifier.fillMaxWidth()
-        .liquidGlassCard(colors, shape = shape, tintAccent = true, highlightAlpha = .25f)
+        .liquidGlassCard(colors, shape = shape, tintAccent = false, highlightAlpha = .25f)
         .pulseGlow()
         .bouncyClickable(targetScaleOnPress = .98f, indication = ripple(), onClick = onClick)
         .testTag("ai_pulse_entry").padding(16.dp),
@@ -113,14 +113,20 @@ internal fun AiPulseScreen(
     BackHandler(enabled = handleBack, onBack = onClose)
     val colors = LocalAppColors.current
     val entrance = remember { MutableTransitionState(false).apply { targetState = true } }
-    val accent = pulseAccent()
+    val accent = readablePulseAccent()
     Surface(Modifier.fillMaxSize().testTag("ai_pulse_page"), color = colors.scaffoldBackground) {
         AnimatedVisibility(visibleState = entrance,
             enter = fadeIn(tween(200)) + slideInVertically(tween(240)) { it / 34 }) {
             Box(Modifier.fillMaxSize().drawWithCache {
-                val glow = Brush.radialGradient(listOf(accent.copy(alpha = if (colors.isDark) .15f else .10f), Color.Transparent),
-                    center = Offset(size.width * .2f, 0f), radius = size.width * .94f)
-                onDrawBehind { drawRect(glow) }
+                val opacity = if (colors.isDark) .19f else .13f
+                val oceanGlow = Brush.radialGradient(listOf(PulseOcean.copy(alpha = opacity), Color.Transparent),
+                    center = Offset(size.width * .12f, 0f), radius = size.width * .88f)
+                val tealGlow = Brush.radialGradient(listOf(PulseTeal.copy(alpha = opacity), Color.Transparent),
+                    center = Offset(size.width * .92f, 0f), radius = size.width * .86f)
+                onDrawBehind {
+                    drawRect(oceanGlow)
+                    drawRect(tealGlow)
+                }
             }.statusBarsPadding().navigationBarsPadding(), contentAlignment = Alignment.TopCenter) {
                 Column(Modifier.widthIn(max = 720.dp).fillMaxSize()) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 9.dp),
@@ -169,14 +175,18 @@ internal fun AiPulseScreen(
                                     if (queue.isNotEmpty()) {
                                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                             Button(onClick = { onPlay(queue.first(), queue) },
+                                                colors = ButtonDefaults.buttonColors(containerColor = accent,
+                                                    contentColor = LiquidGlass.contrastColor(colors.cardBackground, listOf(accent), 4.5f)),
                                                 modifier = Modifier.testTag("pulse_play_all")) {
                                                 Text(stringResource(R.string.pulse_play_all))
                                             }
                                             OutlinedButton(onClick = { val ordered = queue.shuffled(); onPlay(ordered.first(), ordered) },
+                                                colors = ButtonDefaults.outlinedButtonColors(contentColor = accent),
                                                 modifier = Modifier.testTag("pulse_shuffle")) {
                                                 Text(stringResource(R.string.pulse_shuffle))
                                             }
                                             OutlinedButton(onClick = { onSave(queue) }, enabled = !saving,
+                                                colors = ButtonDefaults.outlinedButtonColors(contentColor = accent),
                                                 modifier = Modifier.testTag("pulse_save")) {
                                                 Text(stringResource(R.string.pulse_save))
                                             }
@@ -189,6 +199,7 @@ internal fun AiPulseScreen(
                                             if (mode == PulseMode.REDISCOVER) R.string.pulse_no_older else R.string.pulse_no_matches))
                                     }
                                     TextButton(onClick = onRefresh, enabled = !discoveryLoading,
+                                        colors = ButtonDefaults.textButtonColors(contentColor = accent),
                                         modifier = Modifier.testTag("pulse_refresh")) {
                                         Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(17.dp))
                                         Spacer(Modifier.width(7.dp))
@@ -214,16 +225,8 @@ private fun PulseReplayEntryCard(onClick: () -> Unit) {
     val shortYear = remember(today) { (today.year % 100).toString().padStart(2, '0') }
     val (updatedLabel, _) = remember(today) { PulseReplayStore.monthlyScheduleLabels(today) }
     val shape = RoundedCornerShape(24.dp)
-    val bgBrush = remember {
-        Brush.linearGradient(
-            colors = listOf(Color(0xFF0A2044), Color(0xFF0E2B57), Color(0xFF1A2A32))
-        )
-    }
-    val pillBrush = remember {
-        Brush.horizontalGradient(
-            colors = listOf(Color(0xFFE7CE68), Color(0xFF9DE35B), Color(0xFF39E8FF))
-        )
-    }
+    val bgBrush = remember { Brush.linearGradient(pulseReplayColors(.12f)) }
+    val pillBrush = remember { Brush.horizontalGradient(listOf(PulseIce, PulseMint)) }
 
     Box(
         modifier = Modifier
@@ -233,13 +236,13 @@ private fun PulseReplayEntryCard(onClick: () -> Unit) {
             .border(
                 width = 1.dp,
                 brush = Brush.linearGradient(
-                    listOf(Color(0x6639E8FF), Color(0x55E7CE68), Color(0x22FFFFFF))
+                    listOf(PulseIce.copy(alpha = .55f), PulseTeal.copy(alpha = .39f), Color.White.copy(alpha = .15f))
                 ),
                 shape = shape
             )
             .drawWithCache {
                 val glow = Brush.radialGradient(
-                    colors = listOf(Color(0x3800E5FF), Color(0x1EE7CE68), Color.Transparent),
+                    colors = listOf(PulseTeal.copy(alpha = .27f), PulseOcean.copy(alpha = .15f), Color.Transparent),
                     center = Offset(size.width * 0.88f, size.height * 0.25f),
                     radius = size.width * 0.65f
                 )
@@ -272,14 +275,14 @@ private fun PulseReplayEntryCard(onClick: () -> Unit) {
                 Text(
                     text = stringResource(R.string.pulse_replay_subtitle),
                     style = MaterialTheme.typography.bodySmall,
-                    color = Color(0xFFDCEBFF),
+                    color = Color.White.copy(alpha = .86f),
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = stringResource(R.string.pulse_replay_cadence, updatedLabel),
                     style = MaterialTheme.typography.labelSmall,
-                    color = Color(0xFF7BE8FF),
+                    color = PulseMint,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -299,12 +302,12 @@ private fun PulseReplayEntryCard(onClick: () -> Unit) {
                     text = stringResource(R.string.pulse_replay_pill, shortYear),
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.ExtraBold,
-                    color = Color(0xFF071626)
+                    color = PulseInk
                 )
                 Icon(
                     imageVector = Icons.Rounded.PlayArrow,
                     contentDescription = stringResource(R.string.pulse_replay_open_desc),
-                    tint = Color(0xFF071626),
+                    tint = PulseInk,
                     modifier = Modifier.size(18.dp)
                 )
             }
@@ -334,7 +337,7 @@ private fun PulsePeriods(period: ListeningPeriod, onPeriod: (ListeningPeriod) ->
                 val pill = RoundedCornerShape(16.dp)
                 Box((if (fits) Modifier.weight(1f) else Modifier.width(minimum))
                     .heightIn(min = 48.dp).clip(pill)
-                    .background(if (selected) accent.copy(alpha = .19f) else Color.Transparent)
+                    .background(pulseAccentGradient(if (selected) .22f else 0f))
                     .selectable(selected, role = Role.Tab, onClick = { onPeriod(option) })
                     .testTag("pulse_period_${option.name}").padding(horizontal = 6.dp, vertical = 8.dp),
                     contentAlignment = Alignment.Center) {
@@ -363,7 +366,8 @@ private fun PulseDiscoveryModes(mode: PulseMode, onMode: (PulseMode) -> Unit) {
                         PulseMode.REDISCOVER -> Icons.Rounded.History
                     }
                     Row(Modifier.weight(1f).heightIn(min = 54.dp).clip(shape)
-                        .background(if (selected) accent.copy(alpha = .15f) else colors.cardBackgroundElevated)
+                        .background(colors.cardBackgroundElevated)
+                        .background(pulseAccentGradient(if (selected) .17f else 0f))
                         .border(1.dp, accent.copy(alpha = if (selected) .56f else .15f), shape)
                         .selectable(selected, role = Role.RadioButton, onClick = { onMode(option) })
                         .testTag("pulse_mode_${option.name}").padding(9.dp),
@@ -405,7 +409,8 @@ private fun PulseHighlights(period: ListeningPeriod, facts: PulseFacts?, cachedS
                 PulseStat(summary.artistCount.toString(), stringResource(R.string.pulse_artists), Modifier.weight(1f))
             }
             if (facts != null) {
-                TextButton(onClick = { expanded = !expanded }, modifier = Modifier.testTag("pulse_expand_facts")) {
+                TextButton(onClick = { expanded = !expanded }, colors = ButtonDefaults.textButtonColors(contentColor = readablePulseAccent()),
+                    modifier = Modifier.testTag("pulse_expand_facts")) {
                     Text(stringResource(if (expanded) R.string.pulse_hide_facts else R.string.pulse_show_facts))
                 }
                 AnimatedVisibility(expanded) {
@@ -421,7 +426,8 @@ private fun PulseHighlights(period: ListeningPeriod, facts: PulseFacts?, cachedS
         when {
             failed || status == PulseResult.Unavailable -> {
                 PulseBody(stringResource(if (failed) R.string.pulse_stats_error else R.string.pulse_insight_error))
-                TextButton(onClick = onRetry, modifier = Modifier.testTag("pulse_retry_insight")) {
+                TextButton(onClick = onRetry, colors = ButtonDefaults.textButtonColors(contentColor = readablePulseAccent()),
+                    modifier = Modifier.testTag("pulse_retry_insight")) {
                     Text(stringResource(R.string.pulse_retry))
                 }
             }
@@ -498,7 +504,7 @@ private fun TasteEvolution(facts: PulseFacts, explanation: String?) {
 private fun PulseTrack(suggestion: PulseSuggestion, onPlay: () -> Unit) {
     val colors = LocalAppColors.current
     val track = suggestion.track
-    Row(Modifier.fillMaxWidth().liquidGlassCard(colors, elevation = 1.dp)
+    Row(Modifier.fillMaxWidth().liquidGlassCard(colors, elevation = 1.dp, tintAccent = false)
         .bouncyClickable(targetScaleOnPress = .985f, indication = ripple(), onClick = onPlay)
         .testTag("pulse_track_${track.id}").padding(12.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -526,7 +532,7 @@ private fun PulseCard(featured: Boolean = false, content: @Composable ColumnScop
     val colors = LocalAppColors.current
     val shape = RoundedCornerShape(25.dp)
     val highlight = if (featured) Modifier.pulseGlow() else Modifier
-    Column(Modifier.fillMaxWidth().liquidGlassCard(colors, shape = shape, elevation = 1.dp)
+    Column(Modifier.fillMaxWidth().liquidGlassCard(colors, shape = shape, elevation = 1.dp, tintAccent = false)
         .then(highlight).padding(16.dp), verticalArrangement = Arrangement.spacedBy(11.dp), content = content)
 }
 
@@ -545,8 +551,7 @@ private fun PulseSection(title: String, icon: ImageVector) {
 @Composable
 private fun PulseMark(size: Int) {
     val accent = readablePulseAccent()
-    Box(Modifier.size(size.dp).clip(CircleShape).background(Brush.linearGradient(
-        listOf(accent.copy(alpha = .29f), accent.copy(alpha = .08f))))
+    Box(Modifier.size(size.dp).clip(CircleShape).background(pulseAccentGradient(.25f))
         .border(1.dp, accent.copy(alpha = .29f), CircleShape),
         contentAlignment = Alignment.Center) {
         Icon(if (size > 40) Icons.Rounded.AutoAwesome else Icons.Rounded.GraphicEq, null,
@@ -557,10 +562,12 @@ private fun PulseMark(size: Int) {
 @Composable
 private fun Modifier.pulseGlow(): Modifier {
     val colors = LocalAppColors.current
-    val accent = pulseAccent()
     return drawWithCache {
         val center = Offset(size.width * .89f, 8.dp.toPx())
-        val glow = Brush.radialGradient(listOf(accent.copy(alpha = if (colors.isDark) .28f else .20f), Color.Transparent),
+        val accent = PulseTeal
+        val opacity = if (colors.isDark) .31f else .22f
+        val glow = Brush.radialGradient(listOf(PulseTeal.copy(alpha = opacity),
+            PulseOcean.copy(alpha = opacity * .72f), Color.Transparent),
             center = center, radius = size.width * .70f)
         onDrawBehind {
             drawRect(glow)
@@ -580,17 +587,9 @@ private fun Modifier.pulseGlow(): Modifier {
 }
 
 @Composable
-private fun pulseAccent(): Color {
-    val colors = LocalAppColors.current
-    val accent = colors.primaryAccent
-    val spread = maxOf(accent.red, accent.green, accent.blue) - minOf(accent.red, accent.green, accent.blue)
-    return if (spread > .09f) accent else if (colors.isDark) Color(0xFFB6A6FF) else Color(0xFF5C42A6)
-}
-
-@Composable
 private fun readablePulseAccent(): Color {
     val colors = LocalAppColors.current
-    val accent = pulseAccent()
+    val accent = if (colors.isDark) PulseMint else Color(0xFF006768)
     val background = colors.cardBackground
     return remember(colors, accent) {
         val tint = accent.copy(alpha = .22f).compositeOver(background)
@@ -626,7 +625,7 @@ private fun PulseStat(value: String, label: String, modifier: Modifier = Modifie
 @Composable
 private fun PulseBar(label: String, value: String, ratio: Float) {
     val colors = LocalAppColors.current
-    val accent = readablePulseAccent()
+    val gradient = remember { pulseAccentGradient() }
     val fraction = ratio.coerceIn(0f, 1f)
     var shown by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { shown = true }
@@ -644,7 +643,7 @@ private fun PulseBar(label: String, value: String, ratio: Float) {
             val right = size.width - radius
             if (right >= radius) {
                 drawLine(colors.textMuted.copy(alpha = .22f), left, Offset(right, middle), size.height, StrokeCap.Round)
-                if (rendered > 0f) drawLine(accent, left, Offset(radius + (right - radius) * rendered, middle),
+                if (rendered > 0f) drawLine(gradient, left, Offset(radius + (right - radius) * rendered, middle),
                     size.height, StrokeCap.Round)
             }
         }
@@ -659,6 +658,6 @@ private fun PulseLoading(label: String, skeleton: Boolean = false) {
             val fill = LocalAppColors.current.textMuted.copy(alpha = .14f)
             Box(Modifier.fillMaxWidth(.75f).height(9.dp).clip(CircleShape).background(fill))
             Box(Modifier.fillMaxWidth(.50f).height(9.dp).clip(CircleShape).background(fill))
-        } else LinearProgressIndicator(Modifier.fillMaxWidth())
+        } else LinearProgressIndicator(Modifier.fillMaxWidth(), color = readablePulseAccent())
     }
 }

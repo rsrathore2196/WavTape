@@ -1048,9 +1048,11 @@ class PlayerViewModel(
     private val _moodRadioRequest = MutableStateFlow(MoodRadioRequest())
     internal val moodRadioRequest = _moodRadioRequest.asStateFlow()
 
-    internal suspend fun warmMoodRadio(moods: List<MoodRadio>) {
-        if (_moodRadioRequest.value.loading != null || playbackManager.uiState.value.isLoading) return
-        PersonalRecommendations.get(application).warmMoodStarters(moods, _userProfile.value)
+    internal suspend fun warmMoodRadio(moods: List<MoodRadio>): Map<MoodRadio, List<String>> {
+        if (_moodRadioRequest.value.loading != null || playbackManager.uiState.value.isLoading) return emptyMap()
+        val profile = _userProfile.value
+        val artwork = PersonalRecommendations.get(application).warmMoodStarters(moods, profile)
+        return if (profile == _userProfile.value) artwork else emptyMap()
     }
 
     internal fun playMoodRadio(mood: MoodRadio) {

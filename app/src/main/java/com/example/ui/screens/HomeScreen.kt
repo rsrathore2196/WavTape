@@ -233,6 +233,7 @@ fun HomeScreen(
     onPlayMoodRadio: ((MoodRadio) -> Unit)? = null,
     startingMood: MoodRadio? = null,
     moodRadioFailed: Boolean = false,
+    moodArtwork: Map<MoodRadio, List<String>> = emptyMap(),
     onWarmMoodRadio: (suspend (List<MoodRadio>) -> Unit)? = null
 ) {
     val isRefreshing by homeViewModel.isRefreshing.collectAsStateWithLifecycle()
@@ -264,6 +265,7 @@ fun HomeScreen(
             onPlayMoodRadio = onPlayMoodRadio,
             startingMood = startingMood,
             moodRadioFailed = moodRadioFailed,
+            moodArtwork = moodArtwork,
             onWarmMoodRadio = onWarmMoodRadio,
             onAddToQueue = onAddToQueue,
             modifier = modifier,
@@ -306,6 +308,7 @@ fun HomeScreenContent(
     onPlayMoodRadio: ((MoodRadio) -> Unit)? = null,
     startingMood: MoodRadio? = null,
     moodRadioFailed: Boolean = false,
+    moodArtwork: Map<MoodRadio, List<String>> = emptyMap(),
     onWarmMoodRadio: (suspend (List<MoodRadio>) -> Unit)? = null
 ) {
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -589,11 +592,11 @@ fun HomeScreenContent(
                     }
                 }
                 if (card.key == quickPicksKey && onPlayMoodRadio != null) {
-                    moodRadioItem(startingMood, moodRadioFailed, textPrimaryColor, textMutedColor, onPlayMoodRadio, onWarmMoodRadio)
+                    moodRadioItem(startingMood, moodRadioFailed, moodArtwork, textPrimaryColor, textMutedColor, onPlayMoodRadio, onWarmMoodRadio)
                 }
             }
             if (quickPicksKey == null && onPlayMoodRadio != null) {
-                moodRadioItem(startingMood, moodRadioFailed, textPrimaryColor, textMutedColor, onPlayMoodRadio, onWarmMoodRadio)
+                moodRadioItem(startingMood, moodRadioFailed, moodArtwork, textPrimaryColor, textMutedColor, onPlayMoodRadio, onWarmMoodRadio)
             }
 
         }
@@ -602,12 +605,12 @@ fun HomeScreenContent(
     }
 }
 
-private fun androidx.compose.foundation.lazy.LazyListScope.moodRadioItem(startingMood: MoodRadio?, failed: Boolean,
+private fun androidx.compose.foundation.lazy.LazyListScope.moodRadioItem(startingMood: MoodRadio?, failed: Boolean, artwork: Map<MoodRadio, List<String>>,
     titleColor: Color, secondaryColor: Color, onPlay: (MoodRadio) -> Unit, onWarm: (suspend (List<MoodRadio>) -> Unit)?) {
     item(key = "mood_radio", contentType = "mood_radio") {
         val moodList = rememberLazyListState()
         ObserveHomeScroll(moodList)
-        MoodRadioShelf(moodList, HomeShelfInset, startingMood, failed, titleColor, secondaryColor, onPlay, onWarm)
+        MoodRadioShelf(moodList, HomeShelfInset, startingMood, failed, titleColor, secondaryColor, onPlay, onWarm, artwork)
     }
 }
 

@@ -64,7 +64,8 @@ class HomeRadioUiTest {
             CompositionLocalProvider(LocalDynamicGlassEnabled provides false,
                 LocalVisualEffectsActive provides false, LocalArtworkRequestsActive provides false) {
                 HomeScreenContent(heroSeedTrack = song, onTrackClick = { _, _ -> }, onToggleFavorite = {},
-                    onPlayMoodRadio = play.takeIf { connection.value.usesAiRecommendations })
+                    onPlayMoodRadio = play.takeIf { connection.value.usesAiRecommendations },
+                    moodArtwork = mapOf(MoodRadio.LOVE to (1..3).map { "https://example.test/love_$it.jpg" }))
             }
         } }
         compose.onNodeWithTag("home_mood_radio").assertDoesNotExist()
@@ -76,10 +77,16 @@ class HomeRadioUiTest {
         compose.runOnIdle { connection.value = connection.value.copy(assistant = assistant) }
         compose.onNodeWithTag("home_screen").performScrollToKey("mood_radio")
         compose.onNodeWithText("Mood Radio").assertIsDisplayed()
+        repeat(3) { index ->
+            compose.onNodeWithTag("mood_radio_love_cover_$index", useUnmergedTree = true).assertIsDisplayed()
+        }
+        compose.onNodeWithTag("mood_radio_energetic_cover_0", useUnmergedTree = true).assertDoesNotExist()
         assertEquals(12, MoodRadio.entries.size)
         MoodRadio.entries.forEachIndexed { i, mood ->
             compose.onNodeWithTag("mood_radio_row").performScrollToIndex(i)
-            compose.onNodeWithTag("mood_radio_${mood.name.lowercase(java.util.Locale.ROOT)}")
+            val moodTag = "mood_radio_${mood.name.lowercase(java.util.Locale.ROOT)}"
+            compose.onNodeWithTag("${moodTag}_artwork", useUnmergedTree = true).assertIsDisplayed()
+            compose.onNodeWithTag(moodTag)
                 .assertIsDisplayed().assertWidthIsEqualTo(HomeSquareCardSize).assertHeightIsEqualTo(HomeSquareCardSize).performClick()
             assertEquals(mood, selected)
         }

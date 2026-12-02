@@ -68,21 +68,18 @@ internal enum class PulseReplaySlide {
     SUMMARY
 }
 
-internal fun pulseReplayGradientFor(slide: PulseReplaySlide?): List<Color> = when (slide) {
-    null -> listOf(Color(0xFF3E3B20), Color(0xFF282616), Color(0xFF17160F))
-    PulseReplaySlide.COVER -> listOf(Color(0xFF474124), Color(0xFF2B2818), Color(0xFF171610))
-    PulseReplaySlide.MINUTES -> listOf(Color(0xFF254723), Color(0xFF1A341B), Color(0xFF0E1D10))
-    PulseReplaySlide.BIGGEST_DAY -> listOf(Color(0xFF3A1F5C), Color(0xFF271742), Color(0xFF140D26))
-    PulseReplaySlide.PEAK_HOUR -> listOf(Color(0xFF1B4B4D), Color(0xFF13373C), Color(0xFF0B2025))
-    PulseReplaySlide.TOP_GENRES -> listOf(Color(0xFF193C2C), Color(0xFF112A20), Color(0xFF0A1914))
-    PulseReplaySlide.TOP_ARTIST_REVEAL -> listOf(Color(0xFF155C2B), Color(0xFF0E411E), Color(0xFF092512))
-    PulseReplaySlide.TOP_ARTISTS -> listOf(Color(0xFF263B74), Color(0xFF1A2A56), Color(0xFF0F1936))
-    PulseReplaySlide.TOP_SONG_REVEAL -> listOf(Color(0xFF6B1E4E), Color(0xFF461637), Color(0xFF250C20))
-    PulseReplaySlide.REST_OF_TOP_SONGS -> listOf(Color(0xFF5A1D3D), Color(0xFF3B152C), Color(0xFF1E0D19))
-    PulseReplaySlide.TOP_ALBUMS -> listOf(Color(0xFF124D3A), Color(0xFF0D362A), Color(0xFF082019))
-    PulseReplaySlide.EXPLORED -> listOf(Color(0xFF1E3E33), Color(0xFF142B24), Color(0xFF0B1A16))
-    PulseReplaySlide.SUMMARY -> listOf(Color(0xFF1B2B5C), Color(0xFF121F44), Color(0xFF0A132B))
-}
+internal fun pulseReplayGradientFor(slide: PulseReplaySlide?): List<Color> = pulseReplayColors(
+    when (slide) {
+        null, PulseReplaySlide.COVER -> .14f
+        PulseReplaySlide.MINUTES, PulseReplaySlide.TOP_GENRES -> .74f
+        PulseReplaySlide.BIGGEST_DAY, PulseReplaySlide.TOP_ARTISTS -> .06f
+        PulseReplaySlide.PEAK_HOUR, PulseReplaySlide.TOP_ALBUMS -> .89f
+        PulseReplaySlide.TOP_ARTIST_REVEAL, PulseReplaySlide.EXPLORED -> .59f
+        PulseReplaySlide.TOP_SONG_REVEAL -> .35f
+        PulseReplaySlide.REST_OF_TOP_SONGS -> .45f
+        PulseReplaySlide.SUMMARY -> .22f
+    }
+)
 
 /** Loading intro matching the concentric rotating arcs + "Building your replay..." */
 @Composable
@@ -382,7 +379,7 @@ internal fun MinutesReplaySlide(
             .testTag("pulse_replay_slide_minutes")
     ) {
         ConcentricPulseRings(
-            tint = Color(0xFFA7E88B),
+            tint = PulseMint,
             paused = paused,
             modifier = Modifier
                 .size(if (isCompactHeight) 220.dp else 310.dp)
@@ -390,7 +387,7 @@ internal fun MinutesReplaySlide(
         )
         ConfettiBurst(
             trigger = burst,
-            palette = listOf(Color(0xFFA7E88B), Color(0xFF7BE8FF), Color.White, Color(0xFFB39DFF)),
+            palette = listOf(PulseMint, PulseIce, Color.White, PulseIce),
             modifier = Modifier
                 .size(260.dp)
                 .align(Alignment.Center)
@@ -422,7 +419,7 @@ internal fun MinutesReplaySlide(
                 )
                 Text(
                     text = if (shownMinutes == 1) "minute" else "minutes",
-                    color = Color(0xFFA7E88B),
+                    color = PulseMint,
                     fontSize = if (isCompactHeight) 30.sp else 40.sp,
                     fontWeight = FontWeight.ExtraBold,
                     letterSpacing = (-0.5).sp
@@ -515,14 +512,14 @@ internal fun BiggestDayReplaySlide(
             ) {
                 Text(
                     text = peakDay.dayOfMonth.toString(),
-                    color = Color(0xFFC9AEFF),
+                    color = PulseIce,
                     fontSize = if (isCompactHeight) 40.sp else 56.sp,
                     lineHeight = if (isCompactHeight) 42.sp else 58.sp,
                     fontWeight = FontWeight.Black
                 )
                 Text(
                     text = peakDay.monthName,
-                    color = Color(0xFFC9AEFF),
+                    color = PulseIce,
                     fontSize = if (isCompactHeight) 32.sp else 44.sp,
                     lineHeight = if (isCompactHeight) 34.sp else 48.sp,
                     fontWeight = FontWeight.Black,
@@ -579,7 +576,7 @@ internal fun BiggestDayReplaySlide(
                             isPeak -> Color.White
                             ms > 0L -> {
                                 val intensity = (ms.toFloat() / maxDayMs.toFloat()).coerceIn(0.28f, 0.92f)
-                                Color(0xFFC9AEFF).copy(alpha = intensity)
+                                PulseIce.copy(alpha = intensity)
                             }
                             else -> Color.White.copy(alpha = 0.14f)
                         }
@@ -604,7 +601,7 @@ internal fun BiggestDayReplaySlide(
                         style = Stroke(width = 1.4.dp.toPx())
                     )
                     drawCircle(
-                        color = Color(0xFFC9AEFF).copy(alpha = (1f - ((ripple + 0.45f) % 1f)) * 0.35f),
+                        color = PulseIce.copy(alpha = (1f - ((ripple + 0.45f) % 1f)) * 0.35f),
                         radius = r2,
                         center = peakCenter,
                         style = Stroke(width = 1.2.dp.toPx())
@@ -665,7 +662,7 @@ internal fun PeakHourReplaySlide(
         labelAlpha.animateTo(1f, tween(450))
     }
 
-    val cyan = Color(0xFF7BF2E8)
+    val cyan = PulseMint
 
     Column(
         modifier = modifier
@@ -773,7 +770,7 @@ internal fun TopGenresReplaySlide(
     isCompactHeight: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val mint = Color(0xFF92EDB9)
+    val mint = PulseMint
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -882,13 +879,13 @@ internal fun TopArtistRevealSlide(
     ) {
         if (revealed) {
             ConcentricPulseRings(
-                tint = Color(0xFF9DF0B8),
+                tint = PulseMint,
                 paused = paused,
                 modifier = Modifier.size(if (isCompactHeight) 220.dp else 320.dp).align(Alignment.Center)
             )
             ConfettiBurst(
                 trigger = revealed,
-                palette = listOf(Color(0xFF9DF0B8), Color.White, Color(0xFF6EF0FF)),
+                palette = listOf(PulseMint, Color.White, PulseIce),
                 modifier = Modifier.size(280.dp).align(Alignment.Center)
             )
         }
@@ -966,7 +963,7 @@ internal fun TopArtistsListSlide(
     isCompactHeight: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val rankAccent = Color(0xFF9FB8FF)
+    val rankAccent = PulseIce
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -1073,13 +1070,13 @@ internal fun TopSongRevealSlide(
     ) {
         if (revealed) {
             ConcentricPulseRings(
-                tint = Color(0xFFFF8EC6),
+                tint = PulseIce,
                 paused = paused,
                 modifier = Modifier.size(if (isCompactHeight) 220.dp else 320.dp).align(Alignment.Center)
             )
             ConfettiBurst(
                 trigger = revealed,
-                palette = listOf(Color(0xFFFF8EC6), Color.White, Color(0xFFFFC178)),
+                palette = listOf(PulseIce, Color.White, PulseMint),
                 modifier = Modifier.size(280.dp).align(Alignment.Center)
             )
         }
@@ -1148,7 +1145,7 @@ internal fun TopSongRevealSlide(
                 )
                 Text(
                     text = song.artist,
-                    color = Color(0xFFFFA5D4),
+                    color = PulseIce,
                     fontSize = if (isCompactHeight) 16.sp else 20.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
@@ -1213,7 +1210,7 @@ internal fun RestOfTopSongsSlide(
                 ) {
                     Text(
                         text = "$rank",
-                        color = if (isLead) Color(0xFFFFA5D4) else Color.White.copy(alpha = 0.78f),
+                        color = if (isLead) PulseIce else Color.White.copy(alpha = 0.78f),
                         fontSize = if (isLead) (if (isCompactHeight) 24.sp else 30.sp) else (if (isCompactHeight) 18.sp else 22.sp),
                         fontWeight = FontWeight.Black,
                         modifier = Modifier.width(24.dp),
@@ -1260,7 +1257,7 @@ internal fun TopAlbumsSlide(
     isCompactHeight: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val mint = Color(0xFF7FF0C8)
+    val mint = PulseMint
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -1361,7 +1358,7 @@ internal fun ExploredCountsSlide(
         albumsAnim.animateTo(snapshot.distinctAlbums.toFloat(), tween(650, easing = FastOutSlowInEasing))
     }
 
-    val mint = Color(0xFF92EDB9)
+    val mint = PulseMint
     val numSize = if (isCompactHeight) 48.sp else 68.sp
     val labelSize = if (isCompactHeight) 22.sp else 28.sp
 
@@ -1442,11 +1439,12 @@ internal fun ExploredCountsSlide(
     }
 }
 
-/** Slide 11: Final Summary Card ("Your 2026" + circular avatar + Top Artists | Top Songs + Minutes & Top Genre). */
+/** Final summary, with a side-by-side layout when the story has width but little height. */
 @Composable
 internal fun SummaryReplaySlide(
     snapshot: PulseReplaySnapshot,
-    isCompactHeight: Boolean,
+    compact: Boolean,
+    wide: Boolean,
     modifier: Modifier = Modifier
 ) {
     val headerAnim = remember { Animatable(0f) }
@@ -1459,152 +1457,90 @@ internal fun SummaryReplaySlide(
         footerAnim.animateTo(1f, tween(450, easing = FastOutSlowInEasing))
     }
 
-    val topArtistPhoto = snapshot.topArtists.firstOrNull()?.imageUrl
-        ?.takeIf { it.isNotBlank() }
+    val topArtistPhoto = snapshot.topArtists.firstOrNull()?.imageUrl?.takeIf(String::isNotBlank)
         ?: snapshot.topSongs.firstOrNull()?.coverUrl.orEmpty()
-    val cyan = Color(0xFF78E8FF)
+    val spacing = if (compact) 16.dp else 34.dp
+    val layout = modifier.fillMaxWidth()
+        .padding(horizontal = if (compact) 16.dp else 24.dp, vertical = 8.dp)
+        .testTag("pulse_replay_slide_summary")
+    val hero: @Composable () -> Unit = {
+        ReplaySummaryHero(snapshot.year, topArtistPhoto, compact, wide, Modifier.graphicsLayer {
+            alpha = headerAnim.value
+            translationY = (1f - headerAnim.value) * 18f
+        })
+    }
+    val rankings: @Composable (Modifier) -> Unit = { bounds ->
+        Row(bounds.fillMaxWidth().alpha(listsAnim.value).testTag("pulse_replay_rankings"),
+            horizontalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 16.dp)) {
+            ReplaySummaryRankings("Top artists", snapshot.topArtists.map(PulseReplayArtist::name), compact, Modifier.weight(1f))
+            ReplaySummaryRankings("Top songs", snapshot.topSongs.map(PulseReplayTrack::title), compact, Modifier.weight(1f))
+        }
+    }
+    val metrics: @Composable () -> Unit = {
+        Row(Modifier.fillMaxWidth().alpha(footerAnim.value).testTag("pulse_replay_metrics"),
+            horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 16.dp)) {
+            ReplaySummaryMetric("Minutes listened", String.format(Locale.getDefault(), "%,d", snapshot.totalMinutes),
+                Color.White, compact, Modifier.weight(1f))
+            ReplaySummaryMetric("Top genre", snapshot.topGenres.firstOrNull() ?: "Eclectic",
+                PulseMint, compact, Modifier.weight(1f))
+        }
+    }
+    if (wide) {
+        Row(layout, horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(.85f), verticalArrangement = Arrangement.spacedBy(spacing)) {
+                hero()
+                metrics()
+            }
+            rankings(Modifier.weight(1.15f))
+        }
+    } else {
+        Column(layout, verticalArrangement = Arrangement.spacedBy(spacing, Alignment.CenterVertically)) {
+            hero()
+            rankings(Modifier)
+            metrics()
+        }
+    }
+}
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(horizontal = 24.dp, vertical = if (isCompactHeight) 6.dp else 18.dp)
-            .testTag("pulse_replay_slide_summary"),
-        verticalArrangement = Arrangement.SpaceBetween
-    ) {
-        // Top hero: circular top artist avatar + "Your 2026"
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .graphicsLayer {
-                    alpha = headerAnim.value
-                    translationY = (1f - headerAnim.value) * 18f
-                },
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(18.dp)
-        ) {
-            ReplayArtworkThumb(
-                url = topArtistPhoto,
-                size = if (isCompactHeight) 74.dp else 112.dp,
-                circular = true,
-                modifier = Modifier.border(2.dp, cyan.copy(alpha = 0.55f), CircleShape)
-            )
-            Column {
-                Text(
-                    text = "Your",
-                    color = Color.White,
-                    fontSize = if (isCompactHeight) 30.sp else 42.sp,
-                    lineHeight = if (isCompactHeight) 32.sp else 44.sp,
-                    fontWeight = FontWeight.Black,
-                    letterSpacing = (-1).sp
-                )
-                Text(
-                    text = snapshot.year.toString(),
-                    color = cyan,
-                    fontSize = if (isCompactHeight) 34.sp else 48.sp,
-                    lineHeight = if (isCompactHeight) 36.sp else 50.sp,
-                    fontWeight = FontWeight.Black,
-                    letterSpacing = (-1.5).sp
-                )
+@Composable
+private fun ReplaySummaryHero(year: Int, artwork: String, compact: Boolean, wide: Boolean, modifier: Modifier) {
+    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 18.dp)) {
+        ReplayArtworkThumb(artwork, if (wide) 56.dp else if (compact) 74.dp else 112.dp, circular = true,
+            modifier = Modifier.border(2.dp, PulseIce.copy(alpha = .55f), CircleShape))
+        Column(Modifier.weight(1f)) {
+            Text("Your", color = Color.White, fontSize = if (compact) 27.sp else 42.sp,
+                lineHeight = if (compact) 29.sp else 44.sp, fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(year.toString(), color = PulseMint, fontSize = if (compact) 31.sp else 48.sp,
+                lineHeight = if (compact) 33.sp else 50.sp, fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+private fun ReplaySummaryRankings(title: String, names: List<String>, compact: Boolean, modifier: Modifier) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 8.dp)) {
+        Text(title, color = Color.White.copy(alpha = .70f), fontSize = 13.sp, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+        names.take(5).forEachIndexed { index, name ->
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("${index + 1}", color = PulseIce, fontSize = if (compact) 13.sp else 16.sp,
+                    lineHeight = if (compact) 17.sp else 22.sp, fontWeight = FontWeight.Bold)
+                Text(name, color = Color.White, fontSize = if (compact) 14.sp else 17.sp,
+                    lineHeight = if (compact) 18.sp else 22.sp, fontWeight = FontWeight.Bold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
+    }
+}
 
-        // Two-column Top Artists | Top Songs
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .alpha(listsAnim.value),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-            verticalAlignment = Alignment.Top
-        ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 5.dp else 10.dp)
-            ) {
-                Text(
-                    text = "Top artists",
-                    color = Color.White.copy(alpha = 0.65f),
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-                snapshot.topArtists.take(5).forEachIndexed { idx, artist ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("${idx + 1}", color = cyan, fontSize = if (isCompactHeight) 13.sp else 16.sp, fontWeight = FontWeight.Bold)
-                        Text(
-                            text = artist.name,
-                            color = Color.White,
-                            fontSize = if (isCompactHeight) 14.sp else 17.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 5.dp else 10.dp)
-            ) {
-                Text(
-                    text = "Top songs",
-                    color = Color.White.copy(alpha = 0.65f),
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-                snapshot.topSongs.take(5).forEachIndexed { idx, song ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("${idx + 1}", color = cyan, fontSize = if (isCompactHeight) 13.sp else 16.sp, fontWeight = FontWeight.Bold)
-                        Text(
-                            text = song.title,
-                            color = Color.White,
-                            fontSize = if (isCompactHeight) 14.sp else 17.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
-        }
-
-        // Bottom metrics: Minutes listened | Top genre
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = if (isCompactHeight) 8.dp else 48.dp)
-                .alpha(footerAnim.value),
-            horizontalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text(
-                    text = "Minutes listened",
-                    color = Color.White.copy(alpha = 0.65f),
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Text(
-                    text = String.format(Locale.getDefault(), "%,d", snapshot.totalMinutes),
-                    color = Color.White,
-                    fontSize = if (isCompactHeight) 28.sp else 36.sp,
-                    fontWeight = FontWeight.Black
-                )
-            }
-            Column(Modifier.weight(1f)) {
-                Text(
-                    text = "Top genre",
-                    color = Color.White.copy(alpha = 0.65f),
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Text(
-                    text = snapshot.topGenres.firstOrNull() ?: "Eclectic",
-                    color = cyan,
-                    fontSize = if (isCompactHeight) 24.sp else 32.sp,
-                    fontWeight = FontWeight.Black,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
+@Composable
+private fun ReplaySummaryMetric(title: String, value: String, color: Color, compact: Boolean, modifier: Modifier) {
+    Column(modifier) {
+        Text(title, color = Color.White.copy(alpha = .70f), fontSize = if (compact) 12.sp else 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold)
+        Text(value, color = color, fontSize = if (compact) 23.sp else 34.sp,
+            lineHeight = if (compact) 27.sp else 40.sp, fontWeight = FontWeight.Black,
+            maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
 

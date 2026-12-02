@@ -261,7 +261,8 @@ fun rememberOptimizedImageRequest(
     track: MusicTrack? = null,
     crossfadeEnabled: Boolean = true,
     preferStableArtwork: Boolean = false,
-    decodeSize: IntSize? = null
+    decodeSize: IntSize? = null,
+    requireSquareSongArtwork: Boolean = false
 ): ImageRequest {
     val context = LocalContext.current
     val visibleContent = LocalArtworkRequestsActive.current
@@ -274,9 +275,10 @@ fun rememberOptimizedImageRequest(
     // Transport URL/bitrate changes do not change artwork. Metadata edits and a larger
     // destination do create a new request, including when a recycled row keeps its ID.
     return remember(context, url, track?.id, track?.title, track?.artist, track?.album,
-        track?.durationMs, track?.coverUrl, targetSize, crossfadeEnabled, preferStableArtwork, decodeSize, visibility, visibleThumbnail) {
+        track?.durationMs, track?.coverUrl, targetSize, crossfadeEnabled, preferStableArtwork, decodeSize, visibility, visibleThumbnail, requireSquareSongArtwork) {
         buildOptimizedImageRequest(context, url, targetSize, track, crossfadeEnabled,
-            preferStableArtwork, decodeSize, visibleContent, visibility = visibility, visibleThumbnail = visibleThumbnail)
+            preferStableArtwork, decodeSize, visibleContent, visibility = visibility, visibleThumbnail = visibleThumbnail,
+            requireSquareSongArtwork = requireSquareSongArtwork)
     }
 }
 

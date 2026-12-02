@@ -87,13 +87,21 @@ class AiRecommendationPolicyTest {
         assertTrue(slowCancelled)
     }
 
+    @Test fun moodArtworkUsesAlbumCoverUrlsAndRejectsVideoThumbnailFallbacks() {
+        val cover = "https://lh3.googleusercontent.com/song-cover=w240-h240"
+        val track = song("yt_abcdefghijk", "Quiet Night", "Example Artist").copy(coverUrl = cover)
+        val videoImage = track.copy(coverUrl = "https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg")
+        assertEquals(listOf(cover), moodAlbumCoverUrls(listOf(videoImage, track, track)))
+    }
+
     @Test fun moodStartersRestoreAcrossProcessAndExpireWithinTheirProfileScope() = runTest {
         val track = song("yt_abcdefghijk", "Quiet Night", "Example Artist").copy(audioUrl = "https://example.test/signed")
         val root = directory.newFolder("starters")
         var now = 100L
-        AiMoodStarterCache(root) { now }.save("first-key|US|en", MoodRadio.SLEEP, track) { true }
+        val another = song("yt_bcdefghijkl", "Moonlight", "Example Artist").copy(coverUrl = "https://example.test/moonlight.jpg")
+        AiMoodStarterCache(root) { now }.save("first-key|US|en", MoodRadio.SLEEP, listOf(track, another, track)) { true }
         val restarted = AiMoodStarterCache(root) { now }
-        assertEquals(track.copy(audioUrl = ""), restarted.read("first-key|US|en")[MoodRadio.SLEEP])
+        assertEquals(listOf(track.copy(audioUrl = ""), another), restarted.read("first-key|US|en")[MoodRadio.SLEEP])
         assertTrue(restarted.read("second-key|US|en").isEmpty())
         now += AI_HOME_TTL_MS
         assertTrue(restarted.read("first-key|US|en").isEmpty())

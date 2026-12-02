@@ -4,6 +4,8 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
@@ -12,7 +14,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.XtremeMusicApp
+import com.example.assistant.AssistantMusicPreferences
 import com.example.connections.ConnectionStore
+import com.example.data.local.AppLanguage
 import com.example.data.model.MusicTrack
 import com.example.data.repository.CatalogArtist
 import com.example.playback.PlayerUiState
@@ -51,7 +55,7 @@ internal fun HomeFeedRoute(
     onAddToQueue: (MusicTrack) -> Unit,
     onPlayArtistRadio: (MostListenedArtist) -> Unit,
     onPlayMoodRadio: (MoodRadio) -> Unit,
-    onWarmMoodRadio: suspend (List<MoodRadio>) -> Unit,
+    onWarmMoodRadio: suspend (List<MoodRadio>) -> Map<MoodRadio, List<String>>,
     moodRadioRequest: StateFlow<MoodRadioRequest>,
     isStartingRadio: Boolean,
     onOpenCatalog: (com.example.data.repository.CatalogDestination) -> Unit = {},
@@ -60,12 +64,24 @@ internal fun HomeFeedRoute(
     val feed = retainedHomeFeed(prepareCoreTabs)
     val context = LocalContext.current
     val connections = remember(context) { ConnectionStore.get(context) }
-    val aiAvailability = remember(connections) { connections.state.map { it.usesAiRecommendations }.distinctUntilChanged() }
-    val showMoodRadio by aiAvailability.collectAsStateWithLifecycle(connections.state.value.usesAiRecommendations)
+    val aiScope = remember(connections) {
+        connections.state.map { if (it.usesAiRecommendations) it.assistant.revision else null }.distinctUntilChanged()
+    }
+    val revision by aiScope.collectAsStateWithLifecycle(connections.state.value.let {
+        if (it.usesAiRecommendations) it.assistant.revision else null
+    })
+    val showMoodRadio = revision != null
     val moodRequest by moodRadioRequest.collectAsStateWithLifecycle()
+    val profile by feed.userProfile.collectAsStateWithLifecycle()
+    val preferences = AssistantMusicPreferences.from(profile, AppLanguage.catalogTag)
+    var moodArtwork by remember(revision, preferences) { mutableStateOf(emptyMap<MoodRadio, List<String>>()) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val warmVisibleMoods: suspend (List<MoodRadio>) -> Unit = remember(lifecycle, onWarmMoodRadio) {
-        { moods -> lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { onWarmMoodRadio(moods) } }
+    val warmVisibleMoods: suspend (List<MoodRadio>) -> Unit = remember(lifecycle, onWarmMoodRadio, revision, preferences) {
+        { moods -> lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            for (batch in moods.chunked(3)) {
+                moodArtwork = moodArtwork + onWarmMoodRadio(batch)
+            }
+        } }
     }
     LaunchedEffect(feed, lifecycle, isVisible) {
         if (isVisible) lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
@@ -93,7 +109,8 @@ internal fun HomeFeedRoute(
         onPlayMoodRadio = onPlayMoodRadio.takeIf { showMoodRadio },
         startingMood = moodRequest.loading,
         moodRadioFailed = moodRequest.failed,
-        onWarmMoodRadio = warmVisibleMoods.takeIf { isVisible && showMoodRadio },
+        moodArtwork = moodArtwork,
+        onWarmMoodRadio = warmVisibleMoods.takeIf { isVisible && showMoodRadio && !player.isLoading },
         isStartingRadio = isStartingRadio
     )
 }

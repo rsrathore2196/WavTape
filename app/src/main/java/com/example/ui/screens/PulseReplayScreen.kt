@@ -19,6 +19,8 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -35,15 +37,19 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -236,233 +242,221 @@ internal fun PulseReplayDialog(
         )
     ) {
         BackHandler(onBack = onDismiss)
-        BoxWithConstraints(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Brush.verticalGradient(listOf(bgTop, bgMid, bgBot)))
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .testTag("pulse_replay_dialog")
-        ) {
-            val isCompactHeight = maxHeight < 520.dp
-            val containerWidth = if (maxWidth > 600.dp) 520.dp else maxWidth
-
-            // Tap left/right to navigate slides, hold anywhere to pause.
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .pointerInput(slides.size, loading) {
-                        if (loading || slides.isEmpty()) return@pointerInput
-                        awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = false)
-                            val downTime = System.currentTimeMillis()
-                            isPaused = true
-                            val up = waitForUpOrCancellation()
-                            isPaused = false
-                            if (up != null) {
-                                val heldMs = System.currentTimeMillis() - downTime
-                                if (heldMs < 260L) {
-                                    if (down.position.x < size.width * 0.32f) {
-                                        if (activeIndex > 0) activeIndex-- else slideProgress = 0f
-                                    } else {
-                                        if (activeIndex < slides.lastIndex) activeIndex++ else onDismiss()
-                                    }
-                                }
-                            }
-                        }
-                    },
-                contentAlignment = Alignment.TopCenter
-            ) {
-                Column(
-                    modifier = Modifier
-                        .widthIn(max = containerWidth)
-                        .fillMaxSize()
-                ) {
-                    // Top bar: Mute/Unmute & Close controls + Segmented story bar + Replay label & WavTape lockup
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = if (isCompactHeight) 4.dp else 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 6.dp else 10.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            IconButton(
-                                onClick = { isMuted = !isMuted },
-                                modifier = Modifier.size(40.dp).testTag("pulse_replay_mute")
-                            ) {
-                                Icon(
-                                    imageVector = if (isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
-                                    contentDescription = if (isMuted) "Unmute replay audio" else "Mute replay audio",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                            }
-                            Spacer(Modifier.width(4.dp))
-                            IconButton(
-                                onClick = onDismiss,
-                                modifier = Modifier.size(40.dp).testTag("pulse_replay_close")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = "Close Pulse Replay",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(24.dp)
-                                )
-                            }
-                        }
-
-                        // Segmented progress bar
-                        val segmentCount = slides.size.coerceAtLeast(10)
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            for (i in 0 until segmentCount) {
-                                val fill = when {
-                                    loading -> 0f
-                                    i < activeIndex -> 1f
-                                    i == activeIndex -> slideProgress
-                                    else -> 0f
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(3.dp)
-                                        .clip(CircleShape)
-                                        .background(Color.White.copy(alpha = 0.24f))
-                                ) {
-                                    if (fill > 0f) {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxHeight()
-                                                .fillMaxWidth(fill)
-                                                .clip(CircleShape)
-                                                .background(Color.White)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        // Brand header row: "Pulse Replay '26" on left, WavTape logo lockup on right
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = "Pulse Replay '${snapshot?.shortYear ?: (java.time.LocalDate.now().year % 100)}",
-                                color = Color.White.copy(alpha = 0.92f),
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Image(
-                                painter = painterResource(id = R.drawable.wavtape_lockup),
-                                contentDescription = "WavTape",
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier.height(20.dp)
-                            )
-                        }
-                    }
-
-                    // Main Slide Stage
-                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                        when {
-                            loading -> PulseReplayLoadingSlide()
-                            snapshot == null || !snapshot!!.hasData || slides.isEmpty() -> {
-                                PulseReplayEmptyState(
-                                    updatedLabel = snapshot?.nextUpdateLabel ?: "Updates on the 1st of every month"
-                                )
-                            }
-                            else -> {
-                                val data = snapshot!!
-                                AnimatedContent(
-                                    targetState = currentSlide,
-                                    transitionSpec = {
-                                        (fadeIn(tween(340, easing = LinearEasing)) + scaleIn(tween(380), initialScale = 0.97f)) togetherWith
-                                            fadeOut(tween(220))
-                                    },
-                                    label = "pulse_replay_slide_content"
-                                ) { slide ->
-                                    when (slide) {
-                                        PulseReplaySlide.COVER -> CoverReplaySlide(data, isCompactHeight)
-                                        PulseReplaySlide.MINUTES -> MinutesReplaySlide(data, isCompactHeight, isPaused)
-                                        PulseReplaySlide.BIGGEST_DAY -> data.peakDay?.let {
-                                            BiggestDayReplaySlide(data, it, isCompactHeight)
-                                        }
-                                        PulseReplaySlide.PEAK_HOUR -> data.peakHour?.let {
-                                            PeakHourReplaySlide(it, isCompactHeight)
-                                        }
-                                        PulseReplaySlide.TOP_GENRES -> TopGenresReplaySlide(data.topGenres, isCompactHeight)
-                                        PulseReplaySlide.TOP_ARTIST_REVEAL -> TopArtistRevealSlide(data.topArtists, isCompactHeight, isPaused)
-                                        PulseReplaySlide.TOP_ARTISTS -> TopArtistsListSlide(data.topArtists, isCompactHeight)
-                                        PulseReplaySlide.TOP_SONG_REVEAL -> data.topSongs.firstOrNull()?.let {
-                                            TopSongRevealSlide(it, isCompactHeight, isPaused)
-                                        }
-                                        PulseReplaySlide.REST_OF_TOP_SONGS -> RestOfTopSongsSlide(data.topSongs, isCompactHeight)
-                                        PulseReplaySlide.TOP_ALBUMS -> TopAlbumsSlide(data.topAlbums, isCompactHeight)
-                                        PulseReplaySlide.EXPLORED -> ExploredCountsSlide(data, isCompactHeight)
-                                        PulseReplaySlide.SUMMARY -> SummaryReplaySlide(data, isCompactHeight)
-                                        null -> Unit
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Bottom-right floating circular Share button (matches video!)
-                val shareableData = snapshot?.takeIf { !loading && it.hasData }
-                if (shareableData != null) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(end = 22.dp, bottom = if (isCompactHeight) 14.dp else 26.dp)
-                            .size(48.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.16f))
-                            .border(1.dp, Color.White.copy(alpha = 0.24f), CircleShape)
-                            .clickable(enabled = !isSharing) {
-                                isSharing = true
-                                scope.launch {
-                                    try {
-                                        val file = PulseReplayShareImage.create(app, shareableData)
-                                        val intent = ListeningStatsImage.shareIntent(app, file, "Pulse Replay")
-                                        context.startActivity(Intent.createChooser(intent, "Share Pulse Replay"))
-                                    } catch (cancelled: CancellationException) {
-                                        throw cancelled
-                                    } catch (_: Exception) {
-                                        Toast.makeText(context, "Could not share Pulse Replay right now.", Toast.LENGTH_SHORT).show()
-                                    } finally {
-                                        isSharing = false
-                                    }
-                                }
-                            }
-                            .testTag("pulse_replay_share"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (isSharing) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                                color = Color.White
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Rounded.IosShare,
-                                contentDescription = "Share Pulse Replay",
-                                tint = Color.White,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
+        val shareableData = snapshot?.takeIf { !loading && it.hasData }
+        val share: (() -> Unit)? = shareableData?.let { data ->
+            {
+                isSharing = true
+                scope.launch {
+                    try {
+                        val file = PulseReplayShareImage.create(app, data)
+                        val intent = ListeningStatsImage.shareIntent(app, file, "Pulse Replay")
+                        context.startActivity(Intent.createChooser(intent, "Share Pulse Replay"))
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        Toast.makeText(context, "Could not share Pulse Replay right now.", Toast.LENGTH_SHORT).show()
+                    } finally {
+                        isSharing = false
                     }
                 }
             }
         }
+        PulseReplayStory(
+            snapshot = snapshot,
+            slides = slides,
+            activeIndex = activeIndex,
+            progress = slideProgress,
+            loading = loading,
+            paused = isPaused,
+            muted = isMuted,
+            sharing = isSharing,
+            background = Brush.verticalGradient(listOf(bgTop, bgMid, bgBot)),
+            onMute = { isMuted = !isMuted },
+            onClose = onDismiss,
+            onShare = share,
+            modifier = Modifier.pointerInput(slides.size, loading) {
+                if (loading || slides.isEmpty()) return@pointerInput
+                // Tap left/right to navigate, or hold the current story to pause.
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val downTime = System.currentTimeMillis()
+                    isPaused = true
+                    val up = try {
+                        val tap = waitForUpOrCancellation()
+                        // A short viewport may consume the drag to scroll the story.
+                        // Keep the timer paused until the touch is released.
+                        if (tap == null) {
+                            while (currentEvent.changes.any { it.pressed }) awaitPointerEvent(PointerEventPass.Final)
+                        }
+                        tap
+                    } finally {
+                        isPaused = false
+                    }
+                    if (up != null && !up.isConsumed && System.currentTimeMillis() - downTime < 260L) {
+                        if (down.position.x < size.width * 0.32f) {
+                            if (activeIndex > 0) activeIndex-- else slideProgress = 0f
+                        } else {
+                            if (activeIndex < slides.lastIndex) activeIndex++ else onDismiss()
+                        }
+                    }
+                }
+            }
+        )
+    }
+}
+
+@Composable
+internal fun PulseReplayStory(
+    snapshot: PulseReplaySnapshot?,
+    slides: List<PulseReplaySlide>,
+    activeIndex: Int,
+    progress: Float,
+    loading: Boolean,
+    paused: Boolean,
+    muted: Boolean,
+    sharing: Boolean,
+    background: Brush,
+    onMute: () -> Unit,
+    onClose: () -> Unit,
+    onShare: (() -> Unit)?,
+    modifier: Modifier = Modifier
+) {
+    BoxWithConstraints(
+        modifier.fillMaxSize().background(background).safeDrawingPadding().testTag("pulse_replay_dialog"),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        val shortScreen = maxHeight < 520.dp
+        val inlineControls = shortScreen && maxWidth >= 460.dp
+        val sideInset = if (shortScreen) 12.dp else 16.dp
+        Column(Modifier.widthIn(max = 560.dp).fillMaxSize()) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = sideInset, vertical = if (shortScreen) 4.dp else 8.dp),
+                verticalArrangement = Arrangement.spacedBy(if (shortScreen) 5.dp else 10.dp)) {
+                if (!inlineControls) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        ReplayHeaderControls(muted, onMute, onClose)
+                    }
+                }
+                if (!inlineControls) ReplayProgress(slides.size, loading, activeIndex, progress)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Pulse Replay '${snapshot?.shortYear ?: (java.time.LocalDate.now().year % 100)}",
+                        color = Color.White.copy(alpha = .92f), fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    Image(painterResource(R.drawable.wavtape_lockup), "WavTape", contentScale = ContentScale.Fit,
+                        modifier = Modifier.widthIn(max = 135.dp).height(20.dp))
+                    if (inlineControls) ReplayHeaderControls(muted, onMute, onClose)
+                }
+                if (inlineControls) ReplayProgress(slides.size, loading, activeIndex, progress)
+            }
+
+            Box(Modifier.weight(1f).fillMaxWidth().testTag("pulse_replay_stage")) {
+                when {
+                    loading -> PulseReplayLoadingSlide()
+                    snapshot == null || !snapshot.hasData || slides.isEmpty() ->
+                        PulseReplayEmptyState(snapshot?.nextUpdateLabel ?: "Updates on the 1st of every month")
+                    else -> {
+                        AnimatedContent(
+                            targetState = slides.getOrNull(activeIndex),
+                            modifier = Modifier.fillMaxSize(),
+                            transitionSpec = {
+                                (fadeIn(tween(340, easing = LinearEasing)) + scaleIn(tween(380), initialScale = 0.97f)) togetherWith
+                                    fadeOut(tween(220))
+                            },
+                            label = "pulse_replay_slide_content"
+                        ) { slide ->
+                            ReplayStoryViewport(slide, snapshot, paused)
+                        }
+                    }
+                }
+            }
+
+            if (onShare != null) {
+                val shareBrush = remember { pulseAccentGradient(.28f) }
+                Box(Modifier.align(Alignment.End).padding(end = sideInset, top = 4.dp, bottom = 6.dp)
+                    .size(48.dp).clip(CircleShape).background(shareBrush)
+                    .border(1.dp, PulseIce.copy(alpha = .48f), CircleShape)
+                    .clickable(enabled = !sharing, onClick = onShare).testTag("pulse_replay_share"),
+                    contentAlignment = Alignment.Center) {
+                    if (sharing) {
+                        CircularProgressIndicator(Modifier.size(18.dp), color = PulseMint, strokeWidth = 2.dp)
+                    } else {
+                        Icon(Icons.Rounded.IosShare, "Share Pulse Replay", tint = Color.White, modifier = Modifier.size(20.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReplayProgress(slideCount: Int, loading: Boolean, activeIndex: Int, progress: Float) {
+    val progressBrush = remember { pulseAccentGradient() }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        repeat(slideCount.coerceAtLeast(10)) { index ->
+            val fill = when {
+                loading -> 0f
+                index < activeIndex -> 1f
+                index == activeIndex -> progress
+                else -> 0f
+            }
+            Box(Modifier.weight(1f).height(3.dp).clip(CircleShape)
+                .background(Color.White.copy(alpha = .24f))) {
+                if (fill > 0f) Box(Modifier.fillMaxHeight().fillMaxWidth(fill).clip(CircleShape).background(progressBrush))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReplayHeaderControls(muted: Boolean, onMute: () -> Unit, onClose: () -> Unit) {
+    IconButton(onClick = onMute, modifier = Modifier.size(44.dp).testTag("pulse_replay_mute")) {
+        Icon(if (muted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+            if (muted) "Unmute replay audio" else "Mute replay audio", tint = PulseIce, modifier = Modifier.size(22.dp))
+    }
+    IconButton(onClick = onClose, modifier = Modifier.size(44.dp).testTag("pulse_replay_close")) {
+        Icon(Icons.Rounded.Close, "Close Pulse Replay", tint = Color.White, modifier = Modifier.size(24.dp))
+    }
+}
+
+@Composable
+private fun ReplayStoryViewport(slide: PulseReplaySlide?, snapshot: PulseReplaySnapshot, paused: Boolean) {
+    BoxWithConstraints(Modifier.fillMaxSize().clipToBounds()) {
+        val compact = maxHeight < 510.dp || maxWidth < 360.dp
+        if (slide == PulseReplaySlide.SUMMARY) {
+            val viewportHeight = maxHeight
+            val wide = maxWidth >= 460.dp && compact
+            Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).testTag("pulse_replay_story_scroll")) {
+                SummaryReplaySlide(snapshot, compact, wide, Modifier.heightIn(min = viewportHeight))
+            }
+        } else {
+            val textAllowance = ((LocalDensity.current.fontScale - 1f).coerceAtLeast(0f) * 190).dp
+            val minHeight = 388.dp + textAllowance
+            if (maxHeight < minHeight) {
+                Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).testTag("pulse_replay_story_scroll")) {
+                    Box(Modifier.fillMaxWidth().height(minHeight)) { ReplaySlide(slide, snapshot, true, paused) }
+                }
+            } else {
+                ReplaySlide(slide, snapshot, compact, paused)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReplaySlide(slide: PulseReplaySlide?, snapshot: PulseReplaySnapshot, compact: Boolean, paused: Boolean) {
+    when (slide) {
+        PulseReplaySlide.COVER -> CoverReplaySlide(snapshot, compact)
+        PulseReplaySlide.MINUTES -> MinutesReplaySlide(snapshot, compact, paused)
+        PulseReplaySlide.BIGGEST_DAY -> snapshot.peakDay?.let { BiggestDayReplaySlide(snapshot, it, compact) }
+        PulseReplaySlide.PEAK_HOUR -> snapshot.peakHour?.let { PeakHourReplaySlide(it, compact) }
+        PulseReplaySlide.TOP_GENRES -> TopGenresReplaySlide(snapshot.topGenres, compact)
+        PulseReplaySlide.TOP_ARTIST_REVEAL -> TopArtistRevealSlide(snapshot.topArtists, compact, paused)
+        PulseReplaySlide.TOP_ARTISTS -> TopArtistsListSlide(snapshot.topArtists, compact)
+        PulseReplaySlide.TOP_SONG_REVEAL -> snapshot.topSongs.firstOrNull()?.let { TopSongRevealSlide(it, compact, paused) }
+        PulseReplaySlide.REST_OF_TOP_SONGS -> RestOfTopSongsSlide(snapshot.topSongs, compact)
+        PulseReplaySlide.TOP_ALBUMS -> TopAlbumsSlide(snapshot.topAlbums, compact)
+        PulseReplaySlide.EXPLORED -> ExploredCountsSlide(snapshot, compact)
+        PulseReplaySlide.SUMMARY, null -> Unit
     }
 }
 
@@ -486,7 +480,7 @@ private fun PulseReplayEmptyState(updatedLabel: String) {
             Icon(
                 imageVector = Icons.Rounded.GraphicEq,
                 contentDescription = null,
-                tint = Color(0xFF78E8FF),
+                tint = PulseMint,
                 modifier = Modifier.size(34.dp)
             )
         }
@@ -515,7 +509,7 @@ private fun PulseReplayEmptyState(updatedLabel: String) {
         ) {
             Text(
                 text = updatedLabel,
-                color = Color(0xFF78E8FF),
+                color = PulseMint,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold
             )
