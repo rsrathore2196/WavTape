@@ -15,6 +15,7 @@ class MaterialThemePresetsTest {
         val dark = MaterialThemePresets.all(dark = true)
 
         assertEquals(10, light.size)
+        assertEquals(listOf(MaterialThemePresets.DEFAULT_ID, MaterialThemePresets.AMOLED_ID), light.take(2).map { it.id })
         assertEquals(light.map { it.id }, dark.map { it.id })
         assertEquals(light.map { it.name }, dark.map { it.name })
         assertEquals(10, light.map { it.name }.toSet().size)

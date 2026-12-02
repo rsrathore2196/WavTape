@@ -74,6 +74,10 @@ object MaterialThemePresets {
             240.0, 27.0, tideglass = true
         )),
         PairedTheme(Recipe(
+            AMOLED_ID, "Night Ink", "Pure black with clean neutral accents", "Neutral",
+            0.0, 0.0, 0.0, 0.0, 0.0, 0.0, amoled = true
+        )),
+        PairedTheme(Recipe(
             "material_mosslight", "Mosslight", "Soft fern, mint and warm linen", "Fern",
             155.0, 34.0, 175.0, 22.0, 80.0, 26.0
         )),
@@ -104,10 +108,6 @@ object MaterialThemePresets {
         PairedTheme(Recipe(
             "material_mulberry_silk", "Mulberry Silk", "Mulberry, orchid and dusky rose", "Mulberry",
             342.0, 36.0, 315.0, 24.0, 12.0, 26.0
-        )),
-        PairedTheme(Recipe(
-            AMOLED_ID, "Night Ink", "Pure black with clean neutral accents", "Neutral",
-            0.0, 0.0, 0.0, 0.0, 0.0, 0.0, amoled = true
         ))
     )
     private val byId = themes.associateBy { it.recipe.id }

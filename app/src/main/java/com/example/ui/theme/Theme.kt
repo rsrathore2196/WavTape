@@ -206,7 +206,11 @@ fun resolveAppThemeColors(darkTheme: Boolean, custom: CustomThemeState, highCont
         neutralSurfaces = neutralSurfaces,
         highContrastTypography = highContrastTypography,
         tonalPalette = tones,
-        tideglass = neutralSurfaces && effectiveCustom.presetId == MaterialThemePresets.DEFAULT_ID
+        glassPalette = when (effectiveCustom.presetId) {
+            MaterialThemePresets.AMOLED_ID -> null
+            MaterialThemePresets.DEFAULT_ID -> if (tones != null) WavTapeGlassPalette else null
+            else -> tones?.let { PresetGlassPalette(it.primary, it.secondary) }
+        }
     )
 }
 

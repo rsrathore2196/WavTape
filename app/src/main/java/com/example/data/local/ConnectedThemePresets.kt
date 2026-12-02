@@ -48,21 +48,23 @@ object ThemePresets {
     internal val CleanDay get() = default(false)
     internal val CleanFrost get() = CleanDay
     internal val AmoledPureBlack get() = checkNotNull(MaterialThemePresets.findById(MaterialThemePresets.AMOLED_ID, true))
-    internal val EmeraldNebula get() = darkPresets[1]
-    internal val CyberpunkNeon get() = darkPresets[4]
-    internal val SunsetHorizon get() = darkPresets[5]
-    internal val OceanicGlass get() = darkPresets[6]
-    internal val NebulaGlass get() = darkPresets[4]
-    internal val MatrixGlass get() = darkPresets[7]
-    internal val SolarGlass get() = darkPresets[2]
-    internal val VelvetNoir get() = darkPresets[8]
-    internal val MinimalIvory get() = lightPresets[9]
-    internal val CherryBlossom get() = lightPresets[3]
-    internal val ElectricMint get() = lightPresets[1]
-    internal val SunsetPeach get() = lightPresets[5]
-    internal val GlacierGlass get() = lightPresets[6]
-    internal val SakuraGlass get() = lightPresets[3]
-    internal val PorcelainBlue get() = lightPresets[0]
-    internal val LavenderLinen get() = lightPresets[4]
-    internal val SageMist get() = lightPresets[7]
+    private fun pairedPreset(id: String, dark: Boolean) = checkNotNull(MaterialThemePresets.findById(id, dark))
+
+    internal val EmeraldNebula get() = pairedPreset("material_mosslight", dark = true)
+    internal val CyberpunkNeon get() = pairedPreset("material_lilac_loom", dark = true)
+    internal val SunsetHorizon get() = pairedPreset("material_apricot_veil", dark = true)
+    internal val OceanicGlass get() = pairedPreset("material_lagoon_mist", dark = true)
+    internal val NebulaGlass get() = pairedPreset("material_lilac_loom", dark = true)
+    internal val MatrixGlass get() = pairedPreset("material_olive_muse", dark = true)
+    internal val SolarGlass get() = pairedPreset("material_saffron_haze", dark = true)
+    internal val VelvetNoir get() = pairedPreset("material_mulberry_silk", dark = true)
+    internal val MinimalIvory get() = pairedPreset(MaterialThemePresets.AMOLED_ID, dark = false)
+    internal val CherryBlossom get() = pairedPreset("material_petal_drift", dark = false)
+    internal val ElectricMint get() = pairedPreset("material_mosslight", dark = false)
+    internal val SunsetPeach get() = pairedPreset("material_apricot_veil", dark = false)
+    internal val GlacierGlass get() = pairedPreset("material_lagoon_mist", dark = false)
+    internal val SakuraGlass get() = pairedPreset("material_petal_drift", dark = false)
+    internal val PorcelainBlue get() = pairedPreset(MaterialThemePresets.DEFAULT_ID, dark = false)
+    internal val LavenderLinen get() = pairedPreset("material_lilac_loom", dark = false)
+    internal val SageMist get() = pairedPreset("material_olive_muse", dark = false)
 }

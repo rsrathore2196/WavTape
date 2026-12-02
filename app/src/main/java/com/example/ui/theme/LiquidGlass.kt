@@ -136,14 +136,15 @@ object LiquidGlass {
         tintAccent: Boolean = false
     ): Brush {
         if (!colors.dynamicGlassEnabled) return Brush.linearGradient(listOf(colors.cardBackground, colors.cardBackground))
-        if (colors.tideglass) {
+        val palette = colors.glassPalette
+        if (palette != null) {
             val base = colors.cardBackground
-            val blueStrength = if (colors.isDark) .17f else .11f
-            val tealStrength = if (colors.isDark) .06f else .035f
+            val primaryStrength = if (colors.isDark) .17f else .11f
+            val secondaryStrength = if (colors.isDark) .06f else .035f
             val opacity = if (colors.settingsSurface) translucency.coerceIn(.88f, .98f) else .94f
             return Brush.linearGradient(
-                0f to lerp(base, WavTapeOcean, blueStrength).copy(alpha = opacity),
-                .72f to lerp(base, WavTapeTeal, tealStrength).copy(alpha = opacity),
+                0f to lerp(base, palette.primary, primaryStrength).copy(alpha = opacity),
+                .72f to lerp(base, palette.secondary, secondaryStrength).copy(alpha = opacity),
                 1f to base.copy(alpha = .98f)
             )
         }

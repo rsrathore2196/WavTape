@@ -331,7 +331,15 @@ class LightThemeSurfacesUiTest {
         compose.mainClock.advanceTimeBy(600)
         compose.onNodeWithTag("theme_button_light").assertIsDisplayed()
         val sageSettings = capture("settings_screen", "light-settings-sage")
-        assertEquals(colors.scaffoldBackground.toArgb(), sageSettings.getRGB(6, canvasY))
+        assertNotEquals(colors.scaffoldBackground.toArgb(), sageSettings.getRGB(6, canvasY))
+        assertNotEquals(overview.getRGB(6, canvasY), sageSettings.getRGB(6, canvasY))
+        assertModeIconColors()
+        compose.runOnIdle { colors = resolveAppThemeColors(false, ThemePresets.MinimalIvory.toCustomThemeState()) }
+        compose.mainClock.advanceTimeByFrame()
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(600)
+        val nightInkSettings = capture("settings_screen", "light-settings-night-ink")
+        assertEquals(colors.scaffoldBackground.toArgb(), nightInkSettings.getRGB(6, canvasY))
         assertModeIconColors()
         compose.runOnIdle { colors = LightAppColors.copy(primaryAccent = Color.White) }
         compose.mainClock.advanceTimeByFrame()

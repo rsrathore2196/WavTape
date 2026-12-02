@@ -18,6 +18,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.ColorUtils
+import com.example.data.local.MaterialThemePresets
 import com.example.data.local.ThemePresets
 import com.example.ui.components.TabHeaderScaffold
 import com.example.ui.screens.settings.*
@@ -50,7 +51,7 @@ class ThemePresetUiTest {
 
     @Test fun presetSelectionUpdatesTheRenderedPreviewWithoutChangingTheGridNavigation() {
         val initial = ThemePresets.allPresets.first()
-        val alternate = ThemePresets.allPresets[4]
+        val alternate = ThemePresets.CyberpunkNeon
         var selected by mutableStateOf(initial)
         var dark by mutableStateOf(false)
         compose.setContent {
@@ -109,18 +110,49 @@ class ThemePresetUiTest {
             assertEquals(base, image.getRGB(image.width * 7 / 8, belowHeader))
             assertEquals(base, image.getRGB(image.width / 8, image.height - 8))
         }
-        val mosslight = ThemePresets.allPresets[1]
+        val mosslight = ThemePresets.EmeraldNebula
         compose.runOnIdle { preset = mosslight }
         val image = capture("theme_tab_canvas", "mosslight-tab")
         assertEquals(resolveAppThemeColors(true, mosslight.toCustomThemeState()).scaffoldBackground.toArgb(),
             image.getRGB(image.width / 8, 8))
     }
 
+    @Test fun coloredPresetsRenderDistinctTwoToneGlassInBothAppearances() {
+        var dark by mutableStateOf(true)
+        compose.setContent {
+            Column(Modifier.testTag("preset_glass_samples")) {
+                for (preset in MaterialThemePresets.all(dark)) {
+                    val colors = resolveAppThemeColors(dark, preset.toCustomThemeState())
+                    Spacer(Modifier.size(180.dp, 24.dp).background(colors.scaffoldBackground)
+                        .background(LiquidGlass.glassBrush(colors)))
+                }
+            }
+        }
+        for (darkMode in listOf(true, false)) {
+            compose.runOnIdle { dark = darkMode }
+            val image = capture("preset_glass_samples", "preset-glass-$darkMode")
+            val presets = MaterialThemePresets.all(darkMode)
+            val samples = presets.mapIndexedNotNull { index, preset ->
+                val y = image.height * (2 * index + 1) / (2 * presets.size)
+                val first = image.getRGB(image.width / 8, y)
+                val second = image.getRGB(image.width * 3 / 4, y)
+                if (preset.id == MaterialThemePresets.AMOLED_ID) {
+                    assertEquals("Night Ink keeps its existing neutral glass", first, second)
+                    null
+                } else {
+                    assertNotEquals("${preset.name} renders a two-tone glass surface", first, second)
+                    first to second
+                }
+            }
+            assertEquals(9, samples.toSet().size)
+        }
+    }
+
     @Test fun settingsUsesTonalGlassWithReadableLabelsAndFunctionalAccentControls() {
         val themes = listOf(
-            ThemePresets.forMode(ThemePresets.allPresets[1], true),
-            ThemePresets.forMode(ThemePresets.allPresets[3], false),
-            ThemePresets.forMode(ThemePresets.allPresets.last(), true)
+            ThemePresets.EmeraldNebula,
+            ThemePresets.CherryBlossom,
+            ThemePresets.AmoledPureBlack
         )
         var preset by mutableStateOf(themes.first())
         var checked by mutableStateOf(true)

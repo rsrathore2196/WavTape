@@ -9,14 +9,18 @@ import androidx.compose.ui.graphics.Color
 internal val WavTapeOcean = Color(0xFF298DEB)
 internal val WavTapeTeal = Color(0xFF1DD1AB)
 
-internal fun Modifier.wavTapeOceanGlow(dark: Boolean): Modifier = drawWithCache {
+internal val WavTapeGlassPalette = PresetGlassPalette(WavTapeOcean, WavTapeTeal)
+
+internal fun Modifier.wavTapeOceanGlow(dark: Boolean): Modifier = presetGlassGlow(dark, WavTapeGlassPalette)
+
+internal fun Modifier.presetGlassGlow(dark: Boolean, palette: PresetGlassPalette): Modifier = drawWithCache {
     val opacity = if (dark) .19f else .13f
-    val ocean = Brush.radialGradient(listOf(WavTapeOcean.copy(alpha = opacity), Color.Transparent),
+    val primaryGlow = Brush.radialGradient(listOf(palette.primary.copy(alpha = opacity), Color.Transparent),
         center = Offset(size.width * .12f, 0f), radius = size.width.coerceAtLeast(1f) * .88f)
-    val teal = Brush.radialGradient(listOf(WavTapeTeal.copy(alpha = opacity), Color.Transparent),
+    val secondaryGlow = Brush.radialGradient(listOf(palette.secondary.copy(alpha = opacity), Color.Transparent),
         center = Offset(size.width * .92f, 0f), radius = size.width.coerceAtLeast(1f) * .86f)
     onDrawBehind {
-        drawRect(ocean)
-        drawRect(teal)
+        drawRect(primaryGlow)
+        drawRect(secondaryGlow)
     }
 }

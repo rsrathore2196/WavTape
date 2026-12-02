@@ -40,6 +40,9 @@ data class TonalThemeColors(
 )
 
 @Immutable
+data class PresetGlassPalette(val primary: Color, val secondary: Color)
+
+@Immutable
 data class AppThemeColors(
     val isDark: Boolean,
     val isAmoled: Boolean = false,
@@ -70,7 +73,7 @@ data class AppThemeColors(
     val neutralSurfaces: Boolean = false,
     val settingsSurface: Boolean = false,
     val tonalPalette: TonalThemeColors? = null,
-    val tideglass: Boolean = false
+    val glassPalette: PresetGlassPalette? = null
 ) {
     // Copies that explicitly edit an accent must not inherit another palette's roles.
     val accentRoles: TonalThemeColors?
