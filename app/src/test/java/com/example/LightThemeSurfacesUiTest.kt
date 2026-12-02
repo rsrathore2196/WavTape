@@ -288,7 +288,12 @@ class LightThemeSurfacesUiTest {
             }
         } }
         compose.mainClock.advanceTimeBy(600)
-        capture("settings_screen", "light-settings-overview")
+        val overview = capture("settings_screen", "light-settings-overview")
+        val canvasY = with(compose.density) { 120.dp.roundToPx() }
+        val blue = java.awt.Color(overview.getRGB(6, canvasY))
+        val teal = java.awt.Color(overview.getRGB(overview.width - 7, canvasY))
+        assertTrue("Tideglass Settings shows both sides of its glow below the header",
+            blue.blue - blue.green > teal.blue - teal.green + 4)
         compose.onNodeWithTag("settings_cat_themes").performClick()
         compose.mainClock.advanceTimeBy(600)
         compose.onNodeWithTag("theme_button_light").assertIsDisplayed()
@@ -325,7 +330,8 @@ class LightThemeSurfacesUiTest {
         compose.waitForIdle()
         compose.mainClock.advanceTimeBy(600)
         compose.onNodeWithTag("theme_button_light").assertIsDisplayed()
-        capture("settings_screen", "light-settings-sage")
+        val sageSettings = capture("settings_screen", "light-settings-sage")
+        assertEquals(colors.scaffoldBackground.toArgb(), sageSettings.getRGB(6, canvasY))
         assertModeIconColors()
         compose.runOnIdle { colors = LightAppColors.copy(primaryAccent = Color.White) }
         compose.mainClock.advanceTimeByFrame()
