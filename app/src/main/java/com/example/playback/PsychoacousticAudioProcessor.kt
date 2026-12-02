@@ -31,7 +31,7 @@ import kotlin.math.tanh
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class PsychoacousticAudioProcessor : BaseAudioProcessor() {
     companion object {
-        internal val settings = AtomicReference(AudioEffectsState())
+        internal val settings = AtomicReference(AudioEffectsState().forPlayback())
         @Volatile internal var spatialEnabled = false
         internal fun fullSpatialEnabled(state: AudioEffectsState = settings.get()) = spatialEnabled && !state.smartSpatialOverride
         internal fun bandSupported(frequencyHz: Int, sampleRate: Int) =

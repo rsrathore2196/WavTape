@@ -66,7 +66,7 @@ class EqualizerSignalTest {
     }
 
     @Test fun enablingABoostDoesNotIntroduceAnAbruptPreampVolumeStep() {
-        val steady = AudioEffectsState().let { state ->
+        val steady = AudioEffectsState(isEnabled = true).let { state ->
             state.copy(bands = state.bands.map { it.copy(levelMb = if (it.centerFreqHz == 160) -15 else 0) })
         }
         fun firstSample(next: AudioEffectsState): Float {

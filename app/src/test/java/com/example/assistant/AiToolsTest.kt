@@ -148,7 +148,7 @@ class AiToolsTest {
         val profile = SmartEqProfile.decode(JSONObject().put("band_gains_db", JSONArray(gains))
             .put("bass_boost_percent", 12).put("virtualizer_percent", 20))!!
         try {
-            AudioEffectsManager.restoreConfiguration(AudioEffectsState())
+            AudioEffectsManager.restoreConfiguration(AudioEffectsState(isEnabled = true))
             val studio = AudioEffectsManager.manualConfiguration()
             AudioEffectsManager.setSmartAdjustment(true, profile)
             assertEquals(gains, AudioEffectsManager.effectsState.value.bands.map { it.gainDb })

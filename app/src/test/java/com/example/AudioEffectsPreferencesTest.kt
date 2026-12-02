@@ -3,10 +3,12 @@ package com.example
 import android.app.Application
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.AudioEffectsPreferences
+import com.example.playback.AudioEffectsManager
 import com.example.playback.AudioEffectsState
 import com.example.playback.EQ_BAND_FREQS_HZ
 import com.example.playback.EqPreset
 import com.example.playback.EqualizerPresets
+import com.example.playback.PsychoacousticAudioProcessor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -23,8 +25,14 @@ import org.robolectric.annotation.Config
 class AudioEffectsPreferencesTest {
     private val base = AudioEffectsState()
 
-    @Test fun firstRunUsesTheStudioMasterCurveAndRetiresDefault() {
-        assertTrue(base.isEnabled)
+    @Test fun firstRunAppliesFlatAndKeepsStudioMasterReadyForTheFirstToggle() {
+        assertFalse(base.isEnabled)
+        assertEquals("Flat", base.activePreset)
+        for (effective in listOf(AudioEffectsManager.effectsState.value, PsychoacousticAudioProcessor.settings.get())) {
+            assertFalse(effective.isEnabled)
+            assertEquals("Flat", effective.selectedPreset)
+            assertTrue(effective.bands.all { it.levelMb == 0.toShort() })
+        }
         assertEquals("Studio Master", base.selectedPreset)
         assertEquals(listOf<Short>(260, 280, 220, 60, -180, -260, -120, 0, 120, 240, 360, 400, 420, 450, 480),
             base.bands.map { it.levelMb })

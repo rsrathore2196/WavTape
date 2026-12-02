@@ -226,7 +226,6 @@ fun SignalPathPopupCard(state: SignalPathState, modifier: Modifier = Modifier, o
             state.bitPerfectBypassActive -> "Bypassed (Bit Perfect)"
             !dspKnown || effects == null -> "—"
             effects.smartAdjustActive -> "Automatic (WavTape Ai Managing)"
-            !effects.isEnabled -> "${effects.activePreset} (Equalizer off)"
             else -> effects.activePreset
         },
         "Stereo Expand" to when {

@@ -60,7 +60,7 @@ class AudioPipelineRegressionTest {
     }
     @Test fun clarityShelfImprovesAirRelativeToMidrange() {
         fun rms(frequency: Int): Double {
-            val state = AudioEffectsState(crystalClarityEnabled = true)
+            val state = AudioEffectsState(isEnabled = true, crystalClarityEnabled = true)
             PsychoacousticAudioProcessor.settings.set(state.copy(bands = state.bands.map { it.copy(levelMb = 0) }))
             val processor = processor(C.ENCODING_PCM_FLOAT)
             val input = ByteBuffer.allocateDirect(48000 * 8).order(ByteOrder.LITTLE_ENDIAN)

@@ -47,7 +47,7 @@ data class BandState(
 
 @Immutable
 data class AudioEffectsState(
-    val isEnabled: Boolean = true,
+    val isEnabled: Boolean = false,
     val crystalClarityEnabled: Boolean = false,
     val bassBoostStrength: Int = 0, // 0..1000
     val virtualizerStrength: Int = 0, // 0..1000
@@ -62,6 +62,16 @@ data class AudioEffectsState(
     internal val adaptiveRender: AdaptiveRender? = null
 ) {
     val activePreset: String get() = if (isEnabled) selectedPreset else EqualizerPresets.FLAT_NAME
+
+    // Keep the saved curve ready to restore while rendering unity-gain Flat.
+    internal fun forPlayback(): AudioEffectsState = if (isEnabled) this else copy(
+        selectedPreset = EqualizerPresets.FLAT_NAME,
+        bands = bands.map { it.copy(levelMb = 0) },
+        crystalClarityEnabled = false,
+        bassBoostStrength = 0,
+        virtualizerStrength = 0,
+        loudnessGainMb = 0
+    )
 
     fun isUserPreset(name: String): Boolean =
         userPresets.any { it.name.equals(name, ignoreCase = true) }
@@ -122,16 +132,7 @@ object AudioEffectsManager {
 
     private fun publishDesired() {
         revision++
-        val fallback = if (manual.isEnabled) manual else manual.copy(
-            selectedPreset = EqualizerPresets.FLAT.name,
-            bands = manual.bands.mapIndexed { index, band ->
-                band.copy(levelMb = EqualizerPresets.gainDbToMb(EqualizerPresets.FLAT.gainsDb.getOrElse(index) { 0f }))
-            },
-            crystalClarityEnabled = false,
-            bassBoostStrength = 0,
-            virtualizerStrength = 0,
-            loudnessGainMb = 0
-        )
+        val fallback = manual.forPlayback()
         val adaptive = smartInput?.takeIf { smartProfile != null }?.let { AdaptiveRender(it, fallback) }
         val effective = smartProfile?.applyTo(manual) ?: fallback
         _effectsState.value = effective.copy(smartAdjustActive = smartEnabled, adaptiveRender = adaptive,
@@ -353,7 +354,7 @@ object AudioEffectsManager {
         }
     }
 
-    private val _effectsState = MutableStateFlow(AudioEffectsState())
+    private val _effectsState = MutableStateFlow(manual.forPlayback())
     val effectsState: StateFlow<AudioEffectsState> = _effectsState.asStateFlow()
 
     // The render thread reads one complete immutable snapshot at buffer boundaries.

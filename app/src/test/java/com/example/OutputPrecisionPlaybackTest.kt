@@ -181,7 +181,7 @@ class OutputPrecisionPlaybackTest {
         var enabled = false
         val first = Probe()
         val replacements = mutableListOf<Probe>()
-        val effects = AudioEffectsState()
+        val effects = AudioEffectsState(isEnabled = true)
         PsychoacousticAudioProcessor.settings.set(effects)
         PsychoacousticAudioProcessor.spatialEnabled = true
         val sink = BitPerfectAudioSink(app, first.sink, floatRouteSupported = { true },
@@ -242,7 +242,7 @@ class OutputPrecisionPlaybackTest {
     }
 
     @Test fun signalPathReportsAppliedHeadroomAndStereoWidthFromProcessedPcm() {
-        val effects = AudioEffectsState(loudnessGainMb = 0, virtualizerStrength = 500)
+        val effects = AudioEffectsState(isEnabled = true, loudnessGainMb = 0, virtualizerStrength = 500)
         PsychoacousticAudioProcessor.settings.set(effects)
         val sink = BitPerfectAudioSink(app, Probe().sink, reportSignalPath = true)
         try {
@@ -267,6 +267,10 @@ class OutputPrecisionPlaybackTest {
         val sink = BitPerfectAudioSink(app, output.sink, reportSignalPath = true)
         try {
             AudioEffectsManager.restoreConfiguration(AudioEffectsState())
+            AudioEffectsManager.setEnabled(true)
+            val firstEnabled = AudioEffectsManager.effectsState.value
+            assertEquals("Studio Master", firstEnabled.activePreset)
+            assertEquals(EqualizerPresets.STUDIO_MASTER.gainsDb, firstEnabled.bands.map { it.gainDb })
             AudioEffectsManager.applyPreset("Rock")
             val configured = AudioEffectsManager.manualConfiguration()
             AudioEffectsManager.setEnabled(false)

@@ -51,7 +51,9 @@ class OutputPrecisionUiTest {
             }
         }
         val equalizer = compose.onNodeWithTag("switch_equalizer_master").performScrollTo()
-        equalizer.assertIsOn()
+        equalizer.assertIsOff()
+        compose.onNodeWithText("ACTIVE PRESET · Flat").assertExists()
+        equalizer.performClick().assertIsOn()
         compose.onNodeWithText("Studio Master").performScrollTo().assertIsDisplayed()
         equalizer.performScrollTo().performClick().assertIsOff()
         compose.onNodeWithText("ACTIVE PRESET · Flat").assertExists()

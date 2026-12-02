@@ -140,7 +140,7 @@ class SignalPathUiTest {
 
     @Test fun dspShowsAppliedValuesForStudioMasterFlatAndAutomaticModes() {
         AudioSignalPath.update { playing().copy(
-            appliedEqualizer = AudioEffectsState(loudnessGainMb = 700),
+            appliedEqualizer = AudioEffectsState(isEnabled = true, loudnessGainMb = 700),
             appliedGainTenthsDb = -24, appliedStereoWidthPercent = 118,
             eqActive = true, dspActive = true
         ) }
@@ -156,11 +156,11 @@ class SignalPathUiTest {
             it.copy(appliedEqualizer = AudioEffectsState(isEnabled = false), eqActive = false, dspActive = false,
                 appliedGainTenthsDb = 0, appliedStereoWidthPercent = 100)
         } }
-        preset.performScrollTo().assertTextEquals("EQ Preset: Flat (Equalizer off)")
+        preset.performScrollTo().assertTextEquals("EQ Preset: Flat")
         gain.performScrollTo().assertTextEquals("Gain: 0.0 dB")
         width.performScrollTo().assertTextEquals("Stereo Expand: 100%")
         compose.runOnIdle { AudioSignalPath.update {
-            it.copy(appliedEqualizer = AudioEffectsState(smartAdjustActive = true), eqActive = true, dspActive = true)
+            it.copy(appliedEqualizer = AudioEffectsState(isEnabled = true, smartAdjustActive = true), eqActive = true, dspActive = true)
         } }
         preset.performScrollTo().assertTextEquals("EQ Preset: Automatic (WavTape Ai Managing)")
         compose.runOnIdle { AudioSignalPath.update {
