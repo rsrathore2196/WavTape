@@ -79,7 +79,7 @@ class SignalPathUiTest {
         compose.onNodeWithText("Done").assertDoesNotExist()
         val close = compose.onNodeWithTag("pipeline_close").fetchSemanticsNode().boundsInRoot
         compose.onNodeWithTag("pipeline_3_Buffers").performScrollTo().assertTextEquals("Buffers: 500 ms, 24000 frames")
-        compose.onNodeWithTag("pipeline_3_Gain").performScrollTo().assertTextEquals("Gain: 0.0 dB (bypassed)")
+        compose.onNodeWithTag("pipeline_3_Gain").performScrollTo().assertTextEquals("Gain: —")
         compose.onNodeWithTag("pipeline_4_System").performScrollTo()
             .assertTextEquals("System: Mixer / HAL format not exposed by Android")
         assertEquals(close, compose.onNodeWithTag("pipeline_close").fetchSemanticsNode().boundsInRoot)
@@ -113,12 +113,12 @@ class SignalPathUiTest {
         showBadge()
         compose.onNodeWithText("Hi-Res Lossless").performClick()
         compose.onNodeWithTag("pipeline_4_Bit-Perfect Mode").assertDoesNotExist()
-        val mode = compose.onNodeWithTag("pipeline_3_Bit-exact")
-        mode.performScrollTo().assertTextEquals("Bit-exact: Mode off • App bypassed • system mixing not verified")
+        val mode = compose.onNodeWithTag("pipeline_3_Bit-Perfect")
+        mode.performScrollTo().assertTextEquals("Bit-Perfect: Mode off • Bit-exactness unavailable")
         compose.runOnIdle { AudioSignalPath.update { it.copy(bitPerfectRequested = true) } }
-        mode.assertTextEquals("Bit-exact: Mode on (waiting for the audio path) • App bypassed • system mixing not verified")
+        mode.assertTextEquals("Bit-Perfect: Mode on (waiting for the audio path) • Bit-exactness unavailable")
         compose.runOnIdle { AudioSignalPath.update { it.copy(bitPerfectBypassActive = true) } }
-        mode.assertTextEquals("Bit-exact: Mode on • App bypassed • system mixing not verified")
+        mode.assertTextEquals("Bit-Perfect: Mode on • Bit-exactness unavailable")
         compose.onNodeWithTag("pipeline_3_EQ Preset").performScrollTo().assertTextEquals("EQ Preset: Bypassed (Bit Perfect)")
         compose.onNodeWithTag("pipeline_2_Quality").performScrollTo().assertTextEquals("Quality: Matched at AudioTrack")
         compose.onNodeWithTag("pipeline_1_Format").performScrollTo().assertTextEquals("Format: 32-bit float PCM")
@@ -127,46 +127,66 @@ class SignalPathUiTest {
 
         compose.runOnIdle { AudioSignalPath.update { it.copy(outputType = "USB DAC", outputEncoding = C.ENCODING_PCM_24BIT,
             mode = "Direct", directApproved = true, bitPerfect = true) } }
-        mode.performScrollTo().assertTextEquals("Bit-exact: Mode on • Verified direct PCM • DSP bypassed")
+        mode.performScrollTo().assertTextEquals("Bit-Perfect: Mode on • Verified direct PCM • DSP bypassed")
         compose.onNodeWithTag("pipeline_4_AudioTrack").performScrollTo().assertTextEquals("AudioTrack: 24-bit PCM • 96.0 kHz • Stereo")
         compose.onNodeWithTag("pipeline_2_PCM Conversion").performScrollTo().assertTextEquals("PCM Conversion: Exact 24-bit packing")
         compose.runOnIdle { AudioSignalPath.update { it.copy(outputEncoding = C.ENCODING_PCM_16BIT) } }
-        mode.performScrollTo().assertTextEquals("Bit-exact: Mode on • No — source precision reduced")
+        mode.performScrollTo().assertTextEquals("Bit-Perfect: Mode on • No — source precision reduced")
         compose.runOnIdle { AudioSignalPath.update { it.copy(outputEncoding = C.ENCODING_PCM_24BIT, bitPerfectRequested = false) } }
-        mode.performScrollTo().assertTextEquals("Bit-exact: Mode off (restoring playback processing) • Verified direct PCM • DSP bypassed")
+        mode.performScrollTo().assertTextEquals("Bit-Perfect: Mode off (restoring playback processing) • Verified direct PCM • DSP bypassed")
         compose.runOnIdle { AudioSignalPath.update { it.copy(bitPerfect = false, directApproved = false, outputRouteVerified = false) } }
-        mode.performScrollTo().assertTextEquals("Bit-exact: Mode off (restoring playback processing) • Output route unverified")
+        mode.performScrollTo().assertTextEquals("Bit-Perfect: Mode off (restoring playback processing) • PCM format conversion • Bit-exactness unavailable")
     }
 
-    @Test fun dspShowsAppliedStudioMasterGainsAndMarksUnsupportedBands() {
-        AudioSignalPath.update { playing().copy(dspRateHz = 32_000,
-            appliedEqualizer = AudioEffectsState(), eqActive = true, dspActive = true) }
+    @Test fun dspShowsAppliedValuesForStudioMasterFlatAndAutomaticModes() {
+        AudioSignalPath.update { playing().copy(
+            appliedEqualizer = AudioEffectsState(loudnessGainMb = 700),
+            appliedGainTenthsDb = -24, appliedStereoWidthPercent = 118,
+            eqActive = true, dspActive = true
+        ) }
         showBadge()
         compose.onNodeWithText("OPUS • 160 kbps").performClick()
-        compose.onNodeWithTag("pipeline_3_EQ Preset").performScrollTo().assertTextEquals("EQ Preset: Studio Master")
-        val bands = compose.onNodeWithTag("pipeline_3_EQ Bands").performScrollTo()
-        bands.assertTextContains("25Hz +2.6 dB", substring = true)
-        bands.assertTextContains("250Hz -2.6 dB", substring = true)
-        bands.assertTextContains("16kHz inactive", substring = true)
-        compose.onNodeWithTag("pipeline_3_Bass Boost").performScrollTo()
-            .assertTextEquals("Bass Boost: 0.00 dB (configured)")
+        val preset = compose.onNodeWithTag("pipeline_3_EQ Preset")
+        val gain = compose.onNodeWithTag("pipeline_3_Gain")
+        val width = compose.onNodeWithTag("pipeline_3_Stereo Expand")
+        preset.performScrollTo().assertTextEquals("EQ Preset: Studio Master")
+        gain.performScrollTo().assertTextEquals("Gain: -2.4 dB")
+        width.performScrollTo().assertTextEquals("Stereo Expand: 118%")
         compose.runOnIdle { AudioSignalPath.update {
-            it.copy(appliedEqualizer = AudioEffectsState(isEnabled = false), eqActive = false, dspActive = false)
+            it.copy(appliedEqualizer = AudioEffectsState(isEnabled = false), eqActive = false, dspActive = false,
+                appliedGainTenthsDb = 0, appliedStereoWidthPercent = 100)
         } }
-        compose.onNodeWithTag("pipeline_3_EQ Preset").performScrollTo()
-            .assertTextEquals("EQ Preset: Flat (Equalizer off)")
-        compose.onNodeWithTag("pipeline_3_EQ Bands").performScrollTo()
-            .assertTextEquals("EQ Bands: 0.0 dB across all bands")
+        preset.performScrollTo().assertTextEquals("EQ Preset: Flat (Equalizer off)")
+        gain.performScrollTo().assertTextEquals("Gain: 0.0 dB")
+        width.performScrollTo().assertTextEquals("Stereo Expand: 100%")
         compose.runOnIdle { AudioSignalPath.update {
-            it.copy(appliedEqualizer = null, adaptiveOriginal = true, eqActive = false, dspActive = false)
+            it.copy(appliedEqualizer = AudioEffectsState(smartAdjustActive = true), eqActive = true, dspActive = true)
         } }
-        compose.onNodeWithTag("pipeline_3_EQ Preset").performScrollTo()
-            .assertTextEquals("EQ Preset: Bypassed (Adaptive Sound Original)")
+        preset.performScrollTo().assertTextEquals("EQ Preset: Automatic (WavTape Ai Managing)")
         compose.runOnIdle { AudioSignalPath.update {
-            it.copy(bitPerfectRequested = true, bitPerfectBypassActive = true,
-                appliedEqualizer = null, adaptiveOriginal = false, eqActive = false, dspActive = false)
+            it.copy(bitPerfectRequested = true, bitPerfectBypassActive = true, appliedEqualizer = null)
         } }
-        compose.onNodeWithTag("pipeline_3_EQ Bands").performScrollTo().assertTextEquals("EQ Bands: Bypassed")
+        preset.performScrollTo().assertTextEquals("EQ Preset: Bypassed (Bit Perfect)")
+        gain.performScrollTo().assertTextEquals("Gain: Bypassed")
+        width.performScrollTo().assertTextEquals("Stereo Expand: Bypassed")
+    }
+
+    private fun assertRemovedPipelineRows() {
+        listOf("Measured", "EQ Bands", "Bass Boost", "Effects").forEach {
+            compose.onNodeWithTag("pipeline_3_$it").assertDoesNotExist()
+        }
+        listOf("Buffer", "Glitches", "Route Verified").forEach {
+            compose.onNodeWithTag("pipeline_4_$it").assertDoesNotExist()
+        }
+    }
+
+    @Test @Config(qualifiers = "w740dp-h360dp-land")
+    fun removedPipelineRowsStayHiddenInLandscape() {
+        AudioSignalPath.update { playing() }
+        showBadge()
+        compose.onNodeWithText("OPUS • 160 kbps").performClick()
+        compose.onNodeWithTag("pipeline_4_AudioTrack").assertExists()
+        assertRemovedPipelineRows()
     }
 
     @Test fun oldTrackOrUnverifiedFallbackCannotProduceLosslessBadges() {
@@ -197,7 +217,7 @@ class SignalPathUiTest {
         showBadge()
         compose.onNodeWithText("OPUS • 48.0 kHz").performClick()
         compose.onNodeWithTag("pipeline_0_Bitrate").assertTextEquals("Bitrate: —")
-        compose.onNodeWithTag("pipeline_3_Measured").performScrollTo().assertTextEquals("Measured: Not measured")
+        assertRemovedPipelineRows()
         compose.onNodeWithTag("pipeline_4_Device Name").performScrollTo().assertTextEquals("Device Name: Bluetooth TWS")
         compose.runOnIdle { AudioSignalPath.update { it.copy(outputRateHz = 44100,
             sourceChannels = 6, decoderChannels = 6, outputChannels = 6) } }
@@ -210,7 +230,7 @@ class SignalPathUiTest {
             outputRateHz = 0, dspEncoding = C.ENCODING_INVALID, dspRateHz = 0) } }
         compose.onNodeWithTag("pipeline_3_Gain").performScrollTo().assertTextEquals("Gain: —")
         compose.onNodeWithTag("pipeline_3_Output API").performScrollTo().assertTextEquals("Output API: —")
-        compose.onNodeWithTag("pipeline_3_Bit-exact").performScrollTo().assertTextEquals("Bit-exact: Mode off • Not yet verified")
+        compose.onNodeWithTag("pipeline_3_Bit-Perfect").performScrollTo().assertTextEquals("Bit-Perfect: Mode off • Bit-exactness unavailable")
         compose.onNodeWithTag("pipeline_4_Device Name").performScrollTo().assertTextEquals("Device Name: —")
         compose.onNodeWithTag("pipeline_4_Route").performScrollTo().assertTextEquals("Route: —")
     }

@@ -15,6 +15,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToInt
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.math.tanh
@@ -123,6 +124,11 @@ class PsychoacousticAudioProcessor : BaseAudioProcessor() {
     // so re-enabling cannot resurrect stale samples.
     internal val isProcessing: Boolean get() = synchronize(settings.get())
     internal fun isProcessingFor(state: AudioEffectsState) = synchronize(state)
+
+    // Snapshot the coefficients used for the last PCM block, including automatic headroom.
+    // Fixed display precision avoids emitting changes for every step of a coefficient ramp.
+    internal val appliedGainTenthsDb: Int get() = if (equalizing) (currentPreampDb * 10).roundToInt() else 0
+    internal val appliedStereoWidthPercent: Int get() = if (equalizing) (currentWidth * 100).roundToInt() else 100
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
         if (inputAudioFormat.encoding !in intArrayOf(
@@ -241,7 +247,7 @@ class PsychoacousticAudioProcessor : BaseAudioProcessor() {
         val state = if (fadingOut) requireNotNull(previous) else requested
         val spatialRequested = fullSpatialEnabled(state)
         spatial.setEnabled(spatialRequested)
-        mixTarget = if (fadingOut || state.adaptiveRender?.original == true) 0f else 1f
+        mixTarget = if (fadingOut) 0f else 1f
         adaptiveMixing = fadingOut || newOwner != null || (!stale && adaptiveWet < 1f && requestedActive)
         val active = if (state === requested) requestedActive else hasEffects(state, spatialRequested)
         if (!active) {

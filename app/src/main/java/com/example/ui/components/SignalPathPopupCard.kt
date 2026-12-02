@@ -48,8 +48,6 @@ import kotlinx.coroutines.launch
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.C
 import com.example.playback.AudioSignalPath
-import com.example.playback.EQ_BASS_BOOST_MAX_DB
-import com.example.playback.PsychoacousticAudioProcessor
 import com.example.playback.SignalPathState
 import com.example.performance.AppDispatchers
 import com.example.ui.theme.LocalAppColors
@@ -156,15 +154,13 @@ fun SignalPathPopupCard(state: SignalPathState, modifier: Modifier = Modifier, o
     }
     val bitExactStatus = when {
         state.sourcePrecisionReduced -> "No — source precision reduced"
-        bitExact -> "Verified direct PCM • DSP bypassed"
-        !outputKnown || !ratesKnown || state.decoderEncoding == C.ENCODING_INVALID -> "Not yet verified"
+        bitExact -> if (state.bitPerfectBypassActive) "Verified direct PCM • DSP bypassed" else "Verified direct PCM"
         state.appVolume != 1f -> "No — digital volume attenuation"
         state.dspActive || state.appResampling -> "No — samples processed"
-        !sameRate -> "No — sample rates differ"
-        !state.outputRouteVerified -> "Output route unverified"
-        directRoute -> "Direct output • bit-exactness unverified"
-        state.decoderEncoding != state.outputEncoding -> "PCM format conversion • system path unverified"
-        else -> "App bypassed • system mixing not verified"
+        ratesKnown && !sameRate -> "No — sample rates differ"
+        outputKnown && state.decoderEncoding != C.ENCODING_INVALID && state.decoderEncoding != state.outputEncoding ->
+            "PCM format conversion • Bit-exactness unavailable"
+        else -> "Bit-exactness unavailable"
     }
     val centers = remember { mutableStateMapOf<Int, Offset>() }
     val bodyCoordinates = remember { arrayOfNulls<LayoutCoordinates>(1) }
@@ -222,52 +218,26 @@ fun SignalPathPopupCard(state: SignalPathState, modifier: Modifier = Modifier, o
         "PCM Format" to encoding(state.dspEncoding),
         "Sample Rate" to rate(state.dspRateHz),
         "Gain" to when {
+            state.bitPerfectBypassActive -> "Bypassed"
             !dspKnown -> "—"
-            state.eqActive && effects != null ->
-                String.format(Locale.ROOT, "%.1f dB (configured; automatic headroom)", effects.loudnessGainMb / 100.0)
-            state.dspActive -> "Automatic headroom (not measured)"
-            else -> "0.0 dB (bypassed)"
+            else -> state.appliedGainTenthsDb?.let { String.format(Locale.ROOT, "%.1f dB", it / 10.0) } ?: "—"
         },
-        "Measured" to "Not measured",
         "EQ Preset" to when {
             state.bitPerfectBypassActive -> "Bypassed (Bit Perfect)"
-            state.adaptiveOriginal -> "Bypassed (Adaptive Sound Original)"
-            effects?.isEnabled == false -> "${effects.activePreset} (Equalizer off)"
-            state.directApproved -> "Bypassed (direct PCM)"
             !dspKnown || effects == null -> "—"
-            effects.adaptiveRender != null -> "WavTape AI Adaptive Sound"
-            !state.eqActive -> "${effects.selectedPreset} (no processing)"
-            else -> effects.selectedPreset
-        },
-        "EQ Bands" to when {
-            state.bitPerfectBypassActive || state.adaptiveOriginal -> "Bypassed"
-            !dspKnown || effects == null -> "—"
-            !effects.isEnabled -> "0.0 dB across all bands"
-            else -> effects.bands.joinToString(" • ") { band ->
-                val gain = if (PsychoacousticAudioProcessor.bandSupported(band.centerFreqHz, state.dspRateHz))
-                    band.displayLevelDb else "inactive"
-                "${band.displayFrequency} $gain"
-            }
-        },
-        "Bass Boost" to when {
-            state.bitPerfectBypassActive || state.adaptiveOriginal -> "Bypassed"
-            !dspKnown || effects == null -> "—"
-            !effects.isEnabled -> "0.00 dB (Equalizer off)"
-            else -> String.format(Locale.ROOT, "%.2f dB (configured)", effects.bassBoostStrength / 1000.0 * EQ_BASS_BOOST_MAX_DB)
+            effects.smartAdjustActive -> "Automatic (WavTape Ai Managing)"
+            !effects.isEnabled -> "${effects.activePreset} (Equalizer off)"
+            else -> effects.activePreset
         },
         "Stereo Expand" to when {
-            !dspKnown || state.decoderChannels <= 0 -> "—"
-            effects?.isEnabled == true && !state.spatialActive && state.decoderChannels == 2 ->
-                "${100 + effects.virtualizerStrength.coerceIn(0, 1000) * 30 / 1000}% (configured)"
-            else -> "100% (bypassed)"
+            state.bitPerfectBypassActive -> "Bypassed"
+            !dspKnown || state.decoderChannels != 2 -> "—"
+            else -> state.appliedStereoWidthPercent?.let { "$it%" } ?: "—"
         },
-        "Effects" to if (!dspKnown) "—" else listOfNotNull("Equalizer".takeIf { state.eqActive }, "Crystal Clarity".takeIf { state.clarityEnabled },
-            "Spatial Audio".takeIf { state.spatialActive },
-            "Skip Silence".takeIf { state.skipSilenceActive }).joinToString(" + ").ifBlank { "Bypassed" },
         "Tempo" to if (dspKnown) String.format(Locale.ROOT, "%.2f× • pitch %.2f×", state.playbackSpeed, state.pitch) else "—",
         "Buffers" to buffer,
         "Output API" to if (outputKnown) "AudioTrack" else "—",
-        "Bit-exact" to "$bitPerfectMode • $bitExactStatus"
+        "Bit-Perfect" to "$bitPerfectMode • $bitExactStatus"
     )
     val outputRows = listOf(
         "Device Name" to if (state.outputRouteVerified) state.outputDevice.ifBlank { "—" } else "—",
@@ -284,10 +254,7 @@ fun SignalPathPopupCard(state: SignalPathState, modifier: Modifier = Modifier, o
             !outputKnown -> "—"
             directRoute -> "Direct path • mixer bypassed"
             else -> "Mixer / HAL format not exposed by Android"
-        },
-        "Route Verified" to if (state.outputRouteVerified) "Yes" else "Not yet verified",
-        "Buffer" to if (state.buffering) "Buffering" else state.playbackStatus,
-        "Glitches" to if (outputKnown) state.glitches.toString() else "—"
+        }
     )
 
     if (landscape) {
@@ -474,25 +441,7 @@ fun SignalPathPopupCard(state: SignalPathState, modifier: Modifier = Modifier, o
                                     else -> "${encoding(state.decoderEncoding)} → ${encoding(state.outputEncoding)}"
                                 }))
                             stage(3, "DSP", Icons.Rounded.GraphicEq, dspRows)
-                            stage(4, "OUTPUT DEVICE", Icons.AutoMirrored.Rounded.VolumeUp, listOf(
-                                "Device Name" to if (state.outputRouteVerified) state.outputDevice.ifBlank { "—" } else "—",
-                                "Route" to if (state.outputRouteVerified) state.outputType else "—",
-                                "Transport" to if (outputKnown) "AudioTrack • ${state.mode}" else "—",
-                                "Direct" to when {
-                                    !outputKnown -> "—"
-                                    directRoute -> "Active (verified direct route)"
-                                    !state.outputRouteVerified -> "Not yet verified"
-                                    else -> "Not active (${state.mode.lowercase(Locale.ROOT)} path)"
-                                },
-                                "AudioTrack" to state.outputFormat,
-                                "System" to when {
-                                    !outputKnown -> "—"
-                                    directRoute -> "Direct path • mixer bypassed"
-                                    else -> "Mixer / HAL format not exposed by Android"
-                                },
-                                "Route Verified" to if (state.outputRouteVerified) "Yes" else "Not yet verified",
-                                "Buffer" to if (state.buffering) "Buffering" else state.playbackStatus,
-                                "Glitches" to if (outputKnown) state.glitches.toString() else "—"))
+                            stage(4, "OUTPUT DEVICE", Icons.AutoMirrored.Rounded.VolumeUp, outputRows)
                         }
                     }
                 }

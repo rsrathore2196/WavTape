@@ -22,15 +22,14 @@ internal data class AdaptiveStrategy(val curve: SmartEqProfile, val explanation:
     }
 }
 
-internal fun adaptiveCacheKey(revision: String, track: MusicTrack, preference: AdaptivePreference,
-    format: SmartEqFeatures?): String {
+internal fun adaptiveCacheKey(revision: String, track: MusicTrack, format: SmartEqFeatures?): String {
     val recording = RecordingIdentity.isrc(track.isrc)?.let { "isrc:$it" } ?: "catalog:${track.id}"
-    return ConnectionStore.digest(listOf("adaptive-v1", revision, recording, preference.name, format?.codec,
+    return ConnectionStore.digest(listOf("adaptive-v2", revision, recording, format?.codec,
         format?.channelCount, format?.sampleRate).joinToString("|"))
 }
 
-internal fun adaptiveLocalKey(recordingAndFormat: String, preferences: AdaptivePreferences) =
-    ConnectionStore.digest("$recordingAndFormat|pcm|${preferences.lessBass}|${preferences.lessBright}|${preferences.moreVocals}")
+internal fun adaptiveLocalKey(recordingAndFormat: String) =
+    ConnectionStore.digest("$recordingAndFormat|pcm")
 
 /** Bounded, no-backup cache. Only hashed keys, validated curves and short model explanations are stored.
  * IO calls are serialized off the renderer and never acquire a lock on playback threads. */

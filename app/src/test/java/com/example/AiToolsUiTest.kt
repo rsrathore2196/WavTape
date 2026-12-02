@@ -11,7 +11,6 @@ import com.example.connections.AssistantConnection
 import com.example.connections.ConnectionState
 import com.example.connections.RecommendationProvider
 import com.example.data.local.ThemePresets
-import com.example.playback.AdaptivePreference
 import com.example.playback.AdaptiveSoundState
 import com.example.playback.AudioEffectsState
 import com.example.playback.SmartEqStatus
@@ -38,17 +37,9 @@ class AiToolsUiTest {
         val dark = mutableStateOf(false)
         val amoled = mutableStateOf(false)
         var exits = 0
-        var adjustments = 0
-        val actions = AdaptiveSoundActions(
-            enabled = { active ->
-                sound.value = sound.value.copy(enabled = active, status = if (active) SmartEqStatus.APPLIED else SmartEqStatus.OFF,
-                    hasProfile = active)
-            },
-            preference = { sound.value = sound.value.copy(preference = it, original = false) },
-            original = { sound.value = sound.value.copy(original = it) },
-            feedback = { adjustments++ },
-            reset = { sound.value = sound.value.copy(preference = AdaptivePreference.BALANCED, original = false) }
-        )
+        val actions = AdaptiveSoundActions { active ->
+            sound.value = sound.value.copy(enabled = active, status = if (active) SmartEqStatus.APPLIED else SmartEqStatus.OFF)
+        }
         compose.setContent { MaterialTheme {
             val palette = ThemePresets.default(dark.value).toCustomThemeState()
             CompositionLocalProvider(LocalAppColors provides resolveAppThemeColors(dark.value, palette).copy(isAmoled = amoled.value)) {
@@ -73,19 +64,16 @@ class AiToolsUiTest {
         compose.onNodeWithTag("equalizer_master_switch").assertIsNotEnabled()
         compose.onNodeWithTag("equalizer_reset_button").assertIsNotEnabled()
         compose.onNodeWithTag("adaptive_sound_expand").performClick()
-        compose.onNodeWithTag("adaptive_preference_WIDE").performScrollTo().performClick().assertIsSelected()
-        assertEquals(AdaptivePreference.WIDE, sound.value.preference)
-        compose.onNodeWithTag("adaptive_sound_compare").performScrollTo().performClick().assertIsSelected()
-        assertEquals(true, sound.value.original)
-        compose.onNodeWithText("Less bass").performScrollTo().performClick()
-        assertEquals(1, adjustments)
-        compose.onNodeWithTag("adaptive_sound_reset").performScrollTo().performClick()
-        assertEquals(AdaptivePreference.BALANCED, sound.value.preference)
+        compose.onNodeWithTag("adaptive_sound_view_curve").performScrollTo().assertExists()
+        compose.onNodeWithText("Sound profile").assertDoesNotExist()
+        compose.onNodeWithText("Fine-tune your preference").assertDoesNotExist()
+        compose.onNodeWithTag("adaptive_sound_compare").assertDoesNotExist()
+        compose.onNodeWithTag("adaptive_sound_reset").assertDoesNotExist()
         compose.runOnIdle { dark.value = true; amoled.value = true }
         compose.onNodeWithTag("adaptive_sound_panel").assertExists()
+        compose.onNodeWithTag("adaptive_sound_switch").assertIsOn()
         compose.runOnIdle { sound.value = sound.value.copy(status = SmartEqStatus.BIT_PERFECT) }
         compose.onNodeWithText("Paused · Bit-Perfect is active").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithTag("adaptive_sound_compare").assertIsNotEnabled()
         compose.runOnIdle { state.value = state.value.copy(assistant = AssistantConnection()) }
         compose.onNodeWithTag("adaptive_sound_panel").assertDoesNotExist()
         compose.onNodeWithTag("equalizer_master_switch").assertIsEnabled()

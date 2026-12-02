@@ -439,7 +439,7 @@ class BitPerfectAudioSink private constructor(
                         processor.output
                     } else buffer
                 } else buffer
-                if (hasInput) publishProcessingState(effects)
+                if (hasInput && effects != null) publishProcessingState(effects)
                 pending = outputConverter.convert(processed, format.pcmEncoding, sharedEncoding)
                 pendingEncoding = sharedEncoding
                 pendingInput = buffer
@@ -465,7 +465,7 @@ class BitPerfectAudioSink private constructor(
             if (!bitPerfect && !bitPerfectRequested()) {
                 analyzePcm(buffer)
                 if (buffer.hasRemaining() && observation.reportSignalPath) {
-                    publishProcessingState(renderEffects().takeUnless { it.isEnabled }, direct = true)
+                    publishProcessingState(renderEffects(), direct = true)
                 }
             }
             nativeInput = buffer
@@ -599,31 +599,36 @@ class BitPerfectAudioSink private constructor(
     }
     private var lastProcessingState = -1
     private var lastProcessingEffects: AudioEffectsState? = null
+    private var lastGainTenthsDb = 0
+    private var lastStereoWidthPercent = 100
+
     private fun clearProcessingReport(hasFormat: Boolean = true) {
         lastProcessingState = -1
         lastProcessingEffects = null
-        publishSignal { it.copy(appliedEqualizer = null, adaptiveOriginal = false,
+        publishSignal { it.copy(appliedEqualizer = null, appliedGainTenthsDb = null, appliedStereoWidthPercent = null,
             eqActive = false, dspActive = false, clarityEnabled = false, spatialActive = false, skipSilenceActive = false,
             bitPerfectBypassActive = hasFormat && bitPerfect,
             dspEncoding = if (hasFormat) it.dspEncoding else C.ENCODING_INVALID,
             dspRateHz = if (hasFormat) it.dspRateHz else 0) }
     }
 
-    private fun publishProcessingState(state: AudioEffectsState?, direct: Boolean = false) {
+    private fun publishProcessingState(state: AudioEffectsState, direct: Boolean = false) {
         if (!observation.reportSignalPath) return
-        val original = state?.adaptiveRender?.original == true
-        val spatial = !direct && state != null && !original &&
-            PsychoacousticAudioProcessor.fullSpatialEnabled(state) && format.channelCount == 2
-        val silence = !direct && state != null && sharedSkipSilence
-        val key = (if (spatial) 1 else 0) or (if (silence) 2 else 0) or (if (original) 4 else 0)
-        val equalizer = state?.takeUnless { original }
-        if (lastProcessingState == key && lastProcessingEffects === equalizer) return
+        val spatial = !direct && PsychoacousticAudioProcessor.fullSpatialEnabled(state) && format.channelCount == 2
+        val silence = !direct && sharedSkipSilence
+        val key = (if (spatial) 1 else 0) or (if (silence) 2 else 0)
+        val gain = if (direct) 0 else processor.appliedGainTenthsDb
+        val width = if (direct) 100 else processor.appliedStereoWidthPercent
+        if (lastProcessingState == key && lastProcessingEffects === state &&
+            lastGainTenthsDb == gain && lastStereoWidthPercent == width) return
         lastProcessingState = key
-        lastProcessingEffects = equalizer
-        val eq = equalizer != null && PsychoacousticAudioProcessor.hasEqualizerEffects(
-            equalizer, format.sampleRate, format.channelCount, spatial)
-        publishSignal { it.copy(appliedEqualizer = equalizer, adaptiveOriginal = original, eqActive = eq,
-            clarityEnabled = eq && equalizer?.crystalClarityEnabled == true,
+        lastProcessingEffects = state
+        lastGainTenthsDb = gain
+        lastStereoWidthPercent = width
+        val eq = !direct && PsychoacousticAudioProcessor.hasEqualizerEffects(
+            state, format.sampleRate, format.channelCount, spatial)
+        publishSignal { it.copy(appliedEqualizer = state, appliedGainTenthsDb = gain, appliedStereoWidthPercent = width,
+            eqActive = eq, clarityEnabled = eq && state.crystalClarityEnabled,
             spatialActive = spatial, skipSilenceActive = silence, dspActive = eq || spatial || silence) }
     }
     private fun closeNative() {

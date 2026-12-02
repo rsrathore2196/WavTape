@@ -119,17 +119,16 @@ internal fun EqualizerPage(
     val haptic = LocalHapticFeedback.current
     val curve = remember { BringIntoViewRequester() }
     val scope = rememberCoroutineScope()
-    val compare = adaptiveActions != null && adaptiveState.original
-    val bass = if (compare) 0 else effectsState.bassBoostStrength
-    val width = if (compare) 0 else effectsState.virtualizerStrength
+    val bass = effectsState.bassBoostStrength
+    val width = effectsState.virtualizerStrength
 
     var nameDialogFor by remember { mutableStateOf<String?>(null) }
     var deleteConfirmFor by remember { mutableStateOf<String?>(null) }
 
-    var gains by remember(effectsState.bands, compare) {
+    var gains by remember(effectsState.bands) {
         mutableStateOf(
             FloatArray(EQ_BAND_FREQS_HZ.size) { index ->
-                effectsState.bands.getOrNull(index)?.gainDb?.takeUnless { compare }
+                effectsState.bands.getOrNull(index)?.gainDb
                     ?.takeIf { it.isFinite() }
                     ?.coerceIn(-EQ_MAX_GAIN_DB, EQ_MAX_GAIN_DB)
                     ?: 0f
@@ -160,7 +159,6 @@ internal fun EqualizerPage(
                     faderAlpha = faderAlpha,
                     manualEnabled = manualEnabled,
                     bandsEnabled = bandsEnabled,
-                    compare = compare,
                     bass = bass,
                     width = width,
                     statusCaption = statusCaption,
@@ -259,7 +257,7 @@ internal fun EqualizerPage(
                     // LIVE DYNAMIC FREQUENCY RESPONSE CURVE
                     EqualizerCurveGraph(
                         gains = gains,
-                        enabled = effectsState.isEnabled && !compare,
+                        enabled = effectsState.isEnabled,
                         modifier = Modifier.bringIntoViewRequester(curve).testTag("equalizer_curve")
                     )
 
@@ -521,7 +519,6 @@ private fun LandscapeEqualizerLayout(
     faderAlpha: Float,
     manualEnabled: Boolean,
     bandsEnabled: Boolean,
-    compare: Boolean,
     bass: Int,
     width: Int,
     statusCaption: String,
@@ -710,7 +707,7 @@ private fun LandscapeEqualizerLayout(
                     ) {
                         EqualizerCurveGraph(
                             gains = gains,
-                            enabled = effectsState.isEnabled && !compare,
+                            enabled = effectsState.isEnabled,
                             graphHeight = curveHeight,
                             modifier = Modifier.bringIntoViewRequester(curve).testTag("equalizer_curve")
                         )
@@ -786,7 +783,7 @@ private fun LandscapeEqualizerLayout(
 
                     EqualizerCurveGraph(
                         gains = gains,
-                        enabled = effectsState.isEnabled && !compare,
+                        enabled = effectsState.isEnabled,
                         graphHeight = curveHeight,
                         modifier = Modifier.bringIntoViewRequester(curve).testTag("equalizer_curve")
                     )

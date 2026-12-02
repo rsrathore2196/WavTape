@@ -781,7 +781,6 @@ fun MainNavigationScaffold(
                 .collectAsStateWithLifecycle(connection.state.value.assistant.takeIf { it.available }?.revision)
             val smart = viewModel.smartEqualizer
             val adaptive = smart?.takeIf { aiRevision != null }
-            DisposableEffect(adaptive) { onDispose { adaptive?.setOriginal(false) } }
             EqualizerPage(
                 effectsState = effectsState,
                 onEnableChanged = { viewModel.setEqualizerEnabled(it) },
@@ -797,7 +796,7 @@ fun MainNavigationScaffold(
                 onReset = { viewModel.resetEqualizer() },
                 onDismiss = { isEqualizerOpen = false },
                 adaptiveActions = remember(adaptive) { adaptive?.let {
-                    AdaptiveSoundActions(it::setEnabled, it::setPreference, it::setOriginal, it::feedback, it::resetPreferences)
+                    AdaptiveSoundActions(it::setEnabled)
                 } },
                 adaptiveState = adaptive?.state?.collectAsStateWithLifecycle()?.value ?: AdaptiveSoundState()
             )

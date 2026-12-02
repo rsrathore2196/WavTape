@@ -116,31 +116,26 @@ class AdaptiveSoundTest {
         }
     }
 
-    @Test fun profilesAreDistinctAndOnlySustainedMeasurementsChangeSafeTargets() {
+    @Test fun automaticTuningUsesSignalAndKeepsItsTargetsWithinSafetyLimits() {
         val stableStereo = measure(1200.0, right = -.5f).copy(stereoCorrelation = .45f, channelBalanceDb = 1f)
-        val profiles = AdaptivePreference.entries.map { preference ->
-            adaptiveDecision(AdaptivePreferences(true, preference), null, stableStereo, null, true).curve
-        }
-        assertEquals(6, profiles.distinct().size)
-        assertTrue(profiles[1].bassBoostPercent > profiles[0].bassBoostPercent)
-        assertTrue(profiles.last().virtualizerPercent > 0)
-        assertTrue(profiles.all { it.gainsDb.size == 15 && it.gainsDb.all { gain -> gain in -3f..3f } })
-        val saved = AdaptivePreferences(true, AdaptivePreference.DEEP_BASS)
-        assertTrue(adaptiveDecision(saved.add(AdaptiveFeedback.LESS_BASS), null, stableStereo, null, true)
-            .curve.bassBoostPercent < profiles[1].bassBoostPercent)
-        val fallback = adaptiveDecision(saved, null, null, null, true).curve
-        assertTrue(fallback.gainsDb.all { it == 0f })
-        val brightAndHot = measure(9_000.0, 1.04f)
-        val loud = adaptiveDecision(saved, profiles[1], brightAndHot, null, true)
+        val strategy = SmartEqProfile.bounded(List(15) { 2f }, 22, 60, 2, rate)
+        val baseline = adaptiveDecision(strategy, stableStereo, null, true)
+        val bassHeavy = adaptiveDecision(strategy, stableStereo.copy(bass = .80f), null, true)
+        assertEquals(AdaptiveObservation.BASS_HEAVY, bassHeavy.observation)
+        assertTrue(bassHeavy.curve.bassBoostPercent < baseline.curve.bassBoostPercent)
+        assertTrue(bassHeavy.curve.gainsDb[3] < baseline.curve.gainsDb[3])
+        assertTrue(baseline.curve.virtualizerPercent > 0)
+        assertTrue(baseline.curve.gainsDb.all { it in -3f..3f })
+        assertTrue(adaptiveDecision(null, null, null, true).curve.gainsDb.all { it == 0f })
+        val loud = adaptiveDecision(strategy, measure(9_000.0, 1.04f), null, true)
         assertEquals(AdaptiveObservation.HIGH_PEAKS, loud.observation)
         assertTrue(loud.curve.gainsDb.all { it <= .3f })
         assertTrue(loud.curve.bassBoostPercent <= 7)
         for (channels in listOf(1, 6)) {
-            assertEquals(0, adaptiveDecision(AdaptivePreferences(true, AdaptivePreference.WIDE),
-                profiles.last(), stableStereo.copy(channels = channels), null, true).curve.virtualizerPercent)
+            assertEquals(0, adaptiveDecision(strategy, stableStereo.copy(channels = channels), null, true)
+                .curve.virtualizerPercent)
         }
-        assertEquals(0, adaptiveDecision(AdaptivePreferences(true, AdaptivePreference.WIDE),
-            profiles.last(), stableStereo, null, false).curve.virtualizerPercent)
+        assertEquals(0, adaptiveDecision(strategy, stableStereo, null, false).curve.virtualizerPercent)
 
         val detector = AdaptiveHysteresis()
         assertFalse(detector.accept(8, 0))
@@ -156,22 +151,21 @@ class AdaptiveSoundTest {
 
     @Test fun persistedPredictionCanBeRestoredAndCheckedAgainstTheActualFormat() {
         val track = MusicTrack("yt_abcdefghijk", "Catalog title", "Artist", "Album", 100_000L, "", "")
-        val predicted = adaptiveCacheKey("connection", track, AdaptivePreference.WIDE, null)
+        val predicted = adaptiveCacheKey("connection", track, null)
         val stereo = SmartEqFeatures(channelCount = 2, sampleRate = rate, codec = "audio/flac")
         val mono = stereo.copy(channelCount = 1)
-        assertNotEquals(predicted, adaptiveCacheKey("connection", track, AdaptivePreference.WIDE, stereo))
-        assertNotEquals(adaptiveCacheKey("connection", track, AdaptivePreference.WIDE, stereo),
-            adaptiveCacheKey("connection", track, AdaptivePreference.WIDE, mono))
-        assertNotEquals(predicted, adaptiveCacheKey("replacement-key", track, AdaptivePreference.WIDE, null))
-        assertNotEquals(adaptiveLocalKey(predicted, AdaptivePreferences()),
-            adaptiveLocalKey(predicted, AdaptivePreferences(lessBass = 2)))
+        assertNotEquals(predicted, adaptiveCacheKey("connection", track, stereo))
+        assertNotEquals(adaptiveCacheKey("connection", track, stereo),
+            adaptiveCacheKey("connection", track, mono))
+        assertNotEquals(predicted, adaptiveCacheKey("replacement-key", track, null))
+        assertNotEquals(predicted, adaptiveLocalKey(predicted))
         val strategy = AdaptiveStrategy(SmartEqProfile.bounded(List(15) { 8f }, 29, 45, 2, rate), "A gentle tonal curve.")
         var now = 10L
         val root = files.newFolder()
         AdaptiveStrategyCache(root) { now }.write(predicted, strategy)
         val restored = AdaptiveStrategyCache(root) { now }.read(predicted)!!
         assertEquals(strategy, restored)
-        assertEquals(0, adaptiveDecision(AdaptivePreferences(true, AdaptivePreference.WIDE), restored.curve,
+        assertEquals(0, adaptiveDecision(restored.curve,
             null, mono, false).curve.virtualizerPercent)
         val payload = root.listFiles()!!.single().readText()
         assertFalse(payload.contains(track.id))
@@ -193,7 +187,7 @@ class AdaptiveSoundTest {
         assertNull(adaptivePublicHints(public.copy(id = "my-private-song"), metadata, actualLocal = false))
     }
 
-    @Test fun adaptiveOutputTransitionsToOriginalAndBackWithoutLosingManualPresets() {
+    @Test fun adaptiveOutputUpdatesLiveAndReturnsToTheSavedManualPreset() {
         val before = AudioEffectsManager.manualConfiguration()
         val manual = AudioEffectsState(isEnabled = true, bassBoostStrength = 370)
         try {
@@ -204,22 +198,17 @@ class AdaptiveSoundTest {
             val processor = PsychoacousticAudioProcessor().apply {
                 configure(AudioProcessor.AudioFormat(rate, 2, C.ENCODING_PCM_FLOAT)); flush()
             }
-            fun render(original: Boolean): FloatArray {
-                AudioEffectsManager.setSmartAdjustment(true, settings, owner, original)
+            fun render(curve: SmartEqProfile?): FloatArray {
+                AudioEffectsManager.setSmartAdjustment(curve != null, curve, owner)
                 processor.queueInputFor(pcm(630.0, loud = .6f, frames = 16_000), AudioEffectsManager.effectsState.value)
                 val result = processor.output.order(ByteOrder.LITTLE_ENDIAN)
                 return FloatArray(result.remaining() / 4) { result.float }
             }
-            val adapted = render(false)
-            val original = render(true)
-            for (frame in 8_000 until 16_000) {
-                val exact = (.6f * sin(2.0 * PI * 630.0 * frame / rate)).toFloat()
-                assertEquals(exact, original[frame * 2], 1e-6f)
-            }
-            assertTrue(adapted.asSequence().zip(original.asSequence()).drop(16_000).any { abs(it.first - it.second) > .01f })
-            val reapplied = render(false)
-            assertTrue(reapplied.all { it.isFinite() && abs(it) < 1f })
-            AudioEffectsManager.setSmartAdjustment(false, null)
+            val adapted = render(settings)
+            val updated = render(SmartEqProfile.bounded(List(15) { if (it == 7) -3f else 0f }, 0, 0, 2, rate))
+            assertTrue(adapted.asSequence().zip(updated.asSequence()).drop(16_000).any { abs(it.first - it.second) > .01f })
+            val manualOutput = render(null)
+            assertTrue(manualOutput.all { it.isFinite() && abs(it) < 1f })
             assertEquals(370, AudioEffectsManager.effectsState.value.bassBoostStrength)
             assertEquals(manual.bands, AudioEffectsManager.effectsState.value.bands)
         } finally {

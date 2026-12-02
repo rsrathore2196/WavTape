@@ -147,10 +147,7 @@ internal enum class SmartEqStatus { OFF, WAITING, PREPARING, ANALYZING, ADAPTING
 
 internal data class AdaptiveSoundState(
     val enabled: Boolean = false,
-    val preference: AdaptivePreference = AdaptivePreference.BALANCED,
     val status: SmartEqStatus = SmartEqStatus.OFF,
-    val original: Boolean = false,
-    val hasProfile: Boolean = false,
     val observation: AdaptiveObservation? = null,
     val strategyExplanation: String? = null
 )
@@ -158,19 +155,18 @@ internal data class AdaptiveSoundState(
 internal class SmartEqualizer(context: Context, scope: CoroutineScope, playback: StateFlow<PlayerUiState>) {
     private val app = context.applicationContext
     private val store = ConnectionStore.get(app)
-    private val requested = MutableStateFlow<AdaptivePreferences?>(null)
+    private val requested = MutableStateFlow<Boolean?>(null)
     private val mutableState = MutableStateFlow(AdaptiveSoundState())
     val state = mutableState.asStateFlow()
     private val cache by lazy { AdaptiveStrategyCache(File(app.noBackupFilesDir, "adaptive-sound")) }
     private val attempts = android.util.LruCache<String, Long>(48)
-    private var applied: Pair<AdaptiveInput, SmartEqProfile>? = null
-    private var original = false
+    private var applied: AdaptiveInput? = null
 
     private data class Playing(val track: MusicTrack?, val playing: Boolean, val loading: Boolean)
     private data class Selection(val playing: Playing, val input: AdaptiveInput?, val features: SmartEqFeatures?)
     private data class Route(val track: String, val layout: Int, val type: String, val bitPerfect: Boolean,
         val localFile: Boolean)
-    private data class Request(val revision: String?, val prefs: AdaptivePreferences, val selection: Selection, val route: Route,
+    private data class Request(val revision: String?, val enabled: Boolean, val selection: Selection, val route: Route,
         val bitPerfect: Boolean, val spatial: Boolean)
 
     init {
@@ -178,13 +174,10 @@ internal class SmartEqualizer(context: Context, scope: CoroutineScope, playback:
             val prefs = ReactiveSettingsRepository.preferences(app, "adaptive_sound")
             val enabled = if (prefs.contains("enabled")) prefs.getBoolean("enabled", false) else
                 ReactiveSettingsRepository.preferences(app, AudioEffectsPreferences.STORE).getBoolean("smart_adjust", false)
-            requested.compareAndSet(null, AdaptivePreferences(enabled,
-                AdaptivePreference.entries.firstOrNull { it.name == prefs.getString("preference", null) } ?: AdaptivePreference.BALANCED,
-                prefs.getInt("bass", 0).coerceIn(0, 3), prefs.getInt("brightness", 0).coerceIn(0, 3),
-                prefs.getInt("vocals", 0).coerceIn(0, 3)))
-            requested.filterNotNull().collect {
-                prefs.edit().putBoolean("enabled", it.enabled).putString("preference", it.preference.name)
-                    .putInt("bass", it.lessBass).putInt("brightness", it.lessBright).putInt("vocals", it.moreVocals).apply()
+            requested.compareAndSet(null, enabled)
+            requested.filterNotNull().collect { active ->
+                prefs.edit().putBoolean("enabled", active)
+                    .remove("preference").remove("bass").remove("brightness").remove("vocals").apply()
             }
         }
         scope.launch {
@@ -198,8 +191,8 @@ internal class SmartEqualizer(context: Context, scope: CoroutineScope, playback:
                     adaptiveLocalSource(it.streamUri))
             }.distinctUntilChanged()
             val modes = OtherSettingsPreferences.observePlayerExperience(app).map { it.bitPerfect to it.spatialAudio }.distinctUntilChanged()
-            combine(store.aiToolAvailability(), requested.filterNotNull(), selection, route, modes) { rev, prefs, input, path, output ->
-                Request(rev, prefs, input, path, output.first || path.bitPerfect, output.second)
+            combine(store.aiToolAvailability(), requested.filterNotNull(), selection, route, modes) { rev, enabled, input, path, output ->
+                Request(rev, enabled, input, path, output.first || path.bitPerfect, output.second)
             }.onCompletion { stop(AdaptiveSoundState()) }.collectLatest { request ->
                 runSession(request, playback)
             }
@@ -207,8 +200,8 @@ internal class SmartEqualizer(context: Context, scope: CoroutineScope, playback:
     }
 
     private suspend fun runSession(request: Request, playback: StateFlow<PlayerUiState>) {
-        val (revision, prefs, selection, route, bitPerfect, spatial) = request
-        val enabled = revision != null && prefs.enabled
+        val (revision, requestedEnabled, selection, route, bitPerfect, spatial) = request
+        val enabled = revision != null && requestedEnabled
         val track = selection.playing.track
         val input = selection.input
         val status = when {
@@ -219,10 +212,9 @@ internal class SmartEqualizer(context: Context, scope: CoroutineScope, playback:
             input == null || selection.playing.loading -> SmartEqStatus.PREPARING
             else -> null
         }
-        val base = AdaptiveSoundState(enabled, prefs.preference, status ?: SmartEqStatus.PREPARING)
+        val base = AdaptiveSoundState(enabled, status ?: SmartEqStatus.PREPARING)
         if (status != null || revision == null || track == null || input == null) {
-            if (applied != null && applied?.first == input && (status == SmartEqStatus.PAUSED || status == SmartEqStatus.PREPARING)) {
-                setOriginal(false)
+            if (applied != null && applied == input && (status == SmartEqStatus.PAUSED || status == SmartEqStatus.PREPARING)) {
                 mutableState.value = mutableState.value.copy(status = requireNotNull(status))
             } else stop(base)
             return
@@ -231,23 +223,22 @@ internal class SmartEqualizer(context: Context, scope: CoroutineScope, playback:
         val hints = adaptivePublicHints(track, features, route.track == track.id && route.localFile)
         val stereoRoute = !spatial && (route.track != track.id || route.layout == 0 || route.layout == 2) &&
             features?.codec != "audio/eac3-joc"
-        val exact = adaptiveCacheKey(revision, track, prefs.preference, features)
-        val predictive = adaptiveCacheKey(revision, track, prefs.preference, null)
-        val localKey = adaptiveLocalKey(exact, prefs)
+        val exact = adaptiveCacheKey(revision, track, features)
+        val predictive = adaptiveCacheKey(revision, track, null)
+        val localKey = adaptiveLocalKey(exact)
         val (remote, localProfile) = withContext(AppDispatchers.Io) {
             val strategy = if (hints != null) cache.read(exact) ?: cache.read(predictive) else null
             strategy to if (strategy == null) cache.read(localKey)?.curve else null
         }
         var strategy = remote
-        if (!current(revision, input, prefs)) return
+        if (!current(revision, input)) return
         val recent = withContext(AppDispatchers.CpuBounded) { AdaptiveAudioInput.latest?.snapshot(input) }
-        if (!current(revision, input, prefs)) return
-        val calculated = adaptiveDecision(prefs, strategy?.curve, recent, features, stereoRoute)
+        if (!current(revision, input)) return
+        val calculated = adaptiveDecision(strategy?.curve, recent, features, stereoRoute)
         val initial = if (recent?.usable != true && localProfile != null) {
             calculated.copy(curve = SmartEqProfile.bounded(localProfile.gainsDb, localProfile.bassBoostPercent, 0,
                 features?.channelCount, features?.sampleRate))
         } else calculated
-        if (applied?.first != input) original = false
         publish(input, base, initial, strategy, if (strategy != null || localProfile != null || recent?.usable == true) SmartEqStatus.APPLIED
             else SmartEqStatus.ANALYZING, measured = recent?.usable == true)
         AdaptiveAudioInput.capture = input
@@ -263,9 +254,9 @@ internal class SmartEqualizer(context: Context, scope: CoroutineScope, playback:
                 launch {
                     while (true) {
                         delay(1_000L)
-                        if (!current(revision, input, prefs)) break
+                        if (!current(revision, input)) break
                         val sample = withContext(AppDispatchers.CpuBounded) { AdaptiveAudioInput.latest?.snapshot(input) }
-                        if (!current(revision, input, prefs)) break
+                        if (!current(revision, input)) break
                         val now = SystemClock.elapsedRealtime()
                         if (sample == null || sample.sequence == sequence || !sample.usable) {
                             if (measurements.value == null && strategy == null && localProfile == null && now - started > 12_000L &&
@@ -277,7 +268,7 @@ internal class SmartEqualizer(context: Context, scope: CoroutineScope, playback:
                         }
                         sequence = sample.sequence
                         measurements.value = sample
-                        val decision = adaptiveDecision(prefs, strategy?.curve, sample, features, stereoRoute)
+                        val decision = adaptiveDecision(strategy?.curve, sample, features, stereoRoute)
                         if (hysteresis.accept(decision.signature, now)) {
                             stable.value = sample
                             statusPublished = SmartEqStatus.APPLIED
@@ -295,12 +286,12 @@ internal class SmartEqualizer(context: Context, scope: CoroutineScope, playback:
                 if (strategy == null && hints != null) launch {
                     // Let PCM measurements arrive first. Current playback never awaits this request.
                     val measured = withTimeoutOrNull(5_000L) { stable.filterNotNull().first() }
-                    val result = requestStrategy(revision, exact, hints, prefs.preference, measured) ?: return@launch
-                    if (!current(revision, input, prefs)) return@launch
+                    val result = requestStrategy(revision, exact, hints, measured) ?: return@launch
+                    if (!current(revision, input)) return@launch
                     strategy = result
                     withContext(AppDispatchers.Io) { cache.write(exact, result) }
-                    if (!current(revision, input, prefs)) return@launch
-                    val decision = adaptiveDecision(prefs, result.curve, measurements.value, features, stereoRoute)
+                    if (!current(revision, input)) return@launch
+                    val decision = adaptiveDecision(result.curve, measurements.value, features, stereoRoute)
                     statusPublished = SmartEqStatus.APPLIED
                     publish(input, base, decision, result, statusPublished, measured = measurements.value != null)
                 }
@@ -309,20 +300,20 @@ internal class SmartEqualizer(context: Context, scope: CoroutineScope, playback:
                         if (next == null || next.id == track.id) return@collectLatest
                         delay(24_000L)
                         val buffered = playback.value
-                        if (!current(revision, input, prefs) || !buffered.isPlaying || buffered.isLoading ||
+                        if (!current(revision, input) || !buffered.isPlaying || buffered.isLoading ||
                             buffered.bufferedPositionMs - buffered.currentPositionMs < 10_000L ||
                             !canPrefetch()) return@collectLatest
                         val nextHints = adaptivePublicHints(next, null, actualLocal = false) ?: return@collectLatest
-                        val key = adaptiveCacheKey(revision, next, prefs.preference, null)
+                        val key = adaptiveCacheKey(revision, next, null)
                         if (withContext(AppDispatchers.Io) { cache.read(key) } != null) return@collectLatest
                         val prepared = BackgroundWorkCoordinator.optionalProcessing(awaitFrameQuiet = false) {
                             BackgroundWorkCoordinator.awaitOptionalBatch()
                             val state = playback.value
-                            if (!current(revision, input, prefs) || state.isLoading ||
+                            if (!current(revision, input) || state.isLoading ||
                                 state.bufferedPositionMs - state.currentPositionMs < 10_000L) null
-                            else requestStrategy(revision, key, nextHints, prefs.preference, null)
+                            else requestStrategy(revision, key, nextHints, null)
                         } ?: return@collectLatest
-                        if (current(revision, input, prefs) && playback.value.nextRecommendedTrack?.id == next.id) {
+                        if (current(revision, input) && playback.value.nextRecommendedTrack?.id == next.id) {
                             withContext(AppDispatchers.Io) { cache.write(key, prepared) }
                         }
                     }
@@ -340,7 +331,7 @@ internal class SmartEqualizer(context: Context, scope: CoroutineScope, playback:
             caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
     }
 
-    private suspend fun requestStrategy(revision: String, key: String, hints: SmartEqTrack, preference: AdaptivePreference,
+    private suspend fun requestStrategy(revision: String, key: String, hints: SmartEqTrack,
         analysis: AdaptiveAnalysis?): AdaptiveStrategy? {
         val now = SystemClock.elapsedRealtime()
         if (attempts.get(key)?.let { now - it < 5 * 60_000L } == true) return null
@@ -348,14 +339,13 @@ internal class SmartEqualizer(context: Context, scope: CoroutineScope, playback:
         return withContext(AppDispatchers.Io) {
             store.withAiTool(14_000L) { connection ->
                 if (connection.revision != revision) return@withAiTool null
-                val input = hints.json().put("sound_preference", preference.objective)
-                    .put("signal_summary", analysis?.strategyHints() ?: JSONObject.NULL)
+                val input = hints.json().put("signal_summary", analysis?.strategyHints() ?: JSONObject.NULL)
                 val schema = SmartEqProfile.schema()
                 schema.getJSONObject("properties").put("explanation", jsonString())
                 schema.getJSONArray("required").put("explanation")
                 val output = GeminiAssistant.structured(connection,
                     "Provide a conservative fifteen-band peaking EQ strategy in the order of band_centers_hz. " +
-                        "Use the chosen sound preference and the optional rounded pre-EQ signal summary. Missing audio " +
+                        "Preserve natural tonal balance using the optional rounded pre-EQ signal summary. Missing audio " +
                         "measurements and metadata are unknown. Favour gentle cuts over overlapping boosts. " +
                         "Bass Boost peaks at 60 Hz (full scale is 4.5 dB). Virtualizer widens the stereo side signal " +
                         "(full scale adds 30 percent) and must be zero for mono or surround. Preserve headroom and vocal " +
@@ -367,17 +357,17 @@ internal class SmartEqualizer(context: Context, scope: CoroutineScope, playback:
         }
     }
 
-    private fun current(revision: String, input: AdaptiveInput, prefs: AdaptivePreferences) =
-        requested.value == prefs && AdaptiveAudioInput.current.value == input &&
+    private fun current(revision: String, input: AdaptiveInput) =
+        requested.value == true && AdaptiveAudioInput.current.value == input &&
             store.state.value.assistant.let { it.available && it.revision == revision } &&
             !AudioSignalPath.state.value.let { it.bitPerfectRequested || it.bitPerfectBypassActive }
 
     private fun publish(input: AdaptiveInput, base: AdaptiveSoundState, decision: AdaptiveDecision, strategy: AdaptiveStrategy?,
         status: SmartEqStatus, measured: Boolean) {
-        applied = input to decision.curve
+        applied = input
         AdaptiveAudioInput.effectOwner = input
-        AudioEffectsManager.setSmartAdjustment(true, decision.curve, input, original)
-        mutableState.value = base.copy(status = status, original = original, hasProfile = true,
+        AudioEffectsManager.setSmartAdjustment(true, decision.curve, input)
+        mutableState.value = base.copy(status = status,
             observation = decision.observation.takeIf { status == SmartEqStatus.APPLIED && measured },
             strategyExplanation = strategy?.explanation)
     }
@@ -387,38 +377,13 @@ internal class SmartEqualizer(context: Context, scope: CoroutineScope, playback:
         AdaptiveAudioInput.effectOwner = null
         AdaptiveAudioInput.latest = null
         applied = null
-        original = false
         AudioEffectsManager.setSmartAdjustment(state.enabled, null)
         mutableState.value = state
     }
 
     fun setEnabled(enabled: Boolean) {
         if (enabled && !store.state.value.assistant.available) return
-        if (!enabled) stop(AdaptiveSoundState(preference = requested.value?.preference ?: AdaptivePreference.BALANCED))
-        requested.update { (it ?: AdaptivePreferences()).copy(enabled = enabled) }
-    }
-
-    fun setPreference(preference: AdaptivePreference) {
-        setOriginal(false)
-        requested.update { (it ?: AdaptivePreferences()).copy(preference = preference) }
-    }
-
-    fun setOriginal(enabled: Boolean) {
-        val (input, curve) = applied ?: return
-        if (enabled && (!store.state.value.assistant.available || requested.value?.enabled != true ||
-                mutableState.value.status != SmartEqStatus.APPLIED || AdaptiveAudioInput.current.value != input)) return
-        if (original == enabled) return
-        original = enabled
-        AudioEffectsManager.setSmartAdjustment(true, curve, input, enabled)
-        mutableState.value = mutableState.value.copy(original = enabled)
-    }
-
-    fun feedback(feedback: AdaptiveFeedback) {
-        requested.update { (it ?: AdaptivePreferences()).add(feedback) }
-    }
-
-    fun resetPreferences() {
-        setOriginal(false)
-        requested.update { AdaptivePreferences(enabled = it?.enabled == true) }
+        requested.value = enabled
+        if (!enabled) stop(AdaptiveSoundState())
     }
 }

@@ -218,6 +218,8 @@ class OutputPrecisionPlaybackTest {
             assertEquals(PlaybackParameters.DEFAULT, bypassed.parameters)
             assertSame(effects, PsychoacousticAudioProcessor.settings.get())
             assertNull(AudioSignalPath.state.value.appliedEqualizer)
+            assertNull(AudioSignalPath.state.value.appliedGainTenthsDb)
+            assertNull(AudioSignalPath.state.value.appliedStereoWidthPercent)
             assertFalse(AudioSignalPath.state.value.dspActive)
             assertTrue(AudioSignalPath.state.value.bitPerfectBypassActive)
 
@@ -237,6 +239,26 @@ class OutputPrecisionPlaybackTest {
             assertNull(AudioSignalPath.state.value.appliedEqualizer)
             assertEquals(0, AudioSignalPath.state.value.dspRateHz)
         } finally { sink.release() }
+    }
+
+    @Test fun signalPathReportsAppliedHeadroomAndStereoWidthFromProcessedPcm() {
+        val effects = AudioEffectsState(loudnessGainMb = 0, virtualizerStrength = 500)
+        PsychoacousticAudioProcessor.settings.set(effects)
+        val sink = BitPerfectAudioSink(app, Probe().sink, reportSignalPath = true)
+        try {
+            sink.configure(format(C.ENCODING_PCM_16BIT), 0, null)
+            assertNull(AudioSignalPath.state.value.appliedGainTenthsDb)
+            assertTrue(sink.handleBuffer(shorts(400, -400, 600, -600), 0, 1))
+            val path = AudioSignalPath.state.value
+            assertTrue(path.appliedGainTenthsDb!! < 0)
+            assertEquals(115, path.appliedStereoWidthPercent)
+            assertEquals("Studio Master", path.appliedEqualizer?.activePreset)
+            assertFalse(path.bitPerfectBypassActive)
+            sink.flush()
+            assertNull(AudioSignalPath.state.value.appliedGainTenthsDb)
+        } finally {
+            sink.release()
+        }
     }
 
     @Test fun disabledEqualizerFeedsExactFlatPcmAndKeepsTheSelectedCurve() {
@@ -260,6 +282,8 @@ class OutputPrecisionPlaybackTest {
             val path = AudioSignalPath.state.value
             assertEquals(flat.bands, path.appliedEqualizer?.bands)
             assertEquals("Flat", path.appliedEqualizer?.selectedPreset)
+            assertEquals(0, path.appliedGainTenthsDb)
+            assertEquals(100, path.appliedStereoWidthPercent)
             assertFalse(path.eqActive)
             assertFalse(path.bitPerfectBypassActive)
             AudioEffectsManager.setEnabled(true)

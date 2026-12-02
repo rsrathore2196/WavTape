@@ -98,7 +98,8 @@ data class SignalPathState(
     val bitPerfectBypassActive: Boolean = false,
     val decoderChannels: Int = 0,
     internal val appliedEqualizer: AudioEffectsState? = null,
-    internal val adaptiveOriginal: Boolean = false
+    internal val appliedGainTenthsDb: Int? = null,
+    internal val appliedStereoWidthPercent: Int? = null
 ) {
     val status: String get() = when { bitPerfect -> "Bit-Perfect"; dspActive -> "Enhanced"; else -> "High Quality" }
     val outputFormat: String get() {

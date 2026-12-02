@@ -27,9 +27,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
-import com.example.playback.AdaptiveFeedback
 import com.example.playback.AdaptiveObservation
-import com.example.playback.AdaptivePreference
 import com.example.playback.AdaptiveSoundState
 import com.example.playback.SmartEqStatus
 import com.example.ui.theme.AccentSwitch
@@ -37,15 +35,10 @@ import com.example.ui.theme.AppThemeColors
 import com.example.ui.theme.LiquidGlass
 import com.example.ui.theme.liquidGlassCard
 
-internal data class AdaptiveSoundActions(
-    val enabled: (Boolean) -> Unit,
-    val preference: (AdaptivePreference) -> Unit,
-    val original: (Boolean) -> Unit,
-    val feedback: (AdaptiveFeedback) -> Unit,
-    val reset: () -> Unit
-)
+internal fun interface AdaptiveSoundActions {
+    fun setEnabled(enabled: Boolean)
+}
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun AdaptiveSoundPanel(state: AdaptiveSoundState, actions: AdaptiveSoundActions, colors: AppThemeColors,
     onViewCurve: () -> Unit) {
@@ -61,7 +54,7 @@ internal fun AdaptiveSoundPanel(state: AdaptiveSoundState, actions: AdaptiveSoun
         SmartEqStatus.PREPARING -> R.string.adaptive_sound_preparing
         SmartEqStatus.ANALYZING -> R.string.adaptive_sound_analyzing
         SmartEqStatus.ADAPTING -> R.string.adaptive_sound_adapting
-        SmartEqStatus.APPLIED -> if (state.original) R.string.adaptive_sound_original else R.string.adaptive_sound_applied
+        SmartEqStatus.APPLIED -> R.string.adaptive_sound_applied
         SmartEqStatus.PAUSED -> R.string.adaptive_sound_paused
         SmartEqStatus.UNAVAILABLE -> R.string.adaptive_sound_unavailable
         SmartEqStatus.BIT_PERFECT -> R.string.adaptive_sound_bit_perfect
@@ -83,28 +76,16 @@ internal fun AdaptiveSoundPanel(state: AdaptiveSoundState, actions: AdaptiveSoun
                 Text(title, color = colors.textPrimary, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 Text(status, color = colors.textSecondary, style = MaterialTheme.typography.bodySmall)
             }
-            AccentSwitch(state.enabled, actions.enabled, modifier = Modifier.testTag("adaptive_sound_switch")
+            AccentSwitch(state.enabled, actions::setEnabled, modifier = Modifier.testTag("adaptive_sound_switch")
                 .semantics { contentDescription = title }, colors = playerPopupSwitchColors(colors))
         }
-        TextButton(onClick = {
-            expanded = !expanded
-            if (!expanded) actions.original(false)
-        }, modifier = Modifier.testTag("adaptive_sound_expand")) {
+        TextButton(onClick = { expanded = !expanded }, modifier = Modifier.testTag("adaptive_sound_expand")) {
             Text(stringResource(if (expanded) R.string.adaptive_sound_hide else R.string.adaptive_sound_options), color = accent)
             Icon(if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
                 null, modifier = Modifier.size(18.dp), tint = accent)
         }
         AnimatedVisibility(expanded) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(R.string.adaptive_sound_profile), color = colors.textPrimary,
-                    style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                    AdaptivePreference.entries.forEach { preference ->
-                        FilterChip(selected = state.preference == preference, onClick = { actions.preference(preference) },
-                            label = { Text(preference.title) }, modifier = Modifier.testTag("adaptive_preference_${preference.name}"))
-                    }
-                }
-                Text(state.preference.objective + ".", color = colors.textSecondary, style = MaterialTheme.typography.bodySmall)
                 state.observation?.let { observation ->
                     Text(stringResource(when (observation) {
                         AdaptiveObservation.BALANCED -> R.string.adaptive_note_balanced
@@ -119,30 +100,8 @@ internal fun AdaptiveSoundPanel(state: AdaptiveSoundState, actions: AdaptiveSoun
                     Text(stringResource(R.string.adaptive_sound_strategy, it), color = colors.textSecondary,
                         style = MaterialTheme.typography.bodySmall)
                 }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                    FilterChip(selected = state.original, onClick = { actions.original(!state.original) },
-                        enabled = state.hasProfile && state.status == SmartEqStatus.APPLIED,
-                        label = { Text(stringResource(R.string.adaptive_sound_compare)) },
-                        modifier = Modifier.testTag("adaptive_sound_compare"))
-                    TextButton(onClick = onViewCurve, modifier = Modifier.testTag("adaptive_sound_view_curve")) {
-                        Text(stringResource(R.string.adaptive_sound_curve), color = accent)
-                    }
-                }
-                Text(stringResource(R.string.adaptive_sound_feedback), color = colors.textPrimary,
-                    style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                    OutlinedButton(onClick = { actions.feedback(AdaptiveFeedback.LESS_BASS) }) {
-                        Text(stringResource(R.string.adaptive_sound_less_bass))
-                    }
-                    OutlinedButton(onClick = { actions.feedback(AdaptiveFeedback.LESS_BRIGHT) }) {
-                        Text(stringResource(R.string.adaptive_sound_less_bright))
-                    }
-                    OutlinedButton(onClick = { actions.feedback(AdaptiveFeedback.MORE_VOCALS) }) {
-                        Text(stringResource(R.string.adaptive_sound_more_vocals))
-                    }
-                }
-                TextButton(onClick = actions.reset, modifier = Modifier.testTag("adaptive_sound_reset")) {
-                    Text(stringResource(R.string.adaptive_sound_reset), color = accent)
+                TextButton(onClick = onViewCurve, modifier = Modifier.testTag("adaptive_sound_view_curve")) {
+                    Text(stringResource(R.string.adaptive_sound_curve), color = accent)
                 }
             }
         }

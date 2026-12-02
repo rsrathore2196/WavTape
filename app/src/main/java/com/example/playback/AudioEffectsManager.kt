@@ -68,8 +68,7 @@ data class AudioEffectsState(
 }
 
 @ConsistentCopyVisibility
-data class AdaptiveRender internal constructor(internal val input: AdaptiveInput, internal val manual: AudioEffectsState,
-    internal val original: Boolean)
+data class AdaptiveRender internal constructor(internal val input: AdaptiveInput, internal val manual: AudioEffectsState)
 
 internal fun defaultEqBands(): List<BandState> = EQ_BAND_FREQS_HZ.mapIndexed { index, freq ->
     BandState(
@@ -96,7 +95,6 @@ object AudioEffectsManager {
     private var smartEnabled = false
     private var smartProfile: SmartEqProfile? = null
     private var smartInput: AdaptiveInput? = null
-    private var smartOriginal = false
     private data class Request(val revision: Long, val state: AudioEffectsState, val save: AudioEffectsState?)
     private val commands = Channel<Unit>(Channel.CONFLATED)
     private val effectsScope = CoroutineScope(SupervisorJob() + Dispatchers.IO).also { scope ->
@@ -134,24 +132,22 @@ object AudioEffectsManager {
             virtualizerStrength = 0,
             loudnessGainMb = 0
         )
-        val adaptive = smartInput?.takeIf { smartProfile != null }?.let { AdaptiveRender(it, fallback, smartOriginal) }
+        val adaptive = smartInput?.takeIf { smartProfile != null }?.let { AdaptiveRender(it, fallback) }
         val effective = smartProfile?.applyTo(manual) ?: fallback
         _effectsState.value = effective.copy(smartAdjustActive = smartEnabled, adaptiveRender = adaptive,
-            smartSpatialOverride = adaptive?.original ?: effective.smartSpatialOverride)
+            smartSpatialOverride = adaptive == null && effective.smartSpatialOverride)
         commands.trySend(Unit)
     }
 
     internal fun manualConfiguration() = synchronized(stateLock) { manual }
 
-    internal fun setSmartAdjustment(enabled: Boolean, profile: SmartEqProfile?, input: AdaptiveInput? = null,
-        original: Boolean = false) = synchronized(stateLock) {
+    internal fun setSmartAdjustment(enabled: Boolean, profile: SmartEqProfile?, input: AdaptiveInput? = null) = synchronized(stateLock) {
         val next = profile.takeIf { enabled }
         val target = input.takeIf { next != null }
-        if (smartEnabled == enabled && smartProfile == next && smartInput == target && smartOriginal == original) return@synchronized
+        if (smartEnabled == enabled && smartProfile == next && smartInput == target) return@synchronized
         smartEnabled = enabled
         smartProfile = next
         smartInput = target
-        smartOriginal = original
         publishDesired()
     }
 
