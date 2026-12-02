@@ -109,33 +109,34 @@ class SignalPathUiTest {
             quality = StreamQualityBadge("FLAC", 2831, 96000, 24, lossless = true, verified = true),
             decoderName = "c2.android.flac.decoder", decoderEncoding = C.ENCODING_PCM_FLOAT, decoderChannels = 2,
             inputRateHz = 96_000, outputRateHz = 96_000, outputEncoding = C.ENCODING_PCM_FLOAT,
-            outputChannels = 2) }
+            outputChannels = 2, outputPeriod = "period") }
         showBadge()
         compose.onNodeWithText("Hi-Res Lossless").performClick()
         compose.onNodeWithTag("pipeline_4_Bit-Perfect Mode").assertDoesNotExist()
         val mode = compose.onNodeWithTag("pipeline_3_Bit-Perfect")
-        mode.performScrollTo().assertTextEquals("Bit-Perfect: Mode off • Bit-exactness unavailable")
+        mode.performScrollTo().assertTextEquals("Bit-Perfect: Mode off")
         compose.runOnIdle { AudioSignalPath.update { it.copy(bitPerfectRequested = true) } }
-        mode.assertTextEquals("Bit-Perfect: Mode on (waiting for the audio path) • Bit-exactness unavailable")
+        mode.assertTextEquals("Bit-Perfect: Mode on • Negotiating")
         compose.runOnIdle { AudioSignalPath.update { it.copy(bitPerfectBypassActive = true) } }
-        mode.assertTextEquals("Bit-Perfect: Mode on • Bit-exactness unavailable")
+        mode.assertTextEquals("Bit-Perfect: Mode on • DSP Bypassed (Hardware Unverified)")
         compose.onNodeWithTag("pipeline_3_EQ Preset").performScrollTo().assertTextEquals("EQ Preset: Bypassed (Bit Perfect)")
         compose.onNodeWithTag("pipeline_2_Quality").performScrollTo().assertTextEquals("Quality: Matched at AudioTrack")
-        compose.onNodeWithTag("pipeline_1_Format").performScrollTo().assertTextEquals("Format: 32-bit float PCM")
+        compose.onNodeWithTag("pipeline_1_Format").performScrollTo().assertTextEquals("Format: 32-bit float PCM • up to 24 valid bits")
         compose.onNodeWithTag("pipeline_1_Sample Rate").performScrollTo().assertTextEquals("Sample Rate: 96.0 kHz")
         compose.onNodeWithTag("pipeline_1_Channels").performScrollTo().assertTextEquals("Channels: Stereo")
 
         compose.runOnIdle { AudioSignalPath.update { it.copy(outputType = "USB DAC", outputEncoding = C.ENCODING_PCM_24BIT,
-            mode = "Direct", directApproved = true, bitPerfect = true) } }
-        mode.performScrollTo().assertTextEquals("Bit-Perfect: Mode on • Verified direct PCM • DSP bypassed")
+            mode = "Direct", directApproved = true,
+            submittedPcm = SubmittedPcm(it.pcmIdentity!!, it.quality, C.ENCODING_PCM_FLOAT, C.ENCODING_PCM_24BIT, 96_000, 2)) } }
+        mode.performScrollTo().assertTextEquals("Bit-Perfect: Mode on • Bit-Exact Verified")
         compose.onNodeWithTag("pipeline_4_AudioTrack").performScrollTo().assertTextEquals("AudioTrack: 24-bit PCM • 96.0 kHz • Stereo")
         compose.onNodeWithTag("pipeline_2_PCM Conversion").performScrollTo().assertTextEquals("PCM Conversion: Exact 24-bit packing")
         compose.runOnIdle { AudioSignalPath.update { it.copy(outputEncoding = C.ENCODING_PCM_16BIT) } }
-        mode.performScrollTo().assertTextEquals("Bit-Perfect: Mode on • No — source precision reduced")
+        mode.performScrollTo().assertTextEquals("Bit-Perfect: Mode on • Precision Reduced")
         compose.runOnIdle { AudioSignalPath.update { it.copy(outputEncoding = C.ENCODING_PCM_24BIT, bitPerfectRequested = false) } }
-        mode.performScrollTo().assertTextEquals("Bit-Perfect: Mode off (restoring playback processing) • Verified direct PCM • DSP bypassed")
-        compose.runOnIdle { AudioSignalPath.update { it.copy(bitPerfect = false, directApproved = false, outputRouteVerified = false) } }
-        mode.performScrollTo().assertTextEquals("Bit-Perfect: Mode off (restoring playback processing) • PCM format conversion • Bit-exactness unavailable")
+        mode.performScrollTo().assertTextEquals("Bit-Perfect: Mode off • Bit-Exact Verified")
+        compose.runOnIdle { AudioSignalPath.update { it.copy(directApproved = false, outputRouteVerified = false) } }
+        mode.performScrollTo().assertTextEquals("Bit-Perfect: Mode off")
     }
 
     @Test fun dspShowsAppliedValuesForStudioMasterFlatAndAutomaticModes() {
@@ -224,13 +225,13 @@ class SignalPathUiTest {
         compose.onNodeWithTag("pipeline_0_Channels").performScrollTo().assertTextEquals("Channels: 6 channels")
         compose.onNodeWithTag("pipeline_1_Channels").performScrollTo().assertTextEquals("Channels: 6 channels")
         compose.onNodeWithTag("pipeline_4_AudioTrack").performScrollTo().assertTextEquals("AudioTrack: 16-bit PCM • 44.1 kHz • 6 channels")
-        compose.onNodeWithTag("pipeline_2_Type").performScrollTo().assertTextEquals("Type: Sample rates differ")
+        compose.onNodeWithTag("pipeline_2_Type").performScrollTo().assertTextEquals("Type: Conversion unverified")
         compose.onNodeWithTag("pipeline_2_Quality").assertTextEquals("Quality: Conversion unverified")
         compose.runOnIdle { AudioSignalPath.update { it.copy(outputRouteVerified = false, outputEncoding = C.ENCODING_INVALID,
             outputRateHz = 0, dspEncoding = C.ENCODING_INVALID, dspRateHz = 0) } }
         compose.onNodeWithTag("pipeline_3_Gain").performScrollTo().assertTextEquals("Gain: —")
         compose.onNodeWithTag("pipeline_3_Output API").performScrollTo().assertTextEquals("Output API: —")
-        compose.onNodeWithTag("pipeline_3_Bit-Perfect").performScrollTo().assertTextEquals("Bit-Perfect: Mode off • Bit-exactness unavailable")
+        compose.onNodeWithTag("pipeline_3_Bit-Perfect").performScrollTo().assertTextEquals("Bit-Perfect: Mode off")
         compose.onNodeWithTag("pipeline_4_Device Name").performScrollTo().assertTextEquals("Device Name: —")
         compose.onNodeWithTag("pipeline_4_Route").performScrollTo().assertTextEquals("Route: —")
     }

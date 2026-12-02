@@ -104,8 +104,19 @@ class BitPerfectAudioSink private constructor(
     @Volatile private var directUnavailable = false
     @Volatile private var retryDirect = false
     init {
-        observation.directLost = { directUnavailable = true }
+        observation.directLost = {
+            if (!directUnavailable) {
+                directUnavailable = true
+                nativeMustStop = true
+                runCatching { native?.track?.pause() }
+            }
+        }
         observation.usbRouteChanged = { if (bitPerfectRequested()) retryDirect = true }
+        observation.useBuiltInPcm = bitPerfectRequested
+        observation.keepDirect = { !directUnavailable && !nativeMustStop }
+        observation.routedDeviceChanged = { previous, current ->
+            if (previous != null && previous != current) failedFloatRoute = null
+        }
     }
     private val processor = PsychoacousticAudioProcessor()
     private val adaptiveMeter = if (observation.reportSignalPath) AdaptivePcmMeter() else null
@@ -113,7 +124,10 @@ class BitPerfectAudioSink private constructor(
     private var capturedInput: AdaptiveInput? = null
 
     internal fun setAdaptivePeriod(period: Any?) {
-        if (adaptivePeriod != period) adaptiveMeter?.reset()
+        if (adaptivePeriod != period) {
+            adaptiveMeter?.reset()
+            clearPcmSubmission()
+        }
         adaptivePeriod = period
     }
 
@@ -136,8 +150,47 @@ class BitPerfectAudioSink private constructor(
             AdaptiveAudioInput.effectOwner == adaptive.input && AdaptiveAudioInput.current.value == adaptive.input) requested
         else adaptive.manual
     }
+    private var pcmOwner: PcmPlaybackIdentity? = null
+    private var reportedEncoding = C.ENCODING_INVALID
+    private var pcmVerificationFailed = false
+
+    private fun clearPcmSubmission(resetFailure: Boolean = true) {
+        pcmOwner = null
+        reportedEncoding = C.ENCODING_INVALID
+        if (resetFailure) pcmVerificationFailed = false
+        publishSignal { it.copy(submittedPcm = null, pcmVerificationFailed = pcmVerificationFailed) }
+    }
+
+    private fun recordPcmSubmission(encoding: Int) {
+        if (!observation.reportSignalPath || pcmVerificationFailed) return
+        val sourceInfo = configuredSourceInfo ?: return
+        if (!sourceInfo.lossless || !identityChannelMap) return
+        val period = adaptivePeriod ?: return
+        val path = AudioSignalPath.state.value
+        if (path.outputPeriod != period) return
+        pcmOwner?.let { previous ->
+            if (reportedEncoding == encoding && previous.isCurrent(path)) return
+            // A new accepted buffer on the same source may re-establish
+            // evidence after a seek. Wait for the renderer on a source change.
+            if (!previous.isSourceOf(path)) return
+        }
+        val owner = path.pcmIdentity ?: return
+        // The actual renderer format and the service's current source must agree.
+        if (!path.quality.verified || sourceInfo.codec != path.quality.codec ||
+            sourceInfo.bitDepth != path.quality.bitDepth || sourceInfo.sampleRateHz != path.quality.sampleRateHz ||
+            !BitPerfectPcm.canConvertExactly(format.pcmEncoding, encoding, sourceInfo.bitDepth) ||
+            sourceInfo.sampleRateHz != format.sampleRate) return
+        pcmOwner = owner
+        reportedEncoding = encoding
+        val submission = SubmittedPcm(owner, sourceInfo, format.pcmEncoding, encoding, format.sampleRate, format.channelCount)
+        publishSignal { if (owner.isCurrent(it)) it.copy(submittedPcm = submission) else it }
+    }
+
     private var format = Format.Builder().build()
     private var sourceFormat: Format? = null
+    private var configuredSource: Format? = null
+    private var configuredSourceInfo: StreamQualityBadge? = null
+    private var identityChannelMap = true
     private var failedDirectFormat: String? = null
     private var bitPerfect = bitPerfectRequested()
 
@@ -202,7 +255,11 @@ class BitPerfectAudioSink private constructor(
     private val fallbackConverter = OutputPcmConverter()
     private var conversionBuffer = ByteBuffer.allocateDirect(0)
     private var nativeInput: ByteBuffer? = null
-    private data class PendingConfiguration(val format: Format, val bufferSize: Int, val channels: IntArray?)
+    private var nativeInputStart = 0
+    private var resumedNativeFrames = 0L
+    private var resumedNativeInput: ByteBuffer? = null
+    private var nativeMustStop = false
+    private data class PendingConfiguration(val format: Format, val bufferSize: Int, val channels: IntArray?, val source: Format?)
     private var pendingConfiguration: PendingConfiguration? = null
 
     // Decode compressed formats instead of offloading them around the custom DSP.
@@ -221,6 +278,10 @@ class BitPerfectAudioSink private constructor(
     override fun getAudioAttributes() = attributes
     override fun setAuxEffectInfo(auxEffectInfo: androidx.media3.common.AuxEffectInfo) {
         auxEffect = auxEffectInfo
+        if (native != null && !bitPerfect && auxEffectInfo.effectId != 0) {
+            directUnavailable = true
+            observation.invalidateDirect()
+        }
         shared.setAuxEffectInfo(if (bitPerfect) noAuxEffect else auxEffectInfo)
     }
     override fun setOutputStreamOffsetUs(outputStreamOffsetUs: Long) {
@@ -233,40 +294,53 @@ class BitPerfectAudioSink private constructor(
         if (Build.VERSION.SDK_INT >= 29) shared.setOffloadDelayPadding(delayInFrames, paddingInFrames)
     }
     override fun setAudioAttributes(audioAttributes: AudioAttributes) {
-        attributes = audioAttributes; shared.setAudioAttributes(audioAttributes)
+        if (attributes != audioAttributes && native != null) {
+            directUnavailable = true
+            observation.invalidateDirect()
+        }
+        attributes = audioAttributes
+        shared.setAudioAttributes(audioAttributes)
     }
     override fun setAudioSessionId(audioSessionId: Int) { sessionId = audioSessionId; shared.setAudioSessionId(audioSessionId) }
     override fun setPreferredDevice(audioDeviceInfo: AudioDeviceInfo?) {
-        if (bitPerfectRequested() && preferred?.id != audioDeviceInfo?.id) retryDirect = true
+        if (preferred?.id != audioDeviceInfo?.id) {
+            if (bitPerfectRequested()) retryDirect = true
+            if (native != null) {
+                directUnavailable = true
+                observation.invalidateDirect()
+            }
+        }
         preferred = audioDeviceInfo
         preferredFloatSupport = audioDeviceInfo?.let { OutputPrecisionPolicy.supportsFloat(it,
             format.sampleRate.takeIf { rate -> rate > 0 } ?: 48000,
-            format.channelCount.takeIf { channels -> channels > 0 } ?: 2, attributes.audioAttributesV21.audioAttributes) }
-        native?.track?.setPreferredDevice(audioDeviceInfo)
+            format.channelCount.takeIf { channels -> channels > 0 } ?: 2, attributes.audioAttributesV21.audioAttributes,
+            includeBuiltIn = bitPerfectRequested()) }
         shared.setPreferredDevice(audioDeviceInfo)
-        observation.refresh()
+        if (!directUnavailable) observation.refresh()
     }
     override fun configure(inputFormat: Format, specifiedBufferSize: Int, outputChannels: IntArray?) {
         // AudioTrack's pending frames do not include PCM retained by the silence
         // processor. Keep the old configuration until its entire EOS pipeline ends.
         if (native != null && hasPendingData() || native == null && sharedConfigured &&
             (pending != null || !shared.isEnded())) {
-            pendingConfiguration = PendingConfiguration(inputFormat, specifiedBufferSize, outputChannels?.clone())
+            pendingConfiguration = PendingConfiguration(inputFormat, specifiedBufferSize, outputChannels?.clone(), sourceFormat)
             return
         }
         pendingConfiguration = null
-        applyConfiguration(inputFormat, specifiedBufferSize, outputChannels)
+        applyConfiguration(inputFormat, specifiedBufferSize, outputChannels, sourceFormat)
     }
 
-    private fun applyConfiguration(inputFormat: Format, specifiedBufferSize: Int, outputChannels: IntArray?) {
+    private fun applyConfiguration(inputFormat: Format, specifiedBufferSize: Int, outputChannels: IntArray?, source: Format?) {
         adaptiveMeter?.reset()
         capturedInput = null
         closeNative()
         directUnavailable = false
         retryDirect = false
         bitPerfect = bitPerfectRequested()
-        observation.unity = volume == 1f && effectiveParameters == PlaybackParameters.DEFAULT
         format = inputFormat
+        configuredSource = source
+        configuredSourceInfo = source?.takeIf { it.channelCount == inputFormat.channelCount }?.let { StreamQualityBadge.from(it) }
+        clearPcmSubmission()
         clearProcessingReport()
         publishSignal { it.copy(decoderEncoding = inputFormat.pcmEncoding,
             decoderChannels = inputFormat.channelCount,
@@ -277,31 +351,28 @@ class BitPerfectAudioSink private constructor(
         configuredChannels = outputChannels?.clone()
         resetCounters()
         initialFloatSupport = resolveInitialFloatSupport()
-        val identityChannels = outputChannels == null || outputChannels.size == inputFormat.channelCount && outputChannels.withIndex().all { it.index == it.value }
-        val source = sourceFormat
+        identityChannelMap = outputChannels == null || outputChannels.size == inputFormat.channelCount &&
+            outputChannels.indices.all { outputChannels[it] == it }
         val sourceEncoding = source?.let { nativeSourceEncoding(it, bitPerfect) } ?: C.ENCODING_INVALID
-        // Float is exact for a known 24-bit FLAC/ALAC source. Repack its integer
-        // samples without DSP, quantization noise, rate conversion or attenuation.
-        val repack24 = inputFormat.pcmEncoding == C.ENCODING_PCM_FLOAT && sourceEncoding == C.ENCODING_PCM_24BIT
-        val nativeFormat = if (repack24) inputFormat.buildUpon().setPcmEncoding(C.ENCODING_PCM_24BIT).build() else inputFormat
-        val nativeKey = "${inputFormat.pcmEncoding}|${inputFormat.sampleRate}|${inputFormat.channelCount}|${preferred?.id}"
-        val sourceDimensionsMatch = source == null || !DolbyAtmosSupport.isAtmosMime(source.sampleMimeType) &&
-            (source.sampleRate <= 0 || source.sampleRate == inputFormat.sampleRate) &&
-            (source.channelCount <= 0 || source.channelCount == inputFormat.channelCount) &&
-            (sourceEncoding != C.ENCODING_INVALID || source.sampleMimeType !in setOf(MimeTypes.AUDIO_FLAC, MimeTypes.AUDIO_ALAC))
-        val directFormat = if (bitPerfect) sourceDimensionsMatch
-            else desiredEncoding() == C.ENCODING_PCM_16BIT && nativeFormat.pcmEncoding == C.ENCODING_PCM_16BIT
-        native = if (directFormat &&
-            allowDirect() && Build.VERSION.SDK_INT >= 34 && failedDirectFormat != nativeKey && identityChannels &&
-            (sourceEncoding == C.ENCODING_INVALID || sourceEncoding == nativeFormat.pcmEncoding) &&
-            volume == 1f && effectiveParameters == PlaybackParameters.DEFAULT && !skipSilence &&
+        val nativeKey = directFormatKey()
+        val encodings = if (bitPerfect && source != null && source.sampleRate == inputFormat.sampleRate &&
+            source.channelCount == inputFormat.channelCount && configuredSourceInfo?.lossless == true) {
+            BitPerfectPcm.candidateEncodings(inputFormat.pcmEncoding, configuredSourceInfo?.bitDepth ?: 0)
+        } else if (!bitPerfect && desiredEncoding() == C.ENCODING_PCM_16BIT &&
+            inputFormat.pcmEncoding == C.ENCODING_PCM_16BIT &&
+            (sourceEncoding == C.ENCODING_INVALID || sourceEncoding == inputFormat.pcmEncoding)) {
+            listOf(inputFormat.pcmEncoding)
+        } else emptyList()
+        native = if (encodings.isNotEmpty() && allowDirect() && Build.VERSION.SDK_INT >= 34 &&
+            failedDirectFormat != nativeKey && identityChannelMap &&
+            volume == 1f && effectiveParameters == PlaybackParameters.DEFAULT && !skipSilence && auxEffect.effectId == 0 &&
             (bitPerfect || !PsychoacousticAudioProcessor.settings.get().isEnabled && !PsychoacousticAudioProcessor.fullSpatialEnabled()) &&
             inputFormat.encoderDelay == 0 && inputFormat.encoderPadding == 0)
-            NativeUsb.open(context, nativeFormat, attributes, preferred, sessionId, specifiedBufferSize) else null
+            NativeUsb.open(context, inputFormat, attributes, preferred, sessionId, specifiedBufferSize, encodings, observation::refreshTrack) else null
         native?.let { lease ->
             shared.flush()
             observation.attach(lease.track, true, lease)
-            publishSignal { it.copy(inputRateHz = inputFormat.sampleRate, outputRateHz = lease.track.sampleRate,
+            publishSignal { it.copy(inputRateHz = inputFormat.sampleRate, outputRateHz = lease.track.sampleRate, mode = "Direct",
                 dspActive = false, eqActive = false, clarityEnabled = false, spatialActive = false, skipSilenceActive = false) }
             listener?.onAudioTrackInitialized(AudioSink.AudioTrackConfig(lease.encoding,
                 inputFormat.sampleRate, lease.track.channelConfiguration, false, false, lease.bufferBytes))
@@ -310,6 +381,9 @@ class BitPerfectAudioSink private constructor(
         }
         configureShared(inputFormat, specifiedBufferSize, outputChannels)
     }
+    private fun directFormatKey(): String =
+        "${format.pcmEncoding}|${format.sampleRate}|${format.channelCount}|${preferred?.id ?: observation.lastRoutedDeviceId}"
+
     private fun configureShared(inputFormat: Format, specifiedBufferSize: Int, outputChannels: IntArray?, resetProcessor: Boolean = true) {
         val encoding = desiredEncoding()
         if (sharedFactory != null && (sharedDraining || sharedSkipSilence != skipSilence ||
@@ -317,8 +391,9 @@ class BitPerfectAudioSink private constructor(
             skipSilence && sharedProcessingChannels != inputFormat.channelCount)) replaceSharedSink()
         sharedEncoding = encoding
         sharedConfigured = true
-        publishSignal { it.copy(inputRateHz = inputFormat.sampleRate, bitPerfect = false,
-            directApproved = false, mode = "Shared") }
+        publishSignal { it.copy(inputRateHz = inputFormat.sampleRate,
+            directApproved = false, mode = "Shared", submittedPcm = null) }
+        reportedEncoding = C.ENCODING_INVALID
         if (resetProcessor) { processor.configure(AudioProcessor.AudioFormat(inputFormat)); processor.flush() }
         shared.configure(inputFormat.buildUpon().setPcmEncoding(sharedEncoding).build(), specifiedBufferSize, outputChannels)
         shared.setAuxEffectInfo(if (bitPerfect) noAuxEffect else auxEffect)
@@ -330,7 +405,7 @@ class BitPerfectAudioSink private constructor(
     private fun resolveInitialFloatSupport(): Boolean {
         floatRouteOverride?.let { return it() }
         preferred?.let { return preferredFloatSupport == true }
-        observation.routeFloatSupported?.let { return it }
+        if (!bitPerfect) observation.routeFloatSupported?.let { return it }
         // Only at configuration, on Media3's audio thread; never a per-buffer
         // Binder query or a synchronous settings read on the application looper.
         return runCatching {
@@ -343,7 +418,7 @@ class BitPerfectAudioSink private constructor(
                     ?: devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP }
             }
             device != null && OutputPrecisionPolicy.supportsFloat(device, format.sampleRate, format.channelCount,
-                attributes.audioAttributesV21.audioAttributes)
+                attributes.audioAttributesV21.audioAttributes, includeBuiltIn = bitPerfect)
         }.getOrDefault(false)
     }
 
@@ -354,9 +429,10 @@ class BitPerfectAudioSink private constructor(
         } else outputPrecision()
         if (lastPrecision != precision) { failedFloatRoute = null; lastPrecision = precision }
         val supported = floatRouteOverride?.invoke() ?: observation.routeFloatSupported
-            ?: preferredFloatSupport ?: initialFloatSupport
+            ?: (if (bitPerfect) initialFloatSupport else preferredFloatSupport ?: initialFloatSupport)
         return OutputPrecisionPolicy.encoding(precision,
-            supported && failedFloatRoute != (observation.routeId ?: preferred?.id ?: -1), skipSilence)
+            supported && failedFloatRoute != (observation.routeId ?: preferred?.id ?: -1) &&
+                failedFloatRoute != -1, skipSilence)
     }
 
     /** Only the audio thread swaps sinks, after draining accepted PCM. The MediaItem,
@@ -384,23 +460,24 @@ class BitPerfectAudioSink private constructor(
     }
 
     override fun handleBuffer(buffer: ByteBuffer, presentationTimeUs: Long, encodedAccessUnitCount: Int): Boolean {
-        pendingConfiguration?.takeIf { pending == null && nativeInput == null }?.let { configuration ->
+        if (nativeMustStop) abandonNative(buffer)
+        pendingConfiguration?.takeIf { pending == null && nativeInput == null && resumedNativeInput == null }?.let { configuration ->
             if (native != null) {
                 if (hasPendingData()) return false
             } else if (!drainShared()) return false
             pendingConfiguration = null
-            applyConfiguration(configuration.format, configuration.bufferSize, configuration.channels)
+            applyConfiguration(configuration.format, configuration.bufferSize, configuration.channels, configuration.source)
         }
         val modeChanged = bitPerfectRequested() != bitPerfect
         val routeChanged = bitPerfect && retryDirect && native == null && volume == 1f
-        if ((modeChanged || routeChanged) && pending == null && nativeInput == null) {
+        if ((modeChanged || routeChanged) && pending == null && nativeInput == null && resumedNativeInput == null) {
             // Finish already accepted PCM and decoder writes before switching paths.
             // Reconfiguring only the sink keeps the queue, decoder, and seek position.
             if (native != null) {
                 if (hasPendingData()) return false
             } else if (sharedConfigured && !drainShared()) return false
             val position = getCurrentPositionUs(false)
-            applyConfiguration(format.buildUpon().setEncoderDelay(0).build(), configuredBufferSize, configuredChannels)
+            applyConfiguration(format.buildUpon().setEncoderDelay(0).build(), configuredBufferSize, configuredChannels, configuredSource)
             previousPositionUs = position
         }
         // Route loss changes only the sink. Drain the already-written native audio,
@@ -416,6 +493,8 @@ class BitPerfectAudioSink private constructor(
         }
         val lease = native
         if (lease == null) {
+            val sharedTimeUs = if (resumedNativeFrames > 0 && presentationTimeUs != C.TIME_UNSET)
+                presentationTimeUs + resumedNativeFrames * 1_000_000L / format.sampleRate else presentationTimeUs
             if (sharedFactory != null && (sharedDraining || sharedSkipSilence != skipSilence ||
                 sharedEncoding != desiredEncoding()) && pending == null) {
                 if (!drainShared()) return false
@@ -444,7 +523,7 @@ class BitPerfectAudioSink private constructor(
                 pendingEncoding = sharedEncoding
                 pendingInput = buffer
             }
-            val done = try { shared.handleBuffer(pending!!, presentationTimeUs, encodedAccessUnitCount) }
+            val done = try { shared.handleBuffer(pending!!, sharedTimeUs, encodedAccessUnitCount) }
             catch (failure: AudioSink.InitializationException) {
                 // A route can advertise float yet reject AudioTrack creation.
                 // No PCM has reached it: retry these SAME samples as PCM16,
@@ -454,10 +533,16 @@ class BitPerfectAudioSink private constructor(
                 pending = fallbackConverter.convert(pending!!, pendingEncoding, C.ENCODING_PCM_16BIT)
                 pendingEncoding = C.ENCODING_PCM_16BIT
                 configureShared(format, configuredBufferSize, configuredChannels, resetProcessor = false)
-                shared.handleBuffer(pending!!, presentationTimeUs, encodedAccessUnitCount)
+                shared.handleBuffer(pending!!, sharedTimeUs, encodedAccessUnitCount)
             }
             observation.health()
-            if (done) { pending = null; pendingInput = null }
+            if (done) {
+                if (bitPerfect && pending!!.position() > 0) recordPcmSubmission(pendingEncoding)
+                pending = null
+                pendingInput = null
+                resumedNativeFrames = 0L
+                resumedNativeInput = null
+            }
             return done
         }
         val frameSize = Util.getPcmFrameSize(lease.encoding, format.channelCount)
@@ -469,6 +554,7 @@ class BitPerfectAudioSink private constructor(
                 }
             }
             nativeInput = buffer
+            nativeInputStart = buffer.position()
             if (startUs == C.TIME_UNSET) startUs = presentationTimeUs.coerceAtLeast(0L)
             val expectedUs = startUs + bytesWritten / frameSize * 1_000_000L / format.sampleRate
             if (discontinuity || abs(presentationTimeUs - expectedUs) > 200_000L) {
@@ -477,39 +563,55 @@ class BitPerfectAudioSink private constructor(
                 listener?.onPositionDiscontinuity()
             }
         } else check(nativeInput === buffer)
-        val output = if (format.pcmEncoding == C.ENCODING_PCM_FLOAT && lease.encoding == C.ENCODING_PCM_24BIT) {
+        val output = if (format.pcmEncoding != lease.encoding) {
             if (pending == null) {
-                val bytes = buffer.remaining() / 4 * 3
+                val inputBytes = BitPerfectPcm.bytesPerSample(format.pcmEncoding)
+                val outputBytes = BitPerfectPcm.bytesPerSample(lease.encoding)
+                val bytes = buffer.remaining() / inputBytes * outputBytes
                 if (conversionBuffer.capacity() < bytes) conversionBuffer = ByteBuffer.allocateDirect(bytes)
-                conversionBuffer.clear(); conversionBuffer.limit(bytes)
-                try { BitPerfectPcm.repack24(buffer, conversionBuffer) }
-                catch (_: IllegalArgumentException) {
-                    failedDirectFormat = "${format.pcmEncoding}|${format.sampleRate}|${format.channelCount}|${preferred?.id}"
-                    // The checked repack has not consumed this buffer. Drain the
-                    // verified output, then send these same samples to shared PCM.
+                conversionBuffer.clear()
+                conversionBuffer.limit(bytes)
+                try {
+                    BitPerfectPcm.convertExact(buffer, conversionBuffer, format.pcmEncoding, lease.encoding,
+                        configuredSourceInfo?.bitDepth ?: 0)
+                } catch (_: IllegalArgumentException) {
+                    failedDirectFormat = directFormatKey()
                     directUnavailable = true
                     nativeInput = null
+                    pcmVerificationFailed = true
+                    clearPcmSubmission(resetFailure = false)
                     return false
                 }
-                conversionBuffer.flip(); pending = conversionBuffer
+                buffer.position(nativeInputStart)
+                conversionBuffer.flip()
+                pending = conversionBuffer
             }
             pending!!
         } else buffer
         val written = try { lease.track.write(output, output.remaining(), AudioTrack.WRITE_NON_BLOCKING) }
             catch (_: RuntimeException) { AudioTrack.ERROR_DEAD_OBJECT }
         if (written < 0) {
-            failedDirectFormat = "${format.pcmEncoding}|${format.sampleRate}|${format.channelCount}|${preferred?.id}"
+            failedDirectFormat = directFormatKey()
+            pcmVerificationFailed = true
+            clearPcmSubmission(resetFailure = false)
             throw AudioSink.WriteException(written, format, true)
         }
         if (written > 0) {
             bytesWritten += written
+            recordPcmSubmission(lease.encoding)
             lastWriteMs = SystemClock.elapsedRealtime()
         } else if (playing && lastWriteMs > 0 && SystemClock.elapsedRealtime() - lastWriteMs > 4_000L) {
+            pcmVerificationFailed = true
+            clearPcmSubmission(resetFailure = false)
             throw AudioSink.WriteException(AudioTrack.ERROR_DEAD_OBJECT, format, true)
         }
         observation.health()
         val complete = !output.hasRemaining()
-        if (complete) { pending = null; nativeInput = null }
+        if (complete) {
+            buffer.position(buffer.limit())
+            pending = null
+            nativeInput = null
+        }
         return complete
     }
     private fun playedFrames(): Long {
@@ -536,21 +638,59 @@ class BitPerfectAudioSink private constructor(
             ?.let { previousPositionUs = it }
         return true
     }
-    override fun playToEndOfStream() { if (native == null) drainShared() else draining = true }
+    override fun playToEndOfStream() {
+        if (nativeMustStop && nativeInput == null) abandonNative(null)
+        if (native == null) drainShared() else draining = true
+    }
     override fun handleDiscontinuity() { if (native == null) shared.handleDiscontinuity() else discontinuity = true }
-    override fun play() { playing = true; lastWriteMs = 0; native?.track?.play() ?: shared.play() }
-    override fun pause() { playing = false; native?.track?.pause() ?: shared.pause() }
-    override fun setVolume(volume: Float) {
-        if (bitPerfect && this.volume != volume) {
-            // The direct USB mixer may ignore AudioTrack gain. Preserve mute and
-            // attenuation via shared output, and retry direct at unity.
-            if (native != null && volume != 1f) directUnavailable = true
-            if (volume == 1f) retryDirect = true
+    override fun play() {
+        playing = true
+        lastWriteMs = 0
+        if (native == null) shared.play() else if (!nativeMustStop) {
+            native?.track?.play()
+            observation.refresh()
         }
-        this.volume = volume; native?.track?.setVolume(volume); shared.setVolume(volume)
-        observation.unity = volume == 1f && effectiveParameters == PlaybackParameters.DEFAULT
-        observation.refresh()
+    }
+    override fun pause() {
+        playing = false
+        native?.track?.pause() ?: shared.pause()
+        if (native != null) observation.refresh()
+    }
+    override fun setVolume(volume: Float) {
+        if (this.volume != volume) {
+            if (native != null && volume != 1f) {
+                // BIT_PERFECT may ignore AudioTrack gain. Pause immediately so
+                // queued full-scale frames cannot play while switching to shared.
+                nativeMustStop = true
+                runCatching { native?.track?.pause() }.onFailure { abandonNative(nativeInput) }
+                observation.invalidateDirect()
+            }
+            if (volume == 1f && bitPerfect) retryDirect = true
+        }
+        this.volume = volume
+        shared.setVolume(volume)
         publishSignal { it.copy(appVolume = volume) }
+    }
+
+    private fun abandonNative(buffer: ByteBuffer?) {
+        val lease = native ?: return
+        val position = getCurrentPositionUs(false)
+        // Already submitted frames belong to the stopped track. Keep any
+        // unwritten portion of this decoder buffer, including a packed buffer.
+        if (buffer != null && nativeInput === buffer) {
+            val frameSize = Util.getPcmFrameSize(lease.encoding, format.channelCount)
+            val writtenBytes = pending?.position() ?: (buffer.position() - nativeInputStart)
+            resumedNativeFrames = (writtenBytes / frameSize).toLong()
+            val inputFrameSize = Util.getPcmFrameSize(format.pcmEncoding, format.channelCount)
+            buffer.position(nativeInputStart + resumedNativeFrames.toInt() * inputFrameSize)
+            if (buffer.hasRemaining()) resumedNativeInput = buffer
+        }
+        pending = null
+        nativeInput = null
+        closeNative()
+        clearPcmSubmission(resetFailure = false)
+        configureShared(format, configuredBufferSize, configuredChannels)
+        previousPositionUs = position
     }
     override fun setPlaybackParameters(playbackParameters: PlaybackParameters) {
         parameters = playbackParameters
@@ -563,7 +703,6 @@ class BitPerfectAudioSink private constructor(
             track.playbackParams = android.media.PlaybackParams().allowDefaults()
                 .setSpeed(effective.speed).setPitch(effective.pitch)
         }
-        observation.unity = volume == 1f && effective == PlaybackParameters.DEFAULT
         observation.refresh()
     }
     override fun getPlaybackParameters() = if (bitPerfectRequested()) PlaybackParameters.DEFAULT
@@ -583,19 +722,22 @@ class BitPerfectAudioSink private constructor(
         // A seek/renderer flush deliberately discards old PCM. Flush BEFORE
         // applying its pending format, otherwise configure can requeue it forever.
         resetCounters(); processor.flush(); shared.flush(); sharedDraining = false
+        clearPcmSubmission()
         if (configuration == null) clearProcessingReport(hasFormat = sharedConfigured || native != null)
         if (configuration != null) {
             closeNative()
-            applyConfiguration(configuration.format, configuration.bufferSize, configuration.channels)
+            applyConfiguration(configuration.format, configuration.bufferSize, configuration.channels, configuration.source)
         } else if (native == null && sharedConfigured) {
             configureShared(format, configuredBufferSize, configuredChannels, resetProcessor = false)
         }
-        if (playing) native?.track?.play()
+        if (playing && !nativeMustStop) native?.track?.play()
     }
     private fun resetCounters() {
         startUs = C.TIME_UNSET; bytesWritten = 0; headWrap = 0; lastHead = 0
         lastWriteMs = 0; draining = false; discontinuity = false; pending = null; pendingInput = null; nativeInput = null
         previousPositionUs = AudioSink.CURRENT_POSITION_NOT_SET
+        resumedNativeFrames = 0L
+        resumedNativeInput = null
     }
     private var lastProcessingState = -1
     private var lastProcessingEffects: AudioEffectsState? = null
@@ -634,12 +776,15 @@ class BitPerfectAudioSink private constructor(
     private fun closeNative() {
         native?.let {
             observation.detach()
-            it.track.pause(); it.track.flush(); it.track.release()
+            runCatching { it.track.pause() }
+            runCatching { it.track.flush() }
+            runCatching { it.track.release() }
             runCatching { it.clear() }
             listener?.onAudioTrackReleased(AudioSink.AudioTrackConfig(it.encoding,
                 format.sampleRate, Util.getAudioTrackChannelConfig(format.channelCount), false, false, it.bufferBytes))
         }
         native = null
+        nativeMustStop = false
     }
     override fun reset() {
         setAdaptivePeriod(null)
@@ -675,9 +820,8 @@ class BitPerfectAudioSink private constructor(
             }.getOrNull()
         }
         fun open(context: Context, input: Format, attributes: AudioAttributes, preferred: AudioDeviceInfo?,
-            session: Int, requestedBuffer: Int): DirectLease? {
-            if (input.sampleMimeType != MimeTypes.AUDIO_RAW || input.sampleRate <= 0 ||
-                input.pcmEncoding !in intArrayOf(C.ENCODING_PCM_16BIT, C.ENCODING_PCM_24BIT, C.ENCODING_PCM_32BIT)) return null
+            session: Int, requestedBuffer: Int, encodings: List<Int>, mixerChanged: (AudioTrack) -> Unit): DirectLease? {
+            if (input.sampleMimeType != MimeTypes.AUDIO_RAW || input.sampleRate <= 0) return null
             val manager = context.getSystemService(AudioManager::class.java) ?: return null
             val attrs = attributes.audioAttributesV21.audioAttributes
             val route = preferred ?: runCatching { manager.getAudioDevicesForAttributes(attrs).firstOrNull() }.getOrNull()
@@ -688,22 +832,20 @@ class BitPerfectAudioSink private constructor(
             var selected = false
             var track: AudioTrack? = null
             try {
-                val desired = AudioFormat.Builder().setEncoding(input.pcmEncoding).setSampleRate(input.sampleRate)
-                    .setChannelMask(channelMask).build()
-                val profiles = manager.getDirectProfilesForAttributes(attrs)
-                // Direct profiles can describe offload/passthrough instead of USB PCM.
-                // An exact BIT_PERFECT mixer profile and accepted preference are authoritative.
-                val directProfile = profiles.any { it.format == desired.encoding &&
-                    desired.sampleRate in it.sampleRates && desired.channelMask in it.channelMasks }
-                val mixer = manager.getSupportedMixerAttributes(route).firstOrNull {
-                    it.mixerBehavior == android.media.AudioMixerAttributes.MIXER_BEHAVIOR_BIT_PERFECT && it.format == desired
+                val supported = manager.getSupportedMixerAttributes(route)
+                val mixer = encodings.firstNotNullOfOrNull { encoding ->
+                    supported.firstOrNull { profile ->
+                        profile.mixerBehavior == android.media.AudioMixerAttributes.MIXER_BEHAVIOR_BIT_PERFECT &&
+                            profile.format.encoding == encoding && profile.format.sampleRate == input.sampleRate &&
+                            profile.format.channelMask == channelMask
+                    }
                 } ?: return null
+                val desired = mixer.format
                 if (!manager.setPreferredMixerAttributes(attrs, route, mixer)) return null
                 selected = true
-                if (!directProfile) android.util.Log.d("AudioSignalPath", "Using the device's explicit bit-perfect USB mixer profile")
                 val min = AudioTrack.getMinBufferSize(desired.sampleRate, channelMask, desired.encoding)
                 if (min <= 0) { manager.clearPreferredMixerAttributes(attrs, route); return null }
-                val frameSize = Util.getPcmFrameSize(input.pcmEncoding, input.channelCount)
+                val frameSize = Util.getPcmFrameSize(desired.encoding, input.channelCount)
                 val bytes = maxOf(min * 2, requestedBuffer, input.sampleRate / 4 * frameSize)
                     .coerceAtMost(4 * 1024 * 1024).let { (it + frameSize - 1) / frameSize * frameSize }
                 track = AudioTrack.Builder().setAudioAttributes(attrs).setAudioFormat(desired)
@@ -712,9 +854,22 @@ class BitPerfectAudioSink private constructor(
                 if (track.state != AudioTrack.STATE_INITIALIZED || !track.setPreferredDevice(route)) {
                     track.release(); manager.clearPreferredMixerAttributes(attrs, route); return null
                 }
-                return DirectLease(track, bytes, input.pcmEncoding, { manager.clearPreferredMixerAttributes(attrs, route) }, {
+                val activeTrack = track
+                val handler = Handler(Looper.myLooper() ?: Looper.getMainLooper())
+                val listener = AudioManager.OnPreferredMixerAttributesChangedListener { changedAttrs, device, _ ->
+                    if (changedAttrs == attrs && device.id == route.id) mixerChanged(activeTrack)
+                }
+                val registered = runCatching {
+                    manager.addOnPreferredMixerAttributesChangedListener({ handler.post(it) }, listener)
+                }.isSuccess
+                return DirectLease(track, bytes, desired.encoding, {
+                    if (registered) runCatching { manager.removeOnPreferredMixerAttributesChangedListener(listener) }
+                    if (manager.getPreferredMixerAttributes(attrs, route) == mixer)
+                        manager.clearPreferredMixerAttributes(attrs, route)
+                }, {
                     track.routedDevice?.id == route.id && track.sampleRate == desired.sampleRate &&
                         track.audioFormat == desired.encoding && track.channelCount == input.channelCount &&
+                        track.channelConfiguration == channelMask &&
                         manager.getPreferredMixerAttributes(attrs, route) == mixer
                 })
             } catch (_: RuntimeException) {
@@ -732,20 +887,27 @@ class BitPerfectAudioSink private constructor(
         private var track: AudioTrack? = null
         private var direct = false
         private var lease: DirectLease? = null
-        @Volatile var unity = true
         var directLost: () -> Unit = {}
         var usbRouteChanged: () -> Unit = {}
+        var routedDeviceChanged: (previous: Int?, current: Int) -> Unit = { _, _ -> }
         private var lastHealthMs = 0L
         private var underruns = 0
         @Volatile var routeFloatSupported: Boolean? = null
             private set
         @Volatile var routeId: Int? = null
             private set
+        var lastRoutedDeviceId: Int? = null
+            private set
         private var probedRate = 0
         private var probedChannels = 0
-        private val routeListener = AudioRouting.OnRoutingChangedListener { refresh() }
+        private var probedBuiltIn = false
+        var useBuiltInPcm: () -> Boolean = { false }
+        var keepDirect: () -> Boolean = { true }
+        private val routeListener = AudioRouting.OnRoutingChangedListener { if (it === track) refresh() }
+        fun refreshTrack(expected: AudioTrack) { if (expected === track) refresh() }
+        fun invalidateDirect() = publishSignal { it.copy(directApproved = false, submittedPcm = null) }
         fun attach(value: AudioTrack, direct: Boolean, lease: DirectLease?) {
-            detach(); track = value; this.direct = direct; this.lease = lease; underruns = 0
+            detach(); track = value; this.direct = direct; this.lease = lease; underruns = 0; lastHealthMs = 0
             value.addOnRoutingChangedListener(routeListener, Handler(Looper.myLooper() ?: Looper.getMainLooper()))
             refresh()
         }
@@ -754,44 +916,59 @@ class BitPerfectAudioSink private constructor(
             runCatching {
                 val route = audio.routedDevice
                 val usb = route?.type in listOf(AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_USB_ACCESSORY)
-                if (route != null && (routeId != route.id || probedRate != audio.sampleRate || probedChannels != audio.channelCount)) {
-                    if (!direct && usb && routeId != route.id) usbRouteChanged()
+                val includeBuiltIn = useBuiltInPcm()
+                if (route != null && (routeId != route.id || probedRate != audio.sampleRate ||
+                        probedChannels != audio.channelCount || probedBuiltIn != includeBuiltIn)) {
+                    if (lastRoutedDeviceId != route.id) {
+                        val previous = lastRoutedDeviceId
+                        lastRoutedDeviceId = route.id
+                        routedDeviceChanged(previous, route.id)
+                        if (!direct && usb) usbRouteChanged()
+                    }
                     routeFloatSupported = OutputPrecisionPolicy.supportsFloat(route, audio.sampleRate, audio.channelCount,
                         if (Build.VERSION.SDK_INT >= 29) audio.audioAttributes else android.media.AudioAttributes.Builder()
-                            .setUsage(android.media.AudioAttributes.USAGE_MEDIA).setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC).build())
+                            .setUsage(android.media.AudioAttributes.USAGE_MEDIA).setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC).build(),
+                        includeBuiltIn = includeBuiltIn)
+                    probedBuiltIn = includeBuiltIn
                     probedRate = audio.sampleRate; probedChannels = audio.channelCount
                     routeId = route.id
                 }
-                val approved = direct && usb && lease?.approved?.invoke() == true
-                val pure = approved && unity
-                if (direct && route != null && !approved) directLost()
+                val approved = direct && usb && keepDirect() && lease?.approved?.invoke() == true
+                if (direct && !approved && keepDirect() && (route != null ||
+                        (routeId != null && audio.playState == AudioTrack.PLAYSTATE_PLAYING))) directLost()
                 publishSignal { it.copy(outputDevice = route?.productName?.toString() ?: "System output",
                     outputType = when (route?.type) {
                         AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_USB_ACCESSORY -> "USB DAC"
                         AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_WIRED_HEADSET -> "Wired Headphones"
                         AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_BLE_SPEAKER -> "Bluetooth"
-                        AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "Device Speaker"
+                        AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, AudioDeviceInfo.TYPE_BUILTIN_SPEAKER_SAFE -> "Device Speaker"
+                        AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> "Device Earpiece"
+                        AudioDeviceInfo.TYPE_LINE_ANALOG, AudioDeviceInfo.TYPE_AUX_LINE -> "Analog output"
                         else -> "System output"
-                    }, outputRateHz = audio.sampleRate, bitPerfect = pure, directApproved = approved,
+                    }, outputRateHz = audio.sampleRate, directApproved = approved,
                     outputEncoding = audio.audioFormat, outputChannels = audio.channelCount,
                     bufferSizeFrames = audio.bufferSizeInFrames, bufferCapacityFrames = audio.bufferCapacityInFrames,
                     outputRouteVerified = route != null,
-                    mode = if (approved) "Direct" else if (Build.VERSION.SDK_INT >= 29 && audio.isOffloadedPlayback) "Offload" else "Shared") }
+                    mode = if (direct) "Direct" else if (Build.VERSION.SDK_INT >= 29 && audio.isOffloadedPlayback) "Offload" else "Shared") }
+            }.onFailure {
+                invalidateDirect()
+                if (direct) directLost()
             }
         }
         fun health() {
             val now = SystemClock.elapsedRealtime()
             if (now - lastHealthMs < 1_000L) return
             lastHealthMs = now
+            if (direct) refresh()
             runCatching { val count = track?.underrunCount ?: 0
                 if (count != underruns) { underruns = count; publishSignal { it.copy(glitches = count) } }
             }
         }
         fun detach() {
             track?.let { runCatching { it.removeOnRoutingChangedListener(routeListener) } }
-            track = null; lease = null; direct = false
+            track = null; lease = null; direct = false; routeId = null; routeFloatSupported = null
             publishSignal { it.copy(outputEncoding = C.ENCODING_INVALID, outputChannels = 0,
-                outputRouteVerified = false, outputRateHz = 0, directApproved = false, bitPerfect = false,
+                outputRouteVerified = false, outputRateHz = 0, directApproved = false, submittedPcm = null,
                 bufferSizeFrames = 0, bufferCapacityFrames = 0) }
         }
     }

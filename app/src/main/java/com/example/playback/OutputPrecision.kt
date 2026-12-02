@@ -32,8 +32,13 @@ internal object OutputPrecisionPolicy {
     ) && (C.ENCODING_PCM_FLOAT in encodings || directFloatSupported)
 
     fun supportsFloat(device: AudioDeviceInfo, sampleRate: Int, channels: Int,
-        attributes: android.media.AudioAttributes): Boolean {
-        if (allowsFloat(device.type, device.encodings)) return true
+        attributes: android.media.AudioAttributes, includeBuiltIn: Boolean = false): Boolean {
+        val encodings = device.encodings
+        if (includeBuiltIn && (device.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER ||
+                device.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE ||
+                device.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER_SAFE) &&
+            C.ENCODING_PCM_FLOAT in encodings) return true
+        if (allowsFloat(device.type, encodings)) return true
         if (!allowsFloat(device.type, intArrayOf(), directFloatSupported = true) || Build.VERSION.SDK_INT < 33) return false
         return runCatching { DirectFloat.supported(sampleRate, channels, attributes) }.getOrDefault(false)
     }

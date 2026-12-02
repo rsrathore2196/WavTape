@@ -1091,6 +1091,7 @@ class MusicService : MediaLibraryService() {
             val period = player.currentPeriodIndex
             val timeline = player.currentTimeline
             val uid = if (period in 0 until timeline.periodCount) timeline.getUidOfPeriod(period) else null
+            com.example.playback.AudioSignalPath.selectOutputPeriod(uid, discontinuity)
             com.example.playback.AdaptiveAudioInput.select(player.currentMediaItem?.mediaId, uid, discontinuity)
         }
         player.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {

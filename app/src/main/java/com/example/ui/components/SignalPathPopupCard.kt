@@ -47,6 +47,8 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.C
+import com.example.playback.BitPerfectPcm
+import com.example.playback.PcmVerification
 import com.example.playback.AudioSignalPath
 import com.example.playback.SignalPathState
 import com.example.performance.AppDispatchers
@@ -144,23 +146,16 @@ fun SignalPathPopupCard(state: SignalPathState, modifier: Modifier = Modifier, o
     val ratesKnown = state.inputRateHz > 0 && state.outputRateHz > 0
     val sameRate = ratesKnown && state.inputRateHz == state.outputRateHz && !state.appResampling
     val directRoute = outputKnown && state.outputRouteVerified && state.directApproved
-    val bitExact = state.bitPerfect && directRoute && sameRate && state.decoderEncoding != C.ENCODING_INVALID &&
-        !state.sourcePrecisionReduced && !state.dspActive && state.appVolume == 1f
-    val bitPerfectMode = when {
-        !state.bitPerfectRequested && state.bitPerfectBypassActive -> "Mode off (restoring playback processing)"
+    val verification = state.pcmVerification
+    val bitPerfectStatus = when {
+        !state.bitPerfectRequested && state.bitPerfect -> "Mode off • Bit-Exact Verified"
         !state.bitPerfectRequested -> "Mode off"
-        !state.bitPerfectBypassActive -> "Mode on (waiting for the audio path)"
-        else -> "Mode on"
-    }
-    val bitExactStatus = when {
-        state.sourcePrecisionReduced -> "No — source precision reduced"
-        bitExact -> if (state.bitPerfectBypassActive) "Verified direct PCM • DSP bypassed" else "Verified direct PCM"
-        state.appVolume != 1f -> "No — digital volume attenuation"
-        state.dspActive || state.appResampling -> "No — samples processed"
-        ratesKnown && !sameRate -> "No — sample rates differ"
-        outputKnown && state.decoderEncoding != C.ENCODING_INVALID && state.decoderEncoding != state.outputEncoding ->
-            "PCM format conversion • Bit-exactness unavailable"
-        else -> "Bit-exactness unavailable"
+        state.bitPerfect -> "Mode on • Bit-Exact Verified"
+        verification == PcmVerification.NEGOTIATING -> "Mode on • Negotiating"
+        verification == PcmVerification.PRECISION_REDUCED -> "Mode on • Precision Reduced"
+        verification == PcmVerification.FAILED -> "Mode on • Verification Failed"
+        state.bitPerfectBypassActive -> "Mode on • DSP Bypassed (Hardware Unverified)"
+        else -> "Mode on • Bit-Exact Unavailable"
     }
     val centers = remember { mutableStateMapOf<Int, Offset>() }
     val bodyCoordinates = remember { arrayOfNulls<LayoutCoordinates>(1) }
@@ -184,9 +179,18 @@ fun SignalPathPopupCard(state: SignalPathState, modifier: Modifier = Modifier, o
         "PCM Data Rate" to state.sourcePcmDataRateKbps?.let { "$it kbps" }.orEmpty().ifBlank { "—" },
         "Channels" to SignalPathState.channelLabel(state.sourceChannels.takeIf { known } ?: 0)
     )
+    val verifiedDepth = quality.bitDepth.takeIf { known && quality.lossless && it > 0 }
+    val decoderPrecision = verifiedDepth?.coerceAtMost(BitPerfectPcm.precisionBits(state.decoderEncoding))
+    val decoderFormat = encoding(state.decoderEncoding).let { description ->
+        if (decoderPrecision != null && decoderPrecision > 0 &&
+            (state.decoderEncoding == C.ENCODING_PCM_FLOAT ||
+                verifiedDepth < BitPerfectPcm.precisionBits(state.decoderEncoding))) {
+            "$description • up to $decoderPrecision valid bits"
+        } else description
+    }
     val decoderRows = listOf(
         "Decoder Name" to state.decoderName.ifBlank { "—" },
-        "Format" to encoding(state.decoderEncoding),
+        "Format" to decoderFormat,
         "Sample Rate" to rate(state.inputRateHz),
         "Channels" to SignalPathState.channelLabel(state.decoderChannels)
     )
@@ -196,21 +200,25 @@ fun SignalPathPopupCard(state: SignalPathState, modifier: Modifier = Modifier, o
             !ratesKnown -> "—"
             state.appResampling -> "Speed / pitch processing"
             sameRate -> "None detected in app"
-            else -> "Sample rates differ"
+            else -> "Conversion unverified"
         },
         "Cutoff" to "—",
         "Quality" to when {
             !ratesKnown -> "—"
             state.appResampling -> "Processed in app"
-            bitExact -> "Passthrough"
+            state.bitPerfect -> "Verified passthrough"
             sameRate -> "Matched at AudioTrack"
             else -> "Conversion unverified"
         },
         "PCM Conversion" to when {
-            state.decoderEncoding == C.ENCODING_INVALID || state.outputEncoding == C.ENCODING_INVALID -> "—"
+            !outputKnown || state.decoderEncoding == C.ENCODING_INVALID -> "—"
+            state.sourcePrecisionReduced -> "Precision reduction • ${encoding(state.decoderEncoding)} → ${encoding(state.outputEncoding)}"
             state.decoderEncoding == state.outputEncoding -> "None"
-            bitExact && state.decoderEncoding == C.ENCODING_PCM_FLOAT &&
+            state.submittedPcm?.matches(state) == true && state.decoderEncoding == C.ENCODING_PCM_FLOAT &&
                 state.outputEncoding == C.ENCODING_PCM_24BIT -> "Exact 24-bit packing"
+            state.submittedPcm?.matches(state) == true && state.decoderEncoding != C.ENCODING_PCM_FLOAT &&
+                BitPerfectPcm.precisionBits(state.decoderEncoding) < BitPerfectPcm.precisionBits(state.outputEncoding) &&
+                state.outputEncoding != C.ENCODING_PCM_FLOAT -> "Exact integer widening"
             else -> "${encoding(state.decoderEncoding)} → ${encoding(state.outputEncoding)}"
         }
     )
@@ -236,22 +244,25 @@ fun SignalPathPopupCard(state: SignalPathState, modifier: Modifier = Modifier, o
         "Tempo" to if (dspKnown) String.format(Locale.ROOT, "%.2f× • pitch %.2f×", state.playbackSpeed, state.pitch) else "—",
         "Buffers" to buffer,
         "Output API" to if (outputKnown) "AudioTrack" else "—",
-        "Bit-Perfect" to "$bitPerfectMode • $bitExactStatus"
+        "Bit-Perfect" to bitPerfectStatus
     )
     val outputRows = listOf(
         "Device Name" to if (state.outputRouteVerified) state.outputDevice.ifBlank { "—" } else "—",
         "Route" to if (state.outputRouteVerified) state.outputType else "—",
-        "Transport" to if (outputKnown) "AudioTrack • ${state.mode}" else "—",
+        "Transport" to if (outputKnown) "AudioTrack ${state.mode}" else "—",
         "Direct" to when {
             !outputKnown -> "—"
-            directRoute -> "Active (verified direct route)"
+            directRoute -> "Active (Android mixer verified)"
             !state.outputRouteVerified -> "Not yet verified"
             else -> "Not active (${state.mode.lowercase(Locale.ROOT)} path)"
         },
-        "AudioTrack" to state.outputFormat,
+        "AudioTrack" to if (state.submittedPcm?.matches(state) == true && verifiedDepth != null &&
+            verifiedDepth < BitPerfectPcm.precisionBits(state.outputEncoding)) {
+            "${state.outputFormat} • $verifiedDepth valid bits"
+        } else state.outputFormat,
         "System" to when {
             !outputKnown -> "—"
-            directRoute -> "Direct path • mixer bypassed"
+            directRoute -> "Android Bit-Perfect mixer"
             else -> "Mixer / HAL format not exposed by Android"
         }
     )
@@ -404,41 +415,9 @@ fun SignalPathPopupCard(state: SignalPathState, modifier: Modifier = Modifier, o
                                     }
                                 }
                             }
-                            stage(0, "TRACK INFO", Icons.AutoMirrored.Rounded.InsertDriveFile, listOf(
-                                "Source" to state.source.takeIf { known }.orEmpty().ifBlank { "—" },
-                                "Format" to quality.codec.takeIf { known && it.isNotBlank() }.orEmpty().ifBlank { "—" },
-                                "Bit Depth" to if (known && quality.lossless && quality.bitDepth > 0) "${quality.bitDepth}-bit" else "—",
-                                "Sample Rate" to rate(quality.sampleRateHz.takeIf { known } ?: 0),
-                                "Bitrate" to quality.bitrateKbps.takeIf { known && it > 0 }?.let { "$it kbps" }.orEmpty().ifBlank { "—" },
-                                "PCM Data Rate" to state.sourcePcmDataRateKbps?.let { "$it kbps" }.orEmpty().ifBlank { "—" },
-                                "Channels" to SignalPathState.channelLabel(state.sourceChannels.takeIf { known } ?: 0)))
-                            stage(1, "DECODER", Icons.Rounded.Memory, listOf(
-                                "Decoder Name" to state.decoderName.ifBlank { "—" },
-                                "Format" to encoding(state.decoderEncoding),
-                                "Sample Rate" to rate(state.inputRateHz),
-                                "Channels" to SignalPathState.channelLabel(state.decoderChannels)))
-                            stage(2, "RESAMPLER", Icons.Rounded.Tune, listOf(
-                                "I/O Rate" to "${rate(state.inputRateHz)} → ${rate(state.outputRateHz)}",
-                                "Type" to when {
-                                    !ratesKnown -> "—"
-                                    state.appResampling -> "Speed / pitch processing"
-                                    sameRate -> "None detected in app"
-                                    else -> "Sample rates differ"
-                                },
-                                "Cutoff" to "—", "Quality" to when {
-                                    !ratesKnown -> "—"
-                                    state.appResampling -> "Processed in app"
-                                    bitExact -> "Passthrough"
-                                    sameRate -> "Matched at AudioTrack"
-                                    else -> "Conversion unverified"
-                                },
-                                "PCM Conversion" to when {
-                                    state.decoderEncoding == C.ENCODING_INVALID || state.outputEncoding == C.ENCODING_INVALID -> "—"
-                                    state.decoderEncoding == state.outputEncoding -> "None"
-                                    bitExact && state.decoderEncoding == C.ENCODING_PCM_FLOAT &&
-                                        state.outputEncoding == C.ENCODING_PCM_24BIT -> "Exact 24-bit packing"
-                                    else -> "${encoding(state.decoderEncoding)} → ${encoding(state.outputEncoding)}"
-                                }))
+                            stage(0, "TRACK INFO", Icons.AutoMirrored.Rounded.InsertDriveFile, trackInfoRows)
+                            stage(1, "DECODER", Icons.Rounded.Memory, decoderRows)
+                            stage(2, "RESAMPLER", Icons.Rounded.Tune, resamplerRows)
                             stage(3, "DSP", Icons.Rounded.GraphicEq, dspRows)
                             stage(4, "OUTPUT DEVICE", Icons.AutoMirrored.Rounded.VolumeUp, outputRows)
                         }

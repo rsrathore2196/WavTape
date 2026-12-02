@@ -196,6 +196,17 @@ class AudioPipelineRegressionTest {
             catch (_: IllegalArgumentException) { assertEquals(0, input.position()) }
         }
     }
+    @Test fun rejectedFloatRepackLeavesBothBufferPositionsUnchanged() {
+        val input = ByteBuffer.allocateDirect(8).order(ByteOrder.LITTLE_ENDIAN)
+            .putFloat(0.5f).putFloat(Float.NaN).apply { flip() }
+        val output = ByteBuffer.allocateDirect(8).apply { position(2) }
+        try { BitPerfectPcm.repack24(input, output); fail("Unsafe PCM was accepted") }
+        catch (_: IllegalArgumentException) {
+            assertEquals(0, input.position())
+            assertEquals(2, output.position())
+        }
+    }
+
     @Test fun olderAndroidKeepsSharedOutputAndCannotClaimBitPerfect() {
         val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<Application>()
         val sink = BitPerfectAudioSink(app)
