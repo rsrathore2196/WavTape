@@ -56,6 +56,7 @@ import com.example.playback.NetworkConnectionType
 import com.example.playback.NetworkQualityMonitor
 import com.example.playback.PlaybackMode
 import com.example.ui.theme.LocalAppColors
+import com.example.ui.theme.tideglassInset
 import com.example.ui.theme.liquidGlassCard
 import com.example.ui.theme.liquidGlassSwitchColors
 
@@ -78,7 +79,7 @@ internal fun NetworkStreamingQualitySection() {
                 fontSize = 15.sp, fontWeight = FontWeight.Bold)
         }
         Spacer(Modifier.height(12.dp))
-        Surface(color = colors.cardBackgroundElevated, shape = RoundedCornerShape(16.dp),
+        Surface(color = remember(colors) { colors.tideglassInset() }, shape = RoundedCornerShape(16.dp),
             border = BorderStroke(1.dp, colors.cardBorder)) {
             Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)) {

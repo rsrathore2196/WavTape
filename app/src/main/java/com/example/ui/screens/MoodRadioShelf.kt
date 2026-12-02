@@ -111,8 +111,11 @@ private fun MoodRadioCard(mood: MoodRadio, covers: List<String>, loading: Boolea
     val colors = LocalAppColors.current
     val loadingLabel = stringResource(R.string.mood_radio_loading)
     val tag = "mood_radio_${mood.name.lowercase(java.util.Locale.ROOT)}"
-    val surface = colors.cardBackgroundElevated
-    val shell = Brush.verticalGradient(listOf(lerp(surface, visual.highlight, if (colors.isDark) .28f else .20f), surface))
+    val shell = Brush.verticalGradient(
+        0f to Color.White.copy(alpha = if (colors.isDark) .12f else .24f),
+        .68f to Color.White.copy(alpha = if (colors.isDark) .025f else .06f),
+        1f to Color.Transparent
+    )
     val rim = Brush.linearGradient(listOf(Color.White.copy(alpha = if (colors.isDark) .58f else .85f),
         visual.highlight.copy(alpha = .30f), colors.textMuted.copy(alpha = .22f)))
 

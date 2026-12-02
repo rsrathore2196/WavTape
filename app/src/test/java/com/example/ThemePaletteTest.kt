@@ -9,6 +9,10 @@ import com.example.data.local.CustomThemeState
 import com.example.data.local.ThemePresets
 import com.example.data.local.MaterialThemePresets
 import com.example.ui.theme.*
+import com.example.ui.screens.PulseReplaySlide
+import com.example.ui.screens.TideglassPulsePalette
+import com.example.ui.screens.pulseReplayGradientFor
+import com.example.ui.screens.resolvePulsePalette
 import com.example.ui.util.playerAppearanceColors
 import org.junit.Assert.*
 import org.junit.Test
@@ -101,6 +105,48 @@ class ThemePaletteTest {
             }
             assertTrue(contrast(scheme.outline, scheme.surface) >= 3f)
             assertTrue(contrast(colors.primaryAccent, colors.scaffoldBackground) >= 4.5f)
+        }
+    }
+
+    @Test fun tideglassInsetsGainAnOceanTintAtTheirExistingSurfaceTone() {
+        variants().forEach { preset ->
+            val colors = resolveAppThemeColors(preset.isDark, preset.toCustomThemeState())
+            listOf(colors.cardBackground, colors.cardBackgroundElevated).forEach { base ->
+                val inset = colors.tideglassInset(base)
+                if (preset.id == MaterialThemePresets.DEFAULT_ID) {
+                    assertNotEquals(base, inset)
+                    assertTrue(inset.blue - inset.red > base.blue - base.red)
+                    assertEquals(base.luminance(), inset.luminance(), .005f)
+                    assertTrue(contrast(colors.textPrimary, inset) >= 4.5f)
+                    assertTrue(contrast(colors.textSecondary, inset) >= 4.5f)
+                } else assertEquals(base, inset)
+            }
+        }
+    }
+
+    @Test fun everyPresetSuppliesItsPulseAccentsAndReadableReplayColors() {
+        variants().forEach { preset ->
+            val colors = resolveAppThemeColors(preset.isDark, preset.toCustomThemeState())
+            val palette = resolvePulsePalette(colors)
+            val message = "${preset.name} (dark=${preset.isDark})"
+            if (preset.id == MaterialThemePresets.DEFAULT_ID) {
+                assertEquals(TideglassPulsePalette, palette)
+            } else {
+                assertNotEquals(TideglassPulsePalette, palette)
+                assertEquals(colors.primaryAccent, palette.accents.primary)
+                assertEquals(colors.secondaryAccent, palette.accents.secondary)
+                assertEquals(colors.glassPalette, palette.pageGlow)
+            }
+            PulseReplaySlide.entries.forEach { slide ->
+                pulseReplayGradientFor(slide, palette).forEach { background ->
+                    listOf(Color.White, palette.primaryHighlight, palette.secondaryHighlight).forEach { text ->
+                        assertTrue("$message: Replay foreground on $slide", contrast(text, background) >= 4.5f)
+                    }
+                }
+            }
+            listOf(palette.primaryHighlight, palette.secondaryHighlight).forEach { background ->
+                assertTrue("$message: Replay pill foreground", contrast(palette.replayInk, background) >= 4.5f)
+            }
         }
     }
 

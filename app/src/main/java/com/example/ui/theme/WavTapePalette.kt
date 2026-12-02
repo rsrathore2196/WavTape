@@ -5,13 +5,23 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import com.example.ui.theme.colorutilities.hct.Hct
 
 internal val WavTapeOcean = Color(0xFF298DEB)
 internal val WavTapeTeal = Color(0xFF1DD1AB)
 
 internal val WavTapeGlassPalette = PresetGlassPalette(WavTapeOcean, WavTapeTeal)
 
-internal fun Modifier.wavTapeOceanGlow(dark: Boolean): Modifier = presetGlassGlow(dark, WavTapeGlassPalette)
+internal val AppThemeColors.isTideglass: Boolean get() = glassPalette == WavTapeGlassPalette
+
+/** Give recessed Tideglass surfaces an ocean hue at the original surface tone. */
+internal fun AppThemeColors.tideglassInset(fallback: Color = cardBackgroundElevated): Color {
+    if (!isTideglass) return fallback
+    val ocean = Hct.fromInt(WavTapeOcean.toArgb())
+    val tone = Hct.fromInt(fallback.toArgb()).tone
+    return Color(Hct.from(ocean.hue, if (isDark) 22.0 else 16.0, tone).toInt())
+}
 
 internal fun Modifier.presetGlassGlow(dark: Boolean, palette: PresetGlassPalette): Modifier = drawWithCache {
     val opacity = if (dark) .19f else .13f

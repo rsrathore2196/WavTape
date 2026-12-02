@@ -230,7 +230,8 @@ internal fun PulseReplayDialog(
         }
     }
 
-    val targetGradient = pulseReplayGradientFor(if (loading) null else currentSlide)
+    val palette = currentPulsePalette()
+    val targetGradient = pulseReplayGradientFor(if (loading) null else currentSlide, palette)
     val bgTop by animateColorAsState(targetGradient[0], tween(650), label = "replay_bg_top")
     val bgMid by animateColorAsState(targetGradient[1], tween(650), label = "replay_bg_mid")
     val bgBot by animateColorAsState(targetGradient[2], tween(650), label = "replay_bg_bot")
@@ -374,14 +375,15 @@ internal fun PulseReplayStory(
             }
 
             if (onShare != null) {
-                val shareBrush = remember { pulseAccentGradient(.28f) }
+                val palette = currentPulsePalette()
+                val shareBrush = remember(palette) { palette.accentGradient(.28f) }
                 Box(Modifier.align(Alignment.End).padding(end = sideInset, top = 4.dp, bottom = 6.dp)
                     .size(48.dp).clip(CircleShape).background(shareBrush)
-                    .border(1.dp, PulseIce.copy(alpha = .48f), CircleShape)
+                    .border(1.dp, palette.primaryHighlight.copy(alpha = .48f), CircleShape)
                     .clickable(enabled = !sharing, onClick = onShare).testTag("pulse_replay_share"),
                     contentAlignment = Alignment.Center) {
                     if (sharing) {
-                        CircularProgressIndicator(Modifier.size(18.dp), color = PulseMint, strokeWidth = 2.dp)
+                        CircularProgressIndicator(Modifier.size(18.dp), color = palette.secondaryHighlight, strokeWidth = 2.dp)
                     } else {
                         Icon(Icons.Rounded.IosShare, "Share Pulse Replay", tint = Color.White, modifier = Modifier.size(20.dp))
                     }
@@ -393,7 +395,8 @@ internal fun PulseReplayStory(
 
 @Composable
 private fun ReplayProgress(slideCount: Int, loading: Boolean, activeIndex: Int, progress: Float) {
-    val progressBrush = remember { pulseAccentGradient() }
+    val palette = currentPulsePalette()
+    val progressBrush = remember(palette) { palette.accentGradient() }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         repeat(slideCount.coerceAtLeast(10)) { index ->
             val fill = when {
@@ -412,9 +415,10 @@ private fun ReplayProgress(slideCount: Int, loading: Boolean, activeIndex: Int, 
 
 @Composable
 private fun ReplayHeaderControls(muted: Boolean, onMute: () -> Unit, onClose: () -> Unit) {
+    val palette = currentPulsePalette()
     IconButton(onClick = onMute, modifier = Modifier.size(44.dp).testTag("pulse_replay_mute")) {
         Icon(if (muted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
-            if (muted) "Unmute replay audio" else "Mute replay audio", tint = PulseIce, modifier = Modifier.size(22.dp))
+            if (muted) "Unmute replay audio" else "Mute replay audio", tint = palette.primaryHighlight, modifier = Modifier.size(22.dp))
     }
     IconButton(onClick = onClose, modifier = Modifier.size(44.dp).testTag("pulse_replay_close")) {
         Icon(Icons.Rounded.Close, "Close Pulse Replay", tint = Color.White, modifier = Modifier.size(24.dp))
@@ -470,6 +474,7 @@ private fun ReplaySlide(slide: PulseReplaySlide?, snapshot: PulseReplaySnapshot,
 
 @Composable
 private fun PulseReplayEmptyState(updatedLabel: String) {
+    val palette = currentPulsePalette()
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -488,7 +493,7 @@ private fun PulseReplayEmptyState(updatedLabel: String) {
             Icon(
                 imageVector = Icons.Rounded.GraphicEq,
                 contentDescription = null,
-                tint = PulseMint,
+                tint = palette.secondaryHighlight,
                 modifier = Modifier.size(34.dp)
             )
         }
@@ -517,7 +522,7 @@ private fun PulseReplayEmptyState(updatedLabel: String) {
         ) {
             Text(
                 text = updatedLabel,
-                color = PulseMint,
+                color = palette.secondaryHighlight,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold
             )

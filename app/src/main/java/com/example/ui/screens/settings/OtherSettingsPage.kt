@@ -99,6 +99,7 @@ import com.example.data.cache.SmartCacheManager
 import com.example.data.local.OtherSettingsPreferences
 import kotlinx.coroutines.launch
 import com.example.ui.theme.LocalAppColors
+import com.example.ui.theme.tideglassInset
 import com.example.ui.theme.LiquidGlass
 import com.example.ui.theme.liquidGlassCard
 import com.example.ui.theme.liquidGlassPill
@@ -140,7 +141,7 @@ fun OtherSettingsPage(
     val appColors = LocalAppColors.current
     val cardBg = appColors.cardBackground
     val cardBorder = appColors.cardBorder
-    val inputBg = appColors.cardBackgroundElevated
+    val inputBg = remember(appColors) { appColors.tideglassInset() }
     val accentColor = appColors.primaryAccent
     val dividerColor = appColors.dividerColor
     val isAccentWhite = accentColor == Color.White || (appColors.isAmoled && accentColor == Color.White) || ((0.299 * accentColor.red + 0.587 * accentColor.green + 0.114 * accentColor.blue) > 0.70f)
@@ -1084,7 +1085,7 @@ internal fun CacheQuotaSlider(quotaBytes: Long, onQuotaSelected: (Long) -> Unit)
     var selection by remember(quotaBytes) {
         androidx.compose.runtime.mutableFloatStateOf((SmartCacheManager.normalizeQuota(quotaBytes) / megabyte).toFloat())
     }
-    Surface(shape = RoundedCornerShape(16.dp), color = colors.cardBackgroundElevated,
+    Surface(shape = RoundedCornerShape(16.dp), color = remember(colors) { colors.tideglassInset() },
         border = BorderStroke(1.dp, colors.cardBorder)) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,

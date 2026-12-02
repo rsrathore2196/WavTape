@@ -73,6 +73,7 @@ import com.example.R
 import com.example.ui.components.AppBrandWordmark
 import com.example.ui.components.AppDynamicLogo
 import com.example.ui.theme.LocalAppColors
+import com.example.ui.theme.tideglassInset
 import com.example.ui.theme.LiquidGlass
 import com.example.ui.theme.liquidGlassCard
 import com.example.ui.theme.liquidGlassPill
@@ -504,7 +505,7 @@ fun SupportDonationCard(
     var selectedPreset by remember { mutableStateOf("100") }
     var customAmount by remember { mutableStateOf("") }
 
-    val innerBg = appColors.cardBackgroundElevated
+    val innerBg = remember(appColors) { appColors.tideglassInset() }
     val innerBorder = appColors.cardBorder
 
     Box(

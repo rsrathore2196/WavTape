@@ -78,18 +78,19 @@ internal enum class PulseReplaySlide {
     SUMMARY
 }
 
-internal fun pulseReplayGradientFor(slide: PulseReplaySlide?): List<Color> = pulseReplayColors(
-    when (slide) {
-        null, PulseReplaySlide.COVER -> .14f
-        PulseReplaySlide.MINUTES, PulseReplaySlide.TOP_GENRES -> .74f
-        PulseReplaySlide.BIGGEST_DAY, PulseReplaySlide.TOP_ARTISTS -> .06f
-        PulseReplaySlide.PEAK_HOUR, PulseReplaySlide.TOP_ALBUMS -> .89f
-        PulseReplaySlide.TOP_ARTIST_REVEAL, PulseReplaySlide.EXPLORED -> .59f
-        PulseReplaySlide.TOP_SONG_REVEAL -> .35f
-        PulseReplaySlide.REST_OF_TOP_SONGS -> .45f
-        PulseReplaySlide.SUMMARY -> .22f
-    }
-)
+internal fun pulseReplayGradientFor(slide: PulseReplaySlide?, palette: PulsePalette = TideglassPulsePalette): List<Color> =
+    palette.replayColors(
+        when (slide) {
+            null, PulseReplaySlide.COVER -> .14f
+            PulseReplaySlide.MINUTES, PulseReplaySlide.TOP_GENRES -> .74f
+            PulseReplaySlide.BIGGEST_DAY, PulseReplaySlide.TOP_ARTISTS -> .06f
+            PulseReplaySlide.PEAK_HOUR, PulseReplaySlide.TOP_ALBUMS -> .89f
+            PulseReplaySlide.TOP_ARTIST_REVEAL, PulseReplaySlide.EXPLORED -> .59f
+            PulseReplaySlide.TOP_SONG_REVEAL -> .35f
+            PulseReplaySlide.REST_OF_TOP_SONGS -> .45f
+            PulseReplaySlide.SUMMARY -> .22f
+        }
+    )
 
 /** Loading intro matching the concentric rotating arcs + "Building your replay..." */
 @Composable
@@ -359,6 +360,7 @@ internal fun MinutesReplaySlide(
     paused: Boolean,
     modifier: Modifier = Modifier
 ) {
+    val palette = currentPulsePalette()
     val target = snapshot.totalMinutes
     val countAnim = remember { Animatable(0f) }
     var burst by remember { mutableStateOf(false) }
@@ -383,7 +385,7 @@ internal fun MinutesReplaySlide(
             .testTag("pulse_replay_slide_minutes")
     ) {
         ConcentricPulseRings(
-            tint = PulseMint,
+            tint = palette.secondaryHighlight,
             paused = paused,
             modifier = Modifier
                 .size(if (isCompactHeight) 220.dp else 310.dp)
@@ -391,7 +393,7 @@ internal fun MinutesReplaySlide(
         )
         ConfettiBurst(
             trigger = burst,
-            palette = listOf(PulseMint, PulseIce, Color.White, PulseIce),
+            palette = listOf(palette.secondaryHighlight, palette.primaryHighlight, Color.White, palette.primaryHighlight),
             modifier = Modifier
                 .size(260.dp)
                 .align(Alignment.Center)
@@ -423,7 +425,7 @@ internal fun MinutesReplaySlide(
                 )
                 Text(
                     text = if (shownMinutes == 1) "minute" else "minutes",
-                    color = PulseMint,
+                    color = palette.secondaryHighlight,
                     fontSize = if (isCompactHeight) 30.sp else 40.sp,
                     fontWeight = FontWeight.ExtraBold,
                     letterSpacing = (-0.5).sp
@@ -467,6 +469,7 @@ internal fun BiggestDayReplaySlide(
     isCompactHeight: Boolean,
     modifier: Modifier = Modifier
 ) {
+    val palette = currentPulsePalette()
     val dateAnim = remember { Animatable(0f) }
     val gridAnim = remember { Animatable(0f) }
     val footerAnim = remember { Animatable(0f) }
@@ -513,14 +516,14 @@ internal fun BiggestDayReplaySlide(
             ) {
                 Text(
                     text = peakDay.dayOfMonth.toString(),
-                    color = PulseIce,
+                    color = palette.primaryHighlight,
                     fontSize = if (isCompactHeight) 40.sp else 56.sp,
                     lineHeight = if (isCompactHeight) 42.sp else 58.sp,
                     fontWeight = FontWeight.Black
                 )
                 Text(
                     text = peakDay.monthName,
-                    color = PulseIce,
+                    color = palette.primaryHighlight,
                     fontSize = if (isCompactHeight) 32.sp else 44.sp,
                     lineHeight = if (isCompactHeight) 34.sp else 48.sp,
                     fontWeight = FontWeight.Black,
@@ -555,7 +558,7 @@ internal fun BiggestDayReplaySlide(
                             }) {
                                 val fill = when {
                                     peak -> Color.White
-                                    ms > 0 -> PulseIce.copy(alpha = (ms.toFloat() / maxDayMs).coerceIn(.28f, .92f))
+                                    ms > 0 -> palette.primaryHighlight.copy(alpha = (ms.toFloat() / maxDayMs).coerceIn(.28f, .92f))
                                     else -> Color.White.copy(alpha = .14f)
                                 }
                                 drawRoundRect(fill, cornerRadius = CornerRadius(size.minDimension * .25f))
@@ -615,6 +618,7 @@ internal fun PeakHourReplaySlide(
     isCompactHeight: Boolean,
     modifier: Modifier = Modifier
 ) {
+    val palette = currentPulsePalette()
     val sweep = remember { Animatable(0f) }
     val labelAlpha = remember { Animatable(0f) }
 
@@ -623,7 +627,7 @@ internal fun PeakHourReplaySlide(
         labelAlpha.animateTo(1f, tween(450))
     }
 
-    val cyan = PulseMint
+    val cyan = palette.secondaryHighlight
 
     Column(
         modifier = modifier
@@ -731,7 +735,8 @@ internal fun TopGenresReplaySlide(
     isCompactHeight: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val mint = PulseMint
+    val palette = currentPulsePalette()
+    val mint = palette.secondaryHighlight
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -805,6 +810,7 @@ internal fun TopArtistRevealSlide(
     paused: Boolean,
     modifier: Modifier = Modifier
 ) {
+    val palette = currentPulsePalette()
     val winner = artists.firstOrNull() ?: return
     val countdownList = remember(artists) {
         artists.drop(1).reversed().mapIndexed { i, artist ->
@@ -840,13 +846,13 @@ internal fun TopArtistRevealSlide(
     ) {
         if (revealed) {
             ConcentricPulseRings(
-                tint = PulseMint,
+                tint = palette.secondaryHighlight,
                 paused = paused,
                 modifier = Modifier.size(if (isCompactHeight) 220.dp else 320.dp).align(Alignment.Center)
             )
             ConfettiBurst(
                 trigger = revealed,
-                palette = listOf(PulseMint, Color.White, PulseIce),
+                palette = listOf(palette.secondaryHighlight, Color.White, palette.primaryHighlight),
                 modifier = Modifier.size(280.dp).align(Alignment.Center)
             )
         }
@@ -925,7 +931,8 @@ internal fun TopArtistsListSlide(
     isCompactHeight: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val rankAccent = PulseIce
+    val palette = currentPulsePalette()
+    val rankAccent = palette.primaryHighlight
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -1006,6 +1013,7 @@ internal fun TopSongRevealSlide(
     paused: Boolean,
     modifier: Modifier = Modifier
 ) {
+    val palette = currentPulsePalette()
     var revealed by remember { mutableStateOf(false) }
     val wobble = remember { Animatable(0f) }
     val flip = remember { Animatable(0f) }
@@ -1033,13 +1041,13 @@ internal fun TopSongRevealSlide(
     ) {
         if (revealed) {
             ConcentricPulseRings(
-                tint = PulseIce,
+                tint = palette.primaryHighlight,
                 paused = paused,
                 modifier = Modifier.size(if (isCompactHeight) 220.dp else 320.dp).align(Alignment.Center)
             )
             ConfettiBurst(
                 trigger = revealed,
-                palette = listOf(PulseIce, Color.White, PulseMint),
+                palette = listOf(palette.primaryHighlight, Color.White, palette.secondaryHighlight),
                 modifier = Modifier.size(280.dp).align(Alignment.Center)
             )
         }
@@ -1109,7 +1117,7 @@ internal fun TopSongRevealSlide(
                 )
                 Text(
                     text = song.artist,
-                    color = PulseIce,
+                    color = palette.primaryHighlight,
                     fontSize = if (isCompactHeight) 16.sp else 20.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
@@ -1133,6 +1141,7 @@ internal fun RestOfTopSongsSlide(
     isCompactHeight: Boolean,
     modifier: Modifier = Modifier
 ) {
+    val palette = currentPulsePalette()
     val rest = songs.drop(1).take(4)
     Column(
         modifier = modifier
@@ -1174,7 +1183,7 @@ internal fun RestOfTopSongsSlide(
                 ) {
                     Text(
                         text = "$rank",
-                        color = if (isLead) PulseIce else Color.White.copy(alpha = 0.78f),
+                        color = if (isLead) palette.primaryHighlight else Color.White.copy(alpha = 0.78f),
                         fontSize = if (isLead) (if (isCompactHeight) 24.sp else 30.sp) else (if (isCompactHeight) 18.sp else 22.sp),
                         fontWeight = FontWeight.Black,
                         modifier = Modifier.width(24.dp),
@@ -1222,7 +1231,8 @@ internal fun TopAlbumsSlide(
     isCompactHeight: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val mint = PulseMint
+    val palette = currentPulsePalette()
+    val mint = palette.secondaryHighlight
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -1309,6 +1319,7 @@ internal fun ExploredCountsSlide(
     isCompactHeight: Boolean,
     modifier: Modifier = Modifier
 ) {
+    val palette = currentPulsePalette()
     val songsAnim = remember { Animatable(0f) }
     val artistsAnim = remember { Animatable(0f) }
     val albumsAnim = remember { Animatable(0f) }
@@ -1324,7 +1335,7 @@ internal fun ExploredCountsSlide(
         albumsAnim.animateTo(snapshot.distinctAlbums.toFloat(), tween(650, easing = FastOutSlowInEasing))
     }
 
-    val mint = PulseMint
+    val mint = palette.secondaryHighlight
     val numSize = if (isCompactHeight) 48.sp else 68.sp
     val labelSize = if (isCompactHeight) 22.sp else 28.sp
 
@@ -1413,6 +1424,7 @@ internal fun SummaryReplaySlide(
     wide: Boolean,
     modifier: Modifier = Modifier
 ) {
+    val palette = currentPulsePalette()
     val headerAnim = remember { Animatable(0f) }
     val listsAnim = remember { Animatable(0f) }
     val footerAnim = remember { Animatable(0f) }
@@ -1449,7 +1461,7 @@ internal fun SummaryReplaySlide(
             ReplaySummaryMetric("Minutes listened", String.format(Locale.getDefault(), "%,d", snapshot.totalMinutes),
                 Color.White, compact, Modifier.weight(1f))
             ReplaySummaryMetric("Top genre", snapshot.topGenres.firstOrNull() ?: "Eclectic",
-                PulseMint, compact, Modifier.weight(1f))
+                palette.secondaryHighlight, compact, Modifier.weight(1f))
         }
     }
     if (wide) {
@@ -1472,15 +1484,16 @@ internal fun SummaryReplaySlide(
 @Composable
 private fun ReplaySummaryHero(month: String, artwork: String, artist: PulseReplayArtist?, song: PulseReplayTrack?,
     compact: Boolean, wide: Boolean, modifier: Modifier) {
+    val palette = currentPulsePalette()
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 18.dp)) {
         ReplayArtworkThumb(artwork, if (wide) 56.dp else if (compact) 74.dp else 112.dp, circular = true,
             track = song?.let(::replayTrack), artist = artist?.let(::replayArtist),
-            modifier = Modifier.border(2.dp, PulseIce.copy(alpha = .55f), CircleShape))
+            modifier = Modifier.border(2.dp, palette.primaryHighlight.copy(alpha = .55f), CircleShape))
         Column(Modifier.weight(1f)) {
             Text("Your", color = Color.White, fontSize = if (compact) 27.sp else 42.sp,
                 lineHeight = if (compact) 29.sp else 44.sp, fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(month, color = PulseMint, fontSize = if (compact) 27.sp else 40.sp,
+            Text(month, color = palette.secondaryHighlight, fontSize = if (compact) 27.sp else 40.sp,
                 lineHeight = if (compact) 29.sp else 43.sp, fontWeight = FontWeight.Black, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }
@@ -1488,12 +1501,13 @@ private fun ReplaySummaryHero(month: String, artwork: String, artist: PulseRepla
 
 @Composable
 private fun ReplaySummaryRankings(title: String, names: List<String>, compact: Boolean, modifier: Modifier) {
+    val palette = currentPulsePalette()
     Column(modifier, verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 8.dp)) {
         Text(title, color = Color.White.copy(alpha = .70f), fontSize = 13.sp, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
         names.take(5).forEachIndexed { index, name ->
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("${index + 1}", color = PulseIce, fontSize = if (compact) 13.sp else 16.sp,
+                Text("${index + 1}", color = palette.primaryHighlight, fontSize = if (compact) 13.sp else 16.sp,
                     lineHeight = if (compact) 17.sp else 22.sp, fontWeight = FontWeight.Bold)
                 Text(name, color = Color.White, fontSize = if (compact) 14.sp else 17.sp,
                     lineHeight = if (compact) 18.sp else 22.sp, fontWeight = FontWeight.Bold,
