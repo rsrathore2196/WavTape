@@ -4,7 +4,7 @@ import androidx.media3.common.C
 import com.example.playback.nativeaudio.NativePcmKind
 
 internal enum class PcmVerification { UNAVAILABLE, NEGOTIATING, APP_PCM_PRESERVED, ANDROID_VERIFIED,
-    USB_TRANSPORT_VERIFIED, PHYSICAL_VERIFIED, DECODED_PCM_VERIFIED, DSD_NATIVE_VERIFIED, DSD_DOP_VERIFIED, DSD_CONVERTED, EXCLUSIVE_STREAM, DAC_LIMITED, PRECISION_REDUCED, FAILED }
+    USB_TRANSPORT_VERIFIED, PHYSICAL_VERIFIED, DECODED_PCM_VERIFIED, DSD_NATIVE_VERIFIED, DSD_DOP_VERIFIED, DSD_PHYSICAL_VERIFIED, DOP_PHYSICAL_VERIFIED, DSD_CONVERTED, EXCLUSIVE_STREAM, DAC_LIMITED, PRECISION_REDUCED, FAILED }
 
 /** Scope submitted PCM to the active renderer period and source, including seeks within a period. */
 internal data class PcmPlaybackIdentity(val period: Any, val trackId: String, val uri: String, val generation: Long) {
@@ -53,7 +53,7 @@ data class SubmittedDsd internal constructor(
             DsdPlaybackPath.CONVERTED -> return false
         }
         return owner.isCurrent(state) && state.dsdPath == wire && state.quality.verified && state.quality.lossless &&
-            state.quality.codec in setOf("DSF", "DFF") && state.quality.bitDepth == 1 &&
+            state.quality.codec in setOf("DSF", "DFF", "DST") && state.quality.bitDepth == 1 &&
             state.quality.sampleRateHz == dsdRate && state.dsdRateHz == dsdRate && state.inputRateHz == dsdRate &&
             dsdRate / divisor == transportRate && state.outputRateHz == transportRate &&
             channels in 1..2 && state.sourceChannels == channels && state.decoderChannels == channels &&
@@ -69,8 +69,17 @@ internal fun SignalPathState.verifyPcm(): PcmVerification {
             !appResampling && !skipSilenceActive && !spatialActive && !eqActive &&
             playbackSpeed == 1f && pitch == 1f && nativeKind == NativePcmKind.USB &&
             nativeTransportHealthy && outputRouteVerified && submittedDsd?.matches(this) == true) {
-            return if (dsdPath == DsdPlaybackPath.NATIVE) PcmVerification.DSD_NATIVE_VERIFIED
-                else PcmVerification.DSD_DOP_VERIFIED
+            val capture = dsdPhysicalEvidence?.configuration
+            val capturedConfigurationMatches = capture != null && !nativeContinuityLost &&
+                capture.sourceFormat.equals(quality.codec, ignoreCase = true) &&
+                capture.transportFormat == dsdTransportFormat && capture.dsdRateHz == dsdRateHz &&
+                capture.transportRateHz == outputRateHz && capture.channels == outputChannels
+            return when {
+                dsdPath == DsdPlaybackPath.NATIVE && capturedConfigurationMatches -> PcmVerification.DSD_PHYSICAL_VERIFIED
+                capturedConfigurationMatches -> PcmVerification.DOP_PHYSICAL_VERIFIED
+                dsdPath == DsdPlaybackPath.NATIVE -> PcmVerification.DSD_NATIVE_VERIFIED
+                else -> PcmVerification.DSD_DOP_VERIFIED
+            }
         }
         return if (bitPerfectRequested) PcmVerification.NEGOTIATING else PcmVerification.UNAVAILABLE
     }

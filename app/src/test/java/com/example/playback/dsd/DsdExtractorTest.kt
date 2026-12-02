@@ -19,6 +19,9 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.Assume.assumeTrue
+import java.io.File
+import java.security.MessageDigest
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -50,6 +53,13 @@ class DsdExtractorTest {
         assertEquals(listOf(5L), stream.times)
     }
 
+    @Test fun dsd1024ParsesToOriginalPayloadAndRate() {
+        val stream = Reader(dsf(bitOrder = 8, rate = 45_158_400))
+        stream.consume()
+        assertEquals(45_158_400, stream.format.sampleRate)
+        assertArrayEquals(byteArrayOf(1, 2, 4, 8), stream.payloads.first())
+    }
+
     @Test fun dffKeepsMsbOrderAndRearrangesByteInterleavingToTwoChronologicalBytesPerChannel() {
         val stream = Reader(dff(), lengthKnown = false)
         stream.consume()
@@ -74,6 +84,60 @@ class DsdExtractorTest {
         assertArrayEquals(byteArrayOf(1, 2, 10, 20, 3, 0x69, 30, 0x69), dff.payloads.single())
     }
 
+    @Test fun compressedDstAndFrameCrcMatchIndependentReference() {
+        val path = System.getenv("WAVTAPE_DST_FATE_FIXTURE")
+        assumeTrue(path != null)
+        check(DstDecoder.isAvailable) { "The host DST JNI library must be on the loader path" }
+        val bytes = File(checkNotNull(path)).readBytes()
+        assertEquals("29d305bd19731ce079324ed14ac17254f254115d7787b5646a943e367b238ed0", digest(bytes))
+        val reader = Reader(bytes)
+        reader.consume()
+        assertEquals("DST", reader.format.codecs)
+        assertEquals(133_333L, reader.seekMap.durationUs)
+        assertEquals("7261a04ac929bcf481b5bf8d95bb35106b3275f221afbb818256612233b5c095",
+            digest(reader.payloads.reduce(ByteArray::plus)))
+        val checksums = longArrayOf(0x35e97b02L, 0xb2cc85c7L, 0x3b5eb7a0L, 0xf48431d1L, 0x2175ad72L,
+            0x2fb84475L, 0x21260931L, 0x4035d928L, 0xba991ef2L, 0x09b2d092L)
+        fun withCrc(corruptFirst: Boolean): ByteArray {
+            var position = 148
+            val output = java.io.ByteArrayOutputStream()
+            output.write(bytes, 0, position)
+            for ((index, crc) in checksums.withIndex()) {
+                val size = ByteBuffer.wrap(bytes, position + 4, 8).long.toInt()
+                val frameBytes = 12 + size + (size and 1)
+                output.write(bytes, position, frameBytes)
+                position += frameBytes
+                output.write(chunk("DSTC", ByteBuffer.allocate(4)
+                    .putInt(crc.toInt() xor if (index == 0 && corruptFirst) 1 else 0).array()))
+            }
+            return output.toByteArray().also {
+                ByteBuffer.wrap(it).putLong(4, it.size.toLong() - 12).putLong(122, it.size.toLong() - 130)
+            }
+        }
+        val verified = Reader(withCrc(false))
+        verified.consume()
+        assertEquals(reader.payloads.size, verified.payloads.size)
+        assertEquals(digest(reader.payloads.reduce(ByteArray::plus)), digest(verified.payloads.reduce(ByteArray::plus)))
+        val corrupt = Reader(withCrc(true))
+        assertThrows(ParserException::class.java) { corrupt.consume() }
+        assertTrue(corrupt.payloads.isEmpty())
+    }
+
+    @Test fun dstSeekMapUsesOnlyPreviouslyVerifiedOffsets() {
+        val index = DstStreamIndex(301, 100)
+        assertEquals(100L, index.getSeekPoints(2_400_000).first.position)
+        index.record(150, 28_000)
+        assertEquals(100L, index.getSeekPoints(2_400_000).first.position)
+        index.record(75, 20_000)
+        index.record(150, 28_000)
+        val point = index.getSeekPoints(2_400_000).first
+        assertEquals(28_000L, point.position)
+        assertEquals(150, index.frameAt(point.position))
+    }
+
+    private fun digest(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+
     @Test fun malformedBoundsAndCompressedDstNeverEmitDsdSamples() {
         val truncated = Reader(dsf(bitOrder = 8).dropLast(1).toByteArray())
         assertThrows(ParserException::class.java) { truncated.consume() }
@@ -81,7 +145,7 @@ class DsdExtractorTest {
 
         val dst = Reader(dff(compression = "DST "))
         val unsupported = assertThrows(ParserException::class.java) { dst.consume() }
-        assertFalse(unsupported.contentIsMalformed)
+        assertTrue(unsupported.contentIsMalformed)
         assertTrue(dst.payloads.isEmpty())
     }
 
@@ -147,10 +211,10 @@ class DsdExtractorTest {
         }
     }
 
-    private fun dsf(bitOrder: Int, sampleCount: Long = 32): ByteArray = ByteBuffer.allocate(100).order(ByteOrder.LITTLE_ENDIAN).run {
+    private fun dsf(bitOrder: Int, sampleCount: Long = 32, rate: Int = 2_822_400): ByteArray = ByteBuffer.allocate(100).order(ByteOrder.LITTLE_ENDIAN).run {
         put("DSD ".toByteArray()).putLong(28).putLong(100).putLong(0)
         put("fmt ".toByteArray()).putLong(52)
-        putInt(1).putInt(0).putInt(2).putInt(2).putInt(2_822_400).putInt(bitOrder).putLong(sampleCount).putInt(2).putInt(0)
+        putInt(1).putInt(0).putInt(2).putInt(2).putInt(rate).putInt(bitOrder).putLong(sampleCount).putInt(2).putInt(0)
         put("data".toByteArray()).putLong(20).put(byteArrayOf(1, 2, 4, 8, 16, 32, 64, 0x80.toByte()))
         array()
     }

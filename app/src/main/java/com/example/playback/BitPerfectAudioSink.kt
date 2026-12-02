@@ -143,7 +143,10 @@ class BitPerfectAudioSink private constructor(
             if (previous != current && (previous != null || Build.VERSION.SDK_INT < 33)) {
                 failedFloatRoute = null
                 failedDirectFormat = null
-                if (bitPerfectRequested()) retryDirect = true
+                if (bitPerfectRequested()) {
+                nativeRouter.invalidateFailedOpens()
+                retryDirect = true
+            }
             }
         }
     }
@@ -228,16 +231,18 @@ class BitPerfectAudioSink private constructor(
     private var decodedFloatScaling = BitPerfectPcm.FloatScaling.NORMALIZED
     private var bitPerfect = bitPerfectRequested()
 
+    internal fun observedRouteId(): Int? = observation.lastRoutedDeviceId
+
     internal fun sourceFormat(source: Format, floatScaling: BitPerfectPcm.FloatScaling = BitPerfectPcm.FloatScaling.NORMALIZED) {
         sourceFormat = source
         decodedFloatScaling = floatScaling
     }
 
-    fun preferredPcmEncoding(source: Format): Int? {
+    fun preferredPcmEncoding(source: Format, decoder: String? = null): Int? {
         sourceFormat(source)
         // PCM request reflects the source/decoder. The sink separately
         // negotiates USB or AAudio capabilities, then preserves or repacks it.
-        return if (bitPerfectRequested()) FlacPrecisionRecovery.preferredPcmEncoding(source) else null
+        return if (bitPerfectRequested()) FlacPrecisionRecovery.preferredPcmEncoding(source, decoder) else null
     }
     private var attributes = AudioAttributes.DEFAULT
     private var preferred: AudioDeviceInfo? = null
@@ -827,7 +832,10 @@ class BitPerfectAudioSink private constructor(
     override fun pause() {
         waitingForRoutePause = false
         playing = false
-        native?.pause() ?: shared.pause()
+        native?.let {
+            usbTransport(it)?.let(UsbVolumeIntent::detach)
+            it.pause()
+        } ?: shared.pause()
         if (native is DirectLease) observation.refresh()
         if (native !is DirectLease) publishSignal { it.copy(nativeTransportHealthy = false, physicalEvidence = null) }
         scheduleIdleRelease()
@@ -1068,10 +1076,13 @@ class BitPerfectAudioSink private constructor(
         }
         val usb = usbTransport(lease)
         val streaming = playing && lease.playedFrames() > 0 && (usb?.integrity() != false)
+        val bufferSnapshot = usb?.bufferSnapshot()?.takeIf { it >= 0 }
         val interrupted = (usb?.discontinuities() ?: 0L) > 0
         val evidence = if (streaming && !lease.dacLimited && !interrupted) usb?.physicalEvidence() else null
         publishSignal { path ->
             path.copy(nativeTransportHealthy = streaming, nativeContinuityLost = path.nativeContinuityLost || interrupted,
+                bufferSizeFrames = bufferSnapshot?.toInt() ?: path.bufferSizeFrames,
+                bufferCapacityFrames = bufferSnapshot?.ushr(32)?.toInt() ?: path.bufferCapacityFrames,
                 physicalEvidence = evidence.takeIf {
                 path.submittedPcm?.matches(path) == true && path.quality.bitDepth == it?.configuration?.validBits
             })
@@ -1086,15 +1097,17 @@ class BitPerfectAudioSink private constructor(
             manager.getStreamVolume(AudioManager.STREAM_MUSIC) to manager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
         }
         if (max <= 0 || current !in 0..max) return false
-        val deliberateChange = UsbVolumeIntent.consume(usb, current, max)
-        if (!deliberateChange && current == usbSystemVolume && max == usbSystemVolumeMax) return true
+        UsbVolumeIntent.report(usb, usb.hardwareVolumeFraction())
+        val deliberateChange = UsbVolumeIntent.consume(usb)
+        if (deliberateChange == null && current == usbSystemVolume && max == usbSystemVolumeMax) return true
         // Ambient route volume can attenuate or mute. Only a current user
         // request may authorize the driver to increase its hardware gain.
         usbSystemVolume = current
         usbSystemVolumeMax = max
         publishSignal { it.copy(nativeTransportHealthy = false, submittedPcm = null, physicalEvidence = null) }
         reportedEncoding = C.ENCODING_INVALID
-        return usb.setHardwareVolume(current.toFloat() / max, userInitiated = deliberateChange)
+        return usb.setHardwareVolume(deliberateChange?.fraction ?: current.toFloat() / max,
+            userInitiated = deliberateChange?.increase == true, explicit = deliberateChange?.remember == true)
     }
 
     private fun maybeRetryUsbPermission() {
@@ -1109,6 +1122,7 @@ class BitPerfectAudioSink private constructor(
         if (UsbPcmTransport.permissionReady(context, route)) {
             permissionDevice = null
             failedDirectFormat = null
+            nativeRouter.invalidateFailedOpens()
             retryDirect = true
         }
     }

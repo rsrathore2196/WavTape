@@ -66,6 +66,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -142,6 +143,13 @@ fun SoundOutputDeviceDialog(
     val (initial, maxVolume) = initialVolume ?: return
     var currentVolume by remember { mutableIntStateOf(initial) }
     val volumeScope = rememberCoroutineScope()
+    val dacVolume by UsbVolumeIntent.hardwareVolume.collectAsState()
+    val displayedVolume = dacVolume ?: currentVolume.toFloat() / maxVolume
+    fun applyVolume(level: Int) {
+        if (dacVolume != null && UsbVolumeIntent.setHardware(level.toFloat() / maxVolume)) return
+        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, level, 0)
+        currentVolume = level
+    }
 
     // Synchronize slider with hardware volume changes
     DisposableEffect(context) {
@@ -307,40 +315,36 @@ fun SoundOutputDeviceDialog(
                         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp).height(barHeight),
                             verticalAlignment = Alignment.CenterVertically) {
                             IconButton(onClick = {
-                                val newVolume = if (currentVolume > 0) 0 else (maxVolume * 0.4f).roundToInt()
-                                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, newVolume, 0)
-                                UsbVolumeIntent.fromOutputControl(newVolume, maxVolume)
-                                currentVolume = newVolume
+                                val newVolume = if (displayedVolume > 0f) 0 else (maxVolume * 0.4f).roundToInt()
+                                // Unmute requests can only restore the current attenuated gain.
+                                if (dacVolume == null || newVolume == 0) applyVolume(newVolume)
+                                else UsbVolumeIntent.unmuteHardware()
                             }, modifier = Modifier.size(40.dp)) {
                                 Icon(
                                     when {
-                                        currentVolume == 0 -> Icons.AutoMirrored.Filled.VolumeMute
-                                        currentVolume < maxVolume / 2 -> Icons.AutoMirrored.Filled.VolumeDown
+                                        displayedVolume == 0f -> Icons.AutoMirrored.Filled.VolumeMute
+                                        displayedVolume < 0.5f -> Icons.AutoMirrored.Filled.VolumeDown
                                         else -> Icons.AutoMirrored.Filled.VolumeUp
                                     },
-                                    if (currentVolume > 0) "Mute" else "Unmute",
+                                    if (displayedVolume > 0f) "Mute" else "Unmute",
                                     tint = Color.White, modifier = Modifier.size(18.dp).playerPopupControlContrast()
                                 )
                             }
                             AppSlider(
-                                value = currentVolume.toFloat(),
+                                value = displayedVolume * maxVolume,
                                 onValueChange = { value ->
                                     val volume = value.roundToInt().coerceIn(0, maxVolume)
-                                    if (volume != currentVolume) {
-                                        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, volume, 0)
-                                        UsbVolumeIntent.fromOutputControl(volume, maxVolume)
-                                        currentVolume = volume
-                                    }
+                                    if (volume != (displayedVolume * maxVolume).roundToInt()) applyVolume(volume)
                                 },
                                 valueRange = 0f..maxVolume.toFloat(),
                                 partTagPrefix = "device_output_volume",
                                 modifier = Modifier.weight(1f).height(barHeight)
                                     .playerPopupControlContrast(translucent = true).testTag("device_output_volume_slider")
-                                    .semantics { contentDescription = "Output volume" }
+                                    .semantics { contentDescription = if (dacVolume != null) "USB DAC volume" else "Output volume" }
                             )
                             if (!compactLandscape) {
                                 Spacer(Modifier.width(8.dp))
-                                Text("${(currentVolume.toFloat() / maxVolume * 100).roundToInt()}%",
+                                Text("${(displayedVolume * 100).roundToInt()}%",
                                     color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Medium,
                                     textAlign = TextAlign.End, maxLines = 1, modifier = Modifier.widthIn(min = 34.dp))
                             }
@@ -436,7 +440,7 @@ fun SoundOutputDeviceDialog(
                         }
 
                         if (useTwoPane) {
-                            val volumePercent = (currentVolume.toFloat() / maxVolume * 100).roundToInt()
+                            val volumePercent = (displayedVolume * 100).roundToInt()
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()

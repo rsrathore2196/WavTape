@@ -61,7 +61,8 @@ internal class NativePcmRouter(private val context: Context) {
             }
             if (independent != null) return independent
             val safeMixer = Build.VERSION.SDK_INT >= 34 &&
-                (allowFixedVolume && UsbPcmTransport.systemAtUnity(context) ||
+                (allowFixedVolume && FixedUsbVolumeAuthorization.permits(UsbPcmTransport.fixedVolumeDevice(context, device)) &&
+                    UsbPcmTransport.systemAtUnity(context) ||
                     granted && UsbPcmTransport.safeMixerVolume(context, device, rate, channels, encodings, bits))
             val mixer = if (safeMixer) attempt(Attempt(NativePcmKind.ANDROID_MIXER, device.id, rate, channels, bits)) {
                 androidMixer()
@@ -113,6 +114,8 @@ internal class NativePcmRouter(private val context: Context) {
         }
         return null
     }
+
+    fun invalidateFailedOpens() = failed.clear()
 
     fun noteFailure(kind: NativePcmKind, deviceId: Int, rate: Int, channels: Int, bits: Int) {
         if (failed.size >= 24) failed.remove(failed.keys.first())

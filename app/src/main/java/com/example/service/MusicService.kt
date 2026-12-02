@@ -895,14 +895,17 @@ class MusicService : MediaLibraryService() {
                 eventListener: androidx.media3.exoplayer.audio.AudioRendererEventListener, out: java.util.ArrayList<Renderer>) {
                 val dsdSink = audioSink as? DsdAudioSink
                 val pcmSink = (dsdSink?.pcmSink ?: audioSink) as? BitPerfectAudioSink
-                // Ordinary route switches keep the current codec. A known FLAC
-                // precision recovery can drain and reopen it within this renderer.
+                // Ordinary route switches keep the codec. A lossless precision
+                // recovery drains the old decoder inside the same renderer.
                 out.add(object : androidx.media3.exoplayer.audio.MediaCodecAudioRenderer(context, codecAdapterFactory,
                     mediaCodecSelector, enableDecoderFallback, eventHandler, eventListener, audioSink) {
                     private val analysisPeriods = LinkedHashMap<Pair<Long, Long>, Any>()
 
                     private var recoveryCandidate: Format? = null
+                    private var recoveryDecoders = emptyList<String>()
                     private var attemptedRecovery: Format? = null
+                    private var pendingPrecisionDecoder: String? = null
+                    private var configuringDecoder: String? = null
                     private var encodedAudio: Format? = null
                     private var activeCodec: String? = null
                     private var decodedPcm = C.ENCODING_INVALID
@@ -910,11 +913,19 @@ class MusicService : MediaLibraryService() {
                     override fun getDecoderInfos(selector: MediaCodecSelector, format: Format, requiresSecureDecoder: Boolean):
                         List<androidx.media3.exoplayer.mediacodec.MediaCodecInfo> {
                         val decoders = super.getDecoderInfos(selector, format, requiresSecureDecoder)
-                        val candidate = if (reportSignalPath && !requiresSecureDecoder && FlacPrecisionRecovery.eligible(format)) {
-                            decoders.firstOrNull { it.name == FlacPrecisionRecovery.DECODER_NAME && it.isFormatSupported(format) }
-                        } else null
-                        recoveryCandidate = format.takeIf { candidate != null }
-                        return if (candidate != null && bitPerfect.get()) listOf(candidate) + decoders.filterNot { it === candidate }
+                        if (!reportSignalPath || requiresSecureDecoder || !FlacPrecisionRecovery.eligible(format)) {
+                            recoveryCandidate = null
+                            recoveryDecoders = emptyList()
+                            return decoders
+                        }
+                        val supported = decoders.filter { it.isFormatSupported(format) }
+                            .filter { FlacPrecisionRecovery.preferredPcmEncoding(format, it.name) != null }
+                        recoveryDecoders = supported.map { it.name }.distinct()
+                        recoveryCandidate = format.takeIf { recoveryDecoders.isNotEmpty() }
+                        val preferred = supported.firstOrNull { it.name == pendingPrecisionDecoder }
+                            ?: supported.firstOrNull { it.name == FlacPrecisionRecovery.DECODER_NAME }
+                            ?: supported.firstOrNull()
+                        return if (preferred != null && bitPerfect.get()) listOf(preferred) + decoders.filterNot { it === preferred }
                             else decoders
                     }
 
@@ -923,14 +934,18 @@ class MusicService : MediaLibraryService() {
                         initializedTimestampMs: Long, initializationDurationMs: Long) {
                         activeCodec = name
                         decodedPcm = C.ENCODING_INVALID
+                        pendingPrecisionDecoder = null
                         super.onCodecInitialized(name, configuration, initializedTimestampMs, initializationDurationMs)
                     }
 
                     override fun shouldReinitCodec(): Boolean {
                         if (!reportSignalPath || !bitPerfect.get()) return false
                         val source = encodedAudio ?: return false
+                        val replacement = recoveryDecoders.firstOrNull { it != activeCodec } ?: return false
                         if (!FlacPrecisionRecovery.shouldDrainAndReopen(source, activeCodec, decodedPcm,
-                                available = recoveryCandidate == source, attempted = attemptedRecovery == source)) return false
+                                available = recoveryCandidate == source, attempted = attemptedRecovery == source,
+                                replacement = replacement)) return false
+                        pendingPrecisionDecoder = replacement
                         attemptedRecovery = source
                         com.example.playback.AudioSignalPath.update { it.copy(submittedPcm = null, physicalEvidence = null) }
                         return true
@@ -957,7 +972,10 @@ class MusicService : MediaLibraryService() {
                     override fun onDisabled() {
                         analysisPeriods.clear()
                         recoveryCandidate = null
+                        recoveryDecoders = emptyList()
                         attemptedRecovery = null
+                        pendingPrecisionDecoder = null
+                        configuringDecoder = null
                         encodedAudio = null
                         activeCodec = null
                         decodedPcm = C.ENCODING_INVALID
@@ -965,10 +983,18 @@ class MusicService : MediaLibraryService() {
                         dsdSink?.setOutputPeriod(null)
                         super.onDisabled()
                     }
+                    override fun getMediaCodecConfiguration(
+                        codecInfo: androidx.media3.exoplayer.mediacodec.MediaCodecInfo, format: Format,
+                        crypto: android.media.MediaCrypto?, codecOperatingRate: Float
+                    ): androidx.media3.exoplayer.mediacodec.MediaCodecAdapter.Configuration {
+                        configuringDecoder = codecInfo.name
+                        return try { super.getMediaCodecConfiguration(codecInfo, format, crypto, codecOperatingRate) }
+                        finally { configuringDecoder = null }
+                    }
                     override fun getMediaFormat(format: Format, codecMimeType: String, codecMaxInputSize: Int,
                         codecOperatingRate: Float): android.media.MediaFormat =
                         super.getMediaFormat(format, codecMimeType, codecMaxInputSize, codecOperatingRate).apply {
-                            pcmSink?.preferredPcmEncoding(format)?.let {
+                            pcmSink?.preferredPcmEncoding(format, configuringDecoder)?.let {
                                 setInteger(android.media.MediaFormat.KEY_PCM_ENCODING, it)
                             }
                         }

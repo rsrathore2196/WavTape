@@ -7,6 +7,7 @@ import androidx.media3.common.MimeTypes
 import com.example.playback.dsd.DsdFormat
 import com.example.playback.nativeaudio.NativePcmKind
 import com.example.playback.nativeaudio.PhysicalPcmEvidence
+import com.example.playback.nativeaudio.PhysicalDsdEvidence
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -28,12 +29,13 @@ data class StreamQualityBadge(
     val codec: String = "", val bitrateKbps: Int = 0, val sampleRateHz: Int = 0,
     val bitDepth: Int = 0, val lossless: Boolean = false, val verified: Boolean = false
 ) {
-    val dsdLabel: String? get() = if (verified && codec in setOf("DSF", "DFF") && bitDepth == 1) {
+    val dsdLabel: String? get() = if (verified && codec in setOf("DSF", "DFF", "DST") && bitDepth == 1) {
         when (sampleRateHz) {
             2_822_400 -> "DSD64"
             5_644_800 -> "DSD128"
             11_289_600 -> "DSD256"
             22_579_200 -> "DSD512"
+            45_158_400 -> "DSD1024"
             else -> null
         }
     } else null
@@ -76,7 +78,7 @@ data class StreamQualityBadge(
                 !mime.isNullOrBlank() -> mime.substringAfterLast('/').substringAfterLast('-').uppercase(Locale.ROOT)
                 else -> ""
             }
-            val dsd = mime == DsdFormat.MIME && codec in setOf("DSF", "DFF")
+            val dsd = mime == DsdFormat.MIME && codec in setOf("DSF", "DFF", "DST")
             val lossless = dsd || mime in setOf(MimeTypes.AUDIO_FLAC, MimeTypes.AUDIO_ALAC, MimeTypes.AUDIO_RAW)
             val bits = if (dsd) 1 else if (lossless) format.sourceBitDepth() else 0
             val actualBitrate = format.averageBitrate.takeIf { it > 0 }?.div(1000)
@@ -127,6 +129,8 @@ data class SignalPathState(
     val dsdPath: DsdPlaybackPath? = null,
     val dsdRateHz: Int = 0,
     internal val submittedDsd: SubmittedDsd? = null,
+    internal val dsdPhysicalEvidence: PhysicalDsdEvidence? = null,
+    internal val dsdTransportFormat: String? = null,
     internal val nativeContinuityLost: Boolean = false
 ) {
     internal val pcmIdentity: PcmPlaybackIdentity? get() = outputPeriod?.takeIf { trackId.isNotBlank() }?.let {
@@ -135,7 +139,8 @@ data class SignalPathState(
     internal val pcmVerification: PcmVerification get() = verifyPcm()
     val bitPerfect: Boolean get() = when (pcmVerification) {
         PcmVerification.ANDROID_VERIFIED, PcmVerification.USB_TRANSPORT_VERIFIED, PcmVerification.PHYSICAL_VERIFIED,
-        PcmVerification.DSD_NATIVE_VERIFIED, PcmVerification.DSD_DOP_VERIFIED -> true
+        PcmVerification.DSD_NATIVE_VERIFIED, PcmVerification.DSD_DOP_VERIFIED,
+        PcmVerification.DSD_PHYSICAL_VERIFIED, PcmVerification.DOP_PHYSICAL_VERIFIED -> true
         else -> false
     }
 
@@ -179,7 +184,7 @@ object AudioSignalPath {
     internal fun selectOutputPeriod(period: Any?, discontinuity: Boolean) = update { old ->
         if (old.outputPeriod == period && !discontinuity) old else old.copy(outputPeriod = period,
             pcmGeneration = old.pcmGeneration + 1, submittedPcm = null, pcmVerificationFailed = false, physicalEvidence = null,
-            submittedDsd = null, nativeContinuityLost = old.nativeContinuityLost && old.outputPeriod == period)
+            submittedDsd = null, dsdPhysicalEvidence = null, nativeContinuityLost = old.nativeContinuityLost && old.outputPeriod == period)
     }
     internal fun source(id: String, provider: String, sourceId: String = "", originalSourceId: String = "", uri: String = "", originalUri: String = "", originalPolicyKey: String = "") = update { old ->
         if (old.trackId == id && old.streamUri == uri) {
@@ -196,7 +201,7 @@ object AudioSignalPath {
             streamUri = uri, quality = StreamQualityBadge(), glitches = 0, enhancerPolicyKey = originalPolicyKey,
             sourceChannels = 0, decoderName = "", pcmGeneration = old.pcmGeneration + 1,
             submittedPcm = null, pcmVerificationFailed = false, physicalEvidence = null,
-            dsdPath = null, dsdRateHz = 0, submittedDsd = null, nativeContinuityLost = false)
+            dsdPath = null, dsdRateHz = 0, dsdTransportFormat = null, submittedDsd = null, dsdPhysicalEvidence = null, nativeContinuityLost = false)
     }
     internal fun format(id: String, value: Format, bitrate: Int) = update { old ->
         if (old.trackId != id) old else old.copy(quality = StreamQualityBadge.from(value, bitrate), sourceChannels = value.channelCount.coerceAtLeast(0))
@@ -219,6 +224,8 @@ object AudioSignalPath {
             physicalEvidence = old.physicalEvidence.takeIf { sameSource },
             dsdPath = old.dsdPath.takeIf { sameSource }, dsdRateHz = if (sameSource) old.dsdRateHz else 0,
             submittedDsd = old.submittedDsd.takeIf { sameSource },
+            dsdPhysicalEvidence = old.dsdPhysicalEvidence.takeIf { sameSource },
+            dsdTransportFormat = old.dsdTransportFormat.takeIf { sameSource },
             nativeContinuityLost = sameSource && old.nativeContinuityLost)
     }
     internal fun sourceRequest(id: String, pending: Boolean, owner: String = "", upgrading: Boolean = false) = update { old ->

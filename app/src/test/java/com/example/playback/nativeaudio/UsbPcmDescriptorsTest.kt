@@ -95,14 +95,15 @@ class UsbPcmDescriptorsTest {
     @Test fun rawDsdRequiresDocumentedAlternateAndFixedVolumeRequiresConsent() {
         val packed = listOf(C.ENCODING_PCM_32BIT)
         val descriptors = uac2(validBits = 32)
-        fun nativeProfile(known: Boolean) = UsbPcmDescriptors.find(descriptors, 2, 705_600, 2, packed, 32,
-            wire = UsbWireFormat.NATIVE_DSD_U32_BE, knownDsdDevice = known)
-        assertTrue(nativeProfile(false).isEmpty())
-        assertEquals(2, nativeProfile(true).single().alternate)
+        val proJect = UsbDsdProfiles.Profile(2, 8, 3, 1, 2)
+        fun nativeProfile(policy: UsbDsdProfiles.Profile?) = UsbPcmDescriptors.find(descriptors, 2, 705_600, 2, packed, 32,
+            wire = UsbWireFormat.NATIVE_DSD, dsdProfile = policy)
+        assertTrue(nativeProfile(null).isEmpty())
+        assertEquals(2, nativeProfile(proJect).single().alternate)
         assertTrue(UsbPcmDescriptors.find(descriptors, 2, 176_400, 2, packed, 24, wire = UsbWireFormat.DOP,
-            knownDsdDevice = true).isEmpty())
-        assertEquals(705_600, UsbDsdProfiles.carrierRate(0x2772, 0x0230, UsbWireFormat.NATIVE_DSD_U32_BE, 22_579_200))
-        assertNull(UsbDsdProfiles.carrierRate(0x2772, 0x0230, UsbWireFormat.DOP, 22_579_200))
+            dsdProfile = proJect).isEmpty())
+        assertEquals(705_600, proJect.carrierRate(UsbWireFormat.NATIVE_DSD, 22_579_200))
+        assertNull(proJect.carrierRate(UsbWireFormat.DOP, 22_579_200))
         val noFeature = uac2(featureFlags = 0)
         assertTrue(UsbPcmDescriptors.find(noFeature, 2, 48_000, 2, packed, 24).isEmpty())
         assertEquals(0, UsbPcmDescriptors.find(noFeature, 2, 48_000, 2, packed, 24,

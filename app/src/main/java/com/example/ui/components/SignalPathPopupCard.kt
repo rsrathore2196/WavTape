@@ -160,6 +160,8 @@ fun SignalPathPopupCard(state: SignalPathState, modifier: Modifier = Modifier, o
         verification == PcmVerification.PHYSICAL_VERIFIED -> "Mode on • Bit-Exact Verified • Physical Test Passed"
         verification == PcmVerification.USB_TRANSPORT_VERIFIED -> "Mode on • Bit-Exact Verified"
         verification == PcmVerification.DECODED_PCM_VERIFIED -> "Mode on • Decoded PCM Bit-Exact"
+        verification == PcmVerification.DSD_PHYSICAL_VERIFIED -> "Mode on • Native DSD Verified • Physical Test Passed"
+        verification == PcmVerification.DOP_PHYSICAL_VERIFIED -> "Mode on • DoP Verified • Physical Test Passed"
         verification == PcmVerification.DSD_NATIVE_VERIFIED -> "Mode on • Native DSD Verified"
         verification == PcmVerification.DSD_DOP_VERIFIED -> "Mode on • DoP Verified"
         verification == PcmVerification.EXCLUSIVE_STREAM -> "Mode on • Exclusive Output (Hardware Unverified)"
@@ -181,7 +183,7 @@ fun SignalPathPopupCard(state: SignalPathState, modifier: Modifier = Modifier, o
     val flowAlpha = animateFloatAsState(if (state.playbackStatus == "Playing") 1f else 0f,
         tween(if (state.playbackStatus == "Playing") 450 else 320), label = "pipeline_power")
 
-    val buffer = if (state.bufferSizeFrames > 0 && state.outputRateHz > 0)
+    val buffer = if ((state.bufferSizeFrames > 0 || state.bufferCapacityFrames > 0) && state.outputRateHz > 0)
         "${state.bufferSizeFrames * 1000L / state.outputRateHz} ms, ${state.bufferSizeFrames} frames" +
             if (state.bufferCapacityFrames > 0) " (capacity ${state.bufferCapacityFrames})" else "" else "—"
     val trackInfoRows = listOf(
@@ -301,7 +303,8 @@ fun SignalPathPopupCard(state: SignalPathState, modifier: Modifier = Modifier, o
         pcmRowLabel to if (dsdDirect) {
             val layout = SignalPathState.channelLabel(state.outputChannels)
             val packing = if (dsdPath == DsdPlaybackPath.DOP)
-                "${encoding(state.outputEncoding)} carrier ${rate(state.outputRateHz)}" else "32-bit USB packing"
+                "${encoding(state.outputEncoding)} carrier ${rate(state.outputRateHz)}" else
+                "${if (state.dsdTransportFormat == "native-dsd32le") "32-bit LE" else "32-bit BE"} • ${rate(state.outputRateHz)} USB frame rate"
             "${dsdSourceRate ?: "DSD"} • $packing • $layout"
         } else if (state.nativeValidBits > 0) {
             "${state.outputFormat} • ${state.nativeValidBits} valid bits"

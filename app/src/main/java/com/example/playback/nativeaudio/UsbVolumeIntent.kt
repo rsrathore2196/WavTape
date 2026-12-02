@@ -1,19 +1,24 @@
 package com.example.playback.nativeaudio
 
 import android.os.SystemClock
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
-/** One short-lived gain request from the existing in-app volume controls.
- * Android device changes and system volume observers do not authorize increases. */
+/** Deliberate gain commands stay bound to the active, read-back USB volume path. */
 internal object UsbVolumeIntent {
-    private data class Request(val level: Int, val max: Int, val timeMs: Long)
+    data class Gain(val fraction: Float, val increase: Boolean, val remember: Boolean = true)
+    private data class Request(val gain: Gain, val timeMs: Long)
     private var owner: Any? = null
     private var request: Request? = null
+    private val volume = MutableStateFlow<Float?>(null)
+    val hardwareVolume = volume.asStateFlow()
 
     @Synchronized
     fun attach(transport: Any) {
         if (owner === transport) return
         owner = transport
         request = null
+        volume.value = null
     }
 
     @Synchronized
@@ -21,25 +26,43 @@ internal object UsbVolumeIntent {
         if (owner !== transport) return
         owner = null
         request = null
+        volume.value = null
     }
 
     @Synchronized
-    fun fromOutputControl(level: Int, max: Int) {
-        if (owner != null && max > 0 && level in 0..max) {
-            request = Request(level, max, SystemClock.elapsedRealtime())
-        }
+    fun report(transport: Any, fraction: Float?) {
+        if (owner === transport) volume.value = fraction
     }
 
     @Synchronized
-    fun consume(transport: Any, level: Int, max: Int): Boolean {
-        if (transport !== owner) return false
-        val saved = request ?: return false
-        if (SystemClock.elapsedRealtime() - saved.timeMs > 1_500L) {
-            request = null
-            return false
-        }
-        if (saved.level != level || saved.max != max) return false
-        request = null
+    fun setHardware(fraction: Float): Boolean {
+        val active = volume.value ?: return false
+        if (owner == null || fraction !in 0f..1f) return false
+        request = Request(Gain(fraction, fraction > active), SystemClock.elapsedRealtime())
         return true
+    }
+
+    @Synchronized
+    fun unmuteHardware(): Boolean {
+        if (owner == null || volume.value != 0f) return false
+        request = Request(Gain(1f, increase = false, remember = false), SystemClock.elapsedRealtime())
+        return true
+    }
+
+    @Synchronized
+    fun stepHardware(increase: Boolean): Boolean {
+        val active = volume.value ?: return false
+        val previous = request?.takeIf { it.gain.increase == increase &&
+            SystemClock.elapsedRealtime() - it.timeMs < 1_500L }?.gain?.fraction ?: active
+        val next = if (increase) previous + 0.025f else previous - 0.025f
+        return setHardware(next.coerceIn(0f, 1f))
+    }
+
+    @Synchronized
+    fun consume(transport: Any): Gain? {
+        if (transport !== owner) return null
+        val saved = request ?: return null
+        request = null
+        return saved.gain.takeIf { SystemClock.elapsedRealtime() - saved.timeMs <= 1_500L }
     }
 }

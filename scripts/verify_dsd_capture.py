@@ -13,8 +13,9 @@ from pathlib import Path
 
 from verify_pcm_capture import DIGITAL_CAPTURE_METHODS, MAX_VECTOR_FRAMES, MIN_EVIDENCE_FRAMES, digest_record
 
-DSD_RATES = (2_822_400, 5_644_800, 11_289_600, 22_579_200)
-FORMATS = ("dsd-msb", "dop24le", "dop32le", "native-dsd32be")
+DSD_RATES = (2_822_400, 5_644_800, 11_289_600, 22_579_200, 45_158_400)
+NATIVE_FORMATS = ("native-dsd32be", "native-dsd32le")
+FORMATS = ("dsd-msb", "dop24le", "dop32le", *NATIVE_FORMATS)
 TRANSPORTS = FORMATS[1:]
 DOP_BYTES = {"dop24le": 3, "dop32le": 4}
 DOP_MARKERS = (0x05, 0xFA)
@@ -27,9 +28,7 @@ EVIDENCE_SCHEMA = "WAVTAPE-DSD-EVIDENCE-1"
 def wire_frame_rate(dsd_rate, fmt):
     if dsd_rate not in DSD_RATES or fmt not in FORMATS:
         raise ValueError("unsupported DSD rate or capture format")
-    rate = dsd_rate // (32 if fmt == "native-dsd32be" else 16)
-    if fmt in DOP_BYTES and rate > 768_000:
-        raise ValueError("DoP carrier exceeds 768 kHz")
+    rate = dsd_rate // (32 if fmt in NATIVE_FORMATS else 16)
     return rate
 
 
@@ -87,9 +86,9 @@ class CaptureReader:
         self.next_marker = None
 
     def read(self):
-        sample_bytes = DOP_BYTES.get(self.fmt, 4 if self.fmt == "native-dsd32be" else 2)
+        sample_bytes = DOP_BYTES.get(self.fmt, 4 if self.fmt in NATIVE_FORMATS else 2)
         wire_frame_bytes = sample_bytes * self.channels
-        is_native = self.fmt == "native-dsd32be"
+        is_native = self.fmt in NATIVE_FORMATS
         frames = CANONICAL_BLOCK_FRAMES // 2 if is_native else CANONICAL_BLOCK_FRAMES
         data = self.stream.read(wire_frame_bytes * frames)
         if len(data) % wire_frame_bytes:
@@ -107,8 +106,11 @@ class CaptureReader:
                 for channel in range(self.channels):
                     start = i + 4 * channel
                     output = dest + 2 * channel
-                    decoded[output:output+2] = view[start:start+2]
-                    decoded[output+frame_bytes:output+frame_bytes+2] = view[start+2:start+4]
+                    word = view[start:start+4]
+                    if self.fmt == "native-dsd32le":
+                        word = bytes(word)[::-1]
+                    decoded[output:output+2] = word[:2]
+                    decoded[output+frame_bytes:output+frame_bytes+2] = word[2:]
                 dest += 2 * frame_bytes
                 self.frames += 2
             else:
@@ -247,7 +249,7 @@ def main():
     check.add_argument("--capture-format", choices=FORMATS, required=True)
     for stage in ("reference", "decoder", "outgoing", "capture"):
         sign.add_argument(stage, type=Path)
-    sign.add_argument("--source-format", choices=("dsf", "dff"), required=True)
+    sign.add_argument("--source-format", choices=("dsf", "dff", "dst"), required=True)
     sign.add_argument("--outgoing-format", choices=TRANSPORTS, required=True)
     sign.add_argument("--capture-format", choices=FORMATS, required=True)
     sign.add_argument("--capture-method", choices=DIGITAL_CAPTURE_METHODS, required=True)

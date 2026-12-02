@@ -142,11 +142,12 @@ class DsdCaptureTest(unittest.TestCase):
         self.assertFalse(output.exists())
         self.assertFalse(signature.exists())
 
-    def test_dop_rate_limit_and_native_rates_do_not_confuse_the_recording_rate(self):
+    def test_high_carrier_rates_do_not_confuse_the_recording_rate(self):
         self.assertEqual(capture.wire_frame_rate(11_289_600, "dop32le"), 705_600)
         self.assertEqual(capture.wire_frame_rate(22_579_200, "native-dsd32be"), 705_600)
-        with self.assertRaisesRegex(ValueError, "carrier"):
-            capture.wire_frame_rate(22_579_200, "dop24le")
+        self.assertEqual(capture.wire_frame_rate(22_579_200, "dop24le"), 1_411_200)
+        self.assertEqual(capture.wire_frame_rate(45_158_400, "native-dsd32le"), 1_411_200)
+        self.assertEqual(capture.wire_frame_rate(45_158_400, "dop32le"), 2_822_400)
 
 
 if __name__ == "__main__":

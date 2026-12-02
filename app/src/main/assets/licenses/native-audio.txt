@@ -11,3 +11,6 @@ libusb, rebuild the shared library with the app's CMake build, replace
 libwavtape_libusb.so for your ABI, and re-sign the APK for installation.
 You may modify the library and reverse engineer the application for
 debugging those modifications as allowed by the LGPL.
+
+DST decoder adapted from FFmpeg 8.0 (Peter Ross), LGPL-2.1-or-later.
+Corresponding source and replacement instructions are in docs/NATIVE_AUDIO_VERIFICATION.md.

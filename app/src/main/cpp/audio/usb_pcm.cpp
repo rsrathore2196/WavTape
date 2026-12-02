@@ -4,6 +4,7 @@
 #include <unistd.h>
 
 #include "usb_pcm_policy.h"
+#include "usb_dsd_profiles.h"
 
 #include <array>
 #include <chrono>
@@ -47,7 +48,7 @@ struct UsbConfig {
 
     bool fixedVolume() const { return feature == 0; }
     bool dop() const { return wireMode == 3 || wireMode == 4; }
-    bool nativeDsd() const { return wireMode == 8; }
+    bool nativeDsd() const { return wireMode == 8 || wireMode == 9; }
     bool uac2() const { return version == 2; }
     unsigned clockIndex() const { return uac2() ? (clock << 8) | control : output; }
     unsigned volumeIndex() const { return (feature << 8) | control; }
@@ -58,14 +59,13 @@ struct UsbConfig {
         return id(stream) && id(control) && id(alternate) && alternate > 0 && stream != control &&
             endpoint(output) && output < 128 && (feedback == 0 || (endpoint(feedback) && feedback >= 128)) &&
             (version == 1 || version == 2) && id(clock) && (!uac2() || clock > 0) &&
-            rate >= 8000 && rate <= 768000 && frameBytes >= 2 && frameBytes <= 128 &&
+            rate >= 8000 && rate <= (wireMode == 0 ? 768000 : 2822400) && frameBytes >= 2 && frameBytes <= 128 &&
             packetBytes >= frameBytes && packetBytes <= 3072 && interval >= 1 && interval <= 4 &&
             (feedback == 0 ? feedbackInterval == 0 : feedbackInterval >= 1 && feedbackInterval <= 12) &&
             id(feature) && (feature > 0 || allowFixedVolume) &&
             (wireMode == 0 || (dop() && frameBytes % wireMode == 0 && frameBytes / wireMode <= 2 &&
-                    (rate == 176400 || rate == 352800 || rate == 705600)) ||
-                (nativeDsd() && uac2() && alternate == 2 && frameBytes % 4 == 0 && frameBytes / 4 <= 2 &&
-                    (rate == 88200 || rate == 176400 || rate == 352800 || rate == 705600)));
+                    uac2()) ||
+                (nativeDsd() && uac2() && frameBytes % 4 == 0 && frameBytes / 4 <= 2));
     }
 };
 
@@ -182,6 +182,13 @@ public:
         return (verifiedMute_ << 16) | (verifiedVolume_ & 0xffff);
     }
 
+    int64_t volumeSnapshot(int state) const {
+        if (state < 0 || cfg.fixedVolume() || maximum_ <= minimum_) return -1;
+        return static_cast<int64_t>(state) |
+            (static_cast<int64_t>(static_cast<uint16_t>(minimum_)) << 17) |
+            (static_cast<int64_t>(static_cast<uint16_t>(maximum_)) << 33);
+    }
+
     void silenceBeforeRelease() {
         if (volumeChanged) writeMute(true);
     }
@@ -206,11 +213,10 @@ private:
         std::unique_ptr<libusb_config_descriptor, decltype(&libusb_free_config_descriptor)> config(raw, libusb_free_config_descriptor);
         libusb_device_descriptor deviceDescriptor{};
         require(libusb_get_device_descriptor(libusb_get_device(handle), &deviceDescriptor) == LIBUSB_SUCCESS);
-        // A documented DSD-specific alternate must never receive ordinary PCM
-        // or DoP. Its raw format requires this exact device and alternate.
-        const bool nativeDsdAlt = deviceDescriptor.idVendor == 0x2772 &&
-            deviceDescriptor.idProduct == 0x0230 && cfg.uac2() && cfg.alternate == 2;
-        require(cfg.nativeDsd() == nativeDsdAlt);
+        const auto profile = wavtape::usb::dsdProfile(deviceDescriptor.idVendor,
+            deviceDescriptor.idProduct, deviceDescriptor.bcdDevice);
+        require(profile.permits(cfg.alternate, cfg.wireMode, cfg.rate));
+        bool rawSibling = false;
         bool control = false;
         bool output = false;
         bool feedback = false;
@@ -225,8 +231,10 @@ private:
                 if (setting.bInterfaceClass != 1 || setting.bInterfaceProtocol != protocol) continue;
                 if (setting.bInterfaceNumber == cfg.control && setting.bInterfaceSubClass == 1 &&
                         setting.bAlternateSetting == 0) control = true;
-                if (setting.bInterfaceNumber != cfg.stream || setting.bInterfaceSubClass != 2 ||
-                        setting.bAlternateSetting != cfg.alternate) continue;
+                if (setting.bInterfaceNumber != cfg.stream || setting.bInterfaceSubClass != 2) continue;
+                if (setting.bAlternateSetting == profile.nativeAlternate) rawSibling = true;
+                if (setting.bAlternateSetting != cfg.alternate) continue;
+                require(wavtape::usb::verifyDsdWire(setting.extra, setting.extra_length, cfg.wireMode, cfg.frameBytes));
                 for (unsigned j = 0; j < setting.bNumEndpoints; ++j) {
                     const auto& ep = setting.endpoint[j];
                     if ((ep.bmAttributes & 3) != LIBUSB_TRANSFER_TYPE_ISOCHRONOUS) continue;
@@ -257,7 +265,7 @@ private:
         feedback = (feedback || (legacyFeedback && linkedFeedback == cfg.feedback)) &&
             (linkedFeedback == 0 || linkedFeedback == cfg.feedback);
         const auto requiredFrames = (static_cast<int64_t>(cfg.rate) * periodMicros + 999999) / 1000000;
-        require(control && output && requiredFrames * cfg.frameBytes <= cfg.packetBytes &&
+        require((!cfg.dop() || rawSibling) && control && output && requiredFrames * cfg.frameBytes <= cfg.packetBytes &&
             (cfg.feedback != 0 ? feedback && sync == 1 : sync == 2 || sync == 3));
     }
 
@@ -273,7 +281,7 @@ private:
         if (control(true, clockRecipient(), clockReadRequest(), 0x100, cfg.clockIndex(), data, size) != size)
             return -1;
         const auto rate = readUnsigned(data, size);
-        return rate <= 768000 ? static_cast<int>(rate) : -1;
+        return rate <= (cfg.wireMode == 0 ? 768000u : 2822400u) ? static_cast<int>(rate) : -1;
     }
 
     bool setClock(int rate) const {
@@ -559,6 +567,19 @@ public:
     int hardwareState() {
         std::lock_guard<std::mutex> lock(mutex_);
         return healthy_ && !stopping_ ? hardwareState_ : -1;
+    }
+
+    int64_t bufferSnapshot() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!healthy_ || stopping_) return -1;
+        const auto queued = queue_.size() / config_.frameBytes;
+        const auto capacity = (queue_.size() + queue_.available()) / config_.frameBytes;
+        return static_cast<int64_t>(capacity) << 32 | static_cast<int64_t>(queued);
+    }
+
+    int64_t volumeSnapshot() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return healthy_ && !stopping_ ? device_->volumeSnapshot(hardwareState_) : -1;
     }
 
     bool healthy(bool requireIntegrity) {
@@ -877,6 +898,14 @@ std::shared_ptr<Engine> session(jlong id) {
 }
 }  // namespace
 
+extern "C" JNIEXPORT jint JNICALL
+Java_com_example_playback_nativeaudio_UsbDsdProfiles_nativeProfile(
+    JNIEnv*, jobject, jint vendor, jint product, jint revision) {
+    if (vendor < 0 || vendor > 0xffff || product < 0 || product > 0xffff ||
+        revision < -1 || revision > 0xffff) return 0;
+    return static_cast<jint>(wavtape::usb::dsdProfile(vendor, product, revision).encoded());
+}
+
 extern "C" JNIEXPORT jlong JNICALL
 Java_com_example_playback_nativeaudio_UsbPcmTransport_nativeOpen(
     JNIEnv*, jobject, jint fd, jint stream, jint alternate, jint endpoint, jint feedback, jint version,
@@ -935,6 +964,18 @@ extern "C" JNIEXPORT jlong JNICALL
 Java_com_example_playback_nativeaudio_UsbPcmTransport_nativeDiscontinuities(JNIEnv*, jobject, jlong id) {
     const auto engine = session(id);
     return engine ? engine->discontinuities() : -1;
+}
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_example_playback_nativeaudio_UsbPcmTransport_nativeBufferSnapshot(JNIEnv*, jobject, jlong id) {
+    const auto engine = session(id);
+    return engine ? engine->bufferSnapshot() : -1;
+}
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_example_playback_nativeaudio_UsbPcmTransport_nativeVolumeSnapshot(JNIEnv*, jobject, jlong id) {
+    const auto engine = session(id);
+    return engine ? engine->volumeSnapshot() : -1;
 }
 
 extern "C" JNIEXPORT jint JNICALL

@@ -13,6 +13,7 @@ import android.media.AudioManager
 import android.os.Build
 import androidx.annotation.Keep
 import androidx.media3.common.C
+import com.example.playback.dsd.DsdWire
 import java.nio.ByteBuffer
 import java.util.Locale
 
@@ -29,7 +30,9 @@ internal class UsbPcmTransport private constructor(
     override val deviceName: String,
     private val deviceEvidenceDigest: String?,
     private val descriptorEvidenceDigest: String?,
+    private val fixedVolumeDevice: FixedUsbVolumeAuthorization.Device,
     val wireFormat: UsbWireFormat,
+    val dsdWire: DsdWire?,
     private val allowFixedVolume: Boolean,
     private val volumeMemory: UsbVolumeMemory.Session?,
     private val manager: UsbManager,
@@ -42,7 +45,6 @@ internal class UsbPcmTransport private constructor(
     override val encoding get() = profile.encoding
     val validBits get() = profile.validBits
     val fixedVolume get() = profile.volumeUnit == 0
-    val slotBytes get() = profile.bytesPerFrame / channelCount
 
     private var handle = 0L
     private var failed = false
@@ -54,7 +56,13 @@ internal class UsbPcmTransport private constructor(
             fd, profile.streamInterface, profile.alternate, profile.endpoint, profile.feedbackEndpoint,
             profile.protocol, profile.clockId, profile.controlInterface, sampleRate, profile.bytesPerFrame,
             profile.maxPacketBytes, profile.interval, profile.feedbackInterval, profile.volumeUnit,
-            allowFixedVolume, if (wireFormat == UsbWireFormat.DOP) slotBytes else wireFormat.nativeCode
+            allowFixedVolume, when (dsdWire) {
+                DsdWire.DOP_24 -> 3
+                DsdWire.DOP_32 -> 4
+                DsdWire.RAW_U32_BE -> 8
+                DsdWire.RAW_U32_LE -> 9
+                null -> 0
+            }
         )
         return handle != 0L
     }
@@ -72,7 +80,8 @@ internal class UsbPcmTransport private constructor(
         if (handle != 0L && !nativeFlush(handle)) failed = true
     }
 
-    override fun healthy(): Boolean = handle != 0L && !failed && nativeHealthy(handle)
+    override fun healthy(): Boolean = handle != 0L && !failed &&
+        (!fixedVolume || FixedUsbVolumeAuthorization.permits(fixedVolumeDevice) && connected()) && nativeHealthy(handle)
 
     internal fun connected(): Boolean = runCatching {
         manager.deviceList[address]?.deviceId == deviceId
@@ -81,6 +90,19 @@ internal class UsbPcmTransport private constructor(
     internal fun integrity(): Boolean = handle != 0L && !failed && nativeIntegrity(handle)
 
     internal fun discontinuities(): Long = if (handle == 0L) 0L else nativeDiscontinuities(handle).coerceAtLeast(0L)
+
+    internal fun bufferSnapshot(): Long = if (handle != 0L && !failed) nativeBufferSnapshot(handle) else -1L
+
+    internal fun hardwareVolumeFraction(): Float? {
+        if (handle == 0L || failed || fixedVolume) return null
+        val snapshot = nativeVolumeSnapshot(handle)
+        if (snapshot < 0L) return null
+        val minimum = (snapshot ushr 17).toShort().toInt()
+        val maximum = (snapshot ushr 33).toShort().toInt()
+        val gain = snapshot.toShort().toInt()
+        if (maximum <= minimum || gain !in minimum..maximum) return null
+        return if ((snapshot and 0x10000L) != 0L) 0f else (gain - minimum).toFloat() / (maximum - minimum)
+    }
 
     private var lastHardwareState = -1
     private var lastEvidence: PhysicalPcmEvidence? = null
@@ -100,15 +122,37 @@ internal class UsbPcmTransport private constructor(
             C.ENCODING_PCM_32BIT -> "s32le"
             else -> return null
         }
-        val transport = listOf("WAVTAPE-USB-CONFIG-1", descriptors, profile.protocol, profile.controlInterface,
-            profile.streamInterface, profile.alternate, profile.endpoint, profile.feedbackEndpoint, profile.clockId,
-            profile.interval, profile.feedbackInterval, profile.bytesPerFrame, profile.maxPacketBytes, profile.volumeUnit,
-            hardware).joinToString("\n", postfix = "\n")
+        val transport = evidenceTransport("WAVTAPE-USB-CONFIG-1", descriptors, hardware)
         lastEvidence = PhysicalPcmEvidenceStore.matching(PhysicalPcmConfiguration(
             device, PhysicalPcmEvidenceStore.sha256(Build.FINGERPRINT.toByteArray()), "native-usb",
             format, sampleRate, validBits, channelCount, PhysicalPcmEvidenceStore.sha256(transport.toByteArray())))
         return lastEvidence
     }
+
+    private var lastDsdKey: Triple<String, Int, Int>? = null
+    private var lastDsdEvidence: PhysicalDsdEvidence? = null
+
+    fun physicalDsdEvidence(source: String, dsdRate: Int): PhysicalDsdEvidence? {
+        val wire = dsdWire ?: return null
+        val device = deviceEvidenceDigest ?: return null
+        val descriptors = descriptorEvidenceDigest ?: return null
+        val hardware = if (handle != 0L && !failed) nativeHardwareState(handle) else -1
+        if (hardware !in 0..0xffff) return null
+        val key = Triple(source, dsdRate, hardware)
+        if (lastDsdKey == key) return lastDsdEvidence
+        lastDsdKey = key
+        val transport = evidenceTransport("WAVTAPE-USB-DSD-CONFIG-1", descriptors, hardware)
+        lastDsdEvidence = PhysicalPcmEvidenceStore.matchingDsd(PhysicalDsdConfiguration(device,
+            PhysicalPcmEvidenceStore.sha256(Build.FINGERPRINT.toByteArray()), source.lowercase(Locale.ROOT),
+            wire.evidenceName, dsdRate, sampleRate, channelCount, PhysicalPcmEvidenceStore.sha256(transport.toByteArray())))
+        return lastDsdEvidence
+    }
+
+    private fun evidenceTransport(schema: String, descriptors: String, hardware: Int) =
+        listOf(schema, descriptors, profile.protocol, profile.controlInterface, profile.streamInterface,
+            profile.alternate, profile.endpoint, profile.feedbackEndpoint, profile.clockId, profile.interval,
+            profile.feedbackInterval, profile.bytesPerFrame, profile.maxPacketBytes, profile.volumeUnit, hardware)
+            .joinToString("\n", postfix = "\n")
 
     override fun write(buffer: ByteBuffer): Int {
         if (handle == 0L || failed || !buffer.isDirect || buffer.remaining() % profile.bytesPerFrame != 0) return -1
@@ -124,13 +168,13 @@ internal class UsbPcmTransport private constructor(
 
     override fun playedFrames(): Long = if (handle != 0L) nativePlayedFrames(handle).coerceAtLeast(0L) else 0L
 
-    internal fun setHardwareVolume(level: Float, userInitiated: Boolean = false): Boolean {
+    internal fun setHardwareVolume(level: Float, userInitiated: Boolean = false, explicit: Boolean = userInitiated): Boolean {
         if (handle == 0L || failed || level !in 0f..1f) return false
-        if (fixedVolume) return nativeSetVolume(handle, level)
-        if (userInitiated) {
-            return nativeSetUserVolume(handle, level).also { accepted ->
-                if (accepted) volumeMemory?.remember(level)
-            }
+        if (fixedVolume) return FixedUsbVolumeAuthorization.permits(fixedVolumeDevice) && nativeSetVolume(handle, level)
+        if (explicit) {
+            val accepted = if (userInitiated) nativeSetUserVolume(handle, level) else nativeSetVolume(handle, level)
+            if (accepted) volumeMemory?.remember(level)
+            return accepted
         }
         // Automatic commands can attenuate or mute only. Keep the lower
         // remembered setting when reopening and never use it to increase gain.
@@ -160,6 +204,8 @@ internal class UsbPcmTransport private constructor(
     private external fun nativeIntegrity(handle: Long): Boolean
     private external fun nativeDiscontinuities(handle: Long): Long
     private external fun nativeHardwareState(handle: Long): Int
+    private external fun nativeVolumeSnapshot(handle: Long): Long
+    private external fun nativeBufferSnapshot(handle: Long): Long
     private external fun nativePlayedFrames(handle: Long): Long
     private external fun nativeWrite(handle: Long, buffer: ByteBuffer, offset: Int, count: Int): Int
     private external fun nativeClose(handle: Long)
@@ -185,7 +231,7 @@ internal class UsbPcmTransport private constructor(
             if (!supportsUsbHostOutput(output)) return false
             val manager = context.getSystemService(UsbManager::class.java) ?: return false
             val device = selectDevice(context, manager, output) ?: return false
-            UsbDsdProfiles.supportsDevice(device.vendorId, device.productId) && !manager.hasPermission(device)
+            UsbDsdProfiles.find(device.vendorId, device.productId).nativeAlternate > 0 && !manager.hasPermission(device)
         }.getOrDefault(false)
 
         fun open(
@@ -207,7 +253,7 @@ internal class UsbPcmTransport private constructor(
         fun openNativeDsd(
             context: Context, device: AudioDeviceInfo, dsdRate: Int, channels: Int, allowFixedVolume: Boolean = false
         ): UsbPcmTransport? = openWire(context, device, dsdRate, channels,
-            listOf(C.ENCODING_PCM_32BIT), 32, allowFixedVolume, UsbWireFormat.NATIVE_DSD_U32_BE)
+            listOf(C.ENCODING_PCM_32BIT), 32, allowFixedVolume, UsbWireFormat.NATIVE_DSD)
 
         private fun openWire(
             context: Context,
@@ -222,11 +268,7 @@ internal class UsbPcmTransport private constructor(
             if (!supportsUsbHostOutput(device) || channels !in 1..2 || sourceValidBits !in 1..32 || !available) return null
             val manager = context.getSystemService(UsbManager::class.java) ?: return null
             val usb = runCatching { selectDevice(context, manager, device) }.getOrNull() ?: return null
-            val knownDsdDevice = UsbDsdProfiles.supportsDevice(usb.vendorId, usb.productId)
-            val rate = if (wire == UsbWireFormat.PCM) sourceRate else {
-                UsbDsdProfiles.carrierRate(usb.vendorId, usb.productId, wire, sourceRate) ?: return null
-            }
-            if (rate !in 8_000..768_000) return null
+            if (wire != UsbWireFormat.PCM && UsbDsdProfiles.find(usb.vendorId, usb.productId).nativeAlternate == 0) return null
             if (!runCatching { manager.hasPermission(usb) }.getOrDefault(false)) {
                 requestOnceWhenVisible(context, manager, usb)
                 return null
@@ -242,10 +284,13 @@ internal class UsbPcmTransport private constructor(
                 )
                 if (read != 1) return null
                 val descriptors = connection.rawDescriptors ?: return null
-                val allowFixed = allowFixedVolume && systemAtUnity(context)
+                val dsdProfile = UsbDsdProfiles.find(descriptors, usb.vendorId, usb.productId)
+                val rate = if (wire == UsbWireFormat.PCM) sourceRate else dsdProfile.carrierRate(wire, sourceRate) ?: return null
+                val fixedClaim = fixedVolumeDevice(device, usb)
+                val allowFixed = allowFixedVolume && FixedUsbVolumeAuthorization.permits(fixedClaim) && systemAtUnity(context)
                 val profiles = UsbPcmDescriptors.find(
                     descriptors, active[0].toInt() and 255, rate, channels, encodings, sourceValidBits,
-                    allowFixed, wire, knownDsdDevice
+                    allowFixed, wire, dsdProfile
                 )
                 val serial = runCatching { usb.serialNumber }.getOrNull()
                 val identity = UsbVolumeMemory.deviceKey(usb.vendorId, usb.productId, serial)
@@ -256,8 +301,13 @@ internal class UsbPcmTransport private constructor(
                 for (profile in profiles.take(4)) {
                     val memory = if (identity == null || descriptorDigest == null || profile.volumeUnit == 0) null else
                         UsbVolumeMemory.load(context, identity, descriptorDigest, profile.controlInterface, profile.volumeUnit)
+                    val dsdWire = when (wire) {
+                        UsbWireFormat.PCM -> null
+                        UsbWireFormat.NATIVE_DSD -> dsdProfile.rawOrder ?: continue
+                        UsbWireFormat.DOP -> if (profile.bytesPerFrame / channels == 4) DsdWire.DOP_32 else DsdWire.DOP_24
+                    }
                     val output = UsbPcmTransport(connection, profile, rate, channels, name,
-                        identity.takeIf { PhysicalPcmEvidenceStore.hasTrustedRecords }, descriptorDigest, wire, allowFixed, memory,
+                        identity.takeIf { PhysicalPcmEvidenceStore.hasTrustedRecords }, descriptorDigest, fixedClaim, wire, dsdWire, allowFixed, memory,
                         manager, usb.deviceName, usb.deviceId)
                     if (output.startConnection()) {
                         opened = true
@@ -292,8 +342,9 @@ internal class UsbPcmTransport private constructor(
                 try {
                     val active = ByteArray(1)
                     if (connection.controlTransfer(0x80, 8, 0, 0, active, active.size, 100) != 1) return false
-                    val profile = UsbPcmDescriptors.find(connection.rawDescriptors ?: return false, active[0].toInt() and 0xff,
-                        rate, channels, encodings, bits, knownDsdDevice = UsbDsdProfiles.supportsDevice(usb.vendorId, usb.productId)).firstOrNull() ?: return false
+                    val descriptors = connection.rawDescriptors ?: return false
+                    val profile = UsbPcmDescriptors.find(descriptors, active[0].toInt() and 0xff,
+                        rate, channels, encodings, bits, dsdProfile = UsbDsdProfiles.find(descriptors, usb.vendorId, usb.productId)).firstOrNull() ?: return false
                     val request = if (profile.protocol == 2) 1 else 0x81
                     val target = profile.volumeUnit shl 8 or profile.controlInterface
                     val volume = ByteArray(2)
@@ -307,6 +358,16 @@ internal class UsbPcmTransport private constructor(
                 }
             }.getOrDefault(false)
         }
+
+        fun fixedVolumeDevice(context: Context, output: AudioDeviceInfo): FixedUsbVolumeAuthorization.Device? {
+            if (!supportsUsbHostOutput(output)) return null
+            val manager = context.getSystemService(UsbManager::class.java) ?: return null
+            return runCatching { selectDevice(context, manager, output)?.let { fixedVolumeDevice(output, it) } }.getOrNull()
+        }
+
+        private fun fixedVolumeDevice(output: AudioDeviceInfo, usb: UsbDevice) = FixedUsbVolumeAuthorization.Device(
+            output.id, output.address.orEmpty(), usb.deviceId, usb.deviceName, usb.vendorId, usb.productId, usb.version
+        )
 
         /** The Android route can use its mixer without an independent-driver grant
          * only after the user has explicitly authorized external volume control. */
@@ -330,9 +391,11 @@ internal class UsbPcmTransport private constructor(
                 try {
                     val active = ByteArray(1)
                     if (connection.controlTransfer(0x80, 8, 0, 0, active, active.size, 100) != 1) return emptyList()
-                    val profiles = UsbPcmDescriptors.readProfiles(connection.rawDescriptors ?: return emptyList(),
-                        active[0].toInt() and 255, channels, allowFixedVolume && systemAtUnity(context),
-                        knownDsdDevice = UsbDsdProfiles.supportsDevice(usb.vendorId, usb.productId))
+                    val descriptors = connection.rawDescriptors ?: return emptyList()
+                    val profiles = UsbPcmDescriptors.readProfiles(descriptors,
+                        active[0].toInt() and 255, channels, allowFixedVolume && FixedUsbVolumeAuthorization.permits(fixedVolumeDevice(output, usb)) &&
+                            systemAtUnity(context),
+                        dsdProfile = UsbDsdProfiles.find(descriptors, usb.vendorId, usb.productId))
                     val hostRates = listOf(preferredRate, 44_100, 48_000, 88_200, 96_000, 176_400, 192_000,
                         352_800, 384_000, 705_600, 768_000)
                     val clockRates = HashMap<Pair<Int, Int>, List<Int>>()

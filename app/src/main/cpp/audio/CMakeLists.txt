@@ -33,7 +33,13 @@ target_include_directories(wavtape_libusb
 target_link_libraries(wavtape_libusb PRIVATE log)
 target_link_options(wavtape_libusb PRIVATE "-Wl,-z,max-page-size=16384")
 
-add_library(wavtape_audio SHARED exclusive_pcm.cpp usb_pcm.cpp)
+add_library(wavtape_audio SHARED exclusive_pcm.cpp usb_pcm.cpp dsd_decimator_jni.cpp)
 target_compile_options(wavtape_audio PRIVATE -Wall -Wextra -fvisibility=hidden)
 target_link_libraries(wavtape_audio PRIVATE oboe wavtape_libusb log)
 target_link_options(wavtape_audio PRIVATE "-Wl,-z,max-page-size=16384" "-Wl,--exclude-libs,ALL")
+
+# The LGPL DST derivative is independently replaceable. Its corresponding
+# source and build instructions ship with the application repository.
+add_library(wavtape_dst SHARED dst_frame.cpp dst_jni.cpp)
+target_compile_options(wavtape_dst PRIVATE -Wall -Wextra -fvisibility=hidden)
+target_link_options(wavtape_dst PRIVATE "-Wl,-z,max-page-size=16384")

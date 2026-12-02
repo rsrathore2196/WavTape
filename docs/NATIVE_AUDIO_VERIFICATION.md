@@ -9,7 +9,7 @@ sdkmanager 'ndk;28.2.13676358' 'cmake;3.22.1'
 
 The build pins and checks the source archives for Oboe and libusb. The app ships
 libusb as a replaceable shared library and bundles its license with Oboe's
-license. Check both native libraries for every packaged ABI with
+license. Check all native libraries for every packaged ABI with
 `llvm-readelf -lW`. Each LOAD segment must have at least 16 KiB alignment.
 
 ## Controlled hardware tests
@@ -87,46 +87,80 @@ builds contain no lab trust key or physical attestations.
 
 ## USB volume and DSD
 
-Music & Playback has three controls for this path. DAC Compatibility Conversion
-defaults to on and attempts a compatible native PCM rate or precision when exact
-playback fails. DSD Output Mode defaults to Automatic. It tries documented
-Native DSD, then DoP, then filtered PCM when Bit-Perfect Mode is enabled. With
-Bit-Perfect Mode off, DSD uses PCM conversion. Allow Fixed-Volume USB DACs is off
-by default and requires confirmation that an external volume control is available.
-This permission is local and must be granted again on another installation.
-Fixed-volume output requires unity system volume. A fixed-volume DAC can deliver
-full-scale signal, so attenuate the external hardware before connecting it.
+Music & Playback retains Bit-Perfect Mode, DSD Output Mode, DAC Compatibility
+Conversion, and Allow Fixed-Volume USB DACs. Direct DSD and DoP require
+Bit-Perfect Mode. Automatic tries Native DSD, DoP, then PCM. DAC Compatibility
+Conversion defaults to on. Fixed-volume output is off by default and requires
+external attenuation, confirmation for the connected USB route, and unity
+Android media volume. Reconfirm after device reconnection or an app restart.
+A fixed-volume DAC can deliver full scale. Attenuate external equipment before
+connecting the DAC or the amplifier.
 
-USB hardware volume starts at or below −40 dB whenever a safe writable feature
-unit is present. Previously used volume may lower the initial gain. An increase
-through the player’s output volume slider is verified and ramped in DAC steps.
-System volume decreases still apply. A system volume increase alone cannot be
-attributed to a deliberate action on a specific DAC and does not raise USB
-hardware gain. Devices without a reliable USB identity do not persist volume.
+A writable USB feature unit starts at or below −40 dB and remembered gain can
+lower startup further. The player’s existing volume slider shows the independent
+DAC’s verified hardware gain when available. A focused app can apply deliberate
+system volume-key events to the same active hardware path. Other Android media
+volume changes can attenuate or mute. Unmute does not authorize a gain increase.
+An actual clock, gain or mute change invalidates configuration-specific evidence.
 
-The progressive source path accepts uncompressed mono/stereo DSF and DSDIFF
-at DSD64, DSD128, DSD256 and DSD512. Open a local DSD document from a file
-manager that declares its DSF, DFF or DSD audio type and grants WavTape read
-access. App file media items and approved direct streams use the same parser.
-Range support is required for efficient remote seeking. DST-compressed DSDIFF
-requires a DST decoder and is currently rejected.
-The PCM fallback uses filtered decimation to 88.2 kHz before the ordinary PCM sink.
-Streaming-provider eligibility and offline download formats are independent of
-these extractor capabilities.
+The progressive extractor accepts mono and stereo DSF and uncompressed DFF at
+DSD64 through DSD1024. DST-compressed DFF at DSD64 through DSD256 uses the native
+DST decoder and retains the original DSD payload. It supports the common
+single-segment coding mode and validates the optional original-DSD frame CRC
+defined by DSDIFF 1.5. Unrecognized coding modes fail before submitting that
+frame. Compressed seeks use sparse verified offsets as the file is read.
+A seek into an unread part starts at the nearest known frame interval and may
+need additional reading. Remote progress and seeking depend on the data source.
 
-Independent raw DSD and DoP are restricted to the documented Pro-Ject Pre Box
-S2 Digital USB profile (VID 2772, PID 0230 in hexadecimal). Raw DSD uses its UAC2
-alternate 2 with a big-endian 32-bit slot through DSD512. DoP uses a separate PCM
-alternate with 24-bit or 32-bit carriers through DSD256. Both require negotiated
-rates, valid descriptors, USB permission and a safe volume path. Unsupported
-hardware falls back to PCM. UAC3, USB SuperSpeed companion endpoints, implicit
-feedback, multi-input clock selectors and multichannel independent USB are
-outside the supported profiles. AAudio exclusive is attempted on verified wired
-outputs. Android mixer and AAudio cannot carry the app’s native DSD or DoP route.
+Open local files from a file manager that provides the DSF, DFF, or DSD audio
+type and grants WavTape read access. WavTape uses DSD container duration and
+recognized title, artist and album tags when available. It keeps the existing
+explicit document, queue and history flow. Device-wide MediaStore discovery,
+DSD album-art persistence and sample-exact filter preroll after seeks are
+outside this implementation. The decimator resets its history after a seek,
+compensates the filter delay and drains to the duration of the PCM conversion.
 
-Run the following tools only with independently captured digital data. The DSD
-tool checks exact canonical payloads, DoP marker continuity, channel order and
-frame count before signing an evidence record.
+The native two-stage FIR converter normally uses 88.2 kHz PCM. It can use
+176.4 or 352.8 kHz where the active route advertises those rates and its input
+supports them. All three use the same ultrasonic low-pass and headroom. The
+Kotlin implementation is the reference fallback. Decoder precision recovery
+requests suitable integer or float PCM from available FLAC and ALAC decoders.
+It tries a different eligible decoder once after measured precision reduction.
+Genuine 32-bit samples require a decoder that actually emits integer PCM.
+Media3’s internal float resampler is downstream of the app’s exact decoder
+boundary, so its convention does not establish decoder precision.
+
+### Direct USB profiles
+
+| Exact USB identity | Native packing and limit | DoP limit |
+| --- | --- | --- |
+| Pro-Ject Pre Box S2 Digital, `2772:0230` | UAC2 alternate 2, 32-bit BE, DSD512 | DSD256 on the corresponding alternate 1 |
+| Mola Mola Tambaqui, `20b1:3089` | UAC2 alternate 2, 32-bit BE, DSD256 | DSD256 on the corresponding alternate 1 |
+| Amanero Combo384, `16d0:071a`, firmware `0199` | UAC2 alternate 2, 32-bit LE, DSD128 | No profile |
+| Amanero Combo384, `16d0:071a`, firmware `019b` or `0203` | UAC2 alternate 2, 32-bit BE, DSD128 | No profile |
+
+These identities and word orders follow the Linux USB audio quirk table.
+The Mola Mola and Pro-Ject specifications document native DSD and DoP.
+The native driver and Kotlin descriptor parser use the same compatibility
+registry. Before writing, the driver reconfirms the active configuration,
+format descriptor, connected USB interface and carrier bandwidth. Unknown
+hardware uses the PCM path. For a paused and quiescent native device, the DSD
+sink can release the lease and replay only the known unplayed part of its
+bounded history. Frames with uncertain transfer completion are never replayed.
+
+No current direct profile enables a 1.4112 MHz or 2.8224 MHz carrier. DSD1024
+therefore uses PCM. UAC3, SuperSpeed companion endpoints, implicit feedback,
+multi-input clock selectors, and multichannel independent USB remain outside
+the supported profiles. AAudio and Android’s mixer retain their existing PCM
+paths, with exclusive or Android mixer evidence separate from physical capture.
+
+## Verifying a DSD configuration
+
+The app can load a signed `.dsd-evidence` file and companion `.sig` from
+`app/src/main/assets/pcm-evidence/` with the same trusted public DER key used
+for PCM. Use a distinct basename for each record. Generate or capture the
+reference, decoder, outgoing and independent digital traces. Compare their
+normalized payloads and sign using the lab’s offline key.
 
 ```sh
 python3 scripts/verify_dsd_capture.py generate reference.dsf \
@@ -135,10 +169,32 @@ python3 scripts/verify_dsd_capture.py compare --help
 python3 scripts/verify_dsd_capture.py attest --help
 ```
 
-DSD evidence is an external lab record. The runtime reports negotiated transport
-and currently clean transfers. Only matching trusted PCM evidence can produce
-a Physical Test Passed status in the app. No physical DSD evidence or production
-lab key is bundled. For each device, exercise pause, seek, USB permission,
-disconnect, fixed-volume consent, rate changes and DSD-to-PCM fallback. Capture
-the initial and post-seek digital payloads and include intervals around any
-transport interruption. Test vectors must be started explicitly in a safe setup.
+Use the USB configuration serialization above with the first line changed to
+`WAVTAPE-USB-DSD-CONFIG-1`. Raw descriptors bind the firmware revision and
+connected interfaces. The record also binds the source format, packing, DSD
+rate, carrier, channels, frame count and exact normalized hashes. Mute, unknown
+hardware gain, an interrupted stream or a mismatching route withdraws the
+historical test status. No lab public key or hardware evidence is bundled.
+These tools never play a signal. Physical release testing requires separately
+authorized digital capture for each profile and safe output attenuation.
+
+## DST decoder and repeatable host checks
+
+`libwavtape_dst.so` contains a derivative of the FFmpeg 8.0 DST decoder by
+Peter Ross, licensed under LGPL-2.1-or-later. It is separately linked. The
+corresponding source is in `app/src/main/cpp/audio/dst_frame.cpp`,
+`dst_frame.h`, and `dst_jni.cpp`. Build with the documented NDK and CMake.
+To test with a modified library, build the app from source or replace the
+ABI-specific `libwavtape_dst.so` in an unsigned APK and sign that test package
+with your own key.
+
+The FFmpeg FATE fixture `dst/dst-64fs44-2ch.dff` has SHA-256
+`29d305bd19731ce079324ed14ac17254f254115d7787b5646a943e367b238ed0`.
+Its complete byte-interleaved decoded DSD hashes to
+`ee40773c17776868b67c4690e9d7a0ea8b253bd11c44f876eaed85db6d231f0c`,
+checked against the independent Philips decoder. The extractor test checks
+the corresponding canonical payload, with and without the DSDIFF CRC chunks.
+The fixture stays outside the repository. The JNI tests use host builds of the
+actual decoder and decimator. To run those tests, set
+`WAVTAPE_DST_FATE_FIXTURE` to the fixture path and `WAVTAPE_DSD_NATIVE_TEST=1`,
+then set the Gradle test JVM’s `java.library.path` to the host JNI build.

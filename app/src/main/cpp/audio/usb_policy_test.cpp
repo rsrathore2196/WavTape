@@ -1,4 +1,5 @@
 #include "usb_pcm_policy.h"
+#include "usb_dsd_profiles.h"
 #include <array>
 #include <cassert>
 #include <cstdint>
@@ -7,6 +8,19 @@
 using namespace wavtape::usb;
 
 int main() {
+    constexpr auto project = wavtape::usb::dsdProfile(0x2772, 0x0230, 1);
+    constexpr auto mola = wavtape::usb::dsdProfile(0x20b1, 0x3089, 1);
+    constexpr auto amanero = wavtape::usb::dsdProfile(0x16d0, 0x071a, 0x199);
+    static_assert(project.permits(2, 8, 705600) && project.permits(1, 3, 705600));
+    static_assert(mola.permits(1, 4, 705600) && !mola.permits(2, 8, 705600));
+    static_assert(amanero.permits(2, 9, 176400) && !amanero.permits(2, 8, 176400));
+    static_assert(!wavtape::usb::dsdProfile(0x16d0, 0x071a, 0x198).permits(2, 0, 176400));
+    static_assert(!wavtape::usb::dsdProfile(0x1000, 0x1000, 0).permits(1, 4, 176400));
+    const uint8_t wireDescriptors[]{16,0x24,1,1,0,1,1,0,0,0,2,3,0,0,0,0, 6,0x24,2,1,4,32};
+    assert(wavtape::usb::verifyDsdWire(wireDescriptors, sizeof wireDescriptors, 9, 8));
+    assert(!wavtape::usb::verifyDsdWire(wireDescriptors, sizeof wireDescriptors, 3, 8));
+    assert(!wavtape::usb::verifyDsdWire(wireDescriptors, sizeof wireDescriptors - 1, 9, 8));
+
     for (const auto rate : {44100, 48000, 96000, 192000, 384000, 768000}) {
         PacketCadence hs(rate, 125);
         int frames = 0;

@@ -383,6 +383,8 @@ fun MusicPlaybackPage(
                 )
                 HorizontalDivider(color = dividerColor, thickness = 1.dp, modifier = Modifier.padding(vertical = 12.dp))
                 FixedVolumeUsbSetting(playerExperience.allowFixedVolumeUsbDacs) {
+                    if (it) com.example.playback.nativeaudio.FixedUsbVolumeAuthorization.confirm(settingsContext)
+                    else com.example.playback.nativeaudio.FixedUsbVolumeAuthorization.revoke()
                     com.example.data.local.OtherSettingsPreferences.setAllowFixedVolumeUsbDacs(settingsContext, it)
                 }
             }
@@ -414,6 +416,8 @@ private fun DsdOutputModeSetting(selected: DsdOutputMode, onSelect: (DsdOutputMo
         text = {
             Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()).selectableGroup(),
                 verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Native DSD and DoP require Bit-Perfect Mode and a compatible USB DAC.",
+                    color = colors.textMuted, fontSize = 11.sp)
                 DsdOutputMode.entries.forEach { mode ->
                     val checked = mode == selected
                     Row(
@@ -462,7 +466,7 @@ private fun FixedVolumeUsbSetting(enabled: Boolean, onChange: (Boolean) -> Unit)
     var confirming by remember { mutableStateOf(false) }
     PlaybackProcessingSettingRow(
         title = "Allow Fixed-Volume USB DACs",
-        description = "Requires an external amplifier or attenuator with its own volume control",
+        description = "Confirm with the DAC connected. Reconfirm after reconnecting. Requires external volume control.",
         checked = enabled,
         onCheckedChange = { requested ->
             if (requested) confirming = true else onChange(false)

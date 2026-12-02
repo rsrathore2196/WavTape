@@ -23,31 +23,7 @@ internal data class UsbPcmProfile(
     val maximumRate: Int = 0
 )
 
-internal enum class UsbWireFormat(val nativeCode: Int) {
-    PCM(0), DOP(0), NATIVE_DSD_U32_BE(8)
-}
-
-/** Only a known hardware profile may interpret a PCM carrier as DSD. */
-internal object UsbDsdProfiles {
-    fun supportsDevice(vendor: Int, product: Int): Boolean = vendor == 0x2772 && product == 0x0230
-
-    fun carrierRate(vendor: Int, product: Int, mode: UsbWireFormat, bitRate: Int): Int? {
-        if (!supportsDevice(vendor, product)) return null
-        return when (mode) {
-            UsbWireFormat.PCM -> null
-            UsbWireFormat.DOP -> when (bitRate) {
-                2_822_400, 5_644_800, 11_289_600 -> bitRate / 16
-                else -> null
-            }
-            // This model documents native DSD through DSD512. Its native
-            // USB alternate carries each channel in one big-endian U32 word.
-            UsbWireFormat.NATIVE_DSD_U32_BE -> when (bitRate) {
-                2_822_400, 5_644_800, 11_289_600, 22_579_200 -> bitRate / 32
-                else -> null
-            }
-        }
-    }
-}
+internal enum class UsbWireFormat { PCM, DOP, NATIVE_DSD }
 
 /** Parses only the active configuration. Unknown topology, implicit feedback and ambiguous routes fall back. */
 internal object UsbPcmDescriptors {
@@ -66,10 +42,11 @@ internal object UsbPcmDescriptors {
         sourceValidBits: Int,
         allowFixedVolume: Boolean = false,
         wire: UsbWireFormat = UsbWireFormat.PCM,
-        knownDsdDevice: Boolean = false
+        dsdProfile: UsbDsdProfiles.Profile? = null
     ): List<UsbPcmProfile> {
-        if (rate !in 8000..768000 || sourceValidBits !in 1..32) return emptyList()
-        return readProfiles(raw, configuration, channels, allowFixedVolume, wire, knownDsdDevice)
+        val maximumRate = if (wire == UsbWireFormat.PCM) 768_000 else 2_822_400
+        if (rate !in 8000..maximumRate || sourceValidBits !in 1..32) return emptyList()
+        return readProfiles(raw, configuration, channels, allowFixedVolume, wire, dsdProfile)
             .filter { it.validBits >= sourceValidBits && it.encoding in encodings && permitsRate(it, rate) }
             .sortedWith(compareBy<UsbPcmProfile>({ encodings.indexOf(it.encoding) }, { it.volumeUnit == 0 },
                 { it.validBits }, { it.alternate }))
@@ -85,10 +62,10 @@ internal object UsbPcmDescriptors {
         channels: Int,
         allowFixedVolume: Boolean = false,
         wire: UsbWireFormat = UsbWireFormat.PCM,
-        knownDsdDevice: Boolean = false
+        dsdProfile: UsbDsdProfiles.Profile? = null
     ): List<UsbPcmProfile> {
         if (raw.size !in 9..65535 || configuration !in 1..255 || channels !in 1..2 ||
-            (!knownDsdDevice && wire != UsbWireFormat.PCM)) return emptyList()
+            (dsdProfile == null && wire != UsbWireFormat.PCM)) return emptyList()
         val descriptors = configurationDescriptors(raw, configuration) ?: return emptyList()
         val interfaces = mutableListOf<UsbAudioInterface>()
         var current: UsbAudioInterface? = null
@@ -105,7 +82,7 @@ internal object UsbPcmDescriptors {
         if (associations.any { it.size < 8 || it[3] <= 0 || it[2] + it[3] > 256 }) return emptyList()
         return interfaces.asSequence()
             .filter { it.isAudio && it.subclass == 2 && it.alternate > 0 && it.protocol in listOf(0, 0x20) }
-            .mapNotNull { streamingProfile(it, interfaces, associations, channels, allowFixedVolume, wire, knownDsdDevice) }
+            .mapNotNull { streamingProfile(it, interfaces, associations, channels, allowFixedVolume, wire, dsdProfile) }
             .take(64)
             .toList()
     }
@@ -117,11 +94,14 @@ internal object UsbPcmDescriptors {
         channels: Int,
         allowFixedVolume: Boolean,
         wire: UsbWireFormat,
-        knownDsdDevice: Boolean
+        dsdProfile: UsbDsdProfiles.Profile?
     ): UsbPcmProfile? {
         val classTwo = streaming.protocol == 0x20
-        val native = classTwo && knownDsdDevice && streaming.alternate == 2
-        if ((wire == UsbWireFormat.NATIVE_DSD_U32_BE) != native) return null
+        val native = dsdProfile?.isRaw(streaming.alternate, classTwo) == true
+        if ((wire == UsbWireFormat.NATIVE_DSD) != native ||
+            native && dsdProfile?.rawOrder == null ||
+            wire == UsbWireFormat.DOP && (!classTwo || dsdProfile == null || streaming.alternate != dsdProfile.dopAlternate ||
+                interfaces.none { it.number == streaming.number && it.alternate == dsdProfile.nativeAlternate })) return null
         val descriptors = streaming.descriptors.filter { it.type == CLASS_INTERFACE }
         val general = descriptors.singleOrNull { it[2] == 1 } ?: return null
         val format = descriptors.singleOrNull { it[2] == 2 } ?: return null

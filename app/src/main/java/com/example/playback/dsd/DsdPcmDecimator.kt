@@ -1,5 +1,6 @@
 package com.example.playback.dsd
 
+import androidx.annotation.Keep
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.ConcurrentHashMap
@@ -13,15 +14,18 @@ import kotlin.math.sin
  * remaining noise before reducing to 88.2 kHz. Neither filter is used for
  * native DSD or DoP.
  */
-internal class DsdPcmDecimator(private val dsdRateHz: Int, private val channels: Int) {
+@Keep
+internal class DsdPcmDecimator(private val dsdRateHz: Int, private val channels: Int,
+    val outputRateHz: Int = 88_200, private val allowNative: Boolean = true) : AutoCloseable {
     init {
         require(DsdFormat.supportsRate(dsdRateHz))
-        require(channels in 1..8)
+        require(channels in 1..8 && outputRateHz in rates && outputRateHz <= dsdRateHz / 16)
     }
 
-    val outputRateHz: Int = OUTPUT_RATE
     val inputFrameBytes: Int = channels * 2
-    val maxDrainBytes: Int = (COMPENSATION_FRAMES + 1) * channels * 4
+    private val secondStageFactor = INTERMEDIATE_RATE / outputRateHz
+    private val compensationFrames = (55.5 / secondStageFactor + .5).toInt()
+    val maxDrainBytes: Int = (compensationFrames + 1) * channels * 4
 
     private val frameBytes = channels * 4
     private val carrierFramesPerPcm = DsdFormat.carrierRateHz(dsdRateHz) / outputRateHz
@@ -34,10 +38,12 @@ internal class DsdPcmDecimator(private val dsdRateHz: Int, private val channels:
     private var pcmWrite = 0
     private var bytePhase = 0
     private var pcmPhase = 0
-    private var warmup = COMPENSATION_FRAMES
+    private var warmup = compensationFrames
     private var inputFrames = 0L
     private var outputFrames = 0L
     private var ending = false
+    private var nativeHandle = 0L
+    private var backendSelected = false
 
     init { reset() }
 
@@ -55,6 +61,20 @@ internal class DsdPcmDecimator(private val dsdRateHz: Int, private val channels:
         check(!ending) { "Reset the DSD filter before processing after end of stream" }
         val length = input.remaining()
         require(output.remaining() >= maxOutputBytes(length))
+        if (!backendSelected) {
+            backendSelected = true
+            if (allowNative && input.isDirect && output.isDirect && nativeAvailable) {
+                nativeHandle = nativeOpen(channels, inputBytesPerStageFrame, secondStageFactor,
+                    compensationFrames, bitKernel, pcmKernel)
+            }
+        }
+        if (nativeHandle != 0L) {
+            val frames = length / inputFrameBytes
+            val written = runNative(input, frames, output)
+            inputFrames += frames
+            input.position(input.limit())
+            return written
+        }
         val sink = output.duplicate().order(ByteOrder.LITTLE_ENDIAN)
         val initial = sink.position()
         var position = input.position()
@@ -77,6 +97,13 @@ internal class DsdPcmDecimator(private val dsdRateHz: Int, private val channels:
     fun drain(output: ByteBuffer): Int {
         ending = true
         val expected = (inputFrames + carrierFramesPerPcm - 1) / carrierFramesPerPcm
+        if (nativeHandle != 0L) {
+            val start = output.position()
+            while (outputFrames < expected && output.remaining() >= frameBytes) {
+                runNative(null, carrierFramesPerPcm, output)
+            }
+            return output.position() - start
+        }
         val sink = output.duplicate().order(ByteOrder.LITTLE_ENDIAN)
         val initial = sink.position()
         while (outputFrames < expected && sink.remaining() >= frameBytes) {
@@ -94,11 +121,35 @@ internal class DsdPcmDecimator(private val dsdRateHz: Int, private val channels:
         pcmWrite = 0
         bytePhase = 0
         pcmPhase = 0
-        warmup = COMPENSATION_FRAMES
+        if (nativeHandle != 0L) nativeReset(nativeHandle)
+        warmup = compensationFrames
         inputFrames = 0
         outputFrames = 0
         ending = false
     }
+
+    private fun runNative(input: ByteBuffer?, frames: Int, output: ByteBuffer): Int {
+        val written = nativeProcess(nativeHandle, input, input?.position() ?: 0, frames, channels,
+            output, output.position(), output.remaining())
+        check(written >= 0 && written % frameBytes == 0)
+        output.position(output.position() + written)
+        outputFrames += written / frameBytes
+        return written
+    }
+
+    internal val usingNative: Boolean get() = nativeHandle != 0L
+
+    override fun close() {
+        if (nativeHandle != 0L) nativeClose(nativeHandle)
+        nativeHandle = 0L
+    }
+
+    private external fun nativeOpen(channels: Int, firstFactor: Int, secondFactor: Int, warmup: Int,
+        bitKernel: FloatArray, pcmKernel: FloatArray): Long
+    private external fun nativeProcess(handle: Long, input: ByteBuffer?, offset: Int, frames: Int, channels: Int,
+        output: ByteBuffer, position: Int, remaining: Int): Int
+    private external fun nativeReset(handle: Long)
+    private external fun nativeClose(handle: Long)
 
     private fun putBitByte(channel: Int, value: Byte) {
         val ring = bitHistory[channel]
@@ -121,7 +172,7 @@ internal class DsdPcmDecimator(private val dsdRateHz: Int, private val channels:
             history[pcmWrite + PCM_TAPS] = value
         }
         if (++pcmWrite == PCM_TAPS) pcmWrite = 0
-        if (++pcmPhase < SECOND_STAGE_FACTOR) return
+        if (++pcmPhase < secondStageFactor) return
         pcmPhase = 0
         if (warmup > 0) {
             warmup--
@@ -142,13 +193,11 @@ internal class DsdPcmDecimator(private val dsdRateHz: Int, private val channels:
 
     private companion object {
         const val INTERMEDIATE_RATE = 352_800
-        const val OUTPUT_RATE = 88_200
         const val FIRST_STAGE_PERIODS = 12
-        const val SECOND_STAGE_FACTOR = INTERMEDIATE_RATE / OUTPUT_RATE
         const val PCM_TAPS = 100
-        // (6 intermediate periods + 49.5 periods) / 4 rounds to 14 frames.
-        const val COMPENSATION_FRAMES = 14
         const val QUIET_BYTE: Byte = 0x69
+        val rates = listOf(88_200, 176_400, 352_800)
+        val nativeAvailable by lazy { runCatching { System.loadLibrary("wavtape_audio") }.isSuccess }
         val bitKernels = ConcurrentHashMap<Int, FloatArray>()
         val pcmKernel = lowPass(PCM_TAPS, 28_500, INTERMEDIATE_RATE).map(Double::toFloat).toFloatArray()
 

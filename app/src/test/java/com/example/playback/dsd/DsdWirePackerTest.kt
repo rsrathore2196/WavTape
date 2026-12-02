@@ -25,6 +25,14 @@ class DsdWirePackerTest {
         }
     }
 
+    @Test fun littleEndianNativeDsdReversesWordsWithoutChangingChannelIdentity() {
+        val packer = DsdWirePacker(2, DsdWire.RAW_U32_LE)
+        val input = ByteBuffer.wrap(byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8))
+        val output = ByteBuffer.allocate(8)
+        packer.pack(input, input, output)
+        assertArrayEquals(byteArrayOf(6, 5, 2, 1, 8, 7, 4, 3), output.array())
+    }
+
     @Test fun nativeDsdPacksChronologicalBytesWithoutSwappingChannels() {
         val packer = DsdWirePacker(2, DsdWire.RAW_U32_BE)
         val frames = ByteBuffer.wrap(byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8))

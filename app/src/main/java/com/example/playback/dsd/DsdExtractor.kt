@@ -35,7 +35,7 @@ internal class DsdExtractorsFactory(
 
 @UnstableApi
 internal class DsdExtractor(private val readTrailingTags: Boolean = false) : Extractor {
-    private enum class State { HEADER, DFF_CHUNKS, DSF_TAGS, AUDIO }
+    private enum class State { HEADER, DFF_CHUNKS, DSF_TAGS, AUDIO, DST }
     private enum class Container { DSF, DFF }
 
     private data class Audio(
@@ -76,6 +76,20 @@ internal class DsdExtractor(private val readTrailingTags: Boolean = false) : Ext
     private var properties: Properties? = null
     private var samples = ByteArray(0)
     private var ordered = ByteArray(0)
+    private var dst: DstAudio? = null
+
+    private class DstAudio(val end: Long, val frameCount: Int, val rate: Int, val channels: Int, firstByte: Long) {
+        val samplesPerFrame = rate / DstStreamIndex.FRAMES_PER_SECOND
+        val frameBytes = samplesPerFrame / 8 * channels
+        val decoder = DstDecoder(frameBytes + 1)
+        val index = DstStreamIndex(frameCount, firstByte)
+        val packet = ByteArray(frameBytes + 1)
+        val payload = ByteArray(frameBytes)
+        val header = ByteArray(12)
+        var frame = 0
+        var nextByte = firstByte
+        var hasCrc: Boolean? = null
+    }
 
     override fun sniff(input: ExtractorInput): Boolean {
         val probe = ByteArray(16)
@@ -100,6 +114,11 @@ internal class DsdExtractor(private val readTrailingTags: Boolean = false) : Ext
     override fun release() = Unit
 
     override fun seek(position: Long, timeUs: Long) {
+        dst?.let { stream ->
+            stream.frame = stream.index.frameAt(position)
+            stream.nextByte = stream.index.verifiedByteOffset(stream.frame)
+            return
+        }
         val current = audio ?: return
         if (position <= current.dataPosition) {
             nextFrame = 0
@@ -119,6 +138,7 @@ internal class DsdExtractor(private val readTrailingTags: Boolean = false) : Ext
             State.DFF_CHUNKS -> readDffChunk(input, seekPosition)
             State.DSF_TAGS -> readDsfTags(input, seekPosition)
             State.AUDIO -> readAudio(input, seekPosition)
+            State.DST -> readDst(input, seekPosition)
         }
     } catch (failure: EOFException) {
         throw ParserException.createForMalformedContainer("Truncated DSD container", failure)
@@ -215,8 +235,7 @@ internal class DsdExtractor(private val readTrailingTags: Boolean = false) : Ext
             "ID3 " -> if (size in 10..MAX_TAG_BYTES.toLong() && metadata == null) {
                 metadata = parseId3(readBytes(input, size.toInt()))
             }
-            "DST " -> throw ParserException.createForUnsupportedContainerFeature(
-                "DST-compressed DSDIFF requires a compatible DST decoder")
+            "DST " -> beginDst(input, end)
             "DSD " -> {
                 val p = requireNotNull(properties) { "Missing DSDIFF sound properties" }
                 require(p.compression == "DSD " && size > 0 && size % p.channels == 0L) {
@@ -262,7 +281,7 @@ internal class DsdExtractor(private val readTrailingTags: Boolean = false) : Ext
                     compression = id(bytes, first)
                     val nameSize = bytes[first + 4].toInt() and 255
                     require(size >= 5L + nameSize && size <= 6L + nameSize) { "Invalid DSDIFF compression name" }
-                    if (compression != "DSD ") {
+                    if (compression != "DSD " && compression != "DST ") {
                         throw ParserException.createForUnsupportedContainerFeature("Unsupported DSDIFF compression: $compression")
                     }
                 }
@@ -273,17 +292,86 @@ internal class DsdExtractor(private val readTrailingTags: Boolean = false) : Ext
         return Properties(rate, channels, requireNotNull(compression) { "Missing DSDIFF compression field" })
     }
 
+    private fun beginDst(input: ExtractorInput, end: Long) {
+        val p = requireNotNull(properties) { "Missing DST sound properties" }
+        require(p.compression == "DST " && end - input.position >= 18) { "Invalid DST sound data" }
+        if (p.rateHz !in setOf(2_822_400, 5_644_800, 11_289_600)) {
+            throw ParserException.createForUnsupportedContainerFeature("DST requires a supported DSD64–DSD256 rate")
+        }
+        val header = readBytes(input, 12)
+        require(id(header) == "FRTE" && bigLong(header, 4) == 6L) { "Missing DST frame information" }
+        val frameInfo = ByteBuffer.wrap(readBytes(input, 6))
+        val frameCount = frameInfo.int
+        require(frameCount > 0 && frameCount <= MAX_SECONDS * DstStreamIndex.FRAMES_PER_SECOND &&
+            frameInfo.short.toInt() == DstStreamIndex.FRAMES_PER_SECOND &&
+            frameCount <= (end - input.position) / 14L) { "Invalid DST frame count or frame rate" }
+        if (!DstDecoder.isAvailable) {
+            throw ParserException.createForUnsupportedContainerFeature("Native DST decoder unavailable")
+        }
+        val stream = DstAudio(end, frameCount, p.rateHz, p.channels, input.position)
+        dst = stream
+        emitFormat("DST", p.rateHz, p.channels, stream.frameBytes, stream.index)
+        state = State.DST
+    }
+
+    private fun readDst(input: ExtractorInput, seek: PositionHolder): Int {
+        val stream = checkNotNull(dst)
+        if (stream.frame == stream.frameCount) return Extractor.RESULT_END_OF_INPUT
+        if (input.position != stream.nextByte) return reposition(seek, stream.nextByte)
+        require(stream.end - stream.nextByte >= 14) { "Missing DST frame" }
+        stream.index.record(stream.frame, stream.nextByte)
+        input.readFully(stream.header, 0, 12)
+        val length = bigLong(stream.header, 4)
+        require(id(stream.header) == "DSTF" && length in 2L..stream.packet.size.toLong()) { "Invalid DST frame" }
+        endAt(input.position, length + (length and 1), stream.end)
+        input.readFully(stream.packet, 0, length.toInt())
+        if (length and 1L != 0L) input.skipFully(1)
+        var crc = -1L
+        if (stream.end - input.position >= 12) {
+            input.peekFully(stream.header, 0, 12)
+            input.resetPeekPosition()
+            if (id(stream.header) == "DSTC") {
+                require(bigLong(stream.header, 4) == 4L && stream.end - input.position >= 16) { "Invalid DST CRC chunk" }
+                input.skipFully(12)
+                crc = ByteBuffer.wrap(readBytes(input, 4)).int.toLong() and 0xffffffffL
+            }
+        }
+        val hasCrc = crc != -1L
+        require(stream.hasCrc == null || stream.hasCrc == hasCrc) { "Inconsistent DST frame CRC chunks" }
+        stream.hasCrc = hasCrc
+        require(if (stream.frame + 1 == stream.frameCount) input.position == stream.end
+            else stream.end - input.position >= 14) { "DST frame count disagrees with sound data" }
+        val decoded = stream.decoder.decode(stream.packet, length.toInt(), stream.channels, stream.samplesPerFrame, crc)
+            ?: throw ParserException.createForMalformedContainer("Invalid or unsupported DST frame or CRC", null)
+        var out = 0
+        for (frame in 0 until stream.frameBytes step stream.channels * 2) {
+            for (channel in 0 until stream.channels) {
+                stream.payload[out++] = decoded.get(frame + channel)
+                stream.payload[out++] = decoded.get(frame + stream.channels + channel)
+            }
+        }
+        track.sampleData(ParsableByteArray(stream.payload), out)
+        track.sampleMetadata(DstStreamIndex.timeUs(stream.frame), C.BUFFER_FLAG_KEY_FRAME, out, 0, null)
+        stream.frame++
+        stream.nextByte = input.position
+        return Extractor.RESULT_CONTINUE
+    }
+
+    private fun emitFormat(codec: String, rate: Int, channels: Int, maximum: Int, seekMap: SeekMap) {
+        track = output.track(0, C.TRACK_TYPE_AUDIO)
+        track.format(Format.Builder().setSampleMimeType(DsdFormat.MIME).setCodecs(codec)
+            .setSampleRate(rate).setChannelCount(channels).setMaxInputSize(maximum)
+            .setMetadata(metadata).build())
+        output.endTracks()
+        output.seekMap(seekMap)
+    }
+
     private fun beginAudio() {
         val stream = checkNotNull(audio)
         val maximum = if (stream.container == Container.DSF) stream.blockBytes * stream.channels else 8_192
         samples = ByteArray(maximum)
         ordered = ByteArray(maximum)
-        track = output.track(0, C.TRACK_TYPE_AUDIO)
-        track.format(Format.Builder().setSampleMimeType(DsdFormat.MIME).setCodecs(stream.container.name)
-            .setSampleRate(stream.rateHz).setChannelCount(stream.channels).setMaxInputSize(maximum)
-            .setMetadata(metadata).build())
-        output.endTracks()
-        output.seekMap(object : SeekMap {
+        emitFormat(stream.container.name, stream.rateHz, stream.channels, maximum, object : SeekMap {
             override fun isSeekable() = true
             override fun getDurationUs() = stream.durationUs
 

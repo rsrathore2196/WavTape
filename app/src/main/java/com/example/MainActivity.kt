@@ -93,6 +93,12 @@ class MainActivity : ComponentActivity() {
     @android.annotation.SuppressLint("RestrictedApi") // The framework override must delegate to inherited key handling.
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
         com.example.performance.BackgroundWorkCoordinator.interaction()
+        if (hasWindowFocus() && event.action == android.view.KeyEvent.ACTION_DOWN &&
+            event.flags and android.view.KeyEvent.FLAG_FROM_SYSTEM != 0 &&
+            event.keyCode in android.view.KeyEvent.KEYCODE_VOLUME_UP..android.view.KeyEvent.KEYCODE_VOLUME_DOWN &&
+            com.example.playback.nativeaudio.UsbVolumeIntent.stepHardware(event.keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP)) {
+            return true
+        }
         return super.dispatchKeyEvent(event)
     }
 
