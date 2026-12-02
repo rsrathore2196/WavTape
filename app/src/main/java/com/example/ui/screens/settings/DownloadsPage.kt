@@ -19,8 +19,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.downloads.*
 import com.example.ui.theme.LocalAppColors
-import com.example.ui.theme.tideglassInset
-import com.example.ui.theme.isTideglass
+import com.example.ui.theme.TideglassInsetSurface
 import kotlinx.coroutines.launch
 
 @Composable
@@ -54,7 +53,7 @@ fun DownloadsPage(modifier: Modifier = Modifier, store: OfflineDownloads = Offli
                 color = colors.textSecondary, modifier = Modifier.padding(top = 4.dp))
         }
         item {
-            Surface(shape = RoundedCornerShape(20.dp), color = remember(colors) { colors.tideglassInset(colors.cardBackground) },
+            TideglassInsetSurface(shape = RoundedCornerShape(20.dp), color = colors.cardBackground,
                 border = BorderStroke(1.dp, colors.cardBorder), modifier = Modifier.testTag("downloads_options_frame")) {
                 Column(Modifier.padding(16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -108,7 +107,7 @@ fun DownloadsPage(modifier: Modifier = Modifier, store: OfflineDownloads = Offli
 @Composable
 private fun DownloadedSongsCard(summary: DownloadSummary) {
     val colors = LocalAppColors.current
-    Surface(shape = RoundedCornerShape(20.dp), color = remember(colors) { colors.tideglassInset(colors.cardBackground) },
+    TideglassInsetSurface(shape = RoundedCornerShape(20.dp), color = colors.cardBackground,
         border = BorderStroke(1.dp, colors.cardBorder),
         modifier = Modifier.fillMaxWidth().testTag("downloaded_songs_summary")) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -133,9 +132,8 @@ private fun DownloadedSongsCard(summary: DownloadSummary) {
 @Composable
 private fun DownloadQualityCount(label: String, count: Int, tint: Color, modifier: Modifier) {
     val colors = LocalAppColors.current
-    Surface(modifier = modifier.fillMaxHeight(), shape = RoundedCornerShape(14.dp), color = remember(colors, tint) {
-        if (colors.isTideglass && tint != colors.primaryAccent) colors.tideglassInset() else tint.copy(alpha = .09f)
-    }) {
+    TideglassInsetSurface(modifier = modifier.fillMaxHeight(), shape = RoundedCornerShape(14.dp),
+        color = tint.copy(alpha = .09f), useInset = tint != colors.primaryAccent) {
         Column(Modifier.padding(horizontal = 10.dp, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(count.toString(), color = colors.textPrimary, style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold)

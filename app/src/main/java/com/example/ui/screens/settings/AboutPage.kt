@@ -59,6 +59,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.Color
 import com.example.ui.theme.contrastingContentColor
 import androidx.compose.ui.platform.LocalContext
@@ -73,7 +74,7 @@ import com.example.R
 import com.example.ui.components.AppBrandWordmark
 import com.example.ui.components.AppDynamicLogo
 import com.example.ui.theme.LocalAppColors
-import com.example.ui.theme.tideglassInset
+import com.example.ui.theme.tideglassInsetBrush
 import com.example.ui.theme.LiquidGlass
 import com.example.ui.theme.liquidGlassCard
 import com.example.ui.theme.liquidGlassPill
@@ -505,7 +506,7 @@ fun SupportDonationCard(
     var selectedPreset by remember { mutableStateOf("100") }
     var customAmount by remember { mutableStateOf("") }
 
-    val innerBg = remember(appColors) { appColors.tideglassInset() }
+    val innerBg = remember(appColors) { appColors.tideglassInsetBrush() ?: SolidColor(appColors.cardBackgroundElevated) }
     val innerBorder = appColors.cardBorder
 
     Box(

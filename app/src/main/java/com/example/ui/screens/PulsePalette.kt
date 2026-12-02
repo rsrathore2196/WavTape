@@ -5,13 +5,14 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.lerp
 import com.example.ui.theme.AppThemeColors
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.PresetGlassPalette
 import com.example.ui.theme.WavTapeGlassPalette
 import com.example.ui.theme.isTideglass
-import com.example.ui.theme.tideglassInset
+import com.example.ui.theme.tideglassInsetBrush
 
 @Immutable
 internal data class PulsePalette(
@@ -62,7 +63,9 @@ internal fun currentPulsePalette(): PulsePalette {
 }
 
 internal fun AppThemeColors.pulseInset(): Color = when {
-    isTideglass -> tideglassInset()
     glassPalette != null -> lerp(cardBackgroundElevated, glassPalette.primary, if (isDark) .11f else .08f)
     else -> cardBackgroundElevated
 }
+
+internal fun AppThemeColors.pulseInsetBrush(alpha: Float = 1f): Brush =
+    tideglassInsetBrush() ?: SolidColor(pulseInset().copy(alpha = alpha))

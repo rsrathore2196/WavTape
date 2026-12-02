@@ -2,6 +2,7 @@ package com.example
 
 import android.app.Application
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.material3.surfaceColorAtElevation
 import androidx.compose.ui.unit.dp
@@ -108,18 +109,27 @@ class ThemePaletteTest {
         }
     }
 
-    @Test fun tideglassInsetsGainAnOceanTintAtTheirExistingSurfaceTone() {
+    @Test fun tideglassInsetsBlendBlueAndTealBelowTheParentGlassTone() {
         variants().forEach { preset ->
             val colors = resolveAppThemeColors(preset.isDark, preset.toCustomThemeState())
-            listOf(colors.cardBackground, colors.cardBackgroundElevated).forEach { base ->
-                val inset = colors.tideglassInset(base)
-                if (preset.id == MaterialThemePresets.DEFAULT_ID) {
-                    assertNotEquals(base, inset)
-                    assertTrue(inset.blue - inset.red > base.blue - base.red)
-                    assertEquals(base.luminance(), inset.luminance(), .005f)
-                    assertTrue(contrast(colors.textPrimary, inset) >= 4.5f)
-                    assertTrue(contrast(colors.textSecondary, inset) >= 4.5f)
-                } else assertEquals(base, inset)
+            val inset = colors.tideglassInsetColors()
+            if (preset.id == MaterialThemePresets.DEFAULT_ID) {
+                val (blue, teal) = checkNotNull(inset)
+                assertTrue(blue.blue > blue.green)
+                assertTrue(teal.green > teal.blue)
+                assertTrue(blue.alpha in .9f..<1f && teal.alpha == blue.alpha)
+
+                val outer = colors.presetGlassTints(WavTapeGlassPalette)
+                for ((stop, parent) in listOf(blue to outer.primary, teal to outer.secondary)) {
+                    val visible = stop.compositeOver(parent)
+                    assertTrue("Inset shade for ${preset.isDark} must be darker than its parent", visible.luminance() < parent.luminance())
+                    assertTrue(contrast(colors.textPrimary, visible) >= 4.5f)
+                    assertTrue(contrast(colors.textSecondary, visible) >= 4.5f)
+                    assertTrue(contrast(colors.textMuted, visible) >= 4.5f)
+                }
+            } else {
+                assertNull(inset)
+                assertNull(colors.tideglassInsetBrush())
             }
         }
     }

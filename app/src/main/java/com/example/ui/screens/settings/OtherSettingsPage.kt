@@ -99,7 +99,8 @@ import com.example.data.cache.SmartCacheManager
 import com.example.data.local.OtherSettingsPreferences
 import kotlinx.coroutines.launch
 import com.example.ui.theme.LocalAppColors
-import com.example.ui.theme.tideglassInset
+import com.example.ui.theme.TideglassInsetSurface
+import com.example.ui.theme.tideglassInsetBrush
 import com.example.ui.theme.LiquidGlass
 import com.example.ui.theme.liquidGlassCard
 import com.example.ui.theme.liquidGlassPill
@@ -141,7 +142,6 @@ fun OtherSettingsPage(
     val appColors = LocalAppColors.current
     val cardBg = appColors.cardBackground
     val cardBorder = appColors.cardBorder
-    val inputBg = remember(appColors) { appColors.tideglassInset() }
     val accentColor = appColors.primaryAccent
     val dividerColor = appColors.dividerColor
     val isAccentWhite = accentColor == Color.White || (appColors.isAmoled && accentColor == Color.White) || ((0.299 * accentColor.red + 0.587 * accentColor.green + 0.114 * accentColor.blue) > 0.70f)
@@ -290,7 +290,7 @@ fun OtherSettingsPage(
                         val chipShape = RoundedCornerShape(14.dp)
                         OtherSettingsPreferences.PERFORMANCE_REFRESH_RATE_OPTIONS.forEach { rate ->
                             val selected = performanceSettings.refreshRateHz == rate
-                            Surface(
+                            TideglassInsetSurface(
                                 modifier = Modifier
                                     .weight(1f)
                                     .clip(chipShape)
@@ -299,7 +299,8 @@ fun OtherSettingsPage(
                                     })
                                     .testTag("refresh_rate_$rate"),
                                 shape = chipShape,
-                                color = if (selected) accentColor.copy(alpha = 0.18f) else inputBg,
+                                color = if (selected) accentColor.copy(alpha = 0.18f) else appColors.cardBackgroundElevated,
+                                useInset = !selected,
                                 border = BorderStroke(1.dp, if (selected) accentColor else cardBorder)
                             ) {
                                 Row(
@@ -357,9 +358,8 @@ fun OtherSettingsPage(
                 Spacer(modifier = Modifier.height(14.dp))
 
                 // Cache Usage Stat Box
-                Surface(
+                TideglassInsetSurface(
                     shape = RoundedCornerShape(12.dp),
-                    color = inputBg,
                     border = BorderStroke(1.dp, cardBorder),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -443,9 +443,8 @@ fun OtherSettingsPage(
                 Spacer(modifier = Modifier.height(12.dp))
 
                 // Smart Auto-Trim Toggle
-                Surface(
+                TideglassInsetSurface(
                     shape = RoundedCornerShape(12.dp),
-                    color = inputBg,
                     border = BorderStroke(1.dp, cardBorder),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -645,7 +644,6 @@ fun OtherSettingsPage(
             cardBorder = cardBorder,
             accentColor = accentColor,
             dividerColor = dividerColor,
-            inputBg = inputBg,
             isProxyEnabled = isProxyEnabled,
             optionsEnabled = savedProxy != null && !proxySaving,
             onProxyEnabledChange = {
@@ -773,7 +771,6 @@ private fun ProxySettingsCard(
     cardBorder: Color,
     accentColor: Color,
     dividerColor: Color,
-    inputBg: Color,
     isProxyEnabled: Boolean,
     optionsEnabled: Boolean,
     onProxyEnabledChange: (Boolean) -> Unit,
@@ -854,9 +851,10 @@ private fun ProxySettingsCard(
                 ) {
                     listOf("HTTP", "SOCKS5").forEach { type ->
                         val isSelected = proxyType.equals(type, ignoreCase = true)
-                        Surface(
+                        TideglassInsetSurface(
                             shape = RoundedCornerShape(8.dp),
-                            color = if (isSelected) accentColor.copy(alpha = 0.18f) else inputBg,
+                            color = if (isSelected) accentColor.copy(alpha = 0.18f) else appColors.cardBackgroundElevated,
+                            useInset = !isSelected,
                             border = BorderStroke(1.dp, if (isSelected) accentColor else cardBorder),
                             modifier = Modifier
                                 .weight(1f)
@@ -881,6 +879,13 @@ private fun ProxySettingsCard(
 
                 Spacer(modifier = Modifier.height(14.dp))
 
+                val fieldShape = RoundedCornerShape(10.dp)
+                val fieldBrush = remember(appColors, optionsEnabled) {
+                    if (optionsEnabled) appColors.tideglassInsetBrush() else null
+                }
+                val fieldColor = if (fieldBrush == null) appColors.cardBackgroundElevated else Color.Transparent
+                val fieldBackground = if (fieldBrush == null) Modifier else Modifier.background(fieldBrush, fieldShape)
+
                 // Proxy Host
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     SettingsOptionIcon(Icons.Default.Dns, size = 30.dp)
@@ -900,10 +905,10 @@ private fun ProxySettingsCard(
                     placeholder = { Text("127.0.0.1 or proxy.example.com", fontSize = 12.sp, color = appColors.textMuted) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-                    shape = RoundedCornerShape(10.dp),
+                    shape = fieldShape,
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = inputBg,
-                        unfocusedContainerColor = inputBg,
+                        focusedContainerColor = fieldColor,
+                        unfocusedContainerColor = fieldColor,
                         focusedBorderColor = accentColor,
                         unfocusedBorderColor = cardBorder,
                         focusedTextColor = appColors.textPrimary,
@@ -911,6 +916,7 @@ private fun ProxySettingsCard(
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .then(fieldBackground)
                         .testTag("input_proxy_host")
                 )
 
@@ -938,10 +944,10 @@ private fun ProxySettingsCard(
                         keyboardType = KeyboardType.Number,
                         imeAction = ImeAction.Done
                     ),
-                    shape = RoundedCornerShape(10.dp),
+                    shape = fieldShape,
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = inputBg,
-                        unfocusedContainerColor = inputBg,
+                        focusedContainerColor = fieldColor,
+                        unfocusedContainerColor = fieldColor,
                         focusedBorderColor = accentColor,
                         unfocusedBorderColor = cardBorder,
                         focusedTextColor = appColors.textPrimary,
@@ -949,6 +955,7 @@ private fun ProxySettingsCard(
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .then(fieldBackground)
                         .testTag("input_proxy_port")
                 )
 
@@ -1085,7 +1092,7 @@ internal fun CacheQuotaSlider(quotaBytes: Long, onQuotaSelected: (Long) -> Unit)
     var selection by remember(quotaBytes) {
         androidx.compose.runtime.mutableFloatStateOf((SmartCacheManager.normalizeQuota(quotaBytes) / megabyte).toFloat())
     }
-    Surface(shape = RoundedCornerShape(16.dp), color = remember(colors) { colors.tideglassInset() },
+    TideglassInsetSurface(shape = RoundedCornerShape(16.dp),
         border = BorderStroke(1.dp, colors.cardBorder)) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,

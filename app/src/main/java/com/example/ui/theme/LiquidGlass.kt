@@ -139,12 +139,11 @@ object LiquidGlass {
         val palette = colors.glassPalette
         if (palette != null) {
             val base = colors.cardBackground
-            val primaryStrength = if (colors.isDark) .17f else .11f
-            val secondaryStrength = if (colors.isDark) .06f else .035f
+            val tints = colors.presetGlassTints(palette)
             val opacity = if (colors.settingsSurface) translucency.coerceIn(.88f, .98f) else .94f
             return Brush.linearGradient(
-                0f to lerp(base, palette.primary, primaryStrength).copy(alpha = opacity),
-                .72f to lerp(base, palette.secondary, secondaryStrength).copy(alpha = opacity),
+                0f to tints.primary.copy(alpha = opacity),
+                .72f to tints.secondary.copy(alpha = opacity),
                 1f to base.copy(alpha = .98f)
             )
         }

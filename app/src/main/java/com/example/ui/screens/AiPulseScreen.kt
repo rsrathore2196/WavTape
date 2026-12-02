@@ -45,6 +45,7 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -74,7 +75,8 @@ import com.example.ui.theme.LiquidGlass
 import com.example.ui.theme.bouncyClickable
 import com.example.ui.theme.liquidGlassCard
 import com.example.ui.theme.presetGlassGlow
-import com.example.ui.theme.tideglassInset
+import com.example.ui.theme.tideglassInsetBrush
+import com.example.ui.theme.tideglassInsetColors
 import com.example.ui.util.rememberOptimizedImageRequest
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -328,7 +330,7 @@ private fun PulsePeriods(period: ListeningPeriod, onPeriod: (ListeningPeriod) ->
         with(density) { labelWidth.toDp() } + 14.dp
     }
     val shape = RoundedCornerShape(20.dp)
-    val surface = remember(colors) { colors.tideglassInset(colors.cardBackground) }
+    val surface = remember(colors) { colors.tideglassInsetBrush() ?: SolidColor(colors.cardBackground) }
     BoxWithConstraints(modifier.fillMaxWidth().clip(shape).background(surface)
         .border(1.dp, accent.copy(alpha = .23f), shape).padding(4.dp)) {
         val fits = maxWidth >= minimum * ListeningPeriod.entries.size + 12.dp
@@ -356,7 +358,7 @@ private fun PulseDiscoveryModes(mode: PulseMode, onMode: (PulseMode) -> Unit) {
     val colors = LocalAppColors.current
     val accent = readablePulseAccent()
     val palette = currentPulsePalette()
-    val inset = remember(colors) { colors.pulseInset() }
+    val inset = remember(colors) { colors.pulseInsetBrush() }
     val shape = RoundedCornerShape(14.dp)
     Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(7.dp)) {
         PulseMode.entries.chunked(2).forEach { options ->
@@ -508,7 +510,7 @@ private fun TasteEvolution(facts: PulseFacts, explanation: String?) {
 private fun PulseTrack(suggestion: PulseSuggestion, onPlay: () -> Unit) {
     val colors = LocalAppColors.current
     val track = suggestion.track
-    val inset = remember(colors) { colors.pulseInset() }
+    val inset = remember(colors) { colors.pulseInsetBrush() }
     Row(Modifier.fillMaxWidth().liquidGlassCard(colors, elevation = 1.dp, tintAccent = false)
         .bouncyClickable(targetScaleOnPress = .985f, indication = ripple(), onClick = onPlay)
         .testTag("pulse_track_${track.id}").padding(12.dp),
@@ -603,8 +605,9 @@ private fun readablePulseAccent(): Color {
     val background = colors.cardBackground
     return remember(colors, accent) {
         val tint = accent.copy(alpha = .22f).compositeOver(background)
-        val inset = colors.pulseInset()
-        LiquidGlass.contrastColor(accent, listOf(background, tint, inset, accent.copy(alpha = .17f).compositeOver(inset)),
+        val insets = colors.tideglassInsetColors()?.map { it.compositeOver(background) } ?: listOf(colors.pulseInset())
+        val highlighted = insets.map { accent.copy(alpha = .17f).compositeOver(it) }
+        LiquidGlass.contrastColor(accent, listOf(background, tint) + insets + highlighted,
             if (colors.highContrastTypography) 7f else 4.5f)
     }
 }
@@ -625,8 +628,8 @@ private fun PulseStat(value: String, label: String, modifier: Modifier = Modifie
     val colors = LocalAppColors.current
     val accent = readablePulseAccent()
     val shape = RoundedCornerShape(13.dp)
-    val inset = remember(colors) { colors.pulseInset() }
-    Column(modifier.clip(shape).background(inset.copy(alpha = .74f))
+    val inset = remember(colors) { colors.pulseInsetBrush(alpha = .74f) }
+    Column(modifier.clip(shape).background(inset)
         .border(1.dp, accent.copy(alpha = .18f), shape).padding(horizontal = 8.dp, vertical = 9.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(value, color = accent, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)

@@ -71,7 +71,7 @@ import androidx.compose.ui.unit.sp
 import com.example.data.local.BackupRestoreManager
 import com.example.data.local.MusicDatabase
 import com.example.ui.theme.LocalAppColors
-import com.example.ui.theme.tideglassInset
+import com.example.ui.theme.TideglassInsetSurface
 import com.example.ui.theme.LiquidGlass
 import com.example.ui.theme.liquidGlassCard
 import com.example.ui.theme.liquidGlassPill
@@ -95,7 +95,6 @@ fun BackupRestorePage(
     val appColors = LocalAppColors.current
     val cardBg = appColors.cardBackground
     val cardBorder = appColors.cardBorder
-    val inputBg = remember(appColors) { appColors.tideglassInset() }
     val accentColor = appColors.primaryAccent
     val isAccentWhite = accentColor == Color.White || (appColors.isAmoled && accentColor == Color.White) || ((0.299 * accentColor.red + 0.587 * accentColor.green + 0.114 * accentColor.blue) > 0.82f)
     val btnContainerColor = if (isAccentWhite) Color.White else accentColor
@@ -304,9 +303,8 @@ fun BackupRestorePage(
                 // Last backup details if available
                 lastBackupInfo?.let { info ->
                     Spacer(modifier = Modifier.height(12.dp))
-                    Surface(
+                    TideglassInsetSurface(
                         shape = RoundedCornerShape(10.dp),
-                        color = inputBg,
                         border = BorderStroke(1.dp, cardBorder),
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -435,9 +433,8 @@ fun BackupRestorePage(
 
                 Spacer(modifier = Modifier.height(14.dp))
 
-                Surface(
+                TideglassInsetSurface(
                     shape = RoundedCornerShape(10.dp),
-                    color = inputBg,
                     border = BorderStroke(1.dp, cardBorder),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -583,9 +580,8 @@ fun BackupRestorePage(
                     Spacer(modifier = Modifier.height(8.dp))
 
                     availableBackups.take(5).forEach { backup ->
-                        Surface(
+                        TideglassInsetSurface(
                             shape = RoundedCornerShape(10.dp),
-                            color = inputBg,
                             border = BorderStroke(1.dp, cardBorder),
                             modifier = Modifier
                                 .fillMaxWidth()
