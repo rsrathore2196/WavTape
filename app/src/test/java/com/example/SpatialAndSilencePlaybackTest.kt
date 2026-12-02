@@ -27,9 +27,12 @@ class SpatialAndSilencePlaybackTest {
     private fun pcm(encoding: Int = C.ENCODING_PCM_FLOAT, channels: Int = 2) = Format.Builder()
         .setSampleMimeType(MimeTypes.AUDIO_RAW).setSampleRate(48000).setChannelCount(channels)
         .setPcmEncoding(encoding).build()
+    @org.junit.Before fun unprocessedFixture() {
+        PsychoacousticAudioProcessor.settings.set(AudioEffectsState(isEnabled = false))
+    }
     @After fun reset() {
         PsychoacousticAudioProcessor.spatialEnabled = false
-        PsychoacousticAudioProcessor.settings.set(AudioEffectsState())
+        PsychoacousticAudioProcessor.settings.set(AudioEffectsState(isEnabled = false))
         AudioSignalPath.reset()
     }
 
@@ -288,7 +291,7 @@ class SpatialAndSilencePlaybackTest {
 
     @Test fun spatialAndSilenceProcessingReachAudioTrackTogetherAtBothOutputPrecisions() {
         for (precision in OutputPrecision.entries) for (spatial in listOf(false, true)) for (skip in listOf(false, true)) {
-            PsychoacousticAudioProcessor.settings.set(AudioEffectsState())
+            PsychoacousticAudioProcessor.settings.set(AudioEffectsState(isEnabled = false))
             PsychoacousticAudioProcessor.spatialEnabled = spatial
             val output = java.io.ByteArrayOutputStream()
             val tracks = mutableListOf<android.media.AudioTrack>()

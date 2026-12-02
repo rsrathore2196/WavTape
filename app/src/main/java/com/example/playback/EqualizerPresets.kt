@@ -55,8 +55,8 @@ data class EqPreset(
  */
 object EqualizerPresets {
     const val CUSTOM_NAME = "Custom"
-
-    val DEFAULT = EqPreset("Default", List(EQ_BAND_FREQS_HZ.size) { 0f })
+    const val FLAT_NAME = "Flat"
+    internal val FLAT = EqPreset(FLAT_NAME, List(EQ_BAND_FREQS_HZ.size) { 0f })
 
     val STUDIO_MASTER = EqPreset(
         "Studio Master",
@@ -118,7 +118,6 @@ object EqualizerPresets {
     )
 
     val ALL: List<EqPreset> = listOf(
-        DEFAULT,
         STUDIO_MASTER,
         ACOUSTIC,
         VOCAL_CLARITY,
@@ -138,7 +137,7 @@ object EqualizerPresets {
     fun byNameOrLegacy(name: String): EqPreset? {
         byName(name)?.let { return it }
         return when (name.trim().lowercase()) {
-            "flat" -> DEFAULT
+            "default", "flat" -> STUDIO_MASTER
             "crystal clarity" -> STUDIO_MASTER
             "bass booster", "bass boost", "deep sub" -> DEEP_BASS_CLEAN
             "bass reducer" -> VOCAL_CLARITY

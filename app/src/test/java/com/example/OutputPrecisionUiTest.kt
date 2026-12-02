@@ -4,6 +4,9 @@ import android.app.Application
 import android.content.Context
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -41,11 +44,18 @@ class OutputPrecisionUiTest {
         OtherSettingsPreferences.setCrossfade(context, true)
         OtherSettingsPreferences.setSpatialAudio(context, true)
         OtherSettingsPreferences.setSkipSilence(context, true)
+        var effects by mutableStateOf(AudioEffectsState())
         compose.setContent {
             MyApplicationTheme(customThemeState = ThemePresets.StudioNight.toCustomThemeState()) {
-                MusicPlaybackPage(AudioEffectsState(), true, {}, {}, {}, {})
+                MusicPlaybackPage(effects, true, {}, { effects = effects.copy(isEnabled = it) }, {}, {})
             }
         }
+        val equalizer = compose.onNodeWithTag("switch_equalizer_master").performScrollTo()
+        equalizer.assertIsOn()
+        compose.onNodeWithText("Studio Master").performScrollTo().assertIsDisplayed()
+        equalizer.performScrollTo().performClick().assertIsOff()
+        compose.onNodeWithText("ACTIVE PRESET · Flat").assertExists()
+        equalizer.performClick().assertIsOn()
         val switch = compose.onNodeWithTag("switch_bit_perfect")
         switch.performScrollTo().assertIsOff().performClick()
         compose.waitUntil(5_000L) { OtherSettingsPreferences.playerExperienceSettings(context).bitPerfect }

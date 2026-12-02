@@ -47,8 +47,9 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.C
-import com.example.playback.AudioEffectsManager
 import com.example.playback.AudioSignalPath
+import com.example.playback.EQ_BASS_BOOST_MAX_DB
+import com.example.playback.PsychoacousticAudioProcessor
 import com.example.playback.SignalPathState
 import com.example.performance.AppDispatchers
 import com.example.ui.theme.LocalAppColors
@@ -133,7 +134,7 @@ fun SignalPathPopupCard(state: SignalPathState, modifier: Modifier = Modifier, o
     val config = LocalConfiguration.current
     val landscape = config.orientation == Configuration.ORIENTATION_LANDSCAPE
     val wideLandscape = landscape && config.screenWidthDp >= 500
-    val effects by AudioEffectsManager.effectsState.collectAsStateWithLifecycle()
+    val effects = state.appliedEqualizer
     val height = if (landscape) (config.screenHeightDp - 24).coerceAtLeast(180).dp else (config.screenHeightDp - 48).coerceAtLeast(120).dp
     val maxCardWidth = if (landscape) (config.screenWidthDp * 0.88f).coerceIn(480f, 760f).dp else 320.dp
     val textColor = colors.textPrimary
@@ -222,19 +223,46 @@ fun SignalPathPopupCard(state: SignalPathState, modifier: Modifier = Modifier, o
         "Sample Rate" to rate(state.dspRateHz),
         "Gain" to when {
             !dspKnown -> "—"
-            state.eqActive -> String.format(Locale.ROOT, "%.1f dB (configured; automatic headroom)", effects.loudnessGainMb / 100.0)
+            state.eqActive && effects != null ->
+                String.format(Locale.ROOT, "%.1f dB (configured; automatic headroom)", effects.loudnessGainMb / 100.0)
             state.dspActive -> "Automatic headroom (not measured)"
             else -> "0.0 dB (bypassed)"
         },
         "Measured" to "Not measured",
-        "EQ Preset" to if (!dspKnown) "—" else if (state.eqActive) effects.selectedPreset else "Flat (bypassed)",
+        "EQ Preset" to when {
+            state.bitPerfectBypassActive -> "Bypassed (Bit Perfect)"
+            state.adaptiveOriginal -> "Bypassed (Adaptive Sound Original)"
+            effects?.isEnabled == false -> "${effects.activePreset} (Equalizer off)"
+            state.directApproved -> "Bypassed (direct PCM)"
+            !dspKnown || effects == null -> "—"
+            effects.adaptiveRender != null -> "WavTape AI Adaptive Sound"
+            !state.eqActive -> "${effects.selectedPreset} (no processing)"
+            else -> effects.selectedPreset
+        },
+        "EQ Bands" to when {
+            state.bitPerfectBypassActive || state.adaptiveOriginal -> "Bypassed"
+            !dspKnown || effects == null -> "—"
+            !effects.isEnabled -> "0.0 dB across all bands"
+            else -> effects.bands.joinToString(" • ") { band ->
+                val gain = if (PsychoacousticAudioProcessor.bandSupported(band.centerFreqHz, state.dspRateHz))
+                    band.displayLevelDb else "inactive"
+                "${band.displayFrequency} $gain"
+            }
+        },
+        "Bass Boost" to when {
+            state.bitPerfectBypassActive || state.adaptiveOriginal -> "Bypassed"
+            !dspKnown || effects == null -> "—"
+            !effects.isEnabled -> "0.00 dB (Equalizer off)"
+            else -> String.format(Locale.ROOT, "%.2f dB (configured)", effects.bassBoostStrength / 1000.0 * EQ_BASS_BOOST_MAX_DB)
+        },
         "Stereo Expand" to when {
             !dspKnown || state.decoderChannels <= 0 -> "—"
-            state.eqActive && !state.spatialActive && state.decoderChannels == 2 ->
+            effects?.isEnabled == true && !state.spatialActive && state.decoderChannels == 2 ->
                 "${100 + effects.virtualizerStrength.coerceIn(0, 1000) * 30 / 1000}% (configured)"
             else -> "100% (bypassed)"
         },
-        "Effects" to if (!dspKnown) "—" else listOfNotNull("Equalizer".takeIf { state.eqActive }, "Spatial Audio".takeIf { state.spatialActive },
+        "Effects" to if (!dspKnown) "—" else listOfNotNull("Equalizer".takeIf { state.eqActive }, "Crystal Clarity".takeIf { state.clarityEnabled },
+            "Spatial Audio".takeIf { state.spatialActive },
             "Skip Silence".takeIf { state.skipSilenceActive }).joinToString(" + ").ifBlank { "Bypassed" },
         "Tempo" to if (dspKnown) String.format(Locale.ROOT, "%.2f× • pitch %.2f×", state.playbackSpeed, state.pitch) else "—",
         "Buffers" to buffer,
@@ -445,30 +473,7 @@ fun SignalPathPopupCard(state: SignalPathState, modifier: Modifier = Modifier, o
                                         state.outputEncoding == C.ENCODING_PCM_24BIT -> "Exact 24-bit packing"
                                     else -> "${encoding(state.decoderEncoding)} → ${encoding(state.outputEncoding)}"
                                 }))
-                            val buffer = if (state.bufferSizeFrames > 0 && state.outputRateHz > 0)
-                                "${state.bufferSizeFrames * 1000L / state.outputRateHz} ms, ${state.bufferSizeFrames} frames" +
-                                    if (state.bufferCapacityFrames > 0) " (capacity ${state.bufferCapacityFrames})" else "" else "—"
-                            stage(3, "DSP", Icons.Rounded.GraphicEq, listOf(
-                                "PCM Format" to encoding(state.dspEncoding), "Sample Rate" to rate(state.dspRateHz),
-                                "Gain" to when {
-                                    !dspKnown -> "—"
-                                    state.eqActive -> String.format(Locale.ROOT, "%.1f dB (configured; automatic headroom)", effects.loudnessGainMb / 100.0)
-                                    state.dspActive -> "Automatic headroom (not measured)"
-                                    else -> "0.0 dB (bypassed)"
-                                },
-                                "Measured" to "Not measured",
-                                "EQ Preset" to if (!dspKnown) "—" else if (state.eqActive) effects.selectedPreset else "Flat (bypassed)",
-                                "Stereo Expand" to when {
-                                    !dspKnown || state.decoderChannels <= 0 -> "—"
-                                    state.eqActive && !state.spatialActive && state.decoderChannels == 2 ->
-                                        "${100 + effects.virtualizerStrength.coerceIn(0, 1000) * 30 / 1000}% (configured)"
-                                    else -> "100% (bypassed)"
-                                },
-                                "Effects" to if (!dspKnown) "—" else listOfNotNull("Equalizer".takeIf { state.eqActive }, "Spatial Audio".takeIf { state.spatialActive },
-                                    "Skip Silence".takeIf { state.skipSilenceActive }).joinToString(" + ").ifBlank { "Bypassed" },
-                                "Tempo" to if (dspKnown) String.format(Locale.ROOT, "%.2f× • pitch %.2f×", state.playbackSpeed, state.pitch) else "—",
-                                "Buffers" to buffer, "Output API" to if (outputKnown) "AudioTrack" else "—",
-                                "Bit-exact" to "$bitPerfectMode • $bitExactStatus"))
+                            stage(3, "DSP", Icons.Rounded.GraphicEq, dspRows)
                             stage(4, "OUTPUT DEVICE", Icons.AutoMirrored.Rounded.VolumeUp, listOf(
                                 "Device Name" to if (state.outputRouteVerified) state.outputDevice.ifBlank { "—" } else "—",
                                 "Route" to if (state.outputRouteVerified) state.outputType else "—",

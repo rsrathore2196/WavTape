@@ -78,7 +78,7 @@ data class PlayerUiState(
     val selectedQuality: AudioQuality = AudioQuality.EXTREME_320,
     val qualityBadge: String = "HD • 320 kbps",
     val errorMessage: String? = null,
-    val equalizerPreset: String = "Crystal Clarity",
+    val equalizerPreset: String = EqualizerPresets.STUDIO_MASTER.name,
     val isAutoplayEnabled: Boolean = true,
     val isInfiniteRadio: Boolean = false,
     val nextRecommendedTrack: MusicTrack? = null,

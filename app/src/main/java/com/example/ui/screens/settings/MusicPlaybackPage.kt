@@ -156,7 +156,7 @@ fun MusicPlaybackPage(
                 Spacer(modifier = Modifier.height(14.dp))
 
                 Text(
-                    text = "ACTIVE PRESET",
+                    text = if (effectsState.isEnabled) "ACTIVE PRESET" else "ACTIVE PRESET · ${effectsState.activePreset}",
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = 0.8.sp,
@@ -170,7 +170,7 @@ fun MusicPlaybackPage(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     presets.forEach { preset ->
-                        val isSelected = effectsState.selectedPreset.equals(preset, ignoreCase = true)
+                        val isSelected = effectsState.isEnabled && effectsState.selectedPreset.equals(preset, ignoreCase = true)
                         Box(
                             modifier = Modifier
                                 .liquidGlassPill(

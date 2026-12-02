@@ -119,6 +119,7 @@ class SignalPathUiTest {
         mode.assertTextEquals("Bit-exact: Mode on (waiting for the audio path) • App bypassed • system mixing not verified")
         compose.runOnIdle { AudioSignalPath.update { it.copy(bitPerfectBypassActive = true) } }
         mode.assertTextEquals("Bit-exact: Mode on • App bypassed • system mixing not verified")
+        compose.onNodeWithTag("pipeline_3_EQ Preset").performScrollTo().assertTextEquals("EQ Preset: Bypassed (Bit Perfect)")
         compose.onNodeWithTag("pipeline_2_Quality").performScrollTo().assertTextEquals("Quality: Matched at AudioTrack")
         compose.onNodeWithTag("pipeline_1_Format").performScrollTo().assertTextEquals("Format: 32-bit float PCM")
         compose.onNodeWithTag("pipeline_1_Sample Rate").performScrollTo().assertTextEquals("Sample Rate: 96.0 kHz")
@@ -135,6 +136,37 @@ class SignalPathUiTest {
         mode.performScrollTo().assertTextEquals("Bit-exact: Mode off (restoring playback processing) • Verified direct PCM • DSP bypassed")
         compose.runOnIdle { AudioSignalPath.update { it.copy(bitPerfect = false, directApproved = false, outputRouteVerified = false) } }
         mode.performScrollTo().assertTextEquals("Bit-exact: Mode off (restoring playback processing) • Output route unverified")
+    }
+
+    @Test fun dspShowsAppliedStudioMasterGainsAndMarksUnsupportedBands() {
+        AudioSignalPath.update { playing().copy(dspRateHz = 32_000,
+            appliedEqualizer = AudioEffectsState(), eqActive = true, dspActive = true) }
+        showBadge()
+        compose.onNodeWithText("OPUS • 160 kbps").performClick()
+        compose.onNodeWithTag("pipeline_3_EQ Preset").performScrollTo().assertTextEquals("EQ Preset: Studio Master")
+        val bands = compose.onNodeWithTag("pipeline_3_EQ Bands").performScrollTo()
+        bands.assertTextContains("25Hz +2.6 dB", substring = true)
+        bands.assertTextContains("250Hz -2.6 dB", substring = true)
+        bands.assertTextContains("16kHz inactive", substring = true)
+        compose.onNodeWithTag("pipeline_3_Bass Boost").performScrollTo()
+            .assertTextEquals("Bass Boost: 0.00 dB (configured)")
+        compose.runOnIdle { AudioSignalPath.update {
+            it.copy(appliedEqualizer = AudioEffectsState(isEnabled = false), eqActive = false, dspActive = false)
+        } }
+        compose.onNodeWithTag("pipeline_3_EQ Preset").performScrollTo()
+            .assertTextEquals("EQ Preset: Flat (Equalizer off)")
+        compose.onNodeWithTag("pipeline_3_EQ Bands").performScrollTo()
+            .assertTextEquals("EQ Bands: 0.0 dB across all bands")
+        compose.runOnIdle { AudioSignalPath.update {
+            it.copy(appliedEqualizer = null, adaptiveOriginal = true, eqActive = false, dspActive = false)
+        } }
+        compose.onNodeWithTag("pipeline_3_EQ Preset").performScrollTo()
+            .assertTextEquals("EQ Preset: Bypassed (Adaptive Sound Original)")
+        compose.runOnIdle { AudioSignalPath.update {
+            it.copy(bitPerfectRequested = true, bitPerfectBypassActive = true,
+                appliedEqualizer = null, adaptiveOriginal = false, eqActive = false, dspActive = false)
+        } }
+        compose.onNodeWithTag("pipeline_3_EQ Bands").performScrollTo().assertTextEquals("EQ Bands: Bypassed")
     }
 
     @Test fun oldTrackOrUnverifiedFallbackCannotProduceLosslessBadges() {

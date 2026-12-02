@@ -34,8 +34,11 @@ class OutputPrecisionPlaybackTest {
         bands = listOf(60, 230, 910, 3600, 14000).mapIndexed { index, frequency ->
             BandState(index.toShort(), frequency, if (index == 2) 600 else 0)
         })
+    @org.junit.Before fun unprocessedFixture() {
+        PsychoacousticAudioProcessor.settings.set(AudioEffectsState(isEnabled = false))
+    }
     @After fun reset() {
-        PsychoacousticAudioProcessor.settings.set(AudioEffectsState())
+        PsychoacousticAudioProcessor.settings.set(AudioEffectsState(isEnabled = false))
         PsychoacousticAudioProcessor.spatialEnabled = false
         AudioSignalPath.reset()
         AdaptiveAudioInput.select(null, null)
@@ -178,21 +181,25 @@ class OutputPrecisionPlaybackTest {
         var enabled = false
         val first = Probe()
         val replacements = mutableListOf<Probe>()
-        val effects = midBoost()
+        val effects = AudioEffectsState()
         PsychoacousticAudioProcessor.settings.set(effects)
         PsychoacousticAudioProcessor.spatialEnabled = true
-        val sink = BitPerfectAudioSink(app, first.sink, floatRouteSupported = { true }, bitPerfectRequested = { enabled }) {
+        val sink = BitPerfectAudioSink(app, first.sink, floatRouteSupported = { true },
+            bitPerfectRequested = { enabled }, reportSignalPath = true) {
             _, _ -> Probe().also(replacements::add).sink
         }
         try {
             sink.configure(format(C.ENCODING_PCM_16BIT), 0, null)
             sink.play()
             val original = shorts(700, -1500, 1700, -900)
+            val originalBytes = ByteArray(original.remaining()).also { original.duplicate().get(it) }
             first.partial = true
             assertFalse(sink.handleBuffer(original, 0, 1))
             enabled = true
             assertTrue(sink.handleBuffer(original, 0, 1))
             assertEquals(8, first.data.size)
+            assertFalse(originalBytes.contentEquals(first.data.toByteArray()))
+            assertEquals("Studio Master", AudioSignalPath.state.value.appliedEqualizer?.selectedPreset)
             assertTrue(replacements.isEmpty())
 
             val raw = shorts(1024, -4096, 32767, -32768)
@@ -210,6 +217,9 @@ class OutputPrecisionPlaybackTest {
             assertFalse(bypassed.skipSilence)
             assertEquals(PlaybackParameters.DEFAULT, bypassed.parameters)
             assertSame(effects, PsychoacousticAudioProcessor.settings.get())
+            assertNull(AudioSignalPath.state.value.appliedEqualizer)
+            assertFalse(AudioSignalPath.state.value.dspActive)
+            assertTrue(AudioSignalPath.state.value.bitPerfectBypassActive)
 
             enabled = false
             assertTrue(sink.handleBuffer(shorts(1024, -4096, 32767, -32768), 84, 1))
@@ -217,7 +227,48 @@ class OutputPrecisionPlaybackTest {
             assertTrue(restored.skipSilence)
             assertEquals(speed, restored.parameters)
             assertFalse(unaltered.contentEquals(restored.data.toByteArray()))
+            assertFalse(AudioSignalPath.state.value.bitPerfectBypassActive)
+            assertEquals(effects.bands, AudioSignalPath.state.value.appliedEqualizer?.bands)
+            sink.flush()
+            assertNull(AudioSignalPath.state.value.appliedEqualizer)
+            assertTrue(sink.handleBuffer(shorts(1024, -4096), 0, 1))
+            assertEquals(effects.bands, AudioSignalPath.state.value.appliedEqualizer?.bands)
+            sink.reset()
+            assertNull(AudioSignalPath.state.value.appliedEqualizer)
+            assertEquals(0, AudioSignalPath.state.value.dspRateHz)
         } finally { sink.release() }
+    }
+
+    @Test fun disabledEqualizerFeedsExactFlatPcmAndKeepsTheSelectedCurve() {
+        val previous = AudioEffectsManager.manualConfiguration()
+        val output = Probe()
+        val sink = BitPerfectAudioSink(app, output.sink, reportSignalPath = true)
+        try {
+            AudioEffectsManager.restoreConfiguration(AudioEffectsState())
+            AudioEffectsManager.applyPreset("Rock")
+            val configured = AudioEffectsManager.manualConfiguration()
+            AudioEffectsManager.setEnabled(false)
+            val flat = AudioEffectsManager.effectsState.value
+            PsychoacousticAudioProcessor.settings.set(flat)
+            assertEquals("Flat", flat.selectedPreset)
+            assertTrue(flat.bands.all { it.levelMb == 0.toShort() })
+            sink.configure(format(C.ENCODING_PCM_16BIT), 0, null)
+            val pcm = shorts(1024, -4096, 32767, -32768)
+            val expected = ByteArray(pcm.remaining()).also { pcm.duplicate().get(it) }
+            assertTrue(sink.handleBuffer(pcm, 0, 1))
+            assertArrayEquals(expected, output.data.toByteArray())
+            val path = AudioSignalPath.state.value
+            assertEquals(flat.bands, path.appliedEqualizer?.bands)
+            assertEquals("Flat", path.appliedEqualizer?.selectedPreset)
+            assertFalse(path.eqActive)
+            assertFalse(path.bitPerfectBypassActive)
+            AudioEffectsManager.setEnabled(true)
+            assertEquals("Rock", AudioEffectsManager.effectsState.value.selectedPreset)
+            assertEquals(configured.bands, AudioEffectsManager.effectsState.value.bands)
+        } finally {
+            sink.release()
+            AudioEffectsManager.restoreConfiguration(previous)
+        }
     }
 
     @Test fun bitPerfectSharedFallbackKeepsNativeRateAndUsesExactFloatFor24BitOnCapableRoutes() {
@@ -394,10 +445,11 @@ class OutputPrecisionPlaybackTest {
     }
 
     @Test fun enablingEqDrainsNativePcmThenProcessesItWithoutChangingPrecisionOrVolume() {
-        PsychoacousticAudioProcessor.settings.set(AudioEffectsState())
+        val state = AudioEffectsState(isEnabled = false, selectedPreset = "Flat")
+        PsychoacousticAudioProcessor.settings.set(state.copy(bands = state.bands.map { it.copy(levelMb = 0) }))
         val shared = Probe()
         val selectedPrecision = OutputPrecision.PCM_16
-        val sink = BitPerfectAudioSink(app, shared.sink, { selectedPrecision })
+        val sink = BitPerfectAudioSink(app, shared.sink, { selectedPrecision }, reportSignalPath = true)
         // Model an allowed native route, independently of the test machine's USB hardware.
         org.robolectric.util.ReflectionHelpers.setField(sink, "allowDirect", { true })
         val nativeTrack = AudioTrack.Builder()
@@ -413,6 +465,9 @@ class OutputPrecisionPlaybackTest {
                 .declaredConstructors.single { it.parameterCount == 5 }.apply { isAccessible = true }
                 .newInstance(nativeTrack, 4096, C.ENCODING_PCM_16BIT, { cleared = true }, { true })
             org.robolectric.util.ReflectionHelpers.setField(sink, "native", lease)
+            assertTrue(sink.handleBuffer(shorts(500, -500), 0, 1))
+            assertEquals("Flat", AudioSignalPath.state.value.appliedEqualizer?.selectedPreset)
+            assertFalse(AudioSignalPath.state.value.bitPerfectBypassActive)
             org.robolectric.util.ReflectionHelpers.setField(sink, "bytesWritten", 16L)
             assertTrue(sink.handleBuffer(ByteBuffer.allocateDirect(0), 0, 1))
             assertFalse("An unchanged allowed route must stay native while EQ is off", cleared)
@@ -435,7 +490,7 @@ class OutputPrecisionPlaybackTest {
             assertEquals(expected.size, shared.data.size)
             assertFalse("EQ must reach the newly shared output", expected.contentEquals(shared.data.toByteArray()))
             shared.data.clear()
-            PsychoacousticAudioProcessor.settings.set(AudioEffectsState())
+            PsychoacousticAudioProcessor.settings.set(AudioEffectsState(isEnabled = false))
             val neutral = shorts(-32768, 32767, -1, 1, 0, 15001)
             val original = ByteArray(neutral.remaining()).also { neutral.duplicate().get(it) }
             assertTrue(sink.handleBuffer(neutral, 168, 1))

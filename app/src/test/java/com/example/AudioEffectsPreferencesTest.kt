@@ -23,6 +23,26 @@ import org.robolectric.annotation.Config
 class AudioEffectsPreferencesTest {
     private val base = AudioEffectsState()
 
+    @Test fun firstRunUsesTheStudioMasterCurveAndRetiresDefault() {
+        assertTrue(base.isEnabled)
+        assertEquals("Studio Master", base.selectedPreset)
+        assertEquals(listOf<Short>(260, 280, 220, 60, -180, -260, -120, 0, 120, 240, 360, 400, 420, 450, 480),
+            base.bands.map { it.levelMb })
+        assertFalse(base.availablePresets.contains("Default"))
+    }
+
+    @Test fun legacyFlatConfigurationsSelectStudioMasterAndPreserveTheOffChoice() {
+        for (name in listOf("Default", "Flat")) {
+            val stored = JSONObject(AudioEffectsPreferences.encode(base)).put("enabled", false)
+                .put("preset", name).put("bands", JSONArray(List(EQ_BAND_FREQS_HZ.size) { 0 }))
+            val restored = AudioEffectsPreferences.decode(stored.toString(), base)
+            assertFalse(restored.isEnabled)
+            assertEquals("Flat", restored.activePreset)
+            assertEquals("Studio Master", restored.selectedPreset)
+            assertEquals(EqualizerPresets.STUDIO_MASTER.gainsDb, restored.bands.map { it.gainDb })
+        }
+    }
+
     @Test fun olderFactoryPresetsUpgradeButCustomCurvesAndPowerChoicesArePreserved() {
         val legacyRaw = JSONObject().apply {
             put("enabled", false)

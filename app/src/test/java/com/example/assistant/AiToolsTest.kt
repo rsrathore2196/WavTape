@@ -142,6 +142,36 @@ class AiToolsTest {
         }
     }
 
+    @Test fun adaptiveProfileReplacesStudioMasterAndRestoresManualOrFlatOnExit() {
+        val previous = AudioEffectsManager.manualConfiguration()
+        val gains = EQ_BAND_FREQS_HZ.map { if (it < 1_000) -1f else 1.5f }
+        val profile = SmartEqProfile.decode(JSONObject().put("band_gains_db", JSONArray(gains))
+            .put("bass_boost_percent", 12).put("virtualizer_percent", 20))!!
+        try {
+            AudioEffectsManager.restoreConfiguration(AudioEffectsState())
+            val studio = AudioEffectsManager.manualConfiguration()
+            AudioEffectsManager.setSmartAdjustment(true, profile)
+            assertEquals(gains, AudioEffectsManager.effectsState.value.bands.map { it.gainDb })
+            assertEquals(studio.bands, AudioEffectsManager.manualConfiguration().bands)
+            AudioEffectsManager.setSmartAdjustment(false, null)
+            assertEquals(studio.bands, AudioEffectsManager.effectsState.value.bands)
+
+            AudioEffectsManager.setEnabled(false)
+            AudioEffectsManager.setSmartAdjustment(true, profile)
+            assertTrue(AudioEffectsManager.effectsState.value.isEnabled)
+            assertEquals(gains, AudioEffectsManager.effectsState.value.bands.map { it.gainDb })
+            AudioEffectsManager.setSmartAdjustment(false, null)
+            val flat = AudioEffectsManager.effectsState.value
+            assertFalse(flat.isEnabled)
+            assertEquals("Flat", flat.selectedPreset)
+            assertTrue(flat.bands.all { it.levelMb == 0.toShort() })
+            assertEquals(studio.bands, AudioEffectsManager.manualConfiguration().bands)
+        } finally {
+            AudioEffectsManager.setSmartAdjustment(false, null)
+            AudioEffectsManager.restoreConfiguration(previous)
+        }
+    }
+
     @Test fun smartEqValidatesEachBandAndDisablesStereoWideningForOtherChannelLayouts() {
         val gains = JSONArray(List(EQ_BAND_FREQS_HZ.size) { 2 })
         val response = JSONObject().put("band_gains_db", gains).put("bass_boost_percent", 12)

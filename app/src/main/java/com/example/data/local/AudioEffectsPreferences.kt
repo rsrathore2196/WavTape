@@ -110,7 +110,7 @@ internal object AudioEffectsPreferences {
             preset == EqualizerPresets.CUSTOM_NAME -> EqualizerPresets.CUSTOM_NAME
             knownUser != null -> knownUser.name
             knownBuiltIn != null -> knownBuiltIn.name
-            else -> EqualizerPresets.DEFAULT.name
+            else -> EqualizerPresets.STUDIO_MASTER.name
         }
 
         val restored = base.copy(
@@ -124,8 +124,12 @@ internal object AudioEffectsPreferences {
             userPresets = userPresets
         )
 
-        // Upgrade older factory presets to the 15-band curves while preserving
-        // Custom curves, user presets, the power switch, and the clarity toggle.
+        val legacyDefault = preset.trim().equals("Default", ignoreCase = true) ||
+            preset.trim().equals("Flat", ignoreCase = true)
+        if (legacyDefault && knownUser == null) {
+            return restored.copy(bands = AudioEffectsManager.presetState(restored, resolvedName).bands)
+        }
+        // Upgrade older factory presets to the 15-band curves while preserving custom curves and user presets.
         return if (preset != EqualizerPresets.CUSTOM_NAME && knownUser == null && version < PRESET_VERSION) {
             AudioEffectsManager.presetState(restored, resolvedName)
                 .copy(crystalClarityEnabled = restored.crystalClarityEnabled)

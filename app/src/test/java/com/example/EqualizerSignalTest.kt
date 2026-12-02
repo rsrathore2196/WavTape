@@ -42,7 +42,7 @@ class EqualizerSignalTest {
         for ((encoding, size) in formats) for (channels in listOf(1, 2, 6, 8)) {
             val original = ByteArray(64 * channels * size) { ((it * 73 + 19) and 255).toByte() }
             for (state in listOf(preset("Deep Sub").copy(isEnabled = false, crystalClarityEnabled = true,
-                bassBoostStrength = 1000, virtualizerStrength = 1000, loudnessGainMb = 800), preset("Flat"))) {
+                bassBoostStrength = 1000, virtualizerStrength = 1000, loudnessGainMb = 800), base())) {
                 PsychoacousticAudioProcessor.settings.set(state)
                 val eq = processor(channels = channels, encoding = encoding)
                 assertFalse(eq.isProcessing)
@@ -66,8 +66,8 @@ class EqualizerSignalTest {
     }
 
     @Test fun enablingABoostDoesNotIntroduceAnAbruptPreampVolumeStep() {
-        val steady = AudioEffectsState(isEnabled = true).let { state ->
-            state.copy(bands = state.bands.map { if (it.centerFreqHz == 160) it.copy(levelMb = -15) else it })
+        val steady = AudioEffectsState().let { state ->
+            state.copy(bands = state.bands.map { it.copy(levelMb = if (it.centerFreqHz == 160) -15 else 0) })
         }
         fun firstSample(next: AudioEffectsState): Float {
             PsychoacousticAudioProcessor.settings.set(steady)

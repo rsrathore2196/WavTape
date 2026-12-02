@@ -33,6 +33,15 @@ class PsychoacousticAudioProcessor : BaseAudioProcessor() {
         internal val settings = AtomicReference(AudioEffectsState())
         @Volatile internal var spatialEnabled = false
         internal fun fullSpatialEnabled(state: AudioEffectsState = settings.get()) = spatialEnabled && !state.smartSpatialOverride
+        internal fun bandSupported(frequencyHz: Int, sampleRate: Int) =
+            frequencyHz > 0 && frequencyHz < sampleRate.coerceAtLeast(8000) * .45
+
+        internal fun hasEqualizerEffects(state: AudioEffectsState, sampleRate: Int, channels: Int, spatial: Boolean) =
+            state.isEnabled && (
+                state.bands.any { it.levelMb.toInt() != 0 && bandSupported(it.centerFreqHz, sampleRate) } ||
+                    state.crystalClarityEnabled || state.bassBoostStrength > 0 || state.loudnessGainMb > 0 ||
+                    state.virtualizerStrength > 0 && !spatial && channels == 2
+            )
 
         // Optimal Q = sqrt(2) eliminates resonant ripple between 2/3-octave ISO bands.
         private const val EQ_Q = 1.4142135623730951
@@ -211,15 +220,8 @@ class PsychoacousticAudioProcessor : BaseAudioProcessor() {
     }
 
     private fun synchronize(requested: AudioEffectsState): Boolean {
-        val rate = inputAudioFormat.sampleRate.coerceAtLeast(8000)
-        val nyquistLimit = rate * 0.45
-        fun hasEffects(state: AudioEffectsState, spatialRequested: Boolean) = state.isEnabled && (
-            state.bands.any { it.levelMb.toInt() != 0 && it.centerFreqHz > 0 && it.centerFreqHz < nyquistLimit } ||
-                state.crystalClarityEnabled ||
-                state.bassBoostStrength > 0 ||
-                state.loudnessGainMb > 0 ||
-                (state.virtualizerStrength > 0 && !spatialRequested && inputAudioFormat.channelCount == 2)
-            )
+        fun hasEffects(state: AudioEffectsState, spatialRequested: Boolean) =
+            hasEqualizerEffects(state, inputAudioFormat.sampleRate, inputAudioFormat.channelCount, spatialRequested)
         val previous = lastState
         val requestedSpatial = fullSpatialEnabled(requested)
         val requestedActive = hasEffects(requested, requestedSpatial)
@@ -258,7 +260,6 @@ class PsychoacousticAudioProcessor : BaseAudioProcessor() {
     private fun prepareTargets(state: AudioEffectsState, spatialRequested: Boolean, snapImmediately: Boolean) {
         val channels = inputAudioFormat.channelCount.coerceAtLeast(1)
         val rate = inputAudioFormat.sampleRate.coerceAtLeast(8000).toDouble()
-        val nyquistLimit = rate * 0.45
 
         val bandCount = state.bands.size.coerceAtLeast(1)
         if (eqFilters.size != bandCount) {
@@ -270,7 +271,7 @@ class PsychoacousticAudioProcessor : BaseAudioProcessor() {
             val freq = band?.centerFreqHz?.toDouble() ?: EQ_BAND_FREQS_HZ.getOrElse(i) { 1000 }.toDouble()
             val freqChanged = abs(eqFreqsHz[i] - freq) > 0.5
             eqFreqsHz[i] = freq
-            val rawDb = if (state.isEnabled && freq > 0.0 && freq < nyquistLimit) {
+            val rawDb = if (state.isEnabled && bandSupported(freq.toInt(), inputAudioFormat.sampleRate)) {
                 (band?.levelMb ?: 0) / 100f
             } else 0f
             targetEqGainsDb[i] = rawDb.coerceIn(-15f, 15f)

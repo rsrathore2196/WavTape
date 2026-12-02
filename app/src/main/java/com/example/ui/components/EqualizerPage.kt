@@ -145,10 +145,10 @@ internal fun EqualizerPage(
 
     val statusCaption = when {
         !manualEnabled -> stringResource(R.string.adaptive_sound_intro)
-        !effectsState.isEnabled -> "Turn on the equalizer to shape playback live"
+        !effectsState.isEnabled -> "Flat • Turn on the equalizer to shape playback live"
         effectsState.selectedPreset.equals(EqualizerPresets.CUSTOM_NAME, ignoreCase = true) ->
             "Custom profile • drag any band up or down"
-        else -> "${effectsState.selectedPreset} active • drag any band to fine-tune"
+        else -> "${effectsState.selectedPreset} selected • drag any band to fine-tune"
     }
 
     Surface(Modifier.fillMaxSize().testTag("equalizer_page"), color = appColors.cardBackground) {
@@ -231,7 +231,7 @@ internal fun EqualizerPage(
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.RestartAlt,
-                                    contentDescription = "Reset to Default",
+                                    contentDescription = "Reset to Studio Master",
                                     tint = if (bandsEnabled) appColors.textSecondary else appColors.textMuted.copy(alpha = 0.4f),
                                     modifier = Modifier.size(16.dp)
                                 )
@@ -348,7 +348,7 @@ internal fun EqualizerPage(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         effectsState.availablePresets.forEach { preset ->
-                            val isSelected = effectsState.selectedPreset.equals(preset, ignoreCase = true)
+                            val isSelected = effectsState.isEnabled && effectsState.selectedPreset.equals(preset, ignoreCase = true)
                             EqPresetChip(
                                 label = preset,
                                 selected = isSelected,
@@ -374,7 +374,7 @@ internal fun EqualizerPage(
 
                     // SAVED USER PRESETS
                     val canSaveMore = manualEnabled && effectsState.userPresets.size < MAX_USER_EQ_PRESETS
-                    val activeIsUserPreset = effectsState.isUserPreset(effectsState.selectedPreset)
+                    val activeIsUserPreset = effectsState.isEnabled && effectsState.isUserPreset(effectsState.selectedPreset)
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -407,7 +407,7 @@ internal fun EqualizerPage(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         effectsState.userPresets.forEach { preset ->
-                            val isSelected = effectsState.selectedPreset.equals(preset.name, ignoreCase = true)
+                            val isSelected = effectsState.isEnabled && effectsState.selectedPreset.equals(preset.name, ignoreCase = true)
                             EqPresetChip(
                                 label = preset.name,
                                 selected = isSelected,
@@ -633,7 +633,7 @@ private fun LandscapeEqualizerLayout(
                     ) {
                         Icon(
                             imageVector = Icons.Default.RestartAlt,
-                            contentDescription = "Reset to Default",
+                            contentDescription = "Reset to Studio Master",
                             tint = if (bandsEnabled) appColors.textSecondary else appColors.textMuted.copy(alpha = 0.4f),
                             modifier = Modifier.size(16.dp)
                         )
@@ -1070,7 +1070,7 @@ private fun LandscapePresetsSection(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 effectsState.availablePresets.forEach { preset ->
-                    val isSelected = effectsState.selectedPreset.equals(preset, ignoreCase = true)
+                    val isSelected = effectsState.isEnabled && effectsState.selectedPreset.equals(preset, ignoreCase = true)
                     EqPresetChip(
                         label = preset,
                         selected = isSelected,
@@ -1095,7 +1095,7 @@ private fun LandscapePresetsSection(
             }
 
             val canSaveMore = manualEnabled && effectsState.userPresets.size < MAX_USER_EQ_PRESETS
-            val activeIsUserPreset = effectsState.isUserPreset(effectsState.selectedPreset)
+            val activeIsUserPreset = effectsState.isEnabled && effectsState.isUserPreset(effectsState.selectedPreset)
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1128,7 +1128,7 @@ private fun LandscapePresetsSection(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 effectsState.userPresets.forEach { preset ->
-                    val isSelected = effectsState.selectedPreset.equals(preset.name, ignoreCase = true)
+                    val isSelected = effectsState.isEnabled && effectsState.selectedPreset.equals(preset.name, ignoreCase = true)
                     EqPresetChip(
                         label = preset.name,
                         selected = isSelected,

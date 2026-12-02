@@ -22,7 +22,10 @@ import org.robolectric.annotation.Config
 @Config(sdk = [33], application = Application::class)
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class AudioPipelineRegressionTest {
-    @After fun clean() { PsychoacousticAudioProcessor.settings.set(AudioEffectsState()); AudioSignalPath.reset() }
+    @org.junit.Before fun unprocessedFixture() {
+        PsychoacousticAudioProcessor.settings.set(AudioEffectsState(isEnabled = false))
+    }
+    @After fun clean() { PsychoacousticAudioProcessor.settings.set(AudioEffectsState(isEnabled = false)); AudioSignalPath.reset() }
     private fun processor(encoding: Int): PsychoacousticAudioProcessor = PsychoacousticAudioProcessor().apply {
         configure(AudioProcessor.AudioFormat(48000, 2, encoding)); flush()
     }
@@ -57,7 +60,8 @@ class AudioPipelineRegressionTest {
     }
     @Test fun clarityShelfImprovesAirRelativeToMidrange() {
         fun rms(frequency: Int): Double {
-            PsychoacousticAudioProcessor.settings.set(AudioEffectsState(isEnabled = true, crystalClarityEnabled = true))
+            val state = AudioEffectsState(crystalClarityEnabled = true)
+            PsychoacousticAudioProcessor.settings.set(state.copy(bands = state.bands.map { it.copy(levelMb = 0) }))
             val processor = processor(C.ENCODING_PCM_FLOAT)
             val input = ByteBuffer.allocateDirect(48000 * 8).order(ByteOrder.LITTLE_ENDIAN)
             repeat(48000) { val value = (sin(2 * PI * frequency * it / 48000) * 0.1).toFloat(); input.putFloat(value).putFloat(value) }
@@ -92,7 +96,7 @@ class AudioPipelineRegressionTest {
             when (band.centerFreqHz) {
                 40 -> band.copy(levelMb = 600)
                 2500 -> band.copy(levelMb = -600)
-                else -> band
+                else -> band.copy(levelMb = 0)
             }
         }
         assertTrue(
@@ -107,7 +111,7 @@ class AudioPipelineRegressionTest {
         PsychoacousticAudioProcessor.settings.set(AudioEffectsState(isEnabled = true, crystalClarityEnabled = true))
         processor.queueInput(ByteBuffer.wrap(original)); val changed = bytes(processor.output)
         assertEquals(original.size, changed.size); assertFalse(original.contentEquals(changed))
-        PsychoacousticAudioProcessor.settings.set(AudioEffectsState())
+        PsychoacousticAudioProcessor.settings.set(AudioEffectsState(isEnabled = false))
         processor.queueInput(ByteBuffer.wrap(original)); assertArrayEquals(original, bytes(processor.output))
     }
     @Test fun equalizerTogglesKeepTheExactBufferUntilEachPartialSinkWriteCompletes() {
@@ -148,7 +152,7 @@ class AudioPipelineRegressionTest {
         val second = ByteBuffer.allocateDirect(4096).order(ByteOrder.LITTLE_ENDIAN)
         assertFalse(sink.handleBuffer(second, 21_333L, 1))
         assertNotSame(second, lastBuffer)
-        PsychoacousticAudioProcessor.settings.set(AudioEffectsState())
+        PsychoacousticAudioProcessor.settings.set(AudioEffectsState(isEnabled = false))
         assertTrue(sink.handleBuffer(second, 21_333L, 1))
         val third = ByteBuffer.allocateDirect(4096).order(ByteOrder.LITTLE_ENDIAN)
         assertTrue(sink.handleBuffer(third, 42_666L, 1))

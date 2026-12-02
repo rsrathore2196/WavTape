@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.example.playback.AudioEffectsManager
+import com.example.playback.EqualizerPresets
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -33,9 +34,9 @@ class ExampleUnitTest {
 
         AudioEffectsManager.applyPreset("Flat")
         state = AudioEffectsManager.effectsState.value
-        assertEquals("Default", state.selectedPreset)
+        assertEquals("Studio Master", state.selectedPreset)
         assertEquals(0, state.bassBoostStrength)
-        assertTrue(state.bands.all { it.levelMb == 0.toShort() })
+        assertEquals(EqualizerPresets.STUDIO_MASTER.gainsDb, state.bands.map { it.gainDb })
     }
 
     @Test
@@ -64,11 +65,27 @@ class ExampleUnitTest {
 
     @Test
     fun testAudioEffectsToggle() {
+        AudioEffectsManager.applyPreset("Rock")
+        val configured = AudioEffectsManager.manualConfiguration()
         AudioEffectsManager.setEnabled(false)
-        assertFalse(AudioEffectsManager.effectsState.value.isEnabled)
+        val off = AudioEffectsManager.effectsState.value
+        assertFalse(off.isEnabled)
+        assertEquals("Flat", off.selectedPreset)
+        assertTrue(off.bands.all { it.levelMb == 0.toShort() })
+        assertEquals(configured.bands, AudioEffectsManager.manualConfiguration().bands)
 
         AudioEffectsManager.setEnabled(true)
         assertTrue(AudioEffectsManager.effectsState.value.isEnabled)
+        assertEquals("Rock", AudioEffectsManager.effectsState.value.selectedPreset)
+        assertEquals(configured.bands, AudioEffectsManager.effectsState.value.bands)
+
+        AudioEffectsManager.setCrystalClarityEnabled(true)
+        AudioEffectsManager.setEnabled(false)
+        assertFalse(AudioEffectsManager.effectsState.value.crystalClarityEnabled)
+        AudioEffectsManager.setCrystalClarityEnabled(true)
+        assertTrue(AudioEffectsManager.effectsState.value.isEnabled)
+        assertTrue(AudioEffectsManager.effectsState.value.crystalClarityEnabled)
+        AudioEffectsManager.setCrystalClarityEnabled(false)
     }
 
     @Test

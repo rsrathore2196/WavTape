@@ -47,13 +47,13 @@ data class BandState(
 
 @Immutable
 data class AudioEffectsState(
-    val isEnabled: Boolean = false,
+    val isEnabled: Boolean = true,
     val crystalClarityEnabled: Boolean = false,
     val bassBoostStrength: Int = 0, // 0..1000
     val virtualizerStrength: Int = 0, // 0..1000
     val loudnessGainMb: Int = 0, // 0..800 mB
     val bands: List<BandState> = defaultEqBands(),
-    val selectedPreset: String = EqualizerPresets.DEFAULT.name,
+    val selectedPreset: String = EqualizerPresets.STUDIO_MASTER.name,
     val availablePresets: List<String> = EqualizerPresets.ALL.map { it.name },
     val userPresets: List<EqPreset> = emptyList(),
     val audioSessionId: Int = 0,
@@ -61,6 +61,8 @@ data class AudioEffectsState(
     internal val smartSpatialOverride: Boolean = false,
     internal val adaptiveRender: AdaptiveRender? = null
 ) {
+    val activePreset: String get() = if (isEnabled) selectedPreset else EqualizerPresets.FLAT_NAME
+
     fun isUserPreset(name: String): Boolean =
         userPresets.any { it.name.equals(name, ignoreCase = true) }
 }
@@ -73,7 +75,7 @@ internal fun defaultEqBands(): List<BandState> = EQ_BAND_FREQS_HZ.mapIndexed { i
     BandState(
         index = index.toShort(),
         centerFreqHz = freq,
-        levelMb = 0,
+        levelMb = EqualizerPresets.gainDbToMb(EqualizerPresets.STUDIO_MASTER.gainsDb[index]),
         minLevelMb = EQ_MIN_GAIN_MB,
         maxLevelMb = EQ_MAX_GAIN_MB
     )
@@ -122,8 +124,18 @@ object AudioEffectsManager {
 
     private fun publishDesired() {
         revision++
-        val adaptive = smartInput?.takeIf { smartProfile != null }?.let { AdaptiveRender(it, manual, smartOriginal) }
-        val effective = smartProfile?.applyTo(manual) ?: manual
+        val fallback = if (manual.isEnabled) manual else manual.copy(
+            selectedPreset = EqualizerPresets.FLAT.name,
+            bands = manual.bands.mapIndexed { index, band ->
+                band.copy(levelMb = EqualizerPresets.gainDbToMb(EqualizerPresets.FLAT.gainsDb.getOrElse(index) { 0f }))
+            },
+            crystalClarityEnabled = false,
+            bassBoostStrength = 0,
+            virtualizerStrength = 0,
+            loudnessGainMb = 0
+        )
+        val adaptive = smartInput?.takeIf { smartProfile != null }?.let { AdaptiveRender(it, fallback, smartOriginal) }
+        val effective = smartProfile?.applyTo(manual) ?: fallback
         _effectsState.value = effective.copy(smartAdjustActive = smartEnabled, adaptiveRender = adaptive,
             smartSpatialOverride = adaptive?.original ?: effective.smartSpatialOverride)
         commands.trySend(Unit)
@@ -331,14 +343,14 @@ object AudioEffectsManager {
 
     fun setCrystalClarityEnabled(enabled: Boolean) {
         updateDesired(allowWhileSmart = true) {
-            if (it.crystalClarityEnabled == enabled) it
+            if (it.crystalClarityEnabled == enabled && (!enabled || it.isEnabled)) it
             else it.copy(crystalClarityEnabled = enabled, isEnabled = it.isEnabled || enabled)
         }
     }
 
     fun resetAll(enabled: Boolean? = null) {
         updateDesired { state ->
-            presetState(state, EqualizerPresets.DEFAULT.name).copy(
+            presetState(state, EqualizerPresets.STUDIO_MASTER.name).copy(
                 isEnabled = enabled ?: state.isEnabled,
                 crystalClarityEnabled = if (enabled == false) false else state.crystalClarityEnabled
             )
@@ -354,22 +366,13 @@ object AudioEffectsManager {
         synchronized(stateLock) {
             if (revision != request.revision) return false
             PsychoacousticAudioProcessor.settings.set(request.state)
-            AudioSignalPath.update {
-                val processing = !it.directApproved && !it.bitPerfectBypassActive
-                it.copy(
-                    clarityEnabled = request.state.crystalClarityEnabled && processing,
-                    eqActive = request.state.isEnabled && processing && request.state.adaptiveRender?.original != true,
-                    dspActive = processing && (request.state.isEnabled && request.state.adaptiveRender?.original != true ||
-                        it.spatialActive || it.skipSilenceActive)
-                )
-            }
             return true
         }
     }
 
     internal fun presetState(state: AudioEffectsState, presetName: String): AudioEffectsState {
         val userMatch = state.userPresets.firstOrNull { it.name.equals(presetName.trim(), ignoreCase = true) }
-        val resolvedPreset = userMatch ?: EqualizerPresets.byNameOrLegacy(presetName) ?: EqualizerPresets.DEFAULT
+        val resolvedPreset = userMatch ?: EqualizerPresets.byNameOrLegacy(presetName) ?: EqualizerPresets.STUDIO_MASTER
         val updatedBands = state.bands.mapIndexed { index, band ->
             val targetDb = if (state.bands.size == EQ_BAND_FREQS_HZ.size &&
                 band.centerFreqHz == EQ_BAND_FREQS_HZ[index]

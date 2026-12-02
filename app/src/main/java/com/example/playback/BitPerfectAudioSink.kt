@@ -265,12 +265,12 @@ class BitPerfectAudioSink private constructor(
         directUnavailable = false
         retryDirect = false
         bitPerfect = bitPerfectRequested()
-        observation.bypass = bitPerfect
         observation.unity = volume == 1f && effectiveParameters == PlaybackParameters.DEFAULT
         format = inputFormat
+        clearProcessingReport()
         publishSignal { it.copy(decoderEncoding = inputFormat.pcmEncoding,
             decoderChannels = inputFormat.channelCount,
-            dspEncoding = inputFormat.pcmEncoding, dspRateHz = inputFormat.sampleRate, bitPerfectBypassActive = bitPerfect,
+            dspEncoding = inputFormat.pcmEncoding, dspRateHz = inputFormat.sampleRate,
             appResampling = effectiveParameters != PlaybackParameters.DEFAULT,
             playbackSpeed = effectiveParameters.speed, pitch = effectiveParameters.pitch) }
         configuredBufferSize = specifiedBufferSize
@@ -317,14 +317,8 @@ class BitPerfectAudioSink private constructor(
             skipSilence && sharedProcessingChannels != inputFormat.channelCount)) replaceSharedSink()
         sharedEncoding = encoding
         sharedConfigured = true
-        val spatial = !bitPerfect && PsychoacousticAudioProcessor.fullSpatialEnabled() && inputFormat.channelCount == 2
-        val effects = AudioEffectsManager.effectsState.value
-        val eq = !bitPerfect && effects.isEnabled
         publishSignal { it.copy(inputRateHz = inputFormat.sampleRate, bitPerfect = false,
-            directApproved = false, mode = "Shared", eqActive = eq,
-            spatialActive = spatial, skipSilenceActive = skipSilence,
-            clarityEnabled = !bitPerfect && effects.crystalClarityEnabled,
-            dspActive = eq || spatial || skipSilence) }
+            directApproved = false, mode = "Shared") }
         if (resetProcessor) { processor.configure(AudioProcessor.AudioFormat(inputFormat)); processor.flush() }
         shared.configure(inputFormat.buildUpon().setPcmEncoding(sharedEncoding).build(), specifiedBufferSize, outputChannels)
         shared.setAuxEffectInfo(if (bitPerfect) noAuxEffect else auxEffect)
@@ -428,20 +422,24 @@ class BitPerfectAudioSink private constructor(
                 configureShared(format.buildUpon().setEncoderDelay(0).build(), configuredBufferSize,
                     configuredChannels, resetProcessor = false)
             }
-            publishProcessingState()
             // Do not process a partially written buffer twice. DefaultAudioSink may
             // consume only part of this output and call back with the SAME input.
             if (pending != null) {
                 check(pendingInput === buffer)
             } else {
-                val processed = if (!bitPerfect && !bitPerfectRequested() && buffer.hasRemaining()) {
+                val bypass = bitPerfect || bitPerfectRequested()
+                val hasInput = buffer.hasRemaining()
+                val effects = if (!bypass && hasInput) {
                     analyzePcm(buffer)
-                    val effects = renderEffects()
+                    renderEffects()
+                } else null
+                val processed = if (effects != null) {
                     if (processor.isProcessingFor(effects)) {
                         processor.queueInputFor(buffer, effects)
                         processor.output
                     } else buffer
                 } else buffer
+                if (hasInput) publishProcessingState(effects)
                 pending = outputConverter.convert(processed, format.pcmEncoding, sharedEncoding)
                 pendingEncoding = sharedEncoding
                 pendingInput = buffer
@@ -464,7 +462,12 @@ class BitPerfectAudioSink private constructor(
         }
         val frameSize = Util.getPcmFrameSize(lease.encoding, format.channelCount)
         if (nativeInput == null) {
-            if (!bitPerfect && !bitPerfectRequested()) analyzePcm(buffer)
+            if (!bitPerfect && !bitPerfectRequested()) {
+                analyzePcm(buffer)
+                if (buffer.hasRemaining() && observation.reportSignalPath) {
+                    publishProcessingState(renderEffects().takeUnless { it.isEnabled }, direct = true)
+                }
+            }
             nativeInput = buffer
             if (startUs == C.TIME_UNSET) startUs = presentationTimeUs.coerceAtLeast(0L)
             val expectedUs = startUs + bytesWritten / frameSize * 1_000_000L / format.sampleRate
@@ -580,6 +583,7 @@ class BitPerfectAudioSink private constructor(
         // A seek/renderer flush deliberately discards old PCM. Flush BEFORE
         // applying its pending format, otherwise configure can requeue it forever.
         resetCounters(); processor.flush(); shared.flush(); sharedDraining = false
+        if (configuration == null) clearProcessingReport(hasFormat = sharedConfigured || native != null)
         if (configuration != null) {
             closeNative()
             applyConfiguration(configuration.format, configuration.bufferSize, configuration.channels)
@@ -594,15 +598,33 @@ class BitPerfectAudioSink private constructor(
         previousPositionUs = AudioSink.CURRENT_POSITION_NOT_SET
     }
     private var lastProcessingState = -1
-    private fun publishProcessingState() {
-        val state = renderEffects()
-        val eq = !bitPerfect && state.isEnabled && state.adaptiveRender?.original != true
-        val spatial = !bitPerfect && PsychoacousticAudioProcessor.fullSpatialEnabled(state) && format.channelCount == 2
-        val key = (if (eq) 1 else 0) or (if (spatial) 2 else 0) or (if (sharedSkipSilence) 4 else 0)
-        if (lastProcessingState == key) return
+    private var lastProcessingEffects: AudioEffectsState? = null
+    private fun clearProcessingReport(hasFormat: Boolean = true) {
+        lastProcessingState = -1
+        lastProcessingEffects = null
+        publishSignal { it.copy(appliedEqualizer = null, adaptiveOriginal = false,
+            eqActive = false, dspActive = false, clarityEnabled = false, spatialActive = false, skipSilenceActive = false,
+            bitPerfectBypassActive = hasFormat && bitPerfect,
+            dspEncoding = if (hasFormat) it.dspEncoding else C.ENCODING_INVALID,
+            dspRateHz = if (hasFormat) it.dspRateHz else 0) }
+    }
+
+    private fun publishProcessingState(state: AudioEffectsState?, direct: Boolean = false) {
+        if (!observation.reportSignalPath) return
+        val original = state?.adaptiveRender?.original == true
+        val spatial = !direct && state != null && !original &&
+            PsychoacousticAudioProcessor.fullSpatialEnabled(state) && format.channelCount == 2
+        val silence = !direct && state != null && sharedSkipSilence
+        val key = (if (spatial) 1 else 0) or (if (silence) 2 else 0) or (if (original) 4 else 0)
+        val equalizer = state?.takeUnless { original }
+        if (lastProcessingState == key && lastProcessingEffects === equalizer) return
         lastProcessingState = key
-        publishSignal { it.copy(eqActive = eq, spatialActive = spatial, skipSilenceActive = sharedSkipSilence,
-            dspActive = eq || spatial || sharedSkipSilence) }
+        lastProcessingEffects = equalizer
+        val eq = equalizer != null && PsychoacousticAudioProcessor.hasEqualizerEffects(
+            equalizer, format.sampleRate, format.channelCount, spatial)
+        publishSignal { it.copy(appliedEqualizer = equalizer, adaptiveOriginal = original, eqActive = eq,
+            clarityEnabled = eq && equalizer?.crystalClarityEnabled == true,
+            spatialActive = spatial, skipSilenceActive = silence, dspActive = eq || spatial || silence) }
     }
     private fun closeNative() {
         native?.let {
@@ -618,8 +640,12 @@ class BitPerfectAudioSink private constructor(
         setAdaptivePeriod(null)
         pendingConfiguration = null; closeNative(); observation.detach(); processor.reset(); resetCounters()
         shared.reset(); sharedConfigured = false; sharedDraining = false
+        clearProcessingReport(hasFormat = false)
     }
-    override fun release() { setAdaptivePeriod(null); pendingConfiguration = null; closeNative(); observation.detach(); processor.reset(); shared.release() }
+    override fun release() {
+        setAdaptivePeriod(null); pendingConfiguration = null; closeNative(); observation.detach(); processor.reset(); shared.release()
+        clearProcessingReport(hasFormat = false)
+    }
 
     private data class DirectLease(val track: AudioTrack, val bufferBytes: Int, val encoding: Int,
         val clear: () -> Unit, val approved: () -> Boolean)
@@ -702,7 +728,6 @@ class BitPerfectAudioSink private constructor(
         private var direct = false
         private var lease: DirectLease? = null
         @Volatile var unity = true
-        var bypass = false
         var directLost: () -> Unit = {}
         var usbRouteChanged: () -> Unit = {}
         private var lastHealthMs = 0L
@@ -746,12 +771,7 @@ class BitPerfectAudioSink private constructor(
                     outputEncoding = audio.audioFormat, outputChannels = audio.channelCount,
                     bufferSizeFrames = audio.bufferSizeInFrames, bufferCapacityFrames = audio.bufferCapacityInFrames,
                     outputRouteVerified = route != null,
-                    mode = if (approved) "Direct" else if (Build.VERSION.SDK_INT >= 29 && audio.isOffloadedPlayback) "Offload" else "Shared",
-                    eqActive = !direct && !bypass && AudioEffectsManager.effectsState.value.isEnabled,
-                    spatialActive = !direct && !bypass && audio.channelCount == 2 && PsychoacousticAudioProcessor.fullSpatialEnabled(),
-                    skipSilenceActive = !direct && !bypass && it.skipSilenceActive,
-                    dspActive = !direct && !bypass && (AudioEffectsManager.effectsState.value.isEnabled ||
-                        audio.channelCount == 2 && PsychoacousticAudioProcessor.fullSpatialEnabled() || it.skipSilenceActive)) }
+                    mode = if (approved) "Direct" else if (Build.VERSION.SDK_INT >= 29 && audio.isOffloadedPlayback) "Offload" else "Shared") }
             }
         }
         fun health() {
