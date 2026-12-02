@@ -382,10 +382,13 @@ fun MusicPlaybackPage(
                     tag = "switch_dac_compatibility_conversion"
                 )
                 HorizontalDivider(color = dividerColor, thickness = 1.dp, modifier = Modifier.padding(vertical = 12.dp))
-                FixedVolumeUsbSetting(playerExperience.allowFixedVolumeUsbDacs) {
-                    if (it) com.example.playback.nativeaudio.FixedUsbVolumeAuthorization.confirm(settingsContext)
-                    else com.example.playback.nativeaudio.FixedUsbVolumeAuthorization.revoke()
-                    com.example.data.local.OtherSettingsPreferences.setAllowFixedVolumeUsbDacs(settingsContext, it)
+                val fixedVolumeGrant by com.example.playback.nativeaudio.FixedUsbVolumeAuthorization.authorization.collectAsStateWithLifecycle()
+                FixedVolumeUsbSetting(playerExperience.allowFixedVolumeUsbDacs && fixedVolumeGrant != null) { enable ->
+                    if (enable) com.example.playback.nativeaudio.FixedUsbVolumeAuthorization.confirm(settingsContext)
+                    else {
+                        com.example.playback.nativeaudio.FixedUsbVolumeAuthorization.revoke(settingsContext)
+                        true
+                    }
                 }
             }
         }
@@ -461,14 +464,17 @@ private val DsdOutputMode.description: String
     }
 
 @Composable
-private fun FixedVolumeUsbSetting(enabled: Boolean, onChange: (Boolean) -> Unit) {
+private fun FixedVolumeUsbSetting(enabled: Boolean, onChange: (Boolean) -> Boolean) {
     val colors = LocalAppColors.current
     var confirming by remember { mutableStateOf(false) }
+    var missingDac by remember { mutableStateOf(false) }
     PlaybackProcessingSettingRow(
         title = "Allow Fixed-Volume USB DACs",
-        description = "Confirm with the DAC connected. Reconfirm after reconnecting. Requires external volume control.",
+        description = if (missingDac) "Connect and route audio to a USB DAC, then confirm again."
+            else "Confirm with the DAC connected. Reconfirm after reconnecting. Requires external volume control.",
         checked = enabled,
         onCheckedChange = { requested ->
+            missingDac = false
             if (requested) confirming = true else onChange(false)
         },
         tag = "switch_fixed_volume_usb"
@@ -487,7 +493,7 @@ private fun FixedVolumeUsbSetting(enabled: Boolean, onChange: (Boolean) -> Unit)
         confirmButton = {
             TextButton(onClick = {
                 confirming = false
-                onChange(true)
+                missingDac = !onChange(true)
             }, modifier = Modifier.testTag("confirm_fixed_volume_usb")) {
                 Text("I have external volume control", color = colors.primaryAccent)
             }

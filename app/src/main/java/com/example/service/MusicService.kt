@@ -868,7 +868,12 @@ class MusicService : MediaLibraryService() {
         outputPrecision.set(audioSettings.outputPrecision)
         bitPerfect.set(audioSettings.bitPerfect)
         val dsdMode = java.util.concurrent.atomic.AtomicReference(audioSettings.dsdOutputMode)
-        val fixedUsb = java.util.concurrent.atomic.AtomicBoolean(audioSettings.allowFixedVolumeUsbDacs)
+        val fixedAuthorization = com.example.playback.nativeaudio.FixedUsbVolumeAuthorization
+        if (audioSettings.allowFixedVolumeUsbDacs && fixedAuthorization.authorization.value == null) {
+            com.example.data.local.OtherSettingsPreferences.setAllowFixedVolumeUsbDacs(this, false)
+        }
+        val fixedUsb = java.util.concurrent.atomic.AtomicBoolean(
+            audioSettings.allowFixedVolumeUsbDacs && fixedAuthorization.authorization.value != null)
         val compatibilityConversion = java.util.concurrent.atomic.AtomicBoolean(audioSettings.dacCompatibilityConversion)
         serviceScope.launch(AppDispatchers.Io) { com.example.playback.nativeaudio.UsbVolumeMemory.preload(this@MusicService) }
 
@@ -903,7 +908,9 @@ class MusicService : MediaLibraryService() {
 
                     private var recoveryCandidate: Format? = null
                     private var recoveryDecoders = emptyList<String>()
-                    private var attemptedRecovery: Format? = null
+                    private val decoderAttempts = com.example.playback.LosslessDecoderAttempts()
+                    private var activePrecisionRequest: Int? = null
+                    private var precisionPeriod: Any? = null
                     private var pendingPrecisionDecoder: String? = null
                     private var configuringDecoder: String? = null
                     private var encodedAudio: Format? = null
@@ -933,6 +940,10 @@ class MusicService : MediaLibraryService() {
                         configuration: androidx.media3.exoplayer.mediacodec.MediaCodecAdapter.Configuration,
                         initializedTimestampMs: Long, initializationDurationMs: Long) {
                         activeCodec = name
+                        val mediaFormat = configuration.mediaFormat
+                        activePrecisionRequest = android.media.MediaFormat.KEY_PCM_ENCODING.let { key ->
+                            if (mediaFormat.containsKey(key)) mediaFormat.getInteger(key) else null
+                        }
                         decodedPcm = C.ENCODING_INVALID
                         pendingPrecisionDecoder = null
                         super.onCodecInitialized(name, configuration, initializedTimestampMs, initializationDurationMs)
@@ -941,12 +952,11 @@ class MusicService : MediaLibraryService() {
                     override fun shouldReinitCodec(): Boolean {
                         if (!reportSignalPath || !bitPerfect.get()) return false
                         val source = encodedAudio ?: return false
-                        val replacement = recoveryDecoders.firstOrNull { it != activeCodec } ?: return false
-                        if (!FlacPrecisionRecovery.shouldDrainAndReopen(source, activeCodec, decodedPcm,
-                                available = recoveryCandidate == source, attempted = attemptedRecovery == source,
-                                replacement = replacement)) return false
+                        val active = activeCodec ?: return false
+                        if (recoveryCandidate != source || !FlacPrecisionRecovery.measuredPrecisionReduced(source, decodedPcm)) return false
+                        val replacement = decoderAttempts.next(precisionPeriod, source, active, activePrecisionRequest,
+                            recoveryDecoders) { FlacPrecisionRecovery.preferredPcmEncoding(source, it) } ?: return false
                         pendingPrecisionDecoder = replacement
-                        attemptedRecovery = source
                         com.example.playback.AudioSignalPath.update { it.copy(submittedPcm = null, physicalEvidence = null) }
                         return true
                     }
@@ -964,6 +974,7 @@ class MusicService : MediaLibraryService() {
                         super.onOutputStreamOffsetUsChanged(offsetUs)
                         if (reportSignalPath) {
                             val period = analysisPeriods[offsetUs to getOutputStreamStartPositionUs()]
+                            precisionPeriod = period
                             pcmSink?.setAdaptivePeriod(period)
                             dsdSink?.setOutputPeriod(period)
                         }
@@ -973,7 +984,9 @@ class MusicService : MediaLibraryService() {
                         analysisPeriods.clear()
                         recoveryCandidate = null
                         recoveryDecoders = emptyList()
-                        attemptedRecovery = null
+                        decoderAttempts.reset()
+                        activePrecisionRequest = null
+                        precisionPeriod = null
                         pendingPrecisionDecoder = null
                         configuringDecoder = null
                         encodedAudio = null

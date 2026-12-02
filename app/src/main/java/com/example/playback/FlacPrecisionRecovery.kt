@@ -25,12 +25,8 @@ internal object FlacPrecisionRecovery {
         }
     }
 
-    fun shouldDrainAndReopen(
-        format: Format, currentDecoder: String?, pcmEncoding: Int, available: Boolean, attempted: Boolean,
-        replacement: String = DECODER_NAME
-    ): Boolean {
-        if (!available || attempted || currentDecoder == null || currentDecoder == replacement || !eligible(format)) return false
-        if (format.sourceBitDepth() > 24 && preferredPcmEncoding(format, replacement) != C.ENCODING_PCM_32BIT) return false
+    fun measuredPrecisionReduced(format: Format, pcmEncoding: Int): Boolean {
+        if (!eligible(format)) return false
         val observedBits = BitPerfectPcm.precisionBits(pcmEncoding)
         return observedBits > 0 && observedBits < format.sourceBitDepth()
     }

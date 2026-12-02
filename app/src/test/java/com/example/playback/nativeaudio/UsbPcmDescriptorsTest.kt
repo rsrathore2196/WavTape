@@ -33,12 +33,15 @@ class UsbPcmDescriptorsTest {
             if (feedback) bytes(9, 5, 0x81, 0x11, 3, 0, 1, 0, 0) else ByteArray(0)
         )
 
-    private fun uac2(clockType: Int = 0x0a, featureFlags: Int = 0x0f, validBits: Int = 24, clockFlags: Int = 3): ByteArray =
+    private fun uac2(clockType: Int = 0x0a, featureFlags: Int = 0x0f, validBits: Int = 24, clockFlags: Int = 3,
+        multiClock: Boolean = false, superSpeedBytes: Int? = null): ByteArray =
         configuration(2,
             bytes(8, 0x0b, 4, 2, 1, 0, 0x20, 0),
             intf(4, 0, 0, 1, 0x20),
             bytes(9, 0x24, 1, 0, 2, 1, 61, 0, 0),
-            bytes(8, 0x24, clockType, 8, 3, clockFlags, 0, 0),
+            if (multiClock) bytes(9, 0x24, 0x0b, 8, 2, 9, 10, clockFlags, 0) +
+                bytes(8, 0x24, 0x0a, 9, 3, 3, 0, 0) + bytes(8, 0x24, 0x0a, 10, 3, 1, 0, 0)
+            else bytes(8, 0x24, clockType, 8, 3, clockFlags, 0, 0),
             bytes(17, 0x24, 2, 1, 1, 1, 0, 8, 2, 3, 0, 0, 0, 0, 0, 0, 0),
             bytes(18, 0x24, 6, 2, 1, featureFlags, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
             bytes(12, 0x24, 3, 3, 2, 3, 0, 2, 8, 0, 0, 0),
@@ -47,8 +50,34 @@ class UsbPcmDescriptorsTest {
             bytes(16, 0x24, 1, 1, 0, 1, 1, 0, 0, 0, 2, 3, 0, 0, 0, 0),
             bytes(6, 0x24, 2, 1, 4, validBits),
             bytes(7, 5, 2, 5, 0, 4, 1),
-            bytes(7, 5, 0x82, 0x11, 4, 0, 4)
+            if (superSpeedBytes != null) bytes(6, 0x30, 1, 1, superSpeedBytes and 255, superSpeedBytes ushr 8)
+            else ByteArray(0),
+            bytes(7, 5, 0x82, 0x11, 4, 0, 4),
+            if (superSpeedBytes != null) bytes(6, 0x30, 0, 0, 4, 0) else ByteArray(0)
         )
+
+    @Test fun readsTheSelectedMultiInputClockAndRejectsUnknownSelections() {
+        val raw = uac2(multiClock = true, clockFlags = 1)
+        fun find(pin: Int?) = UsbPcmDescriptors.find(raw, 2, 192_000, 2, listOf(C.ENCODING_PCM_32BIT), 24,
+            readSelector = { control, id ->
+                assertEquals(4, control)
+                assertEquals(8, id)
+                pin
+            })
+        assertEquals(10, find(2).single().clockId)
+        assertEquals(listOf(UsbClockSelector(8, 2)), find(2).single().clockSelectors)
+        assertEquals(9, find(1).single().clockId)
+        assertTrue(find(3).isEmpty())
+        assertTrue(find(null).isEmpty())
+    }
+
+    @Test fun superSpeedCapacityUsesVerifiedCompanionIntervalAndFeedback() {
+        fun find(capacity: Int) = UsbPcmDescriptors.find(uac2(superSpeedBytes = capacity), 2, 192_000, 2,
+            listOf(C.ENCODING_PCM_32BIT), 24)
+        assertEquals(4096, find(4096).single().maxPacketBytes)
+        assertTrue(find(4097).isEmpty())
+        assertTrue(find(0).isEmpty())
+    }
 
     @Test fun classOneMatchesDiscreteRatesAndLinkedFeedback() {
         val profile = UsbPcmDescriptors.find(uac1(), 1, 44100, 2, listOf(C.ENCODING_PCM_24BIT), 24).single()

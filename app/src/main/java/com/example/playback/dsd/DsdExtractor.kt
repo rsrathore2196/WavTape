@@ -29,13 +29,17 @@ internal class DsdExtractorsFactory(
     override fun createExtractors(): Array<Extractor> = arrayOf(DsdExtractor(), *delegate.createExtractors())
 
     override fun createExtractors(uri: Uri, responseHeaders: Map<String, List<String>>): Array<Extractor> =
-        arrayOf(DsdExtractor(readTrailingTags = uri.scheme == "file" || uri.scheme == "content"),
+        arrayOf(DsdExtractor(readTrailingTags = uri.scheme == "file" || uri.scheme == "content",
+            allowIndexSeek = uri.scheme == "file" || uri.scheme == "content" || responseHeaders.any { (name, values) ->
+                name.equals("Accept-Ranges", true) && values.any { it.equals("bytes", true) }
+            }),
             *delegate.createExtractors(uri, responseHeaders))
 }
 
 @UnstableApi
-internal class DsdExtractor(private val readTrailingTags: Boolean = false) : Extractor {
-    private enum class State { HEADER, DFF_CHUNKS, DSF_TAGS, AUDIO, DST }
+internal class DsdExtractor(private val readTrailingTags: Boolean = false,
+    private val allowIndexSeek: Boolean = readTrailingTags) : Extractor {
+    private enum class State { HEADER, DFF_CHUNKS, DSF_TAGS, DFF_TAGS, AUDIO, DST, DST_INDEX }
     private enum class Container { DSF, DFF }
 
     private data class Audio(
@@ -68,6 +72,10 @@ internal class DsdExtractor(private val readTrailingTags: Boolean = false) : Ext
     private var audio: Audio? = null
     private var metadata: Metadata? = null
     private var nextFrame = 0L
+    private var seekCanonicalFrame = 0L
+    private var history = ByteArray(0)
+    private var historyLength = 0
+    private val packetHeader = ByteBuffer.allocate(DsdPacket.headerBytes)
     private var fileEnd = 0L
     private var tagPosition = 0L
     private var nextChunk = 0L
@@ -77,6 +85,7 @@ internal class DsdExtractor(private val readTrailingTags: Boolean = false) : Ext
     private var samples = ByteArray(0)
     private var ordered = ByteArray(0)
     private var dst: DstAudio? = null
+    private var tailChunks = 0
 
     private class DstAudio(val end: Long, val frameCount: Int, val rate: Int, val channels: Int, firstByte: Long) {
         val samplesPerFrame = rate / DstStreamIndex.FRAMES_PER_SECOND
@@ -89,6 +98,9 @@ internal class DsdExtractor(private val readTrailingTags: Boolean = false) : Ext
         var frame = 0
         var nextByte = firstByte
         var hasCrc: Boolean? = null
+        var seekFrame = 0
+        var indexSearched = false
+        var tailPosition = 0L
     }
 
     override fun sniff(input: ExtractorInput): Boolean {
@@ -114,22 +126,31 @@ internal class DsdExtractor(private val readTrailingTags: Boolean = false) : Ext
     override fun release() = Unit
 
     override fun seek(position: Long, timeUs: Long) {
+        historyLength = 0
         dst?.let { stream ->
-            stream.frame = stream.index.frameAt(position)
-            stream.nextByte = stream.index.verifiedByteOffset(stream.frame)
+            seekCanonicalFrame = frameAtTime(timeUs, DsdFormat.carrierRateHz(stream.rate),
+                stream.frameCount.toLong() * stream.samplesPerFrame / 16 - 1)
+            stream.seekFrame = (seekCanonicalFrame / (stream.samplesPerFrame / 16)).toInt()
+            val prior = (stream.seekFrame - 1).coerceAtLeast(0)
+            stream.frame = stream.index.frameAt(stream.index.getSeekPoints(DstStreamIndex.timeUs(prior)).first.position)
+            stream.nextByte = stream.index.byteOffset(stream.frame)
+            if (allowIndexSeek && !stream.indexSearched && stream.seekFrame > stream.frame && nextChunk < fileEnd) {
+                state = State.DST_INDEX
+                stream.tailPosition = nextChunk
+                tailChunks = 0
+            } else state = State.DST
             return
         }
         val current = audio ?: return
-        if (position <= current.dataPosition) {
-            nextFrame = 0
-            return
-        }
-        // Media3 may pass the requested timestamp together with an earlier
-        // seek point. Decode from the actual byte position in both cases.
-        val strideBytes = if (current.container == Container.DSF) current.blockBytes * current.channels
-            else current.frameBytes
-        nextFrame = ((position - current.dataPosition) / strideBytes * current.seekStride)
-            .coerceAtMost(current.frames)
+        seekCanonicalFrame = frameAtTime(timeUs, current.frameRate, current.frames - 1)
+        // Read enough preceding source samples to reconstruct both filters.
+        val historyStart = (seekCanonicalFrame - DsdPacket.historyFrames(current.rateHz)).coerceAtLeast(0)
+        nextFrame = historyStart / current.seekStride * current.seekStride
+    }
+
+    private fun frameAtTime(timeUs: Long, rate: Int, lastFrame: Long): Long {
+        val safeTime = timeUs.coerceIn(0, MAX_SECONDS * 1_000_000)
+        return ((safeTime * rate + 999_999) / 1_000_000).coerceAtMost(lastFrame)
     }
 
     override fun read(input: ExtractorInput, seekPosition: PositionHolder): Int = try {
@@ -137,8 +158,10 @@ internal class DsdExtractor(private val readTrailingTags: Boolean = false) : Ext
             State.HEADER -> readHeader(input)
             State.DFF_CHUNKS -> readDffChunk(input, seekPosition)
             State.DSF_TAGS -> readDsfTags(input, seekPosition)
+            State.DFF_TAGS -> readDffTags(input, seekPosition)
             State.AUDIO -> readAudio(input, seekPosition)
             State.DST -> readDst(input, seekPosition)
+            State.DST_INDEX -> readDstIndex(input, seekPosition)
         }
     } catch (failure: EOFException) {
         throw ParserException.createForMalformedContainer("Truncated DSD container", failure)
@@ -244,8 +267,35 @@ internal class DsdExtractor(private val readTrailingTags: Boolean = false) : Ext
                 val channelBytes = size / p.channels
                 require(channelBytes <= p.rateHz.toLong() * MAX_SECONDS / 8) { "Invalid DSDIFF duration" }
                 audio = Audio(Container.DFF, p.rateHz, p.channels, channelBytes * 8, input.position)
-                beginAudio()
+                if (readTrailingTags && metadata == null && nextChunk < fileEnd) {
+                    tailChunks = 0
+                    state = State.DFF_TAGS
+                } else beginAudio()
             }
+        }
+        return Extractor.RESULT_CONTINUE
+    }
+
+    private fun readDffTags(input: ExtractorInput, seek: PositionHolder): Int {
+        if (nextChunk == fileEnd || tailChunks >= 32 || metadata != null) {
+            beginAudio()
+            return Extractor.RESULT_CONTINUE
+        }
+        if (input.position != nextChunk) return reposition(seek, nextChunk)
+        ++tailChunks
+        if (fileEnd - nextChunk < 12) {
+            beginAudio()
+            return Extractor.RESULT_CONTINUE
+        }
+        val header = readBytes(input, 12)
+        val size = bigLong(header, 4)
+        if (size < 0 || size > fileEnd - input.position - (size and 1)) {
+            beginAudio()
+            return Extractor.RESULT_CONTINUE
+        }
+        nextChunk = input.position + size + (size and 1)
+        if (id(header) == "ID3 " && size in 10..MAX_TAG_BYTES.toLong()) {
+            metadata = parseId3(readBytes(input, size.toInt()))
         }
         return Extractor.RESULT_CONTINUE
     }
@@ -314,17 +364,54 @@ internal class DsdExtractor(private val readTrailingTags: Boolean = false) : Ext
         state = State.DST
     }
 
+    private fun readDstIndex(input: ExtractorInput, seek: PositionHolder): Int {
+        val stream = checkNotNull(dst)
+        if (fileEnd - stream.tailPosition < 12 || tailChunks >= 32) {
+            stream.indexSearched = true
+            state = State.DST
+            return reposition(seek, stream.nextByte)
+        }
+        if (input.position != stream.tailPosition) return reposition(seek, stream.tailPosition)
+        ++tailChunks
+        input.readFully(stream.header, 0, 12)
+        val length = bigLong(stream.header, 4)
+        if (length < 0 || length > fileEnd - input.position - (length and 1)) {
+            stream.indexSearched = true
+            state = State.DST
+            return reposition(seek, stream.nextByte)
+        }
+        stream.tailPosition = input.position + length + (length and 1)
+        if (id(stream.header) == "DSTI") {
+            stream.indexSearched = true
+            if (stream.index.load(input, length, stream.end, stream.packet.size)) {
+                stream.frame = (stream.seekFrame - 1).coerceAtLeast(0)
+                stream.nextByte = stream.index.byteOffset(stream.frame)
+            }
+            state = State.DST
+            return reposition(seek, stream.nextByte)
+        }
+        return Extractor.RESULT_CONTINUE
+    }
+
     private fun readDst(input: ExtractorInput, seek: PositionHolder): Int {
         val stream = checkNotNull(dst)
         if (stream.frame == stream.frameCount) return Extractor.RESULT_END_OF_INPUT
         if (input.position != stream.nextByte) return reposition(seek, stream.nextByte)
         require(stream.end - stream.nextByte >= 14) { "Missing DST frame" }
-        stream.index.record(stream.frame, stream.nextByte)
         input.readFully(stream.header, 0, 12)
         val length = bigLong(stream.header, 4)
-        require(id(stream.header) == "DSTF" && length in 2L..stream.packet.size.toLong()) { "Invalid DST frame" }
+        val headerValid = id(stream.header) == "DSTF" && length in 2L..stream.packet.size.toLong()
+        val declared = stream.index.declaredSize(stream.frame)
+        if (declared != null && (!headerValid || declared.toLong() != length)) {
+            stream.index.discardDeclared()
+            stream.frame = stream.index.frameAt(stream.nextByte)
+            stream.nextByte = stream.index.byteOffset(stream.frame)
+            return reposition(seek, stream.nextByte)
+        }
+        require(headerValid) { "Invalid DST frame" }
         endAt(input.position, length + (length and 1), stream.end)
-        input.readFully(stream.packet, 0, length.toInt())
+        val scanning = stream.frame + 1 < stream.seekFrame
+        if (scanning) input.skipFully(length.toInt()) else input.readFully(stream.packet, 0, length.toInt())
         if (length and 1L != 0L) input.skipFully(1)
         var crc = -1L
         if (stream.end - input.position >= 12) {
@@ -341,6 +428,12 @@ internal class DsdExtractor(private val readTrailingTags: Boolean = false) : Ext
         stream.hasCrc = hasCrc
         require(if (stream.frame + 1 == stream.frameCount) input.position == stream.end
             else stream.end - input.position >= 14) { "DST frame count disagrees with sound data" }
+        stream.index.record(stream.frame, stream.nextByte)
+        if (scanning) {
+            stream.frame++
+            stream.nextByte = input.position
+            return Extractor.RESULT_CONTINUE
+        }
         val decoded = stream.decoder.decode(stream.packet, length.toInt(), stream.channels, stream.samplesPerFrame, crc)
             ?: throw ParserException.createForMalformedContainer("Invalid or unsupported DST frame or CRC", null)
         var out = 0
@@ -350,17 +443,26 @@ internal class DsdExtractor(private val readTrailingTags: Boolean = false) : Ext
                 stream.payload[out++] = decoded.get(frame + stream.channels + channel)
             }
         }
-        track.sampleData(ParsableByteArray(stream.payload), out)
-        track.sampleMetadata(DstStreamIndex.timeUs(stream.frame), C.BUFFER_FLAG_KEY_FRAME, out, 0, null)
+        val canonical = stream.frame.toLong() * stream.samplesPerFrame / 16
+        val skip = (seekCanonicalFrame - canonical).coerceIn(0, stream.samplesPerFrame.toLong() / 16)
+        val byteOffset = skip.toInt() * stream.channels * 2
+        val frame = canonical + skip
+        if (byteOffset > 0) rememberHistory(stream.payload, 0, byteOffset)
+        if (byteOffset < out) {
+            emitPacket(stream.payload, byteOffset, out - byteOffset, frame,
+                stream.samplesPerFrame - skip.toInt() * 16, frame * 1_000_000L / DsdFormat.carrierRateHz(stream.rate))
+        }
         stream.frame++
         stream.nextByte = input.position
         return Extractor.RESULT_CONTINUE
     }
 
     private fun emitFormat(codec: String, rate: Int, channels: Int, maximum: Int, seekMap: SeekMap) {
+        history = ByteArray(DsdPacket.historyBytes(rate, channels))
         track = output.track(0, C.TRACK_TYPE_AUDIO)
         track.format(Format.Builder().setSampleMimeType(DsdFormat.MIME).setCodecs(codec)
-            .setSampleRate(rate).setChannelCount(channels).setMaxInputSize(maximum)
+            .setSampleRate(rate).setChannelCount(channels).setMaxInputSize(maximum + history.size + DsdPacket.headerBytes)
+            .setInitializationData(listOf(DsdPacket.descriptor))
             .setMetadata(metadata).build())
         output.endTracks()
         output.seekMap(seekMap)
@@ -424,10 +526,36 @@ internal class DsdExtractor(private val readTrailingTags: Boolean = false) : Ext
                 }
             }
         }
-        track.sampleData(ParsableByteArray(ordered, out), out)
-        track.sampleMetadata(stream.timeUs(nextFrame), C.BUFFER_FLAG_KEY_FRAME, out, 0, null)
+        val skip = (seekCanonicalFrame - nextFrame).coerceIn(0, frames.toLong()).toInt()
+        val byteOffset = skip * stream.frameBytes
+        val first = nextFrame + skip
+        if (byteOffset > 0) rememberHistory(ordered, 0, byteOffset)
+        if (byteOffset < out) {
+            val bits = minOf(stream.samplesPerChannel - first * 16, (frames - skip) * 16L).toInt()
+            emitPacket(ordered, byteOffset, out - byteOffset, first, bits, stream.timeUs(first))
+        }
         nextFrame += frames
         return Extractor.RESULT_CONTINUE
+    }
+
+    private fun emitPacket(data: ByteArray, offset: Int, size: Int, firstFrame: Long, bits: Int, timeUs: Long) {
+        packetHeader.clear()
+        packetHeader.putLong(firstFrame).putInt(historyLength).putInt(bits)
+        track.sampleData(ParsableByteArray(packetHeader.array()), DsdPacket.headerBytes)
+        if (historyLength > 0) track.sampleData(ParsableByteArray(history, historyLength), historyLength)
+        val source = ParsableByteArray(data, offset + size)
+        source.setPosition(offset)
+        track.sampleData(source, size)
+        track.sampleMetadata(timeUs, C.BUFFER_FLAG_KEY_FRAME, DsdPacket.headerBytes + historyLength + size, 0, null)
+        rememberHistory(data, offset, size)
+    }
+
+    private fun rememberHistory(data: ByteArray, offset: Int, size: Int) {
+        val copied = minOf(size, history.size)
+        val retained = minOf(historyLength, history.size - copied)
+        if (retained > 0) history.copyInto(history, 0, historyLength - retained, historyLength)
+        data.copyInto(history, retained, offset + size - copied, offset + size)
+        historyLength = retained + copied
     }
 
     private fun validateSamples(rate: Int, samples: Long) {

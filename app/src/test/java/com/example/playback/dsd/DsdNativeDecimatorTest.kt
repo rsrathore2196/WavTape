@@ -8,6 +8,49 @@ import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 class DsdNativeDecimatorTest {
+    @Test fun prefersAnActiveOrSupportedDirectPcmRateOverAnAdvertisedRate() {
+        val advertised = intArrayOf(88_200, 176_400, 352_800)
+        assertEquals(176_400, DsdPcmDecimator.selectOutputRate(11_289_600, advertised, 176_400) { true })
+        assertEquals(352_800, DsdPcmDecimator.selectOutputRate(11_289_600, advertised, null) { it == 352_800 })
+        assertEquals(176_400, DsdPcmDecimator.selectOutputRate(2_822_400, advertised, 352_800) { true })
+        assertEquals(88_200, DsdPcmDecimator.selectOutputRate(11_289_600, advertised, null) { false })
+    }
+
+    @Test fun seekWithHistoryIsSampleExactForNativeAndKotlinDecimation() {
+        assumeTrue(System.getenv("WAVTAPE_DSD_NATIVE_TEST") == "1")
+        val rate = 45_158_400
+        val data = ByteBuffer.allocateDirect(13_001 * 4)
+        repeat(13_001) { index ->
+            data.put((index * 97 + index / 23).toByte()).put(index.toByte())
+                .put((index * 7).toByte()).put((index * 13).toByte())
+        }
+        data.flip()
+        for (native in listOf(false, true)) for (outputRate in listOf(88_200, 176_400, 352_800)) {
+            DsdPcmDecimator(rate, 2, outputRate, allowNative = native).use { converter ->
+                fun decode(input: ByteBuffer): ByteArray {
+                    val out = ByteBuffer.allocateDirect(converter.maxOutputBytes(input.remaining()) + converter.maxDrainBytes)
+                    converter.process(input, out)
+                    converter.drain(out)
+                    out.flip()
+                    return ByteArray(out.remaining()).also { out.get(it) }
+                }
+                val played = decode(data.duplicate())
+                assertEquals(native, converter.usingNative)
+                converter.reset()
+                val start = 8_731
+                val prefix = data.duplicate().apply {
+                    position((start - DsdPacket.historyFrames(rate)) * 4)
+                    limit(start * 4)
+                }
+                val remove = converter.prime(prefix, start.toLong())
+                val after = decode(data.duplicate().apply { position(start * 4) })
+                val step = converter.carrierFramesPerPcm
+                val expectedStart = (start + step - 1) / step * 8
+                assertArrayEquals(played.copyOfRange(expectedStart, played.size), after.copyOfRange(remove * 8, after.size))
+            }
+        }
+    }
+
     @Test fun nativeDsd1024AgreesWithReferenceAcrossBuffersResetAndDrain() {
         assumeTrue(System.getenv("WAVTAPE_DSD_NATIVE_TEST") == "1")
         val input = ByteBuffer.allocateDirect(7_001 * 4)

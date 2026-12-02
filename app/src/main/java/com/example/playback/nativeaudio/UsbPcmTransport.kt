@@ -62,7 +62,8 @@ internal class UsbPcmTransport private constructor(
                 DsdWire.RAW_U32_BE -> 8
                 DsdWire.RAW_U32_LE -> 9
                 null -> 0
-            }
+            },
+            profile.clockSelectors.flatMap { listOf(it.entity, it.pin) }.toIntArray()
         )
         return handle != 0L
     }
@@ -90,6 +91,8 @@ internal class UsbPcmTransport private constructor(
     internal fun integrity(): Boolean = handle != 0L && !failed && nativeIntegrity(handle)
 
     internal fun discontinuities(): Long = if (handle == 0L) 0L else nativeDiscontinuities(handle).coerceAtLeast(0L)
+
+    internal fun unsubmittedFrames(): Long = if (handle != 0L) nativeUnsubmittedFrames(handle) else -1L
 
     internal fun bufferSnapshot(): Long = if (handle != 0L && !failed) nativeBufferSnapshot(handle) else -1L
 
@@ -195,7 +198,8 @@ internal class UsbPcmTransport private constructor(
     private external fun nativeOpen(
         fd: Int, streamInterface: Int, alternate: Int, endpoint: Int, feedbackEndpoint: Int, protocol: Int,
         clockId: Int, controlInterface: Int, sampleRate: Int, bytesPerFrame: Int, maxPacketBytes: Int,
-        interval: Int, feedbackInterval: Int, volumeUnit: Int, allowFixedVolume: Boolean, dopSlotBytes: Int
+        interval: Int, feedbackInterval: Int, volumeUnit: Int, allowFixedVolume: Boolean, wireMode: Int,
+        clockSelectors: IntArray
     ): Long
     private external fun nativeStart(handle: Long): Boolean
     private external fun nativePause(handle: Long): Boolean
@@ -206,6 +210,7 @@ internal class UsbPcmTransport private constructor(
     private external fun nativeHardwareState(handle: Long): Int
     private external fun nativeVolumeSnapshot(handle: Long): Long
     private external fun nativeBufferSnapshot(handle: Long): Long
+    private external fun nativeUnsubmittedFrames(handle: Long): Long
     private external fun nativePlayedFrames(handle: Long): Long
     private external fun nativeWrite(handle: Long, buffer: ByteBuffer, offset: Int, count: Int): Int
     private external fun nativeClose(handle: Long)
@@ -290,7 +295,7 @@ internal class UsbPcmTransport private constructor(
                 val allowFixed = allowFixedVolume && FixedUsbVolumeAuthorization.permits(fixedClaim) && systemAtUnity(context)
                 val profiles = UsbPcmDescriptors.find(
                     descriptors, active[0].toInt() and 255, rate, channels, encodings, sourceValidBits,
-                    allowFixed, wire, dsdProfile
+                    allowFixed, wire, dsdProfile, selectorReader(connection)
                 )
                 val serial = runCatching { usb.serialNumber }.getOrNull()
                 val identity = UsbVolumeMemory.deviceKey(usb.vendorId, usb.productId, serial)
@@ -344,7 +349,8 @@ internal class UsbPcmTransport private constructor(
                     if (connection.controlTransfer(0x80, 8, 0, 0, active, active.size, 100) != 1) return false
                     val descriptors = connection.rawDescriptors ?: return false
                     val profile = UsbPcmDescriptors.find(descriptors, active[0].toInt() and 0xff,
-                        rate, channels, encodings, bits, dsdProfile = UsbDsdProfiles.find(descriptors, usb.vendorId, usb.productId)).firstOrNull() ?: return false
+                        rate, channels, encodings, bits, dsdProfile = UsbDsdProfiles.find(descriptors, usb.vendorId, usb.productId),
+                        readSelector = selectorReader(connection)).firstOrNull() ?: return false
                     val request = if (profile.protocol == 2) 1 else 0x81
                     val target = profile.volumeUnit shl 8 or profile.controlInterface
                     val volume = ByteArray(2)
@@ -395,7 +401,7 @@ internal class UsbPcmTransport private constructor(
                     val profiles = UsbPcmDescriptors.readProfiles(descriptors,
                         active[0].toInt() and 255, channels, allowFixedVolume && FixedUsbVolumeAuthorization.permits(fixedVolumeDevice(output, usb)) &&
                             systemAtUnity(context),
-                        dsdProfile = UsbDsdProfiles.find(descriptors, usb.vendorId, usb.productId))
+                        dsdProfile = UsbDsdProfiles.find(descriptors, usb.vendorId, usb.productId), readSelector = selectorReader(connection))
                     val hostRates = listOf(preferredRate, 44_100, 48_000, 88_200, 96_000, 176_400, 192_000,
                         352_800, 384_000, 705_600, 768_000)
                     val clockRates = HashMap<Pair<Int, Int>, List<Int>>()
@@ -411,6 +417,21 @@ internal class UsbPcmTransport private constructor(
                     connection.close()
                 }
             }.getOrDefault(emptyList())
+        }
+
+        private fun selectorReader(connection: UsbDeviceConnection): (Int, Int) -> Int? {
+            val read = HashMap<Pair<Int, Int>, Int>()
+            val value = ByteArray(1)
+            return { unit, entity ->
+                val key = unit to entity
+                val pin = read[key] ?: if (read.size < 8) {
+                    val result = if (connection.controlTransfer(0xa1, 1, 0x100, entity shl 8 or unit,
+                            value, value.size, 100) == 1) value[0].toInt() and 255 else 0
+                    read[key] = result
+                    result
+                } else 0
+                pin.takeIf { it > 0 }
+            }
         }
 
         private fun queryClockRates(connection: UsbDeviceConnection, profile: UsbPcmProfile, candidates: List<Int>): List<Int> {

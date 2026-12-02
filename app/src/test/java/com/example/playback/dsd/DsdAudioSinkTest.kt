@@ -51,12 +51,17 @@ class DsdAudioSinkTest {
         val sink = DsdAudioSink(RuntimeEnvironment.getApplication(), downstream, { false },
             { DsdOutputMode.AUTOMATIC }, { false })
         val source = Format.Builder().setSampleMimeType(DsdFormat.MIME).setCodecs("DSF")
-            .setSampleRate(2_822_400).setChannelCount(2).build()
+            .setSampleRate(2_822_400).setChannelCount(2).setInitializationData(listOf(DsdPacket.descriptor)).build()
         assertTrue(sink.supportsFormat(source))
         sink.configure(source, 0, null)
         sink.play()
-        val dsd = ByteBuffer.wrap(ByteArray(512) { 0x69 })
+        val dsd = ByteBuffer.allocate(DsdPacket.headerBytes + 512).apply {
+            putLong(0).putInt(0).putInt(2_048)
+            put(ByteArray(512) { 0x69 })
+            flip()
+        }
         assertTrue(sink.handleBuffer(dsd, 400_000, 1))
+        assertTrue(!dsd.hasRemaining())
         assertEquals(DsdPlaybackPath.CONVERTED, AudioSignalPath.state.value.dsdPath)
         assertEquals(PcmVerification.DSD_CONVERTED, AudioSignalPath.state.value.pcmVerification)
         val pcm = Format.Builder().setSampleMimeType(MimeTypes.AUDIO_RAW).setSampleRate(48_000)

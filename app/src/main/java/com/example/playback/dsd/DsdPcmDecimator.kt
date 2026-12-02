@@ -28,7 +28,7 @@ internal class DsdPcmDecimator(private val dsdRateHz: Int, private val channels:
     val maxDrainBytes: Int = (compensationFrames + 1) * channels * 4
 
     private val frameBytes = channels * 4
-    private val carrierFramesPerPcm = DsdFormat.carrierRateHz(dsdRateHz) / outputRateHz
+    internal val carrierFramesPerPcm = DsdFormat.carrierRateHz(dsdRateHz) / outputRateHz
     private val inputBytesPerStageFrame = dsdRateHz / INTERMEDIATE_RATE / 8
     private val bitWindowBytes = FIRST_STAGE_PERIODS * inputBytesPerStageFrame
     private val bitKernel = bitKernels.computeIfAbsent(dsdRateHz) { makeBitKernel(it, bitWindowBytes) }
@@ -114,6 +114,26 @@ internal class DsdPcmDecimator(private val dsdRateHz: Int, private val channels:
         return sink.position() - initial
     }
 
+    /** Return the number of delayed PCM frames preceding the aligned target.
+     * Use the same filter phase and arithmetic as continuous playback. */
+    fun prime(history: ByteBuffer, firstFrame: Long): Int {
+        check(inputFrames == 0L && history.remaining() % inputFrameBytes == 0)
+        val firstHistoryFrame = firstFrame - history.remaining() / inputFrameBytes
+        require(firstHistoryFrame >= 0)
+        val alignment = ((carrierFramesPerPcm - firstHistoryFrame % carrierFramesPerPcm) % carrierFramesPerPcm).toInt()
+        val skip = minOf(history.remaining(), alignment * inputFrameBytes)
+        history.position(history.position() + skip)
+        val count = history.remaining() / inputFrameBytes
+        val warmed = if (count == 0) 0 else {
+            val discarded = ByteBuffer.allocateDirect(maxOutputBytes(history.remaining()))
+            process(history, discarded) / frameBytes
+        }
+        return ((count + carrierFramesPerPcm - 1) / carrierFramesPerPcm - warmed).coerceAtLeast(0)
+    }
+
+    fun shiftToPcmFrame(firstFrame: Long): Long =
+        (carrierFramesPerPcm - firstFrame % carrierFramesPerPcm) % carrierFramesPerPcm
+
     fun reset() {
         bitHistory.forEach { it.fill(QUIET_BYTE) }
         pcmHistory.forEach { it.fill(0f) }
@@ -191,7 +211,12 @@ internal class DsdPcmDecimator(private val dsdRateHz: Int, private val channels:
         outputFrames++
     }
 
-    private companion object {
+    companion object {
+        internal fun selectOutputRate(dsdRate: Int, advertised: IntArray, active: Int?, direct: (Int) -> Boolean): Int {
+            val compatible = rates.filter { it <= dsdRate / 16 && it in advertised }
+            return active?.takeIf { it in compatible }
+                ?: compatible.lastOrNull(direct) ?: compatible.firstOrNull() ?: 88_200
+        }
         const val INTERMEDIATE_RATE = 352_800
         const val FIRST_STAGE_PERIODS = 12
         const val PCM_TAPS = 100

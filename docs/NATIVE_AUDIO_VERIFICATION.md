@@ -4,7 +4,7 @@ Install NDK 28.2.13676358 and CMake 3.22.1 alongside the project's Android SDK.
 
 ```sh
 sdkmanager 'ndk;28.2.13676358' 'cmake;3.22.1'
-./gradlew :app:assembleDebug
+bash gradlew :app:assembleDebug
 ```
 
 The build pins and checks the source archives for Oboe and libusb. The app ships
@@ -77,6 +77,9 @@ WAVTAPE-USB-CONFIG-1
 <verified raw volume word as an unsigned decimal integer>
 ```
 
+For routes with multi-input clock selectors, append one
+`selector:<entity ID>:<selected pin>` line per selector in ascending entity
+order. Routes without these selectors keep the existing configuration digest.
 The app also matches the output format, valid bits, sample rate, channels, and
 backend. It shows the historical test result only while a matching route is
 passing current verification. A changed source, seek, format, clock, route, mute,
@@ -92,7 +95,9 @@ Conversion, and Allow Fixed-Volume USB DACs. Direct DSD and DoP require
 Bit-Perfect Mode. Automatic tries Native DSD, DoP, then PCM. DAC Compatibility
 Conversion defaults to on. Fixed-volume output is off by default and requires
 external attenuation, confirmation for the connected USB route, and unity
-Android media volume. Reconfirm after device reconnection or an app restart.
+Android media volume. The setting clears after disconnect or process restart.
+Confirm it again for the current DAC. Android versions that cannot identify
+the current route may decline authorization.
 A fixed-volume DAC can deliver full scale. Attenuate external equipment before
 connecting the DAC or the amplifier.
 
@@ -105,27 +110,33 @@ An actual clock, gain or mute change invalidates configuration-specific evidence
 
 The progressive extractor accepts mono and stereo DSF and uncompressed DFF at
 DSD64 through DSD1024. DST-compressed DFF at DSD64 through DSD256 uses the native
-DST decoder and retains the original DSD payload. It supports the common
-single-segment coding mode and validates the optional original-DSD frame CRC
-defined by DSDIFF 1.5. Unrecognized coding modes fail before submitting that
-frame. Compressed seeks use sparse verified offsets as the file is read.
-A seek into an unread part starts at the nearest known frame interval and may
-need additional reading. Remote progress and seeking depend on the data source.
+DST decoder and retains the original DSD payload. The decoder supports bounded
+single- and multi-segment predictor and probability tables and validates the
+optional original-DSD frame CRC defined by DSDIFF 1.5. Invalid and unsupported
+frames fail before submitting audio. A seek can load a bounded DSTI table from
+the end of a seekable file and verifies the selected frame before using it.
+Without a valid table it walks frame headers from the nearest verified sparse
+anchor, without decoding all skipped audio. Remote seeking depends on the
+data source's range support.
 
-Open local files from a file manager that provides the DSF, DFF, or DSD audio
-type and grants WavTape read access. WavTape uses DSD container duration and
-recognized title, artist and album tags when available. It keeps the existing
-explicit document, queue and history flow. Device-wide MediaStore discovery,
-DSD album-art persistence and sample-exact filter preroll after seeks are
-outside this implementation. The decimator resets its history after a seek,
-compensates the filter delay and drains to the duration of the PCM conversion.
+Open files from a file manager that grants WavTape read access, or use track
+search for DSD files visible to WavTape in MediaStore or under existing
+persisted file grants. Search recognizes DSD extensions and verifies the
+container before surfacing a file. It uses the container duration and recognized
+title, artist, album and embedded artwork tags. Search is bounded to accessible
+files. Audio keeps the existing document, queue, playlist and history flow.
+The converter primes its filter with source bytes preceding the seek,
+compensates filter delay and drains to the recording's PCM duration.
 
-The native two-stage FIR converter normally uses 88.2 kHz PCM. It can use
-176.4 or 352.8 kHz where the active route advertises those rates and its input
-supports them. All three use the same ultrasonic low-pass and headroom. The
+The native two-stage FIR converter uses 88.2, 176.4 or 352.8 kHz PCM. It
+prefers a compatible active mixer rate, then a compatible direct PCM
+configuration, then the lowest compatible advertised rate. For unknown
+routes it uses 88.2 kHz. All three use the same ultrasonic low-pass and headroom. The
 Kotlin implementation is the reference fallback. Decoder precision recovery
 requests suitable integer or float PCM from available FLAC and ALAC decoders.
-It tries a different eligible decoder once after measured precision reduction.
+It tries a bounded set of distinct codec and precision requests per output
+period after measured precision reduction. It has no bundled PCM decoder for
+platforms that cannot recover the requested precision.
 Genuine 32-bit samples require a decoder that actually emits integer PCM.
 Media3’s internal float resampler is downstream of the app’s exact decoder
 boundary, so its convention does not establish decoder precision.
@@ -136,6 +147,8 @@ boundary, so its convention does not establish decoder precision.
 | --- | --- | --- |
 | Pro-Ject Pre Box S2 Digital, `2772:0230` | UAC2 alternate 2, 32-bit BE, DSD512 | DSD256 on the corresponding alternate 1 |
 | Mola Mola Tambaqui, `20b1:3089` | UAC2 alternate 2, 32-bit BE, DSD256 | DSD256 on the corresponding alternate 1 |
+| Nagra HD DAC, `139f:5504` | UAC2 alternate 2, 32-bit BE, DSD128 | No profile |
+| Bryston BDA-3, `1db5:0003` | UAC2 alternate 3, 32-bit BE, DSD256 | No profile |
 | Amanero Combo384, `16d0:071a`, firmware `0199` | UAC2 alternate 2, 32-bit LE, DSD128 | No profile |
 | Amanero Combo384, `16d0:071a`, firmware `019b` or `0203` | UAC2 alternate 2, 32-bit BE, DSD128 | No profile |
 
@@ -146,13 +159,19 @@ registry. Before writing, the driver reconfirms the active configuration,
 format descriptor, connected USB interface and carrier bandwidth. Unknown
 hardware uses the PCM path. For a paused and quiescent native device, the DSD
 sink can release the lease and replay only the known unplayed part of its
-bounded history. Frames with uncertain transfer completion are never replayed.
+bounded history. During an active USB failure the sinks can freeze the audio
+queue and recover its unsubmitted suffix. Frames in transfers with uncertain
+completion are ineligible for replay. The earlier interruption remains in
+verification and withdraws matching historical evidence.
 
 No current direct profile enables a 1.4112 MHz or 2.8224 MHz carrier. DSD1024
-therefore uses PCM. UAC3, SuperSpeed companion endpoints, implicit feedback,
-multi-input clock selectors, and multichannel independent USB remain outside
-the supported profiles. AAudio and Android’s mixer retain their existing PCM
-paths, with exclusive or Android mixer evidence separate from physical capture.
+uses PCM. UAC2 supports a bounded clock-selector path when its selected pins
+and common clock can be read back, and standard USB SuperSpeed isochronous
+endpoint companions with verified interval capacity. UAC3, SuperSpeedPlus
+isochronous extensions, implicit feedback, channel-only gain, and independent
+multichannel USB remain unsupported. AAudio and Android’s mixer retain their
+existing PCM paths. Decoded PCM transport is reported by backend, separately
+from lossless source verification and physical capture.
 
 ## Verifying a DSD configuration
 
@@ -194,6 +213,9 @@ Its complete byte-interleaved decoded DSD hashes to
 `ee40773c17776868b67c4690e9d7a0ea8b253bd11c44f876eaed85db6d231f0c`,
 checked against the independent Philips decoder. The extractor test checks
 the corresponding canonical payload, with and without the DSDIFF CRC chunks.
+The synthetic two-segment reference vector's raw output SHA-256 is
+`96256272d2de107c13af78fb83a51238181bd46796ae3674e71882d96542da26`,
+also checked against the independent Philips decoder.
 The fixture stays outside the repository. The JNI tests use host builds of the
 actual decoder and decimator. To run those tests, set
 `WAVTAPE_DST_FATE_FIXTURE` to the fixture path and `WAVTAPE_DSD_NATIVE_TEST=1`,

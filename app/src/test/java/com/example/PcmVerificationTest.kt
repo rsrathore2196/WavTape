@@ -88,24 +88,27 @@ class PcmVerificationTest {
         val path = candidate.copy(submittedPcm =
             SubmittedPcm(candidate.pcmIdentity!!, source, candidate.decoderEncoding, candidate.outputEncoding, 48_000, 2))
         assertEquals(PcmVerification.DECODED_PCM_VERIFIED, path.pcmVerification)
+        val exclusive = path.copy(nativeKind = NativePcmKind.AAUDIO)
+        val mixer = path.copy(nativeKind = NativePcmKind.ANDROID_MIXER, nativeTransportHealthy = false, directApproved = true)
+        assertEquals(PcmVerification.DECODED_PCM_EXCLUSIVE, exclusive.pcmVerification)
+        assertEquals(PcmVerification.DECODED_PCM_ANDROID, mixer.pcmVerification)
+        assertFalse(exclusive.bitPerfect)
+        assertFalse(mixer.bitPerfect)
         assertFalse(path.bitPerfect)
         assertFalse(path.quality.lossless)
         assertFalse(path.copy(pcmGeneration = path.pcmGeneration + 1).bitPerfect)
     }
 
-    @Test fun decoderRecoveryChangesCodecOnlyForRecoverableFlacPrecision() {
+    @Test fun recoveryRequiresMeasuredPrecisionLossAndNeverRequestsFloatFor32BitSource() {
         val source = Format.Builder().setSampleMimeType(MimeTypes.AUDIO_FLAC)
             .setPcmEncoding(C.ENCODING_PCM_24BIT).setSampleRate(96_000).setChannelCount(2).build()
-        assertTrue(FlacPrecisionRecovery.shouldDrainAndReopen(source, "OMX.google.flac.decoder",
-            C.ENCODING_PCM_16BIT, available = true, attempted = false))
-        assertFalse(FlacPrecisionRecovery.shouldDrainAndReopen(source, "OMX.google.flac.decoder",
-            C.ENCODING_PCM_FLOAT, available = true, attempted = false))
-        assertFalse(FlacPrecisionRecovery.shouldDrainAndReopen(source, FlacPrecisionRecovery.DECODER_NAME,
-            C.ENCODING_PCM_16BIT, available = true, attempted = false))
-        assertFalse(FlacPrecisionRecovery.shouldDrainAndReopen(source, "OMX.google.flac.decoder",
-            C.ENCODING_PCM_16BIT, available = true, attempted = true))
-        assertFalse(FlacPrecisionRecovery.shouldDrainAndReopen(source.buildUpon().setPcmEncoding(C.ENCODING_PCM_32BIT).build(),
-            "OMX.google.flac.decoder", C.ENCODING_PCM_FLOAT, available = true, attempted = false))
+        assertTrue(FlacPrecisionRecovery.measuredPrecisionReduced(source, C.ENCODING_PCM_16BIT))
+        assertFalse(FlacPrecisionRecovery.measuredPrecisionReduced(source, C.ENCODING_PCM_FLOAT))
+        assertFalse(FlacPrecisionRecovery.measuredPrecisionReduced(source, C.ENCODING_INVALID))
+        val pcm32 = source.buildUpon().setPcmEncoding(C.ENCODING_PCM_32BIT).build()
+        assertTrue(FlacPrecisionRecovery.measuredPrecisionReduced(pcm32, C.ENCODING_PCM_FLOAT))
+        assertNull(FlacPrecisionRecovery.preferredPcmEncoding(pcm32, FlacPrecisionRecovery.DECODER_NAME))
+        assertEquals(C.ENCODING_PCM_32BIT, FlacPrecisionRecovery.preferredPcmEncoding(pcm32, "hardware"))
     }
 
     @Test fun seekAndSameTrackSourceSwitchInvalidateAnOldSubmission() {

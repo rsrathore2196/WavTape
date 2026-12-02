@@ -870,9 +870,17 @@ class BitPerfectAudioSink private constructor(
             buffer.position(nativeInputStart + resumedNativeFrames.toInt() * inputFrameSize)
             if (buffer.hasRemaining()) resumedNativeInput = buffer
         }
-        if (mayReplayOnStop && lease !is DirectLease && lease.healthy() && position != AudioSink.CURRENT_POSITION_NOT_SET) {
-            replayPcm = directHistory?.recover(playedFrames(), writtenFrames())
-            replayTimeUs = position
+        val completedEnd = writtenFrames()
+        val confirmedStart = when {
+            replayPcm != null || startUs == C.TIME_UNSET || lease.dacLimited -> null
+            mayReplayOnStop && lease !is DirectLease && lease.healthy() -> playedFrames()
+            lease is UsbPcmTransport -> lease.unsubmittedFrames().takeIf { it in 1..completedEnd }
+                ?.let { completedEnd - it }
+            else -> null
+        }
+        if (confirmedStart != null) {
+            replayPcm = directHistory?.recover(confirmedStart, completedEnd)
+            replayTimeUs = startUs + confirmedStart * 1_000_000L / format.sampleRate
             replayEncoding = format.pcmEncoding
             replayReady = false
         }

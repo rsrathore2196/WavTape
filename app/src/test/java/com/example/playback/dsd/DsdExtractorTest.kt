@@ -1,6 +1,15 @@
 package com.example.playback.dsd
 
 import android.app.Application
+import android.content.ContentProvider
+import android.content.ContentValues
+import android.content.pm.ProviderInfo
+import android.content.res.AssetFileDescriptor
+import android.database.MatrixCursor
+import android.net.Uri
+import android.os.ParcelFileDescriptor
+import android.os.Bundle
+import android.provider.MediaStore
 import androidx.media3.common.C
 import androidx.media3.common.DataReader
 import androidx.media3.common.Format
@@ -25,6 +34,9 @@ import java.security.MessageDigest
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.shadows.ShadowContentResolver
+import kotlinx.coroutines.runBlocking
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -32,6 +44,56 @@ import java.nio.ByteOrder
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33], application = Application::class)
 class DsdExtractorTest {
+    @Test fun authorizedMediaSearchValidatesGenericFilesAndKeepsStableTrackIdentity() = runBlocking {
+        val app = RuntimeEnvironment.getApplication()
+        val artist = id3Frame("TPE1", byteArrayOf(0) + "Local Artist".toByteArray())
+        val image = java.util.Base64.getDecoder().decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a56kAAAAASUVORK5CYII=")
+        val picture = id3Frame("APIC", byteArrayOf(0) + "image/png".toByteArray() + byteArrayOf(0, 3, 0) + image)
+        val fields = artist + picture
+        val tags = "ID3".toByteArray() + byteArrayOf(3, 0, 0, 0, 0, (fields.size shr 7).toByte(),
+            (fields.size and 0x7f).toByte()) + fields
+        val recording = (dsf(bitOrder = 8) + tags).also {
+            ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN).putLong(12, it.size.toLong()).putLong(20, 100)
+        }
+        val valid = File.createTempFile("valid", ".dsf", app.cacheDir).apply { writeBytes(recording) }
+        val fake = File.createTempFile("fake", ".dsf", app.cacheDir).apply { writeBytes(valid.readBytes().copyOf(16)) }
+        val provider = object : ContentProvider() {
+            override fun onCreate() = true
+            override fun getType(uri: Uri) = "application/octet-stream"
+            override fun query(uri: Uri, projection: Array<out String>?, selection: String?, selectionArgs: Array<out String>?,
+                sortOrder: String?) = MatrixCursor(projection ?: emptyArray()).apply {
+                if (projection?.singleOrNull() == MediaStore.MediaColumns._ID) {
+                    addRow(arrayOf(1L))
+                    addRow(arrayOf(2L))
+                } else addRow(arrayOf("Test Recording.dsf"))
+            }
+            override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor =
+                ParcelFileDescriptor.open(if (uri.lastPathSegment == "1") valid else fake,
+                    ParcelFileDescriptor.MODE_READ_ONLY)
+            override fun openTypedAssetFile(uri: Uri, mimeTypeFilter: String, opts: Bundle?): AssetFileDescriptor =
+                AssetFileDescriptor(openFile(uri, "r"), 0, AssetFileDescriptor.UNKNOWN_LENGTH)
+            override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+            override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?) = 0
+            override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?) = 0
+        }
+        provider.attachInfo(app, ProviderInfo().apply { authority = MediaStore.AUTHORITY })
+        ShadowContentResolver.registerProviderInternal(MediaStore.AUTHORITY, provider)
+        val uri = android.content.ContentUris.withAppendedId(MediaStore.Files.getContentUri("external"), 1)
+        assertTrue("The authorized MediaStore file must have readable DSD data",
+            DsdOpenRequest.track(app, uri, false, validateContainer = true) != null)
+        val found = LocalDsdCatalog.search(app, "Test Recording").single()
+        val selected = DsdOpenRequest.track(app, Uri.parse(found.audioUrl), false, validateContainer = true)!!
+        assertEquals("DSF", found.qualityBadge)
+        assertEquals("LOCAL", found.source)
+        assertEquals("Local Artist", found.artist)
+        assertTrue(File(checkNotNull(Uri.parse(found.coverUrl).path)).isFile)
+        assertEquals(found.id, selected.id)
+    }
+
+    private fun id3Frame(id: String, data: ByteArray): ByteArray =
+        ByteBuffer.allocate(10 + data.size).put(id.toByteArray()).putInt(data.size).putShort(0).put(data).array()
+
     @Test fun dsfReversesOnlyLsbFirstBitsAndPreservesChronologicalChannelsAndSeeking() {
         val bytes = dsf(bitOrder = 1)
         val stream = Reader(bytes)
@@ -51,6 +113,7 @@ class DsdExtractorTest {
         stream.consume()
         assertArrayEquals(byteArrayOf(8, 4, 2, 1), stream.payloads.single())
         assertEquals(listOf(5L), stream.times)
+        assertArrayEquals(byteArrayOf(0x80.toByte(), 0x40, 0x20, 0x10), stream.preRoll.single())
     }
 
     @Test fun dsd1024ParsesToOriginalPayloadAndRate() {
@@ -123,6 +186,46 @@ class DsdExtractorTest {
         assertTrue(corrupt.payloads.isEmpty())
     }
 
+    @Test fun referenceSegmentedPacketAndIndexSeekMatchOriginalPayload() {
+        val path = System.getenv("WAVTAPE_DST_FATE_FIXTURE")
+        assumeTrue(path != null)
+        check(DstDecoder.isAvailable)
+        val header = File(checkNotNull(path)).readBytes().copyOf(148)
+        // Two filter segments with different predictors and probability tables.
+        // The byte-interleaved result matched the independent Philips decoder.
+        val hex = "e0008203c0000007fc100000808100"
+        val packet = hex.chunked(2).map { it.toInt(16).toByte() }.toByteArray() + ByteArray(102)
+        val decoded = DstDecoder(9_409).decode(packet, packet.size, 2, 37_632, -1)!!
+        assertEquals("96256272d2de107c13af78fb83a51238181bd46796ae3674e71882d96542da26",
+            digest(ByteArray(decoded.remaining()).also { decoded.get(it) }))
+        val frame = chunk("DSTF", packet)
+        val count = 3
+        val audio = header + frame + frame + frame
+        val index = ByteBuffer.allocate(count * 12).apply {
+            repeat(count) { putLong(160L + it * frame.size).putInt(packet.size) }
+        }
+        val bytes = audio + chunk("DSTI", index.array())
+        ByteBuffer.wrap(bytes).putInt(142, count).putLong(122, audio.size.toLong() - 130)
+            .putLong(4, bytes.size.toLong() - 12)
+        val reader = Reader(bytes, tail = true)
+        reader.consume()
+        val expected = reader.payloads[2]
+        val request = 26_666L
+        reader.seek(reader.seekMap.getSeekPoints(request).first.position, request)
+        reader.consume()
+        assertEquals(148L + 2 * frame.size, reader.seekMap.getSeekPoints(request).first.position)
+        assertArrayEquals(expected, reader.payloads.single())
+        assertTrue(reader.preRoll.single().isNotEmpty())
+        val corrupt = bytes.clone()
+        ByteBuffer.wrap(corrupt).putLong(audio.size + 12 + 12, 160L)
+        val fallback = Reader(corrupt, tail = true)
+        fallback.consume()
+        fallback.seek(fallback.seekMap.getSeekPoints(request).first.position, request)
+        fallback.consume()
+        assertEquals(148L, fallback.seekMap.getSeekPoints(request).first.position)
+        assertArrayEquals(expected, fallback.payloads.single())
+    }
+
     @Test fun dstSeekMapUsesOnlyPreviouslyVerifiedOffsets() {
         val index = DstStreamIndex(301, 100)
         assertEquals(100L, index.getSeekPoints(2_400_000).first.position)
@@ -149,20 +252,27 @@ class DsdExtractorTest {
         assertTrue(dst.payloads.isEmpty())
     }
 
-    private class Reader(private val contents: ByteArray, private val lengthKnown: Boolean = true) {
-        private val extractor = DsdExtractor()
+    private class Reader(private val contents: ByteArray, private val lengthKnown: Boolean = true,
+        tail: Boolean = false) {
+        private val extractor = DsdExtractor(readTrailingTags = tail)
         private var input = input(0)
         lateinit var format: Format
         lateinit var seekMap: SeekMap
         val payloads = mutableListOf<ByteArray>()
+        val preRoll = mutableListOf<ByteArray>()
+        private val packet = java.io.ByteArrayOutputStream()
         val times = mutableListOf<Long>()
         private val track = object : TrackOutput by DummyTrackOutput() {
             override fun format(format: Format) { this@Reader.format = format }
             override fun sampleData(data: ParsableByteArray, length: Int, sampleDataPart: Int) {
-                payloads += ByteArray(length).also { data.readBytes(it, 0, it.size) }
+                packet.write(ByteArray(length).also { data.readBytes(it, 0, it.size) })
             }
             override fun sampleMetadata(timeUs: Long, flags: Int, size: Int, offset: Int, cryptoData: TrackOutput.CryptoData?) {
                 times += timeUs
+                val decoded = DsdPacket.read(ByteBuffer.wrap(packet.toByteArray()), format.sampleRate, format.channelCount)
+                payloads += ByteArray(decoded.payload.remaining()).also { decoded.payload.get(it) }
+                preRoll += ByteArray(decoded.history.remaining()).also { decoded.history.get(it) }
+                packet.reset()
             }
         }
 
@@ -181,6 +291,7 @@ class DsdExtractorTest {
 
         fun seek(position: Long, timeUs: Long) {
             payloads.clear()
+            preRoll.clear()
             times.clear()
             input = input(position)
             extractor.seek(position, timeUs)

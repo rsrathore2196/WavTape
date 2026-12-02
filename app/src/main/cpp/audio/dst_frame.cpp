@@ -4,8 +4,8 @@
  *
  * Adapted from FFmpeg 8.0 libavcodec/dstdec.c for WavTape. This derivative
  * removes the DSD-to-PCM stage, uses bounded bit reads, and emits original,
- * interleaved DSD bytes. The FFmpeg decoder supports the common single
- * segmentation per channel coding mode.
+ * interleaved DSD bytes. Segment boundaries and table maps implement the
+ * DST frame syntax in ISO/IEC 14496-3, Subpart 10.
  *
  * This file is free software; you can redistribute it and/or modify it under
  * the terms of the GNU Lesser General Public License as published by the Free
@@ -52,21 +52,68 @@ private:
     bool valid_ = true;
 };
 
+constexpr unsigned kTables = 2 * kChannels;
+constexpr unsigned kFilterSegments = 4;
+constexpr unsigned kProbabilitySegments = 8;
+
+unsigned widthFor(unsigned maximum) {
+    unsigned bits = 0;
+    for (; maximum; maximum >>= 1) ++bits;
+    return bits;
+}
+
 struct Table {
     unsigned elements = 1;
-    std::array<unsigned, kChannels> length{};
-    std::array<std::array<int, 128>, kChannels> coefficients{};
+    std::array<unsigned, kTables> length{};
+    std::array<std::array<int, 128>, kTables> coefficients{};
 };
 
-using Mapping = std::array<unsigned, kChannels>;
-bool readMap(Bits& bits, Table& table, Mapping& mapping, unsigned channels) {
-    if (bits.read(1) == 0) {
-        for (unsigned channel = 1; channel < channels; ++channel) {
-            const unsigned index = bits.read(table.elements == 1 ? 1 : 2);
-            if (index > table.elements || index >= kChannels) return false;
-            mapping[channel] = index;
+struct Segments {
+    unsigned count = 0;
+    std::array<unsigned, kProbabilitySegments> ends{};
+    std::array<unsigned, kProbabilitySegments> tables{};
+};
+
+using ChannelSegments = std::array<Segments, kChannels>;
+
+bool readSegments(Bits& bits, ChannelSegments& segments, unsigned channels,
+                  unsigned frameBytes, unsigned minBytes, unsigned maximumSegments) {
+    const bool common = bits.read(1) != 0;
+    unsigned resolution = 0;
+    for (unsigned channel = 0; channel < (common ? 1 : channels); ++channel) {
+        auto& trimmed = segments[channel];
+        unsigned end = 0;
+        while (bits.read(1) == 0) {
+            if (!bits.valid() || trimmed.count + 1 >= maximumSegments) return false;
+            if (resolution == 0) {
+                resolution = bits.read(widthFor(frameBytes - minBytes));
+                if (resolution == 0 || resolution > frameBytes - minBytes) return false;
+            }
+            const unsigned remaining = frameBytes - end - minBytes;
+            const unsigned length = bits.read(widthFor(remaining / resolution)) * resolution;
+            if (length < minBytes || length > remaining) return false;
+            end += length;
+            trimmed.ends[trimmed.count++] = end * 8;
+        }
+        trimmed.ends[trimmed.count++] = frameBytes * 8;
+    }
+    if (common) for (unsigned channel = 1; channel < channels; ++channel) segments[channel] = segments[0];
+    return bits.valid();
+}
+
+bool readMap(Bits& bits, Table& table, ChannelSegments& segments, unsigned channels) {
+    const bool common = bits.read(1) != 0;
+    for (unsigned channel = 0; channel < (common ? 1 : channels); ++channel) {
+        for (unsigned segment = (channel == 0 ? 1 : 0); segment < segments[channel].count; ++segment) {
+            const unsigned index = bits.read(widthFor(table.elements));
+            if (index > table.elements || index >= kTables) return false;
+            segments[channel].tables[segment] = index;
             if (index == table.elements) ++table.elements;
         }
+    }
+    if (common) for (unsigned channel = 1; channel < channels; ++channel) {
+        if (segments[channel].count != segments[0].count) return false;
+        segments[channel].tables = segments[0].tables;
     }
     return bits.valid();
 }
@@ -79,6 +126,10 @@ bool readTable(Bits& bits, Table& table, bool filters) {
     for (unsigned element = 0; element < table.elements; ++element) {
         const unsigned length = bits.read(filters ? 7 : 6) + 1;
         table.length[element] = length;
+        if (!filters && length == 1) {
+            table.coefficients[element][0] = 128;
+            continue;
+        }
         const bool predicted = bits.read(1) != 0;
         const unsigned method = predicted ? bits.read(2) : 0;
         if (method > 2 || (predicted && length <= method)) return false;
@@ -131,7 +182,7 @@ private:
     unsigned code_;
 };
 
-using Filter = std::array<std::array<std::array<int16_t, 256>, 16>, kChannels>;
+using Filter = std::array<std::array<std::array<int16_t, 256>, 16>, kTables>;
 void buildFilter(Filter& filter, const Table& table) {
     for (unsigned element = 0; element < table.elements; ++element) {
         for (int part = 0; part < 16; ++part) {
@@ -188,19 +239,25 @@ bool decode(const uint8_t* input, size_t inputBytes, uint8_t* output, size_t out
         return true;
     }
 
-    // Common single-segment coding. Complex segment maps require the
-    // extended decoder syntax. Fail before accepting any bytes for them.
-    if (bits.read(3) != 7) return false;
+    ChannelSegments filterSegments{};
+    ChannelSegments probabilitySegments{};
+    const bool sharedSegments = bits.read(1) != 0;
+    const auto frameBytes = static_cast<unsigned>(samplesPerChannel / 8);
+    if (!readSegments(bits, filterSegments, channels, frameBytes, 128, kFilterSegments)) return false;
+    if (sharedSegments) probabilitySegments = filterSegments;
+    else if (!readSegments(bits, probabilitySegments, channels, frameBytes, 4, kProbabilitySegments)) return false;
+
     const bool sharedMap = bits.read(1) != 0;
     Table filters;
     Table probabilities;
-    Mapping filterMap{};
-    Mapping probabilityMap{};
-    if (!readMap(bits, filters, filterMap, channels)) return false;
+    if (!readMap(bits, filters, filterSegments, channels)) return false;
     if (sharedMap) {
         probabilities.elements = filters.elements;
-        probabilityMap = filterMap;
-    } else if (!readMap(bits, probabilities, probabilityMap, channels)) return false;
+        for (int channel = 0; channel < channels; ++channel) {
+            if (probabilitySegments[channel].count != filterSegments[channel].count) return false;
+            probabilitySegments[channel].tables = filterSegments[channel].tables;
+        }
+    } else if (!readMap(bits, probabilities, probabilitySegments, channels)) return false;
 
     std::array<bool, kChannels> halfProbability{};
     for (int channel = 0; channel < channels; ++channel) halfProbability[channel] = bits.read(1) != 0;
@@ -212,17 +269,23 @@ bool decode(const uint8_t* input, size_t inputBytes, uint8_t* output, size_t out
     std::array<std::array<uint8_t, 16>, kChannels> history{};
     for (auto& channel : history) channel.fill(0xaa);
     std::memset(output, 0, exactSize);
+    std::array<unsigned, kChannels> activeFilter{};
+    std::array<unsigned, kChannels> activeProbability{};
     for (unsigned sample = 0; sample < static_cast<unsigned>(samplesPerChannel); ++sample) {
         for (int channel = 0; channel < channels; ++channel) {
             auto& status = history[channel];
-            const auto& lookup = expanded[filterMap[channel]];
+            const auto& filterMap = filterSegments[channel];
+            const auto& probabilityMap = probabilitySegments[channel];
+            if (sample == filterMap.ends[activeFilter[channel]]) ++activeFilter[channel];
+            if (sample == probabilityMap.ends[activeProbability[channel]]) ++activeProbability[channel];
+            const auto& lookup = expanded[filterMap.tables[activeFilter[channel]]];
             int prediction = 0;
             for (unsigned i = 0; i < status.size(); ++i) prediction += lookup[i][status[i]];
             prediction &= 0xffff;
             if (prediction >= 0x8000) prediction -= 0x10000;
             unsigned probability = 128;
-            if (!halfProbability[channel] || sample >= filters.length[filterMap[channel]]) {
-                const unsigned table = probabilityMap[channel];
+            if (!halfProbability[channel] || sample >= filters.length[filterMap.tables[0]]) {
+                const unsigned table = probabilityMap.tables[activeProbability[channel]];
                 const unsigned index = std::min(static_cast<unsigned>(std::abs(prediction)) >> 3,
                                                 probabilities.length[table] - 1);
                 probability = probabilities.coefficients[table][index];

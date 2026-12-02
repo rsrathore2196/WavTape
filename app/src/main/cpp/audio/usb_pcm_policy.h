@@ -161,6 +161,12 @@ inline PacketCompletion validateCompletion(bool completed, unsigned expected, un
 
 // Single worker/producer, serialized by the owning session mutex. No
 // allocations on either the producer or transfer-completion path.
+// USB 3 Standard Endpoint Companion, excluding the SSP isochronous extension.
+inline constexpr int superSpeedIntervalBytes(int packet, int burst, int attributes, int intervalBytes) {
+    return packet >= 1 && packet <= 1024 && burst >= 0 && burst <= 15 && attributes >= 0 && attributes <= 2 &&
+        intervalBytes >= 1 && intervalBytes <= packet * (burst + 1) * (attributes + 1) ? intervalBytes : 0;
+}
+
 class PcmRing {
 public:
     explicit PcmRing(size_t bytes) : bytes_(bytes) {

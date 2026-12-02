@@ -12,6 +12,7 @@ import com.example.data.remote.OnlineMusicApiService
 import com.example.data.remote.AudioRoutingService
 import com.example.data.remote.YouTubeMusicApiService
 import com.example.playback.AudioQuality
+import com.example.playback.dsd.LocalDsdCatalog
 import com.example.data.remote.catalogGet
 import com.example.data.remote.catalogRequest
 import kotlinx.coroutines.*
@@ -358,19 +359,24 @@ class CatalogRepository(context: Context? = null,
         }
     }
 
-    private suspend fun trackSearch(query: String, page: Int, previousPage: CatalogPage?): CatalogPage {
+    private suspend fun trackSearch(query: String, page: Int, previousPage: CatalogPage?): CatalogPage = coroutineScope {
+        val localSearch = application?.takeIf { page == 1 && previousPage == null }?.let { app ->
+            async { LocalDsdCatalog.search(app, query) }
+        }
         val cursor = previousPage?.trackSearchContinuation?.takeIf { it.query == query }
             ?: TrackSearchContinuation(query, standardPage = page)
         val fetch = cursor.pendingTracks.size < 10
         val result = if (fetch) trackSearchLoader?.invoke(query, cursor) ?: AudioRoutingService.searchPage(query, cursor.standardPage,
             cursor.youtubeContinuation, cursor.youtubeHasMore,
             youtubeVideoContinuation = cursor.youtubeVideoContinuation, fetchYouTubeVideos = cursor.youtubeVideoHasMore) else null
-        if (result?.standardFailed == true && result.youtubeFailed && result.youtubeVideoFailed && cursor.pendingTracks.isEmpty())
+        val localResults = localSearch?.await().orEmpty()
+        if (result?.standardFailed == true && result.youtubeFailed && result.youtubeVideoFailed &&
+            cursor.pendingTracks.isEmpty() && localResults.isEmpty())
             throw IOException("Search unavailable")
         val ranked = AudioRoutingService.rankTracks(query, cursor.pendingTracks + result?.tracks.orEmpty())
         val previousTracks = previousPage?.tracks.orEmpty()
         val previousIds = previousTracks.mapTo(mutableSetOf()) { it.id }
-        val tracks = AudioRoutingService.mergeTracks(previousTracks + ranked).filter { it.id !in previousIds }
+        val tracks = AudioRoutingService.mergeTracks(previousTracks + localResults + ranked).filter { it.id !in previousIds }
         val pending = tracks.drop(10)
         // A failed provider retains its cursor, rather than silently marking its catalog exhausted.
         val standardNext = if (!fetch || result?.standardFailed == true) cursor.standardPage else result?.standardNext
@@ -379,7 +385,7 @@ class CatalogRepository(context: Context? = null,
         val videoNext = if (!fetch || result?.youtubeVideoFailed == true) cursor.youtubeVideoContinuation else result?.youtubeVideoNext
         val videoHasMore = if (!fetch || result?.youtubeVideoFailed == true) cursor.youtubeVideoHasMore else videoNext != null
         val hasMore = pending.isNotEmpty() || standardNext != null || youtubeHasMore || videoHasMore
-        return CatalogPage(tracks = tracks.take(10), nextPage = if (hasMore) page + 1 else null,
+        CatalogPage(tracks = tracks.take(10), nextPage = if (hasMore) page + 1 else null,
             warning = if (result?.standardFailed == true || result?.youtubeFailed == true || result?.youtubeVideoFailed == true)
                 "Some catalog results couldn't load. Tap to retry." else previousPage?.warning?.takeIf { !fetch },
             trackSearchContinuation = TrackSearchContinuation(query, standardNext, pending, youtubeNext, youtubeHasMore,

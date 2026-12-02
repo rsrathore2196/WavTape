@@ -45,6 +45,8 @@ struct UsbConfig {
     int feature;
     bool allowFixedVolume;
     int wireMode;
+    std::array<int, 4> clockSelectors{};
+    int selectorCount = 0;
 
     bool fixedVolume() const { return feature == 0; }
     bool dop() const { return wireMode == 3 || wireMode == 4; }
@@ -60,7 +62,7 @@ struct UsbConfig {
             endpoint(output) && output < 128 && (feedback == 0 || (endpoint(feedback) && feedback >= 128)) &&
             (version == 1 || version == 2) && id(clock) && (!uac2() || clock > 0) &&
             rate >= 8000 && rate <= (wireMode == 0 ? 768000 : 2822400) && frameBytes >= 2 && frameBytes <= 128 &&
-            packetBytes >= frameBytes && packetBytes <= 3072 && interval >= 1 && interval <= 4 &&
+            packetBytes >= frameBytes && packetBytes <= 49152 && interval >= 1 && interval <= 4 &&
             (feedback == 0 ? feedbackInterval == 0 : feedbackInterval >= 1 && feedbackInterval <= 12) &&
             id(feature) && (feature > 0 || allowFixedVolume) &&
             (wireMode == 0 || (dop() && frameBytes % wireMode == 0 && frameBytes / wireMode <= 2 &&
@@ -114,8 +116,9 @@ public:
         require(libusb_init_context(&context, &option, 1) == LIBUSB_SUCCESS);
         require(libusb_wrap_sys_device(context, fd_, &handle) == LIBUSB_SUCCESS);
         const auto speed = libusb_get_device_speed(libusb_get_device(handle));
-        require(speed == LIBUSB_SPEED_FULL || speed == LIBUSB_SPEED_HIGH);
-        highSpeed = speed == LIBUSB_SPEED_HIGH;
+        superSpeed = speed == LIBUSB_SPEED_SUPER || speed == LIBUSB_SPEED_SUPER_PLUS;
+        require(speed == LIBUSB_SPEED_FULL || speed == LIBUSB_SPEED_HIGH || (superSpeed && cfg.uac2()));
+        highSpeed = speed == LIBUSB_SPEED_HIGH || superSpeed;
         periodMicros = (highSpeed ? 125 : 1000) << (cfg.interval - 1);
         if (cfg.feedback) require(((highSpeed ? 125 : 1000) << (cfg.feedbackInterval - 1)) <= 256000);
         verifyDescriptors();
@@ -128,12 +131,14 @@ public:
 
         require(libusb_set_interface_alt_setting(handle, cfg.stream, 0) == LIBUSB_SUCCESS);
         initializeVolume();
+        verifySelectedClocks();
         // Most UAC2 clock entities are available before the stream alt is
         // activated. Some expose their clock only on a nonzero alternate.
         const bool beforeAlt = cfg.uac2() && readClock() >= 8000;
         if (beforeAlt) configureClock();
         require(libusb_set_interface_alt_setting(handle, cfg.stream, cfg.alternate) == LIBUSB_SUCCESS);
         if (!beforeAlt || readClock() != cfg.rate) configureClock();
+        verifySelectedClocks();
         if (!cfg.fixedVolume()) require(writeMute(externallyMuted_));
     }
 
@@ -203,6 +208,7 @@ public:
     libusb_context* context = nullptr;
     libusb_device_handle* handle = nullptr;
     bool highSpeed = false;
+    bool superSpeed = false;
     int periodMicros = 0;
     int feedbackBytes = 0;
 
@@ -240,8 +246,10 @@ private:
                     if ((ep.bmAttributes & 3) != LIBUSB_TRANSFER_TYPE_ISOCHRONOUS) continue;
                     if ((ep.wMaxPacketSize & 0xe000) || (!highSpeed && (ep.wMaxPacketSize & 0x1800))) continue;
                     const int multiplier = ((ep.wMaxPacketSize >> 11) & 3) + 1;
-                    if (multiplier > 3) continue;
-                    const int maxBytes = (ep.wMaxPacketSize & 0x7ff) * multiplier;
+                    const int packet = ep.wMaxPacketSize & 0x7ff;
+                    if (multiplier > 3 || packet <= 0 || packet > 1024) continue;
+                    const int maxBytes = superSpeed ? superSpeedCapacity(ep, packet, multiplier) : packet * multiplier;
+                    if (maxBytes <= 0) continue;
                     const int usage = (ep.bmAttributes >> 4) & 3;
                     if (ep.bEndpointAddress == cfg.output && ep.bInterval == cfg.interval && usage == 0) {
                         output = maxBytes == cfg.packetBytes;
@@ -269,6 +277,17 @@ private:
             (cfg.feedback != 0 ? feedback && sync == 1 : sync == 2 || sync == 3));
     }
 
+    int superSpeedCapacity(const libusb_endpoint_descriptor& endpoint, int packet, int multiplier) const {
+        if (multiplier != 1) return 0;
+        libusb_ss_endpoint_companion_descriptor* raw = nullptr;
+        if (libusb_get_ss_endpoint_companion_descriptor(context, &endpoint, &raw) != LIBUSB_SUCCESS) return 0;
+        std::unique_ptr<libusb_ss_endpoint_companion_descriptor, decltype(&libusb_free_ss_endpoint_companion_descriptor)>
+            companion(raw, libusb_free_ss_endpoint_companion_descriptor);
+        if (!companion || companion->bLength != 6) return 0;
+        return wavtape::usb::superSpeedIntervalBytes(packet, companion->bMaxBurst,
+            companion->bmAttributes, companion->wBytesPerInterval);
+    }
+
     int control(bool input, uint8_t recipient, uint8_t request, uint16_t value, uint16_t index,
                 uint8_t* data, uint16_t size) const {
         const auto type = static_cast<uint8_t>((input ? 0x80 : 0) | 0x20 | recipient);
@@ -289,6 +308,15 @@ private:
         uint8_t data[4]{};
         for (int i = 0; i < size; ++i) data[i] = static_cast<uint8_t>(rate >> (8 * i));
         return control(false, clockRecipient(), 1, 0x100, cfg.clockIndex(), data, size) == size;
+    }
+
+    void verifySelectedClocks() const {
+        for (int i = 0; i < cfg.selectorCount; ++i) {
+            uint8_t pin = 0;
+            const auto index = (cfg.clockSelectors[2 * i] << 8) | cfg.control;
+            require(control(true, LIBUSB_RECIPIENT_INTERFACE, 1, 0x100, index, &pin, 1) == 1 &&
+                pin == cfg.clockSelectors[2 * i + 1]);
+        }
     }
 
     void configureClock() {
@@ -569,6 +597,17 @@ public:
         return healthy_ && !stopping_ ? hardwareState_ : -1;
     }
 
+    int64_t unsubmittedFrames() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        // The queue contains only bytes that have never been copied into
+        // a libusb transfer. In-flight slots are deliberately excluded.
+        if (stopping_) return -1;
+        playing_ = false;
+        intact_ = false;
+        cv_.notify_all();
+        return static_cast<int64_t>(queue_.size() / config_.frameBytes);
+    }
+
     int64_t bufferSnapshot() {
         std::lock_guard<std::mutex> lock(mutex_);
         if (!healthy_ || stopping_) return -1;
@@ -642,10 +681,11 @@ private:
             if (controlProbe_->completePending) {
                 controlProbe_->completePending = false;
                 require(controlProbe_->usb->status == LIBUSB_TRANSFER_COMPLETED &&
-                    controlProbe_->usb->actual_length == (probe_ == 1 ? 2 : probe_ == 2 ? 1 : device_->clockSize()));
+                    controlProbe_->usb->actual_length == (probe_ == 0 ? device_->clockSize() : probe_ == 1 ? 2 : 1));
                 const auto* data = libusb_control_transfer_get_data(controlProbe_->usb);
                 if (probe_ == 1) require(device_->acceptReadBackVolume(data));
                 else if (probe_ == 2) require(device_->acceptReadBackMute(data));
+                else if (probe_ >= 3) require(data[0] == config_.clockSelectors[2 * (probe_ - 3) + 1]);
                 else require(readUnsigned(data, device_->clockSize()) == static_cast<unsigned>(config_.rate));
                 hardwareState_ = device_->hardwareState();
             }
@@ -712,9 +752,10 @@ private:
                     nextRamp = steady_clock::now() + milliseconds(200);
                 }
                 if (!controlProbe_->active && now >= nextProbe) {
-                    for (int selection = 0; selection < 3; ++selection) {
-                        probe_ = (probe_ + 1) % 3;
-                        if (probe_ == 0 ? device_->hasReadableClock() : !config_.fixedVolume()) {
+                    const int probes = 3 + config_.selectorCount;
+                    for (int selection = 0; selection < probes; ++selection) {
+                        probe_ = (probe_ + 1) % probes;
+                        if (probe_ >= 3 || (probe_ == 0 ? device_->hasReadableClock() : !config_.fixedVolume())) {
                             submitControlProbe();
                             break;
                         }
@@ -821,9 +862,10 @@ private:
             device_->clockRecipient() : static_cast<uint8_t>(LIBUSB_RECIPIENT_INTERFACE)));
         const auto request = probe_ == 0 ? device_->clockReadRequest() : (config_.uac2() ? 1 : 0x81);
         const int selector = probe_ == 1 ? 0x200 : 0x100;
-        const int index = probe_ == 0 ? config_.clockIndex() : config_.volumeIndex();
+        const int index = probe_ >= 3 ? (config_.clockSelectors[2 * (probe_ - 3)] << 8) | config_.control :
+            probe_ == 0 ? config_.clockIndex() : config_.volumeIndex();
         libusb_fill_control_setup(controlProbe_->storage.data(), type, request, selector, index,
-            probe_ == 1 ? 2 : probe_ == 2 ? 1 : device_->clockSize());
+            probe_ == 0 ? device_->clockSize() : probe_ == 1 ? 2 : 1);
         libusb_fill_control_transfer(controlProbe_->usb, device_->handle, controlProbe_->storage.data(), Transfer::complete,
             controlProbe_.get(), kControlTimeoutMs);
         controlProbe_->submit();
@@ -908,12 +950,21 @@ Java_com_example_playback_nativeaudio_UsbDsdProfiles_nativeProfile(
 
 extern "C" JNIEXPORT jlong JNICALL
 Java_com_example_playback_nativeaudio_UsbPcmTransport_nativeOpen(
-    JNIEnv*, jobject, jint fd, jint stream, jint alternate, jint endpoint, jint feedback, jint version,
+    JNIEnv* env, jobject, jint fd, jint stream, jint alternate, jint endpoint, jint feedback, jint version,
     jint clock, jint control, jint rate, jint frameBytes, jint packetBytes, jint interval,
-    jint feedbackInterval, jint feature, jboolean allowFixedVolume, jint wireMode) {
-    const UsbConfig config{stream, alternate, endpoint, feedback, version, clock, control, rate,
+    jint feedbackInterval, jint feature, jboolean allowFixedVolume, jint wireMode, jintArray clockSelectors) {
+    UsbConfig config{stream, alternate, endpoint, feedback, version, clock, control, rate,
         frameBytes, packetBytes, interval, feedbackInterval, feature, allowFixedVolume == JNI_TRUE, wireMode};
-    if (fd < 0 || !config.valid()) return 0;
+    if (fd < 0 || !config.valid() || !clockSelectors) return 0;
+    const auto count = env->GetArrayLength(clockSelectors);
+    if (count < 0 || count > 4 || count % 2 || (count > 0 && !config.uac2())) return 0;
+    env->GetIntArrayRegion(clockSelectors, 0, count, config.clockSelectors.data());
+    if (env->ExceptionCheck()) return 0;
+    config.selectorCount = count / 2;
+    for (int i = 0; i < count; i += 2) {
+        const int id = config.clockSelectors[i], pin = config.clockSelectors[i + 1];
+        if (id < 1 || id > 255 || pin < 1 || pin > 8 || (i > 0 && id <= config.clockSelectors[i - 2])) return 0;
+    }
     std::lock_guard<std::mutex> transition(lifecycle);
     {
         std::lock_guard<std::mutex> lock(registry);
@@ -964,6 +1015,12 @@ extern "C" JNIEXPORT jlong JNICALL
 Java_com_example_playback_nativeaudio_UsbPcmTransport_nativeDiscontinuities(JNIEnv*, jobject, jlong id) {
     const auto engine = session(id);
     return engine ? engine->discontinuities() : -1;
+}
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_example_playback_nativeaudio_UsbPcmTransport_nativeUnsubmittedFrames(JNIEnv*, jobject, jlong id) {
+    const auto engine = session(id);
+    return engine ? engine->unsubmittedFrames() : -1;
 }
 
 extern "C" JNIEXPORT jlong JNICALL

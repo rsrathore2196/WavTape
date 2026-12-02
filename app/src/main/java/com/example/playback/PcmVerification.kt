@@ -4,7 +4,9 @@ import androidx.media3.common.C
 import com.example.playback.nativeaudio.NativePcmKind
 
 internal enum class PcmVerification { UNAVAILABLE, NEGOTIATING, APP_PCM_PRESERVED, ANDROID_VERIFIED,
-    USB_TRANSPORT_VERIFIED, PHYSICAL_VERIFIED, DECODED_PCM_VERIFIED, DSD_NATIVE_VERIFIED, DSD_DOP_VERIFIED, DSD_PHYSICAL_VERIFIED, DOP_PHYSICAL_VERIFIED, DSD_CONVERTED, EXCLUSIVE_STREAM, DAC_LIMITED, PRECISION_REDUCED, FAILED }
+    USB_TRANSPORT_VERIFIED, PHYSICAL_VERIFIED, DECODED_PCM_VERIFIED, DECODED_PCM_ANDROID, DECODED_PCM_EXCLUSIVE,
+    DSD_NATIVE_VERIFIED, DSD_DOP_VERIFIED, DSD_PHYSICAL_VERIFIED, DOP_PHYSICAL_VERIFIED, DSD_CONVERTED,
+    EXCLUSIVE_STREAM, DAC_LIMITED, PRECISION_REDUCED, FAILED }
 
 /** Scope submitted PCM to the active renderer period and source, including seeks within a period. */
 internal data class PcmPlaybackIdentity(val period: Any, val trackId: String, val uri: String, val generation: Long) {
@@ -89,13 +91,17 @@ internal fun SignalPathState.verifyPcm(): PcmVerification {
         !appResampling && playbackSpeed == 1f && pitch == 1f && submittedPcm?.matches(this) == true &&
         outputEncoding != C.ENCODING_INVALID) {
         if (outputRouteVerified) {
-            if (submittedPcm?.source?.lossless == false &&
-                (nativeKind in setOf(NativePcmKind.USB, NativePcmKind.AAUDIO) && nativeTransportHealthy || directApproved)) {
-                return PcmVerification.DECODED_PCM_VERIFIED
+            if (!submittedPcm.source.lossless) {
+                return when (nativeKind) {
+                    NativePcmKind.USB -> if (nativeTransportHealthy) PcmVerification.DECODED_PCM_VERIFIED else PcmVerification.APP_PCM_PRESERVED
+                    NativePcmKind.AAUDIO -> if (nativeTransportHealthy) PcmVerification.DECODED_PCM_EXCLUSIVE else PcmVerification.APP_PCM_PRESERVED
+                    NativePcmKind.ANDROID_MIXER, null ->
+                        if (directApproved) PcmVerification.DECODED_PCM_ANDROID else PcmVerification.APP_PCM_PRESERVED
+                }
             }
             when (nativeKind) {
                 NativePcmKind.USB -> if (nativeTransportHealthy) {
-                    return if (physicalEvidence != null) PcmVerification.PHYSICAL_VERIFIED
+                    return if (physicalEvidence != null && !nativeContinuityLost) PcmVerification.PHYSICAL_VERIFIED
                         else PcmVerification.USB_TRANSPORT_VERIFIED
                 }
                 NativePcmKind.AAUDIO -> if (nativeTransportHealthy) return PcmVerification.EXCLUSIVE_STREAM

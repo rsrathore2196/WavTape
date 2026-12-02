@@ -16,6 +16,11 @@ int main() {
     static_assert(amanero.permits(2, 9, 176400) && !amanero.permits(2, 8, 176400));
     static_assert(!wavtape::usb::dsdProfile(0x16d0, 0x071a, 0x198).permits(2, 0, 176400));
     static_assert(!wavtape::usb::dsdProfile(0x1000, 0x1000, 0).permits(1, 4, 176400));
+    constexpr auto nagra = wavtape::usb::dsdProfile(0x139f, 0x5504, 1);
+    constexpr auto bryston = wavtape::usb::dsdProfile(0x1db5, 0x0003, 1);
+    static_assert(nagra.permits(2, 8, 176400) && !nagra.permits(2, 8, 352800));
+    static_assert(bryston.permits(3, 8, 352800) && !bryston.permits(2, 8, 352800));
+    static_assert(!nagra.permits(1, 3, 176400) && !bryston.permits(1, 4, 176400));
     const uint8_t wireDescriptors[]{16,0x24,1,1,0,1,1,0,0,0,2,3,0,0,0,0, 6,0x24,2,1,4,32};
     assert(wavtape::usb::verifyDsdWire(wireDescriptors, sizeof wireDescriptors, 9, 8));
     assert(!wavtape::usb::verifyDsdWire(wireDescriptors, sizeof wireDescriptors, 3, 8));

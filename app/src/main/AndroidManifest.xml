@@ -100,6 +100,8 @@
                 <data android:mimeType="audio/x-dff" />
                 <data android:mimeType="audio/dsd" />
                 <data android:mimeType="audio/x-dsd" />
+                <data android:mimeType="audio/dst" />
+                <data android:mimeType="audio/x-dst" />
             </intent-filter>
         </activity>
 

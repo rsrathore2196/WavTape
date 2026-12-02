@@ -3,7 +3,10 @@ package com.example.playback.dsd
 import android.content.Context
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
+import android.media.AudioFormat
 import android.media.AudioManager
+import android.media.AudioTrack
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -63,6 +66,7 @@ internal class DsdAudioSink(
     private var routeHandler: Handler? = null
     private var routeChanged = false
     private var currentUsbRoute = -1
+    private var observedPlatformRoute: Int? = null
     private var idleTask: Runnable? = null
     private var idleReleased = false
     private var pausedDsdPositionUs = AudioSink.CURRENT_POSITION_NOT_SET
@@ -106,6 +110,10 @@ internal class DsdAudioSink(
     private var lastPositionUs = C.TIME_UNSET
     private var pcmStartUs = C.TIME_UNSET
     private var pcmOutputFrames = 0L
+    private var pcmFramesToDiscard = 0
+    private var packetSource: ByteBuffer? = null
+    private var packet: DsdPacket.Data? = null
+    private var lastPacketEndUs = C.TIME_UNSET
 
     private data class Configuration(val format: Format, val bufferBytes: Int, val channels: IntArray?)
 
@@ -213,15 +221,26 @@ internal class DsdAudioSink(
     private fun configurePcm() {
         val input = checkNotNull(format)
         decimator?.close()
-        val target = router.activeDevice(attributes.audioAttributesV21.audioAttributes, preferred, null)
-        val rate = listOf(88_200, 176_400, 352_800).firstOrNull {
-            it <= input.sampleRate / 16 && target?.sampleRates?.contains(it) == true
-        } ?: 88_200
+        val platformAttributes = attributes.audioAttributesV21.audioAttributes
+        val target = router.activeDevice(platformAttributes, preferred, observedPlatformRoute)
+        val activeRate = if (Build.VERSION.SDK_INT >= 34 && target != null) {
+            runCatching { audioManager?.getPreferredMixerAttributes(platformAttributes, target)?.format?.sampleRate }.getOrNull()
+        } else null
+        val rate = DsdPcmDecimator.selectOutputRate(input.sampleRate, target?.sampleRates ?: intArrayOf(), activeRate) { candidate ->
+            bitPerfect() && target != null && router.mayOpen(target) && Build.VERSION.SDK_INT >= 29 && runCatching {
+                val pcm = AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_FLOAT).setSampleRate(candidate)
+                    .setChannelMask(if (input.channelCount == 1) AudioFormat.CHANNEL_OUT_MONO else AudioFormat.CHANNEL_OUT_STEREO)
+                    .build()
+                AudioTrack.isDirectPlaybackSupported(pcm, platformAttributes)
+            }.getOrDefault(false)
+        }
         val converter = DsdPcmDecimator(input.sampleRate, input.channelCount, rate)
         decimator = converter
         pcmSink.configure(input.buildUpon().setSampleMimeType(MimeTypes.AUDIO_RAW).setCodecs(null)
-            .setPcmEncoding(C.ENCODING_PCM_FLOAT).setSampleRate(converter.outputRateHz).build(), 0, null)
+            .setPcmEncoding(C.ENCODING_PCM_FLOAT).setSampleRate(converter.outputRateHz)
+            .setInitializationData(emptyList()).build(), 0, null)
         pcmConfigured = true
+        pcmFramesToDiscard = 0
         pcmDiscontinuity = true
         if (playing) pcmSink.play()
         publish(DsdPlaybackPath.CONVERTED)
@@ -237,6 +256,15 @@ internal class DsdAudioSink(
             }
         }
         if (format == null) return pcmSink.handleBuffer(source, presentationTimeUs, encodedAccessUnitCount)
+        if (Build.VERSION.SDK_INT < 33 && lease == null && inputOwner == null) {
+            // Android 12 publishes the actual route after the safe shared
+            // AudioTrack opens. Never infer it by enumerating USB devices.
+            val observed = (pcmSink as? BitPerfectAudioSink)?.observedRouteId()
+            if (observed != observedPlatformRoute) {
+                observedPlatformRoute = observed
+                routeChanged = true
+            }
+        }
         if (routeChanged && inputOwner == null) refreshRoute()
         if (blockedUntilPause) return false
         if (idleReleased) return false
@@ -250,7 +278,34 @@ internal class DsdAudioSink(
             resetBuffers()
             openDsdOrPcm()
         }
-        return if (lease == null) handleConverted(source, presentationTimeUs) else handleUsb(source, presentationTimeUs)
+        val input = checkNotNull(format)
+        if (input.initializationData.firstOrNull()?.contentEquals(DsdPacket.descriptor) != true) {
+            return if (lease == null) handleConverted(source, presentationTimeUs) else handleUsb(source, presentationTimeUs)
+        }
+        if (packetSource !== source) {
+            packet = DsdPacket.read(source, input.sampleRate, input.channelCount)
+            packetSource = source
+        }
+        val current = checkNotNull(packet)
+        val start = current.frame * 16
+        lastPacketEndUs = presentationTimeUs + (start + current.validBitsPerChannel) * 1_000_000 / input.sampleRate -
+            start * 1_000_000 / input.sampleRate
+        val done = if (lease == null) {
+            if (pcmStartUs == C.TIME_UNSET && inputOwner == null && pcmRecoveryFrame == null) {
+                val converter = checkNotNull(decimator)
+                pcmFramesToDiscard = converter.prime(current.history.duplicate(), current.frame)
+                val align = converter.shiftToPcmFrame(current.frame)
+                pcmStartUs = presentationTimeUs + (start + align * 16) * 1_000_000 / input.sampleRate -
+                    start * 1_000_000 / input.sampleRate
+            }
+            handleConverted(current.payload, presentationTimeUs)
+        } else handleUsb(current.payload, presentationTimeUs)
+        if (done) {
+            source.position(source.limit())
+            packetSource = null
+            packet = null
+        }
+        return done
     }
 
     private fun drainReplay(): Boolean {
@@ -279,6 +334,7 @@ internal class DsdAudioSink(
         pausedDsdPositionUs = AudioSink.CURRENT_POSITION_NOT_SET
         routeChanged = false
         currentUsbRoute = -1
+        observedPlatformRoute = null
         failed.clear()
     }
 
@@ -364,8 +420,10 @@ internal class DsdAudioSink(
             if (pcmStartUs == C.TIME_UNSET) pcmStartUs = timeUs
             pendingTimeUs = pcmStartUs + pcmOutputFrames * 1_000_000L / converter.outputRateHz
             val out = output(converter.maxOutputBytes(source.remaining()))
-            pcmOutputFrames += converter.process(source, out) / (4 * checkNotNull(format).channelCount)
+            converter.process(source, out)
             out.flip()
+            discardPcmPreroll(out)
+            pcmOutputFrames += out.remaining() / (4 * checkNotNull(format).channelCount)
             pending = out
         } else check(inputOwner === source)
         if (pcmDiscontinuity) {
@@ -378,6 +436,14 @@ internal class DsdAudioSink(
         inputOwner = null
         if (!recovery) publish(DsdPlaybackPath.CONVERTED)
         return true
+    }
+
+    private fun discardPcmPreroll(buffer: ByteBuffer) {
+        if (pcmFramesToDiscard == 0) return
+        val frameBytes = 4 * checkNotNull(format).channelCount
+        val discarded = minOf(pcmFramesToDiscard, buffer.remaining() / frameBytes)
+        buffer.position(buffer.position() + discarded * frameBytes)
+        pcmFramesToDiscard -= discarded
     }
 
     private fun handleUsb(source: ByteBuffer, timeUs: Long): Boolean {
@@ -455,10 +521,24 @@ internal class DsdAudioSink(
         if (source != null) source.position((startingSourcePosition +
             (sent - if (carriedAtStart) 1 else 0).coerceAtLeast(0) * wire.sourceFrameBytes).coerceAtMost(source.limit()))
         val sourceFramesSent = (sent - if (carriedAtStart) 1 else 0).coerceAtLeast(0)
-        if (sent == 0) {
-            pcmRecoveryFrame = carry
-            pcmRecoveryTimeUs = carryTimeUs
+        val carryToRecover = carry.takeIf { sent == 0 }
+        val unsubmitted = usb.unsubmittedFrames()
+        val tailStart = writtenFrames - unsubmitted
+        val confirmedTail = if (firstWrittenUs != C.TIME_UNSET && unsubmitted in 1..writtenFrames) {
+            history?.recover(tailStart, writtenFrames)?.let(wire::unpack)
+        } else null
+        pcmRecoveryFrame = when {
+            confirmedTail != null && carryToRecover != null -> ByteBuffer.allocateDirect(
+                confirmedTail.remaining() + carryToRecover.remaining()).apply {
+                put(confirmedTail)
+                put(carryToRecover.duplicate())
+                flip()
+            }
+            confirmedTail != null -> confirmedTail
+            else -> carryToRecover
         }
+        pcmRecoveryTimeUs = if (confirmedTail != null) firstWrittenUs + tailStart * 1_000_000L / usb.sampleRate
+            else carryTimeUs
         if (playing && !blockedUntilPause && !usb.connected() && pauseForLostRoute != null) {
             blockedUntilPause = true
             pauseForLostRoute.invoke()
@@ -492,6 +572,7 @@ internal class DsdAudioSink(
                     val out = output(converter.maxOutputBytes(0) + 4096)
                     converter.drain(out)
                     out.flip()
+                    discardPcmPreroll(out)
                     pending = out
                     pendingTimeUs = if (pcmStartUs == C.TIME_UNSET) 0L
                         else pcmStartUs + pcmOutputFrames * 1_000_000L / converter.outputRateHz
@@ -529,7 +610,12 @@ internal class DsdAudioSink(
                 fallback(null, wire, 0)
                 return false
             }
-            if (data.hasRemaining()) return false
+            if (data.hasRemaining()) {
+                val now = SystemClock.elapsedRealtime()
+                if (drainStartMs == 0L) drainStartMs = now
+                if (playing && now - drainStartMs >= 2_500L) fallback(null, wire, 0)
+                return false
+            }
             if (firstWrittenUs == C.TIME_UNSET) firstWrittenUs = carryTimeUs
             writtenFrames++
             carry = null
@@ -556,7 +642,8 @@ internal class DsdAudioSink(
                 lastPositionUs.takeUnless { value -> value == C.TIME_UNSET } ?: AudioSink.CURRENT_POSITION_NOT_SET
         }
         if (firstWrittenUs == C.TIME_UNSET) return pausedDsdPositionUs
-        return firstWrittenUs + usb.playedFrames().coerceIn(0, writtenFrames) * 1_000_000L / usb.sampleRate
+        val position = firstWrittenUs + usb.playedFrames().coerceIn(0, writtenFrames) * 1_000_000L / usb.sampleRate
+        return if (lastPacketEndUs != C.TIME_UNSET) minOf(position, lastPacketEndUs) else position
     }
 
     override fun hasPendingData(): Boolean = pending != null || carry != null || pcmRecoveryFrame != null || replay != null ||
@@ -724,6 +811,10 @@ internal class DsdAudioSink(
         pcmStartUs = C.TIME_UNSET
         sourceTimeUs = C.TIME_UNSET
         pcmOutputFrames = 0L
+        pcmFramesToDiscard = 0
+        packetSource = null
+        packet = null
+        lastPacketEndUs = C.TIME_UNSET
         firstWrittenUs = C.TIME_UNSET
         writtenFrames = 0
         lastProgressMs = 0

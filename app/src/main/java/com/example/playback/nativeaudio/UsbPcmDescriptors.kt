@@ -20,8 +20,11 @@ internal data class UsbPcmProfile(
     val fixedClock: Boolean = false,
     val discreteRates: List<Int> = emptyList(),
     val minimumRate: Int = 0,
-    val maximumRate: Int = 0
+    val maximumRate: Int = 0,
+    val clockSelectors: List<UsbClockSelector> = emptyList()
 )
+
+internal data class UsbClockSelector(val entity: Int, val pin: Int)
 
 internal enum class UsbWireFormat { PCM, DOP, NATIVE_DSD }
 
@@ -32,6 +35,8 @@ internal object UsbPcmDescriptors {
     private const val ENDPOINT = 5
     private const val ASSOCIATION = 0x0b
     private const val CLASS_INTERFACE = 0x24
+    private const val SS_COMPANION = 0x30
+    private const val SSP_COMPANION = 0x31
 
     internal fun find(
         raw: ByteArray,
@@ -42,11 +47,12 @@ internal object UsbPcmDescriptors {
         sourceValidBits: Int,
         allowFixedVolume: Boolean = false,
         wire: UsbWireFormat = UsbWireFormat.PCM,
-        dsdProfile: UsbDsdProfiles.Profile? = null
+        dsdProfile: UsbDsdProfiles.Profile? = null,
+        readSelector: (controlInterface: Int, entity: Int) -> Int? = { _, _ -> null }
     ): List<UsbPcmProfile> {
         val maximumRate = if (wire == UsbWireFormat.PCM) 768_000 else 2_822_400
         if (rate !in 8000..maximumRate || sourceValidBits !in 1..32) return emptyList()
-        return readProfiles(raw, configuration, channels, allowFixedVolume, wire, dsdProfile)
+        return readProfiles(raw, configuration, channels, allowFixedVolume, wire, dsdProfile, readSelector)
             .filter { it.validBits >= sourceValidBits && it.encoding in encodings && permitsRate(it, rate) }
             .sortedWith(compareBy<UsbPcmProfile>({ encodings.indexOf(it.encoding) }, { it.volumeUnit == 0 },
                 { it.validBits }, { it.alternate }))
@@ -62,7 +68,8 @@ internal object UsbPcmDescriptors {
         channels: Int,
         allowFixedVolume: Boolean = false,
         wire: UsbWireFormat = UsbWireFormat.PCM,
-        dsdProfile: UsbDsdProfiles.Profile? = null
+        dsdProfile: UsbDsdProfiles.Profile? = null,
+        readSelector: (controlInterface: Int, entity: Int) -> Int? = { _, _ -> null }
     ): List<UsbPcmProfile> {
         if (raw.size !in 9..65535 || configuration !in 1..255 || channels !in 1..2 ||
             (dsdProfile == null && wire != UsbWireFormat.PCM)) return emptyList()
@@ -82,7 +89,7 @@ internal object UsbPcmDescriptors {
         if (associations.any { it.size < 8 || it[3] <= 0 || it[2] + it[3] > 256 }) return emptyList()
         return interfaces.asSequence()
             .filter { it.isAudio && it.subclass == 2 && it.alternate > 0 && it.protocol in listOf(0, 0x20) }
-            .mapNotNull { streamingProfile(it, interfaces, associations, channels, allowFixedVolume, wire, dsdProfile) }
+            .mapNotNull { streamingProfile(it, interfaces, associations, channels, allowFixedVolume, wire, dsdProfile, readSelector) }
             .take(64)
             .toList()
     }
@@ -94,12 +101,13 @@ internal object UsbPcmDescriptors {
         channels: Int,
         allowFixedVolume: Boolean,
         wire: UsbWireFormat,
-        dsdProfile: UsbDsdProfiles.Profile?
+        dsdProfile: UsbDsdProfiles.Profile?,
+        readSelector: (Int, Int) -> Int?
     ): UsbPcmProfile? {
         val classTwo = streaming.protocol == 0x20
         val native = dsdProfile?.isRaw(streaming.alternate, classTwo) == true
         if ((wire == UsbWireFormat.NATIVE_DSD) != native ||
-            native && dsdProfile?.rawOrder == null ||
+            native && dsdProfile.rawOrder == null ||
             wire == UsbWireFormat.DOP && (!classTwo || dsdProfile == null || streaming.alternate != dsdProfile.dopAlternate ||
                 interfaces.none { it.number == streaming.number && it.alternate == dsdProfile.nativeAlternate })) return null
         val descriptors = streaming.descriptors.filter { it.type == CLASS_INTERFACE }
@@ -134,19 +142,29 @@ internal object UsbPcmDescriptors {
             else -> return null
         }
         if (depth !in 1..width * 8 || general[3] <= 0) return null
-        val control = controlPath(streaming, interfaces, associations, general[3], channels, classTwo, allowFixedVolume) ?: return null
+        val control = controlPath(streaming, interfaces, associations, general[3], channels, classTwo, allowFixedVolume, readSelector) ?: return null
 
         val endpoints = streaming.descriptors.filter { it.type == ENDPOINT }
         if (endpoints.size !in 1..2 || endpoints.size != streaming.interfaceEndpointCount ||
             endpoints.any { it.size < 7 || it[2] and 0x70 != 0 || it[2] and 0x0f == 0 ||
                 it[3] and 3 != 1 || it[6] !in 1..16 }) return null
-        if (streaming.descriptors.any { it.type == 0x30 }) return null // USB 3 companion packet configuration.
+        if (streaming.descriptors.any { it.type == SSP_COMPANION }) return null
+        val companions = streaming.descriptors.filter { it.type == SS_COMPANION }
+        val superspeed = companions.isNotEmpty()
+        if (superspeed && (!classTwo || companions.size != endpoints.size)) return null
+        fun capacity(endpoint: Descriptor): Int? {
+            val raw = endpoint.le(4, 2).toInt()
+            val payload = raw and 0x7ff
+            val transactions = (raw shr 11) and 3
+            if (raw and 0xe000 != 0 || payload !in 1..1024 || transactions > 2) return null
+            if (!superspeed) return payload * (transactions + 1)
+            val after = streaming.descriptors.indexOf(endpoint) + 1
+            val companion = streaming.descriptors.getOrNull(after) ?: return null
+            if (companion.type != SS_COMPANION || companion.size != 6 || transactions != 0) return null
+            return superSpeedIntervalBytes(payload, companion[2], companion[3], companion.le(4, 2).toInt())
+        }
         val output = endpoints.singleOrNull { it[2] and 0x80 == 0 && (it[3] shr 4) and 3 == 0 } ?: return null
-        val capacity = output.le(4, 2).toInt()
-        val payload = capacity and 0x7ff
-        val extraTransactions = (capacity shr 11) and 3
-        if (capacity and 0xe000 != 0 || payload !in 1..1024 || extraTransactions > 2) return null
-        val maxPacketBytes = payload * (extraTransactions + 1)
+        val maxPacketBytes = capacity(output) ?: return null
 
         val synchronization = (output[3] shr 2) and 3
         val namedFeedback = output[8].coerceAtLeast(0)
@@ -155,7 +173,8 @@ internal object UsbPcmDescriptors {
                 it[2] and 0x80 != 0 && ((it[3] shr 4) and 3 == 1 ||
                     !classTwo && namedFeedback != 0 && it[2] == namedFeedback && (it[3] shr 4) and 3 == 0)
             } ?: return null
-            if (namedFeedback != 0 && candidate[2] != namedFeedback || candidate.le(4, 2) !in 3L..4L) return null
+            val feedbackBytes = capacity(candidate) ?: return null
+            if (namedFeedback != 0 && candidate[2] != namedFeedback || feedbackBytes !in (if (superspeed) 4..4 else 3..4)) return null
             candidate
         } else {
             if (synchronization !in 2..3 || endpoints.size != 1 || namedFeedback != 0) return null
@@ -182,8 +201,14 @@ internal object UsbPcmDescriptors {
             fixedClock = fixedClock,
             discreteRates = rates.discrete,
             minimumRate = rates.minimum,
-            maximumRate = rates.maximum
+            maximumRate = rates.maximum,
+            clockSelectors = control.selectors
         )
+    }
+
+    internal fun superSpeedIntervalBytes(packet: Int, burst: Int, attributes: Int, intervalBytes: Int): Int? {
+        if (packet !in 1..1024 || burst !in 0..15 || attributes !in 0..2) return null
+        return intervalBytes.takeIf { it in 1..packet * (burst + 1) * (attributes + 1) }
     }
 
     private data class Uac1Rates(val discrete: List<Int> = emptyList(), val minimum: Int = 0, val maximum: Int = 0)
@@ -205,7 +230,9 @@ internal object UsbPcmDescriptors {
     private fun matchesChannels(mask: Long, channels: Int): Boolean =
         if (channels == 1) mask == 0L || mask == 4L else mask == 3L
 
-    private data class ControlPath(val interfaceNumber: Int, val volumeUnit: Int, val clockId: Int)
+    private data class ClockPath(val source: Int, val selectors: List<UsbClockSelector>)
+    private data class ControlPath(val interfaceNumber: Int, val volumeUnit: Int, val clockId: Int,
+        val selectors: List<UsbClockSelector>)
 
     private fun controlPath(
         streaming: UsbAudioInterface,
@@ -214,7 +241,8 @@ internal object UsbPcmDescriptors {
         terminalId: Int,
         channels: Int,
         classTwo: Boolean,
-        allowFixedVolume: Boolean
+        allowFixedVolume: Boolean,
+        readSelector: (Int, Int) -> Int?
     ): ControlPath? {
         val available = interfaces.filter {
             it.isAudio && it.subclass == 1 && it.alternate == 0 && it.protocol == streaming.protocol
@@ -271,13 +299,17 @@ internal object UsbPcmDescriptors {
             val target = terminal ?: return@mapNotNull null
             if ((master == 0 && !allowFixedVolume) || target.size < (if (classTwo) 12 else 9) ||
                 target.le(4, 2) !in 0x0300L..0x06ffL) return@mapNotNull null
-            val clockId = if (classTwo) {
-                val inputClock = resolveClock(input[7], entities) ?: return@mapNotNull null
-                val outputClock = resolveClock(target[8], entities) ?: return@mapNotNull null
-                if (inputClock != outputClock) return@mapNotNull null
-                inputClock
-            } else 0
-            ControlPath(control.number, master, clockId)
+            val clock = if (classTwo) {
+                val inputClock = resolveClock(input[7], entities) { readSelector(control.number, it) }
+                    ?: return@mapNotNull null
+                val outputClock = resolveClock(target[8], entities) { readSelector(control.number, it) }
+                    ?: return@mapNotNull null
+                val selections = (inputClock.selectors + outputClock.selectors).distinct().sortedBy { it.entity }
+                if (inputClock.source != outputClock.source || selections.size > 2 ||
+                    selections.distinctBy { it.entity }.size != selections.size) return@mapNotNull null
+                ClockPath(inputClock.source, selections)
+            } else ClockPath(0, emptyList())
+            ControlPath(control.number, master, clock.source, clock.selectors)
         }.singleOrNull()
     }
 
@@ -288,20 +320,29 @@ internal object UsbPcmDescriptors {
     private fun hasMasterVolume(feature: Descriptor, classTwo: Boolean): Boolean =
         if (classTwo) feature.le(5, 4) and 15L == 15L else feature[6] and 3 == 3
 
-    private fun resolveClock(first: Int, entities: List<Descriptor>): Int? {
+    private fun resolveClock(first: Int, entities: List<Descriptor>, readSelector: (Int) -> Int?): ClockPath? {
         if (first <= 0) return null
         var id = first
         val seen = mutableSetOf<Int>()
+        val selections = mutableListOf<UsbClockSelector>()
         repeat(8) {
             if (!seen.add(id)) return null
             val clock = entities.singleOrNull { it[3] == id } ?: return null
             when (clock[2]) {
-                0x0a -> return id.takeIf { clock.size >= 8 && clock[5] and 3 in 1..3 && clock[5] and 3 != 2 }
-                // Every valid pin resolves to the same source only when there
-                // is exactly one input. Multi-input selectors stay unsupported.
+                0x0a -> {
+                    if (clock.size < 8 || clock[5] and 3 !in listOf(1, 3)) return null
+                    return ClockPath(id, selections)
+                }
                 0x0b -> {
-                    if (clock.size < 8 || clock[4] != 1 || clock[5] <= 0) return null
-                    id = clock[5]
+                    val count = clock[4]
+                    if (count !in 1..8 || clock.size < 7 + count) return null
+                    val pin = if (count == 1) 1 else {
+                        if (clock[5 + count] and 3 !in listOf(1, 3) || selections.size >= 2) return null
+                        readSelector(id)?.takeIf { it in 1..count } ?: return null
+                    }
+                    if (count > 1) selections += UsbClockSelector(id, pin)
+                    id = clock[4 + pin]
+                    if (id <= 0) return null
                 }
                 else -> return null
             }

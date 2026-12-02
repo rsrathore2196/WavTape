@@ -118,9 +118,9 @@ class OutputPrecisionUiTest {
         compose.onNodeWithText("Cancel").performClick()
         fixedVolume.performScrollTo().assertIsOff().performClick()
         compose.onNodeWithTag("confirm_fixed_volume_usb").assertIsDisplayed().performClick()
-        compose.waitUntil(5_000L) { OtherSettingsPreferences.playerExperienceSettings(context).allowFixedVolumeUsbDacs }
-        fixedVolume.performScrollTo().assertIsOn().performClick()
-        compose.waitUntil(5_000L) { !OtherSettingsPreferences.playerExperienceSettings(context).allowFixedVolumeUsbDacs }
+        fixedVolume.performScrollTo().assertIsOff()
+        compose.onNodeWithText("Connect and route audio to a USB DAC, then confirm again.").assertIsDisplayed()
+        Assert.assertFalse(OtherSettingsPreferences.playerExperienceSettings(context).allowFixedVolumeUsbDacs)
 
         val conversion = compose.onNodeWithTag("switch_dac_compatibility_conversion")
         conversion.performScrollTo().assertIsOn().performClick()
