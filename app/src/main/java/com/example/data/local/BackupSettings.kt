@@ -27,10 +27,12 @@ internal object BackupSettings {
                 "player_high_contrast_typography", "player_full_screen_album_art", "playback_crossfade_enabled",
                 "playback_spatial_audio", "playback_dolby_atmos", "playback_skip_silence", "playback_bit_perfect", "keep_lyrics_screen_awake",
                 "high_performance_enabled", "mini_player_show_heart",
-                "mini_player_show_next").forEach { put(it, "boolean") }
+                "mini_player_show_next", OtherSettingsPreferences.KEY_DAC_COMPATIBILITY_CONVERSION)
+                .forEach { put(it, "boolean") }
             listOf("proxy_host", "proxy_type", "lyrics_provider", "lyrics_translation_language",
                 "playback_output_precision", "player_backdrop_effect",
-                "liquid_glass_profile", "app_font_style").forEach { put(it, "string") }
+                "liquid_glass_profile", "app_font_style", OtherSettingsPreferences.KEY_DSD_OUTPUT_MODE)
+                .forEach { put(it, "string") }
             listOf("proxy_port", "text_size_index", "ui_size_index", "lyrics_text_size_sp",
                 "total_played_count", "total_listening_minutes", "performance_refresh_rate_hz").forEach { put(it, "int") }
         },
@@ -143,6 +145,7 @@ internal object BackupSettings {
                 .filterNot { key ->
                     store == "xtreme_theme_prefs" && key in retiredThemeKeys ||
                         store == PlaybackSourcesPreferences.OTHER_PREFS && key in PlaybackSourcesPreferences.legacyAddonKeys ||
+                        store == "xtreme_other_settings" && key == OtherSettingsPreferences.KEY_ALLOW_FIXED_VOLUME_USB_DACS ||
                         store == PlaybackSourcesPreferences.PREFS_NAME && (key == PlaybackSourcesPreferences.LEGACY_CONFIG ||
                             key == PlaybackSourcesPreferences.LEGACY_ORDER ||
                             key.startsWith("source_enabled_") && key !in PlaybackSourcesPreferences.portableFlags)

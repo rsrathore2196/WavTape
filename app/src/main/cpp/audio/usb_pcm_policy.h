@@ -60,6 +60,93 @@ inline std::optional<int> boundedVolume(float gain, int minimum, int ceiling, in
     return minimum + quantized * step;
 }
 
+/** Honor the DAC's lattice while raising no more than 3 dB or one coarse hardware step. */
+inline int nextVolumeStep(int current, int target, int step) {
+    if (current >= target) return target;
+    return std::min(target, current + std::max(1, 3 * 256 / step) * step);
+}
+
+inline bool uac1FixedRate(const uint8_t* formatExtra, int formatLength, const uint8_t* endpointExtra,
+                         int endpointLength, uint32_t rate) {
+    bool found = false;
+    while (formatLength > 0) {
+        if (!formatExtra || formatLength < 3 || formatExtra[0] < 3 || formatExtra[0] > formatLength) return false;
+        const int size = formatExtra[0];
+        if (formatExtra[1] == 0x24 && formatExtra[2] == 2) {
+            if (found || size != 11 || formatExtra[3] != 1 || formatExtra[7] != 1) return false;
+            const uint32_t fixed = formatExtra[8] | (formatExtra[9] << 8) | (formatExtra[10] << 16);
+            if (fixed != rate) return false;
+            found = true;
+        }
+        formatExtra += size;
+        formatLength -= size;
+    }
+    bool endpointFound = false;
+    while (endpointLength > 0) {
+        if (!endpointExtra || endpointLength < 3 || endpointExtra[0] < 3 || endpointExtra[0] > endpointLength)
+            return false;
+        const int size = endpointExtra[0];
+        if (endpointExtra[1] == 0x25 && endpointExtra[2] == 1) {
+            if (endpointFound || size < 7 || (endpointExtra[3] & 1) != 0) return false;
+            endpointFound = true;
+        }
+        endpointExtra += size;
+        endpointLength -= size;
+    }
+    return found && endpointFound;
+}
+
+class DopFraming {
+public:
+    static constexpr uint8_t kSilence = 0x69;
+
+    DopFraming(int slot, int channels) : slot_(slot), channels_(channels) {}
+
+    void reset() {
+        inputMarker_ = 0;
+        wireMarker_ = 0x05;
+    }
+
+    // Commit input marker phase only if the entire accepted fragment is valid.
+    bool validateInput(const uint8_t* data, size_t frames) {
+        uint8_t expected = inputMarker_;
+        for (size_t frame = 0; frame < frames; ++frame) {
+            if (expected == 0) {
+                expected = data[slot_ - 1];
+                if (expected != 0x05 && expected != 0xfa) return false;
+            }
+            for (int channel = 0; channel < channels_; ++channel) {
+                if ((slot_ == 4 && data[0] != 0) || data[slot_ - 1] != expected) return false;
+                data += slot_;
+            }
+            expected = invert(expected);
+        }
+        inputMarker_ = expected;
+        return true;
+    }
+
+    // Regenerate carrier framing after any inserted DSD silence. The two
+    // payload bytes of each input slot are never touched.
+    void encodeWire(uint8_t* data, size_t musicFrames, size_t packetFrames) {
+        for (size_t frame = 0; frame < packetFrames; ++frame) {
+            for (int channel = 0; channel < channels_; ++channel) {
+                if (slot_ == 4) data[0] = 0;
+                if (frame >= musicFrames) data[slot_ - 3] = data[slot_ - 2] = kSilence;
+                data[slot_ - 1] = wireMarker_;
+                data += slot_;
+            }
+            wireMarker_ = invert(wireMarker_);
+        }
+    }
+
+private:
+    static uint8_t invert(uint8_t marker) { return static_cast<uint8_t>(~marker); }
+    int slot_;
+    int channels_;
+    uint8_t inputMarker_ = 0;
+    uint8_t wireMarker_ = 0x05;
+};
+
 struct PacketCompletion {
     bool exact;
     unsigned confirmedFrames;
@@ -81,6 +168,7 @@ public:
     }
 
     size_t size() const { return used_; }
+    size_t available() const { return bytes_.size() - used_; }
     void clear() { head_ = used_ = 0; }
 
     size_t write(const uint8_t* data, size_t length) {

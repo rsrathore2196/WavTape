@@ -62,6 +62,37 @@ class PcmVerificationTest {
         assertFalse(usb.copy(appVolume = .25f).bitPerfect)
     }
 
+    @Test fun dsdRequiresMatchingGenerationTransportFormatAndHealth() {
+        val candidate = verifiedPath().copy(quality = StreamQualityBadge("DSF", sampleRateHz = 2_822_400,
+            bitDepth = 1, lossless = true, verified = true), dsdPath = DsdPlaybackPath.DOP,
+            dsdRateHz = 2_822_400, inputRateHz = 2_822_400, outputRateHz = 176_400,
+            nativeKind = NativePcmKind.USB, nativeTransportHealthy = true, directApproved = false)
+        val dop = candidate.copy(submittedDsd =
+            SubmittedDsd(candidate.pcmIdentity!!, 2_822_400, 2, 176_400, DsdPlaybackPath.DOP))
+        assertEquals(PcmVerification.DSD_DOP_VERIFIED, dop.pcmVerification)
+        assertEquals(PcmVerification.DSD_DOP_VERIFIED, dop.copy(nativeContinuityLost = true).pcmVerification)
+        assertFalse(dop.copy(nativeTransportHealthy = false).bitPerfect)
+        assertFalse(dop.copy(pcmGeneration = dop.pcmGeneration + 1).bitPerfect)
+        assertFalse(dop.copy(outputRateHz = 88_200).bitPerfect)
+        assertFalse(dop.copy(appVolume = .9f).bitPerfect)
+        assertFalse(dop.copy(outputChannels = 1).bitPerfect)
+        assertEquals(PcmVerification.DSD_CONVERTED,
+            dop.copy(dsdPath = DsdPlaybackPath.CONVERTED).pcmVerification)
+    }
+
+    @Test fun liveUnchangedLossyPcmIsDistinctFromOriginalLosslessSamples() {
+        val source = StreamQualityBadge("OPUS", sampleRateHz = 48_000, verified = true)
+        val candidate = verifiedPath().copy(quality = source, inputRateHz = 48_000, outputRateHz = 48_000,
+            nativeKind = NativePcmKind.USB, nativeTransportHealthy = true, directApproved = false,
+            decoderEncoding = C.ENCODING_PCM_16BIT)
+        val path = candidate.copy(submittedPcm =
+            SubmittedPcm(candidate.pcmIdentity!!, source, candidate.decoderEncoding, candidate.outputEncoding, 48_000, 2))
+        assertEquals(PcmVerification.DECODED_PCM_VERIFIED, path.pcmVerification)
+        assertFalse(path.bitPerfect)
+        assertFalse(path.quality.lossless)
+        assertFalse(path.copy(pcmGeneration = path.pcmGeneration + 1).bitPerfect)
+    }
+
     @Test fun decoderRecoveryChangesCodecOnlyForRecoverableFlacPrecision() {
         val source = Format.Builder().setSampleMimeType(MimeTypes.AUDIO_FLAC)
             .setPcmEncoding(C.ENCODING_PCM_24BIT).setSampleRate(96_000).setChannelCount(2).build()

@@ -15,26 +15,34 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.SettingsSuggest
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.SurroundSound
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -45,10 +53,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.playback.AudioEffectsState
+import com.example.playback.DsdOutputMode
 import com.example.playback.PlayerUiState
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.LiquidGlass
@@ -359,11 +369,126 @@ fun MusicPlaybackPage(
                     skipSilence = playerExperience.skipSilence,
                     onSelect = { com.example.data.local.OtherSettingsPreferences.setOutputPrecision(settingsContext, it) }
                 )
+                HorizontalDivider(color = dividerColor, thickness = 1.dp, modifier = Modifier.padding(vertical = 12.dp))
+                DsdOutputModeSetting(playerExperience.dsdOutputMode) {
+                    com.example.data.local.OtherSettingsPreferences.setDsdOutputMode(settingsContext, it)
+                }
+                HorizontalDivider(color = dividerColor, thickness = 1.dp, modifier = Modifier.padding(vertical = 12.dp))
+                PlaybackProcessingSettingRow(
+                    title = "DAC Compatibility Conversion",
+                    description = "Allow PCM rate or precision conversion when a DAC cannot play the original format",
+                    checked = playerExperience.dacCompatibilityConversion,
+                    onCheckedChange = { com.example.data.local.OtherSettingsPreferences.setDacCompatibilityConversion(settingsContext, it) },
+                    tag = "switch_dac_compatibility_conversion"
+                )
+                HorizontalDivider(color = dividerColor, thickness = 1.dp, modifier = Modifier.padding(vertical = 12.dp))
+                FixedVolumeUsbSetting(playerExperience.allowFixedVolumeUsbDacs) {
+                    com.example.data.local.OtherSettingsPreferences.setAllowFixedVolumeUsbDacs(settingsContext, it)
+                }
             }
         }
 
         Spacer(modifier = Modifier.height(24.dp))
     }
+}
+
+@Composable
+private fun DsdOutputModeSetting(selected: DsdOutputMode, onSelect: (DsdOutputMode) -> Unit) {
+    val colors = LocalAppColors.current
+    var open by remember { mutableStateOf(false) }
+    Row(
+        Modifier.fillMaxWidth().testTag("dsd_output_mode").clickable { open = true }.padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text("DSD Output Mode", color = colors.textPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+            Text(selected.displayName, color = colors.textMuted, fontSize = 11.sp)
+        }
+        Icon(Icons.Default.ChevronRight, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(18.dp))
+    }
+    if (open) AlertDialog(
+        onDismissRequest = { open = false },
+        containerColor = colors.bottomSheetBackground,
+        shape = RoundedCornerShape(28.dp),
+        title = { Text("DSD Output Mode", color = colors.textPrimary, fontWeight = FontWeight.Bold) },
+        text = {
+            Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()).selectableGroup(),
+                verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                DsdOutputMode.entries.forEach { mode ->
+                    val checked = mode == selected
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                            .background(if (checked) colors.primaryAccent.copy(alpha = 0.12f) else colors.cardBackground)
+                            .selectable(selected = checked, role = Role.RadioButton, onClick = {
+                                onSelect(mode)
+                                open = false
+                            }).testTag("dsd_output_${mode.name}").padding(horizontal = 10.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        RadioButton(selected = checked, onClick = null, colors = RadioButtonDefaults.colors(
+                            selectedColor = colors.primaryAccent, unselectedColor = colors.textMuted))
+                        Column {
+                            Text(mode.displayName, fontSize = 13.sp, color = colors.textPrimary, fontWeight = FontWeight.SemiBold)
+                            Text(mode.description, fontSize = 11.sp, color = colors.textMuted)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { open = false }) { Text("Done", color = colors.primaryAccent) } }
+    )
+}
+
+private val DsdOutputMode.displayName: String
+    get() = when (this) {
+        DsdOutputMode.AUTOMATIC -> "Automatic (Recommended)"
+        DsdOutputMode.NATIVE_DSD -> "Native DSD"
+        DsdOutputMode.DOP -> "DoP (DSD over PCM)"
+        DsdOutputMode.CONVERT_TO_PCM -> "Convert to PCM"
+    }
+
+private val DsdOutputMode.description: String
+    get() = when (this) {
+        DsdOutputMode.AUTOMATIC -> "Try Native DSD, then DoP, then PCM"
+        DsdOutputMode.NATIVE_DSD -> "Use Native DSD when supported and safe"
+        DsdOutputMode.DOP -> "Send DSD in PCM frames to a compatible DAC"
+        DsdOutputMode.CONVERT_TO_PCM -> "Decode DSD to PCM for ordinary output"
+    }
+
+@Composable
+private fun FixedVolumeUsbSetting(enabled: Boolean, onChange: (Boolean) -> Unit) {
+    val colors = LocalAppColors.current
+    var confirming by remember { mutableStateOf(false) }
+    PlaybackProcessingSettingRow(
+        title = "Allow Fixed-Volume USB DACs",
+        description = "Requires an external amplifier or attenuator with its own volume control",
+        checked = enabled,
+        onCheckedChange = { requested ->
+            if (requested) confirming = true else onChange(false)
+        },
+        tag = "switch_fixed_volume_usb"
+    )
+    if (confirming) AlertDialog(
+        onDismissRequest = { confirming = false },
+        containerColor = colors.bottomSheetBackground,
+        shape = RoundedCornerShape(28.dp),
+        title = { Text("Allow fixed-volume USB output?", color = colors.textPrimary, fontWeight = FontWeight.Bold) },
+        text = {
+            Text("A fixed-volume DAC can play at full level. The phone’s volume and mute may have no effect. " +
+                "Connect an external volume control and turn it down before enabling this option.",
+                color = colors.textSecondary)
+        },
+        dismissButton = { TextButton(onClick = { confirming = false }) { Text("Cancel", color = colors.primaryAccent) } },
+        confirmButton = {
+            TextButton(onClick = {
+                confirming = false
+                onChange(true)
+            }, modifier = Modifier.testTag("confirm_fixed_volume_usb")) {
+                Text("I have external volume control", color = colors.primaryAccent)
+            }
+        }
+    )
 }
 
 @Composable

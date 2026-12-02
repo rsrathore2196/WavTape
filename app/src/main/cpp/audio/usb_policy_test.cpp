@@ -35,6 +35,39 @@ int main() {
     assert(!boundedVolume(1.1f, -60 * 256, -40 * 256, 256));
     assert(!boundedVolume(-0.1f, -60 * 256, -40 * 256, 256));
 
+    assert(nextVolumeStep(-40 * 256, 0, 256) == -37 * 256);
+    assert(nextVolumeStep(-40 * 256, -80 * 256, 256) == -80 * 256);
+    assert(nextVolumeStep(-40 * 256, 0, 5 * 256) == -35 * 256);
+    const uint8_t fixedFormat[]{11, 0x24, 2, 1, 2, 3, 24, 1, 0x44, 0xac, 0};
+    const uint8_t fixedEndpoint[]{7, 0x25, 1, 0, 0, 0, 0};
+    const uint8_t programmableEndpoint[]{7, 0x25, 1, 1, 0, 0, 0};
+    assert(uac1FixedRate(fixedFormat, sizeof(fixedFormat), fixedEndpoint, sizeof(fixedEndpoint), 44100));
+    assert(!uac1FixedRate(fixedFormat, sizeof(fixedFormat), fixedEndpoint, sizeof(fixedEndpoint), 48000));
+    assert(!uac1FixedRate(fixedFormat, sizeof(fixedFormat), programmableEndpoint, sizeof(programmableEndpoint), 44100));
+    assert(!uac1FixedRate(fixedFormat, 7, fixedEndpoint, sizeof(fixedEndpoint), 44100));
+
+    DopFraming dop(3, 2);
+    std::array<uint8_t, 12> payload{1, 2, 0x05, 3, 4, 0x05, 5, 6, 0xfa, 7, 8, 0xfa};
+    assert(dop.validateInput(payload.data(), 1));
+    assert(!dop.validateInput(payload.data(), 1));
+    assert(dop.validateInput(payload.data() + 6, 1));
+    std::array<uint8_t, 6> silence{};
+    dop.encodeWire(silence.data(), 0, 1);
+    const std::array<uint8_t, 6> expectedSilence{0x69, 0x69, 0x05, 0x69, 0x69, 0x05};
+    assert(silence == expectedSilence);
+    dop.encodeWire(payload.data(), 2, 2);
+    const std::array<uint8_t, 12> remapped{1, 2, 0xfa, 3, 4, 0xfa, 5, 6, 0x05, 7, 8, 0x05};
+    assert(payload == remapped);
+
+    DopFraming dop32(4, 1);
+    std::array<uint8_t, 4> pcm{1, 2, 3, 0x05};
+    assert(!dop32.validateInput(pcm.data(), 1));
+    pcm[0] = 0;
+    assert(dop32.validateInput(pcm.data(), 1));
+    dop32.encodeWire(pcm.data(), 0, 1);
+    const std::array<uint8_t, 4> expectedSilence32{0, 0x69, 0x69, 0x05};
+    assert(pcm == expectedSilence32);
+
     auto full = validateCompletion(true, 480, 480, 400, 4);
     assert(full.exact && full.confirmedFrames == 100);
     auto shortPacket = validateCompletion(true, 480, 399, 400, 4);

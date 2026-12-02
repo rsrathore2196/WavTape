@@ -17,6 +17,7 @@ import com.example.data.local.OtherSettingsPreferences
 import com.example.data.local.ThemePresets
 import com.example.playback.AudioEffectsState
 import com.example.playback.AudioSignalPath
+import com.example.playback.DsdOutputMode
 import com.example.ui.screens.settings.MusicPlaybackPage
 import com.example.ui.theme.MyApplicationTheme
 import kotlinx.coroutines.Dispatchers
@@ -97,4 +98,33 @@ class OutputPrecisionUiTest {
         }
         compose.onNodeWithTag("output_precision_PCM_16").assertIsSelected()
     }
+
+    @Test fun fixedVolumeRequiresExplicitSafetyConfirmationAndDsdModeIsSelectable() {
+        compose.setContent {
+            MyApplicationTheme(customThemeState = ThemePresets.StudioNight.toCustomThemeState()) {
+                MusicPlaybackPage(AudioEffectsState(), true, {}, {}, {}, {})
+            }
+        }
+        compose.onNodeWithTag("dsd_output_mode").performScrollTo().performClick()
+        compose.onNodeWithTag("dsd_output_AUTOMATIC").assertIsSelected()
+        compose.onNodeWithTag("dsd_output_DOP").assertIsNotSelected().performClick()
+        compose.waitUntil(5_000L) {
+            OtherSettingsPreferences.playerExperienceSettings(context).dsdOutputMode == DsdOutputMode.DOP
+        }
+        val fixedVolume = compose.onNodeWithTag("switch_fixed_volume_usb")
+        fixedVolume.performScrollTo().assertIsOff().performClick()
+        compose.onNodeWithText("Allow fixed-volume USB output?").assertIsDisplayed()
+        Assert.assertFalse(OtherSettingsPreferences.playerExperienceSettings(context).allowFixedVolumeUsbDacs)
+        compose.onNodeWithText("Cancel").performClick()
+        fixedVolume.performScrollTo().assertIsOff().performClick()
+        compose.onNodeWithTag("confirm_fixed_volume_usb").assertIsDisplayed().performClick()
+        compose.waitUntil(5_000L) { OtherSettingsPreferences.playerExperienceSettings(context).allowFixedVolumeUsbDacs }
+        fixedVolume.performScrollTo().assertIsOn().performClick()
+        compose.waitUntil(5_000L) { !OtherSettingsPreferences.playerExperienceSettings(context).allowFixedVolumeUsbDacs }
+
+        val conversion = compose.onNodeWithTag("switch_dac_compatibility_conversion")
+        conversion.performScrollTo().assertIsOn().performClick()
+        compose.waitUntil(5_000L) { !OtherSettingsPreferences.playerExperienceSettings(context).dacCompatibilityConversion }
+    }
+
 }

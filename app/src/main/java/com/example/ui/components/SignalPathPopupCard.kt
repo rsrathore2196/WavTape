@@ -49,6 +49,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.C
 import com.example.playback.nativeaudio.NativePcmKind
 import com.example.playback.BitPerfectPcm
+import com.example.playback.DsdPlaybackPath
 import com.example.playback.PcmVerification
 import com.example.playback.AudioSignalPath
 import com.example.playback.SignalPathState
@@ -143,17 +144,24 @@ fun SignalPathPopupCard(state: SignalPathState, modifier: Modifier = Modifier, o
     val quality = state.quality
     val known = quality.verified
     val dspKnown = state.dspEncoding != C.ENCODING_INVALID && state.dspRateHz > 0
+    val dsdPath = state.dsdPath
+    val dsdDirect = dsdPath == DsdPlaybackPath.NATIVE || dsdPath == DsdPlaybackPath.DOP
+    val dsdSourceRate = quality.dsdLabel?.let { String.format(Locale.ROOT, "%s • %.4f MHz", it, quality.sampleRateHz / 1_000_000.0) }
     val outputKnown = state.outputEncoding != C.ENCODING_INVALID && state.outputRateHz > 0
     val ratesKnown = state.inputRateHz > 0 && state.outputRateHz > 0
     val sameRate = ratesKnown && state.inputRateHz == state.outputRateHz && !state.appResampling
     val directRoute = outputKnown && state.outputRouteVerified && state.directApproved
     val verification = state.pcmVerification
     val bitPerfectStatus = when {
+        verification == PcmVerification.DSD_CONVERTED -> "Mode ${if (state.bitPerfectRequested) "on" else "off"} • DSD Converted to PCM"
         !state.bitPerfectRequested && state.bitPerfect -> "Mode off • Bit-Exact Verified"
         !state.bitPerfectRequested -> "Mode off"
         verification == PcmVerification.ANDROID_VERIFIED -> "Mode on • Android Bit-Perfect Verified"
         verification == PcmVerification.PHYSICAL_VERIFIED -> "Mode on • Bit-Exact Verified • Physical Test Passed"
         verification == PcmVerification.USB_TRANSPORT_VERIFIED -> "Mode on • Bit-Exact Verified"
+        verification == PcmVerification.DECODED_PCM_VERIFIED -> "Mode on • Decoded PCM Bit-Exact"
+        verification == PcmVerification.DSD_NATIVE_VERIFIED -> "Mode on • Native DSD Verified"
+        verification == PcmVerification.DSD_DOP_VERIFIED -> "Mode on • DoP Verified"
         verification == PcmVerification.EXCLUSIVE_STREAM -> "Mode on • Exclusive Output (Hardware Unverified)"
         verification == PcmVerification.DAC_LIMITED -> "Mode on • DAC Limited"
         verification == PcmVerification.NEGOTIATING -> "Mode on • Negotiating"
@@ -162,6 +170,7 @@ fun SignalPathPopupCard(state: SignalPathState, modifier: Modifier = Modifier, o
         state.bitPerfectBypassActive -> "Mode on • DSP Bypassed (Hardware Unverified)"
         else -> "Mode on • Bit-Exact Unavailable"
     }
+    val continuity = if (state.nativeContinuityLost) " • Earlier interruption" else ""
     val centers = remember { mutableStateMapOf<Int, Offset>() }
     val bodyCoordinates = remember { arrayOfNulls<LayoutCoordinates>(1) }
     val stageBadgeSize = 28.dp
@@ -178,10 +187,10 @@ fun SignalPathPopupCard(state: SignalPathState, modifier: Modifier = Modifier, o
     val trackInfoRows = listOf(
         "Source" to state.source.takeIf { known }.orEmpty().ifBlank { "—" },
         "Format" to quality.codec.takeIf { known && it.isNotBlank() }.orEmpty().ifBlank { "—" },
-        "Bit Depth" to if (known && quality.lossless && quality.bitDepth > 0) "${quality.bitDepth}-bit" else "—",
-        "Sample Rate" to rate(quality.sampleRateHz.takeIf { known } ?: 0),
+        "Bit Depth" to if (dsdSourceRate != null) "1-bit DSD" else if (known && quality.lossless && quality.bitDepth > 0) "${quality.bitDepth}-bit" else "—",
+        "Sample Rate" to (dsdSourceRate ?: rate(quality.sampleRateHz.takeIf { known } ?: 0)),
         "Bitrate" to quality.bitrateKbps.takeIf { known && it > 0 }?.let { "$it kbps" }.orEmpty().ifBlank { "—" },
-        "PCM Data Rate" to state.sourcePcmDataRateKbps?.let { "$it kbps" }.orEmpty().ifBlank { "—" },
+        "PCM Data Rate" to state.sourcePcmDataRateKbps.takeUnless { dsdSourceRate != null }?.let { "$it kbps" }.orEmpty().ifBlank { "—" },
         "Channels" to SignalPathState.channelLabel(state.sourceChannels.takeIf { known } ?: 0)
     )
     val verifiedDepth = quality.bitDepth.takeIf { known && quality.lossless && it > 0 }
@@ -195,13 +204,16 @@ fun SignalPathPopupCard(state: SignalPathState, modifier: Modifier = Modifier, o
     }
     val decoderRows = listOf(
         "Decoder Name" to state.decoderName.ifBlank { "—" },
-        "Format" to decoderFormat,
-        "Sample Rate" to rate(state.inputRateHz),
+        "Format" to if (dsdDirect) "1-bit DSD bitstream" else decoderFormat,
+        "Sample Rate" to (dsdSourceRate ?: rate(state.inputRateHz)),
         "Channels" to SignalPathState.channelLabel(state.decoderChannels)
     )
     val resamplerRows = listOf(
-        "I/O Rate" to "${rate(state.inputRateHz)} → ${rate(state.outputRateHz)}",
+        "I/O Rate" to "${dsdSourceRate ?: rate(state.inputRateHz)} → ${rate(state.outputRateHz)}",
         "Type" to when {
+            dsdPath == DsdPlaybackPath.CONVERTED -> "DSD-to-PCM decimation"
+            dsdPath == DsdPlaybackPath.NATIVE -> "Native DSD packing"
+            dsdPath == DsdPlaybackPath.DOP -> "DoP encapsulation"
             !ratesKnown -> "—"
             state.dacLimited && !sameRate -> "DAC rate conversion"
             state.appResampling -> "Speed / pitch processing"
@@ -210,6 +222,9 @@ fun SignalPathPopupCard(state: SignalPathState, modifier: Modifier = Modifier, o
         },
         "Cutoff" to "—",
         "Quality" to when {
+            dsdPath == DsdPlaybackPath.CONVERTED -> "Low-pass filtered PCM"
+            dsdDirect && state.bitPerfect -> "DSD payload preserved"
+            dsdDirect -> "Transport not yet verified"
             !ratesKnown -> "—"
             state.dacLimited && !sameRate -> "Windowed-sinc conversion"
             state.appResampling -> "Processed in app"
@@ -218,6 +233,8 @@ fun SignalPathPopupCard(state: SignalPathState, modifier: Modifier = Modifier, o
             else -> "Conversion unverified"
         },
         "PCM Conversion" to when {
+            dsdDirect -> "None • original DSD"
+            dsdPath == DsdPlaybackPath.CONVERTED -> "DSD → PCM"
             !outputKnown || state.decoderEncoding == C.ENCODING_INVALID -> "—"
             state.sourcePrecisionReduced -> "Precision reduction • ${encoding(state.decoderEncoding)} → ${encoding(state.outputEncoding)}"
             state.decoderEncoding == state.outputEncoding -> "None"
@@ -234,14 +251,19 @@ fun SignalPathPopupCard(state: SignalPathState, modifier: Modifier = Modifier, o
         NativePcmKind.AAUDIO -> "AAudio"
         else -> "AudioTrack"
     }
-    val pcmRowLabel = if (state.nativeKind == NativePcmKind.USB) "USB PCM" else outputApi
+    val pcmRowLabel = when {
+        dsdPath == DsdPlaybackPath.NATIVE -> "Native DSD"
+        dsdPath == DsdPlaybackPath.DOP -> "DoP"
+        state.nativeKind == NativePcmKind.USB -> "USB PCM"
+        else -> outputApi
+    }
     val outputTransport = when (state.nativeKind) {
         NativePcmKind.USB -> "Independent USB Audio"
         NativePcmKind.AAUDIO -> "AAudio Exclusive"
         else -> "AudioTrack ${state.mode}"
     }
     val dspRows = listOf(
-        "PCM Format" to encoding(state.dspEncoding),
+        "PCM Format" to if (dsdDirect) "Bypassed" else encoding(state.dspEncoding),
         "Sample Rate" to rate(state.dspRateHz),
         "Gain" to when {
             state.bitPerfectBypassActive -> "Bypassed"
@@ -262,7 +284,7 @@ fun SignalPathPopupCard(state: SignalPathState, modifier: Modifier = Modifier, o
         "Tempo" to if (dspKnown) String.format(Locale.ROOT, "%.2f× • pitch %.2f×", state.playbackSpeed, state.pitch) else "—",
         "Buffers" to buffer,
         "Output API" to if (outputKnown) outputApi else "—",
-        "Bit-Perfect" to bitPerfectStatus
+        "Bit-Perfect" to (bitPerfectStatus + continuity)
     )
     val outputRows = listOf(
         "Device Name" to if (state.outputRouteVerified) state.outputDevice.ifBlank { "—" } else "—",
@@ -276,7 +298,12 @@ fun SignalPathPopupCard(state: SignalPathState, modifier: Modifier = Modifier, o
             !state.outputRouteVerified -> "Not yet verified"
             else -> "Not active (${state.mode.lowercase(Locale.ROOT)} path)"
         },
-        pcmRowLabel to if (state.nativeValidBits > 0) {
+        pcmRowLabel to if (dsdDirect) {
+            val layout = SignalPathState.channelLabel(state.outputChannels)
+            val packing = if (dsdPath == DsdPlaybackPath.DOP)
+                "${encoding(state.outputEncoding)} carrier ${rate(state.outputRateHz)}" else "32-bit USB packing"
+            "${dsdSourceRate ?: "DSD"} • $packing • $layout"
+        } else if (state.nativeValidBits > 0) {
             "${state.outputFormat} • ${state.nativeValidBits} valid bits"
         } else if (state.submittedPcm?.matches(state) == true && verifiedDepth != null &&
             verifiedDepth < BitPerfectPcm.precisionBits(state.outputEncoding)) {

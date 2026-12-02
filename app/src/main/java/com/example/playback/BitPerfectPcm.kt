@@ -86,6 +86,17 @@ internal object BitPerfectPcm {
         while (source.hasRemaining()) readSourceSample(source, encoding, validBits, floatScaling)
     }
 
+    /** A decoded lossy float stream need not occupy an integer sample grid.
+     * When carried as float, require finite in-range samples without rewriting their bits. */
+    fun validateFiniteFloatIdentity(input: ByteBuffer) {
+        require(input.remaining() % 4 == 0)
+        val source = input.duplicate().order(ByteOrder.LITTLE_ENDIAN)
+        while (source.hasRemaining()) {
+            val sample = source.float
+            require(sample.isFinite() && sample >= -1f && sample <= 1f) { "Invalid float PCM" }
+        }
+    }
+
     private fun readSourceSample(buffer: ByteBuffer, encoding: Int, validBits: Int, floatScaling: FloatScaling): Int {
         val sample = readNormalized(buffer, encoding, floatScaling)
         val padding = 32 - validBits

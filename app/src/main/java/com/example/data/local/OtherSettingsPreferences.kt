@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.compose.runtime.Immutable
 import com.example.performance.AppDispatchers
+import com.example.playback.DsdOutputMode
 import com.example.playback.OutputPrecision
 import com.example.playback.PlaybackSource
 import com.example.playback.PlaybackSourceKind
@@ -70,7 +71,10 @@ data class PlayerExperienceSettings(
     val playerEffect: PlayerEffect = PlayerEffect.DEFAULT,
     val showMiniHeart: Boolean = true,
     val showMiniNext: Boolean = true,
-    val adaptAlbumArtAccent: Boolean = false
+    val adaptAlbumArtAccent: Boolean = false,
+    val dsdOutputMode: DsdOutputMode = DsdOutputMode.AUTOMATIC,
+    val dacCompatibilityConversion: Boolean = true,
+    val allowFixedVolumeUsbDacs: Boolean = false
 )
 
 enum class PlayerEffect(val storageKey: String, val label: String) {
@@ -167,6 +171,9 @@ object OtherSettingsPreferences {
     private const val KEY_SKIP_SILENCE = "playback_skip_silence"
     private const val KEY_OUTPUT_PRECISION = "playback_output_precision"
     private const val KEY_BIT_PERFECT = "playback_bit_perfect"
+    internal const val KEY_DSD_OUTPUT_MODE = "playback_dsd_output_mode"
+    internal const val KEY_DAC_COMPATIBILITY_CONVERSION = "playback_dac_compatibility_conversion"
+    internal const val KEY_ALLOW_FIXED_VOLUME_USB_DACS = "playback_allow_fixed_volume_usb_dacs"
     private const val KEY_KEEP_LYRICS_AWAKE = "keep_lyrics_screen_awake"
     private const val KEY_ADAPT_ALBUM_ART_ACCENT = "appearance_adapt_album_art_accent"
 
@@ -328,7 +335,10 @@ object OtherSettingsPreferences {
             playerEffect = PlayerEffect.fromStored(prefs.getString(KEY_PLAYER_EFFECT, null)),
             showMiniHeart = prefs.getBoolean(KEY_MINI_HEART, true),
             showMiniNext = prefs.getBoolean(KEY_MINI_NEXT, true),
-            adaptAlbumArtAccent = prefs.getBoolean(KEY_ADAPT_ALBUM_ART_ACCENT, false)
+            adaptAlbumArtAccent = prefs.getBoolean(KEY_ADAPT_ALBUM_ART_ACCENT, false),
+            dsdOutputMode = DsdOutputMode.fromStored(prefs.getString(KEY_DSD_OUTPUT_MODE, null)),
+            dacCompatibilityConversion = prefs.getBoolean(KEY_DAC_COMPATIBILITY_CONVERSION, true),
+            allowFixedVolumeUsbDacs = prefs.getBoolean(KEY_ALLOW_FIXED_VOLUME_USB_DACS, false)
         )
     }
 
@@ -343,6 +353,9 @@ object OtherSettingsPreferences {
             KEY_SKIP_SILENCE,
             KEY_OUTPUT_PRECISION,
             KEY_BIT_PERFECT,
+            KEY_DSD_OUTPUT_MODE,
+            KEY_DAC_COMPATIBILITY_CONVERSION,
+            KEY_ALLOW_FIXED_VOLUME_USB_DACS,
             KEY_FULL_SCREEN_ALBUM_ART,
             KEY_MINI_HEART,
             KEY_MINI_NEXT,
@@ -417,6 +430,19 @@ object OtherSettingsPreferences {
 
     fun setBitPerfect(context: Context, enabled: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_BIT_PERFECT, enabled).apply()
+    }
+
+    fun setDsdOutputMode(context: Context, mode: DsdOutputMode) {
+        getPrefs(context).edit().putString(KEY_DSD_OUTPUT_MODE, mode.name).apply()
+    }
+
+    fun setDacCompatibilityConversion(context: Context, enabled: Boolean) {
+        getPrefs(context).edit().putBoolean(KEY_DAC_COMPATIBILITY_CONVERSION, enabled).apply()
+    }
+
+    /** Only update activation in response to the local confirmation. This is never portable. */
+    internal fun setAllowFixedVolumeUsbDacs(context: Context, enabled: Boolean) {
+        getPrefs(context).edit().putBoolean(KEY_ALLOW_FIXED_VOLUME_USB_DACS, enabled).apply()
     }
 
     fun performanceSettings(context: Context): PerformanceSettings {

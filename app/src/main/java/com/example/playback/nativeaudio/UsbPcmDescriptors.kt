@@ -16,8 +16,38 @@ internal data class UsbPcmProfile(
     val feedbackInterval: Int,
     val volumeUnit: Int,
     val encoding: Int,
-    val validBits: Int
+    val validBits: Int,
+    val fixedClock: Boolean = false,
+    val discreteRates: List<Int> = emptyList(),
+    val minimumRate: Int = 0,
+    val maximumRate: Int = 0
 )
+
+internal enum class UsbWireFormat(val nativeCode: Int) {
+    PCM(0), DOP(0), NATIVE_DSD_U32_BE(8)
+}
+
+/** Only a known hardware profile may interpret a PCM carrier as DSD. */
+internal object UsbDsdProfiles {
+    fun supportsDevice(vendor: Int, product: Int): Boolean = vendor == 0x2772 && product == 0x0230
+
+    fun carrierRate(vendor: Int, product: Int, mode: UsbWireFormat, bitRate: Int): Int? {
+        if (!supportsDevice(vendor, product)) return null
+        return when (mode) {
+            UsbWireFormat.PCM -> null
+            UsbWireFormat.DOP -> when (bitRate) {
+                2_822_400, 5_644_800, 11_289_600 -> bitRate / 16
+                else -> null
+            }
+            // This model documents native DSD through DSD512. Its native
+            // USB alternate carries each channel in one big-endian U32 word.
+            UsbWireFormat.NATIVE_DSD_U32_BE -> when (bitRate) {
+                2_822_400, 5_644_800, 11_289_600, 22_579_200 -> bitRate / 32
+                else -> null
+            }
+        }
+    }
+}
 
 /** Parses only the active configuration. Unknown topology, implicit feedback and ambiguous routes fall back. */
 internal object UsbPcmDescriptors {
@@ -33,10 +63,32 @@ internal object UsbPcmDescriptors {
         rate: Int,
         channels: Int,
         encodings: List<Int>,
-        sourceValidBits: Int
+        sourceValidBits: Int,
+        allowFixedVolume: Boolean = false,
+        wire: UsbWireFormat = UsbWireFormat.PCM,
+        knownDsdDevice: Boolean = false
     ): List<UsbPcmProfile> {
-        if (raw.size !in 9..65535 || configuration !in 1..255 || rate !in 8000..768000 ||
-            channels !in 1..2 || sourceValidBits !in 1..32) return emptyList()
+        if (rate !in 8000..768000 || sourceValidBits !in 1..32) return emptyList()
+        return readProfiles(raw, configuration, channels, allowFixedVolume, wire, knownDsdDevice)
+            .filter { it.validBits >= sourceValidBits && it.encoding in encodings && permitsRate(it, rate) }
+            .sortedWith(compareBy<UsbPcmProfile>({ encodings.indexOf(it.encoding) }, { it.volumeUnit == 0 },
+                { it.validBits }, { it.alternate }))
+            .take(16)
+    }
+
+    fun permitsRate(profile: UsbPcmProfile, rate: Int): Boolean =
+        profile.protocol == 2 || rate in profile.discreteRates || rate in profile.minimumRate..profile.maximumRate
+
+    fun readProfiles(
+        raw: ByteArray,
+        configuration: Int,
+        channels: Int,
+        allowFixedVolume: Boolean = false,
+        wire: UsbWireFormat = UsbWireFormat.PCM,
+        knownDsdDevice: Boolean = false
+    ): List<UsbPcmProfile> {
+        if (raw.size !in 9..65535 || configuration !in 1..255 || channels !in 1..2 ||
+            (!knownDsdDevice && wire != UsbWireFormat.PCM)) return emptyList()
         val descriptors = configurationDescriptors(raw, configuration) ?: return emptyList()
         val interfaces = mutableListOf<UsbAudioInterface>()
         var current: UsbAudioInterface? = null
@@ -53,10 +105,8 @@ internal object UsbPcmDescriptors {
         if (associations.any { it.size < 8 || it[3] <= 0 || it[2] + it[3] > 256 }) return emptyList()
         return interfaces.asSequence()
             .filter { it.isAudio && it.subclass == 2 && it.alternate > 0 && it.protocol in listOf(0, 0x20) }
-            .mapNotNull { streamingProfile(it, interfaces, associations, rate, channels) }
-            .filter { it.validBits >= sourceValidBits && it.encoding in encodings }
-            .sortedWith(compareBy({ encodings.indexOf(it.encoding) }, { it.validBits }, { it.alternate }))
-            .take(16)
+            .mapNotNull { streamingProfile(it, interfaces, associations, channels, allowFixedVolume, wire, knownDsdDevice) }
+            .take(64)
             .toList()
     }
 
@@ -64,26 +114,39 @@ internal object UsbPcmDescriptors {
         streaming: UsbAudioInterface,
         interfaces: List<UsbAudioInterface>,
         associations: List<Descriptor>,
-        rate: Int,
-        channels: Int
+        channels: Int,
+        allowFixedVolume: Boolean,
+        wire: UsbWireFormat,
+        knownDsdDevice: Boolean
     ): UsbPcmProfile? {
         val classTwo = streaming.protocol == 0x20
+        val native = classTwo && knownDsdDevice && streaming.alternate == 2
+        if ((wire == UsbWireFormat.NATIVE_DSD_U32_BE) != native) return null
         val descriptors = streaming.descriptors.filter { it.type == CLASS_INTERFACE }
         val general = descriptors.singleOrNull { it[2] == 1 } ?: return null
         val format = descriptors.singleOrNull { it[2] == 2 } ?: return null
         val width: Int
         val depth: Int
+        val rates = if (classTwo) Uac1Rates() else uac1Rates(format) ?: return null
         if (classTwo) {
-            if (general.size < 16 || general[5] != 1 || general.le(6, 4) != 1L || general[10] != channels ||
+            val formatMask = general.le(6, 4)
+            // The documented vendor-specific alternate may be reported as
+            // Type-I PCM or Type-I RAW_DATA by different firmware. No other
+            // device or alternate is ever accepted for raw DSD.
+            if (general.size < 16 || general[5] != 1 || general[10] != channels ||
                 !matchesChannels(general.le(11, 4), channels) || format.size < 6 || format[3] != 1) return null
+            if (native) {
+                if (formatMask !in setOf(1L, 0x80000000L, 0x80000001L) || format[4] != 4 || format[5] != 32) return null
+            } else if (formatMask != 1L) return null
             width = format[4]
             depth = format[5]
         } else {
             if (general.size < 7 || general.le(5, 2) != 1L || format.size < 8 || format[3] != 1 ||
-                format[4] != channels || !supportsUac1Rate(format, rate)) return null
+                format[4] != channels) return null
             width = format[5]
             depth = format[6]
         }
+        if (wire == UsbWireFormat.DOP && (width !in 3..4 || depth < 24)) return null
         val encoding = when (width) {
             2 -> C.ENCODING_PCM_16BIT
             3 -> C.ENCODING_PCM_24BIT
@@ -91,7 +154,7 @@ internal object UsbPcmDescriptors {
             else -> return null
         }
         if (depth !in 1..width * 8 || general[3] <= 0) return null
-        val control = controlPath(streaming, interfaces, associations, general[3], channels, classTwo) ?: return null
+        val control = controlPath(streaming, interfaces, associations, general[3], channels, classTwo, allowFixedVolume) ?: return null
 
         val endpoints = streaming.descriptors.filter { it.type == ENDPOINT }
         if (endpoints.size !in 1..2 || endpoints.size != streaming.interfaceEndpointCount ||
@@ -118,6 +181,9 @@ internal object UsbPcmDescriptors {
             if (synchronization !in 2..3 || endpoints.size != 1 || namedFeedback != 0) return null
             null
         }
+        val endpointGeneral = streaming.descriptors.singleOrNull { it.type == 0x25 && it[2] == 1 }
+        val fixedClock = !classTwo && rates.discrete.size == 1 &&
+            endpointGeneral != null && endpointGeneral.size >= 7 && endpointGeneral[3] and 1 == 0
         return UsbPcmProfile(
             streamInterface = streaming.number,
             alternate = streaming.alternate,
@@ -132,15 +198,28 @@ internal object UsbPcmDescriptors {
             feedbackInterval = feedback?.get(6) ?: 0,
             volumeUnit = control.volumeUnit,
             encoding = encoding,
-            validBits = depth
+            validBits = depth,
+            fixedClock = fixedClock,
+            discreteRates = rates.discrete,
+            minimumRate = rates.minimum,
+            maximumRate = rates.maximum
         )
     }
 
-    private fun supportsUac1Rate(format: Descriptor, rate: Int): Boolean {
+    private data class Uac1Rates(val discrete: List<Int> = emptyList(), val minimum: Int = 0, val maximum: Int = 0)
+
+    private fun uac1Rates(format: Descriptor): Uac1Rates? {
         val count = format[7]
-        if (count == 0) return format.size >= 14 && rate.toLong() in format.le(8, 3)..format.le(11, 3)
-        if (count < 0 || format.size < 8 + count * 3) return false
-        return (0 until count).any { format.le(8 + it * 3, 3) == rate.toLong() }
+        if (count < 0) return null
+        if (count == 0) {
+            if (format.size < 14) return null
+            val min = format.le(8, 3).toInt()
+            val max = format.le(11, 3).toInt()
+            return if (min > 0 && min <= max) Uac1Rates(minimum = min, maximum = max) else null
+        }
+        if (format.size < 8 + count * 3) return null
+        val frequencies = (0 until count).map { format.le(8 + it * 3, 3).toInt() }
+        return frequencies.takeIf { it.all { rate -> rate > 0 } && it.distinct().size == count }?.let { Uac1Rates(it) }
     }
 
     private fun matchesChannels(mask: Long, channels: Int): Boolean =
@@ -154,7 +233,8 @@ internal object UsbPcmDescriptors {
         associations: List<Descriptor>,
         terminalId: Int,
         channels: Int,
-        classTwo: Boolean
+        classTwo: Boolean,
+        allowFixedVolume: Boolean
     ): ControlPath? {
         val available = interfaces.filter {
             it.isAudio && it.subclass == 1 && it.alternate == 0 && it.protocol == streaming.protocol
@@ -187,32 +267,66 @@ internal object UsbPcmDescriptors {
             val inputMask = if (classTwo) input.le(9, 4) else input.le(8, 2)
             if (inputChannels != channels || !matchesChannels(inputMask, channels)) return@mapNotNull null
 
-            // One feature unit directly on the stream, with an unambiguous
-            // downstream physical terminal. A mixer/selector requires a graph negotiation.
-            val feature = entities.singleOrNull { it[2] == 6 && it[4] == terminalId } ?: return@mapNotNull null
-            if (classTwo) {
-                if (feature.size < 6 + (channels + 1) * 4 || feature.le(5, 4) and 15L != 15L)
-                    return@mapNotNull null
-            } else {
-                val controlSize = feature[5]
-                if (controlSize <= 0 || feature.size < 7 + controlSize * (channels + 1) ||
-                    feature[6] and 3 != 3) return@mapNotNull null
+            // Follow only an unambiguous chain of transparent Feature Units.
+            // Mixers, processing units and ambiguous branches require a driver
+            // for the complete signal graph before they can be safely used.
+            var upstream = terminalId
+            val visited = mutableSetOf(terminalId)
+            var master = 0
+            var terminal: Descriptor? = null
+            repeat(12) {
+                if (terminal != null) return@repeat
+                val downstream = entities.filter { entity ->
+                    entity[2] == 6 && entity[4] == upstream || entity[2] == 3 && entity[7] == upstream
+                }.singleOrNull() ?: return@mapNotNull null
+                if (!visited.add(downstream[3])) return@mapNotNull null
+                if (downstream[2] == 3) {
+                    terminal = downstream
+                } else {
+                    if (!validFeature(downstream, channels, classTwo)) return@mapNotNull null
+                    if (hasMasterVolume(downstream, classTwo)) master = downstream[3]
+                    upstream = downstream[3]
+                }
             }
-            val terminal = entities.singleOrNull { it[2] == 3 && it[7] == feature[3] }
-                ?: return@mapNotNull null
-            if (terminal.size < (if (classTwo) 12 else 9) ||
-                terminal.le(4, 2) !in 0x0300L..0x06ffL) return@mapNotNull null
-
+            val target = terminal ?: return@mapNotNull null
+            if ((master == 0 && !allowFixedVolume) || target.size < (if (classTwo) 12 else 9) ||
+                target.le(4, 2) !in 0x0300L..0x06ffL) return@mapNotNull null
             val clockId = if (classTwo) {
-                val id = input[7]
-                if (id <= 0 || terminal[8] != id) return@mapNotNull null
-                val clock = entities.singleOrNull { it[2] == 0x0a && it[3] == id }
-                    ?: return@mapNotNull null
-                if (clock.size < 8 || clock[5] and 3 !in listOf(1, 3)) return@mapNotNull null
-                id
+                val inputClock = resolveClock(input[7], entities) ?: return@mapNotNull null
+                val outputClock = resolveClock(target[8], entities) ?: return@mapNotNull null
+                if (inputClock != outputClock) return@mapNotNull null
+                inputClock
             } else 0
-            ControlPath(control.number, feature[3], clockId)
+            ControlPath(control.number, master, clockId)
         }.singleOrNull()
+    }
+
+    private fun validFeature(feature: Descriptor, channels: Int, classTwo: Boolean): Boolean =
+        if (classTwo) feature.size >= 6 + (channels + 1) * 4 else
+            feature[5] > 0 && feature.size >= 7 + feature[5] * (channels + 1)
+
+    private fun hasMasterVolume(feature: Descriptor, classTwo: Boolean): Boolean =
+        if (classTwo) feature.le(5, 4) and 15L == 15L else feature[6] and 3 == 3
+
+    private fun resolveClock(first: Int, entities: List<Descriptor>): Int? {
+        if (first <= 0) return null
+        var id = first
+        val seen = mutableSetOf<Int>()
+        repeat(8) {
+            if (!seen.add(id)) return null
+            val clock = entities.singleOrNull { it[3] == id } ?: return null
+            when (clock[2]) {
+                0x0a -> return id.takeIf { clock.size >= 8 && clock[5] and 3 in 1..3 && clock[5] and 3 != 2 }
+                // Every valid pin resolves to the same source only when there
+                // is exactly one input. Multi-input selectors stay unsupported.
+                0x0b -> {
+                    if (clock.size < 8 || clock[4] != 1 || clock[5] <= 0) return null
+                    id = clock[5]
+                }
+                else -> return null
+            }
+        }
+        return null
     }
 
     private fun configurationDescriptors(raw: ByteArray, configuration: Int): List<Descriptor>? {

@@ -104,6 +104,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
+import com.example.playback.nativeaudio.UsbVolumeIntent
 import com.example.playback.AudioDeviceCategory
 import com.example.playback.AudioDeviceManager
 import com.example.playback.SoundOutputDevice
@@ -308,6 +309,7 @@ fun SoundOutputDeviceDialog(
                             IconButton(onClick = {
                                 val newVolume = if (currentVolume > 0) 0 else (maxVolume * 0.4f).roundToInt()
                                 audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, newVolume, 0)
+                                UsbVolumeIntent.fromOutputControl(newVolume, maxVolume)
                                 currentVolume = newVolume
                             }, modifier = Modifier.size(40.dp)) {
                                 Icon(
@@ -326,6 +328,7 @@ fun SoundOutputDeviceDialog(
                                     val volume = value.roundToInt().coerceIn(0, maxVolume)
                                     if (volume != currentVolume) {
                                         audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, volume, 0)
+                                        UsbVolumeIntent.fromOutputControl(volume, maxVolume)
                                         currentVolume = volume
                                     }
                                 },

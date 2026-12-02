@@ -4,7 +4,7 @@ import androidx.media3.common.C
 import com.example.playback.nativeaudio.NativePcmKind
 
 internal enum class PcmVerification { UNAVAILABLE, NEGOTIATING, APP_PCM_PRESERVED, ANDROID_VERIFIED,
-    USB_TRANSPORT_VERIFIED, PHYSICAL_VERIFIED, EXCLUSIVE_STREAM, DAC_LIMITED, PRECISION_REDUCED, FAILED }
+    USB_TRANSPORT_VERIFIED, PHYSICAL_VERIFIED, DECODED_PCM_VERIFIED, DSD_NATIVE_VERIFIED, DSD_DOP_VERIFIED, DSD_CONVERTED, EXCLUSIVE_STREAM, DAC_LIMITED, PRECISION_REDUCED, FAILED }
 
 /** Scope submitted PCM to the active renderer period and source, including seeks within a period. */
 internal data class PcmPlaybackIdentity(val period: Any, val trackId: String, val uri: String, val generation: Long) {
@@ -25,23 +25,65 @@ data class SubmittedPcm internal constructor(
 ) {
     internal fun matches(path: SignalPathState): Boolean =
         owner.isCurrent(path) &&
-            source.verified && source.lossless && path.quality.verified && path.quality.lossless &&
-            source.codec == path.quality.codec && source.bitDepth > 0 && source.bitDepth == path.quality.bitDepth &&
+            source.verified && path.quality.verified && source.lossless == path.quality.lossless &&
+            source.codec == path.quality.codec && source.bitDepth == path.quality.bitDepth &&
+            (!source.lossless || source.bitDepth > 0) &&
             source.sampleRateHz == sampleRate && path.quality.sampleRateHz == sampleRate &&
             sampleRate > 0 && sampleRate == path.inputRateHz && sampleRate == path.outputRateHz &&
             channels > 0 && channels == path.sourceChannels && channels == path.decoderChannels && channels == path.outputChannels &&
             decoderEncoding == path.decoderEncoding && outputEncoding == path.outputEncoding &&
-            BitPerfectPcm.canConvertExactly(decoderEncoding, outputEncoding, source.bitDepth)
+            BitPerfectPcm.canConvertExactly(decoderEncoding, outputEncoding,
+                if (source.lossless) source.bitDepth else BitPerfectPcm.precisionBits(decoderEncoding))
+}
+
+enum class DsdPlaybackPath { NATIVE, DOP, CONVERTED }
+
+@ConsistentCopyVisibility
+data class SubmittedDsd internal constructor(
+    internal val owner: PcmPlaybackIdentity,
+    private val dsdRate: Int,
+    private val channels: Int,
+    private val transportRate: Int,
+    private val wire: DsdPlaybackPath
+) {
+    internal fun matches(state: SignalPathState): Boolean {
+        val divisor = when (wire) {
+            DsdPlaybackPath.NATIVE -> 32
+            DsdPlaybackPath.DOP -> 16
+            DsdPlaybackPath.CONVERTED -> return false
+        }
+        return owner.isCurrent(state) && state.dsdPath == wire && state.quality.verified && state.quality.lossless &&
+            state.quality.codec in setOf("DSF", "DFF") && state.quality.bitDepth == 1 &&
+            state.quality.sampleRateHz == dsdRate && state.dsdRateHz == dsdRate && state.inputRateHz == dsdRate &&
+            dsdRate / divisor == transportRate && state.outputRateHz == transportRate &&
+            channels in 1..2 && state.sourceChannels == channels && state.decoderChannels == channels &&
+            state.outputChannels == channels
+    }
 }
 
 internal fun SignalPathState.verifyPcm(): PcmVerification {
     if (pcmVerificationFailed) return PcmVerification.FAILED
+    if (dsdPath == DsdPlaybackPath.CONVERTED) return PcmVerification.DSD_CONVERTED
+    if (dsdPath != null) {
+        if (bitPerfectRequested && bitPerfectBypassActive && appVolume == 1f && !dspActive &&
+            !appResampling && !skipSilenceActive && !spatialActive && !eqActive &&
+            playbackSpeed == 1f && pitch == 1f && nativeKind == NativePcmKind.USB &&
+            nativeTransportHealthy && outputRouteVerified && submittedDsd?.matches(this) == true) {
+            return if (dsdPath == DsdPlaybackPath.NATIVE) PcmVerification.DSD_NATIVE_VERIFIED
+                else PcmVerification.DSD_DOP_VERIFIED
+        }
+        return if (bitPerfectRequested) PcmVerification.NEGOTIATING else PcmVerification.UNAVAILABLE
+    }
     if (dacLimited) return PcmVerification.DAC_LIMITED
     if (sourcePrecisionReduced) return PcmVerification.PRECISION_REDUCED
     if (appVolume == 1f && !dspActive && !skipSilenceActive && !spatialActive && !eqActive &&
         !appResampling && playbackSpeed == 1f && pitch == 1f && submittedPcm?.matches(this) == true &&
         outputEncoding != C.ENCODING_INVALID) {
         if (outputRouteVerified) {
+            if (submittedPcm?.source?.lossless == false &&
+                (nativeKind in setOf(NativePcmKind.USB, NativePcmKind.AAUDIO) && nativeTransportHealthy || directApproved)) {
+                return PcmVerification.DECODED_PCM_VERIFIED
+            }
             when (nativeKind) {
                 NativePcmKind.USB -> if (nativeTransportHealthy) {
                     return if (physicalEvidence != null) PcmVerification.PHYSICAL_VERIFIED

@@ -6,11 +6,13 @@ import android.content.ContextWrapper
 import androidx.core.graphics.ColorUtils
 import androidx.compose.ui.graphics.toArgb
 import androidx.test.core.app.ApplicationProvider
+import com.example.data.local.BackupSettings
 import com.example.data.local.OtherSettingsPreferences
 import com.example.data.local.PlayerEffect
 import com.example.data.local.PlayerExperienceSettings
 import com.example.data.local.ReactiveSettingsRepository
 import com.example.data.local.ThemePresets
+import com.example.playback.DsdOutputMode
 import com.example.ui.theme.resolveAppThemeColors
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
@@ -42,6 +44,50 @@ class PlayerExperienceSettingsTest {
             assertEquals(PlayerExperienceSettings(true, false, false),
                 withTimeout(2_000) { OtherSettingsPreferences.observePlayerExperience(context).first() })
         }
+    }
+
+    @Test fun advancedAudioChoicesAreObservedAndPersistButFixedVolumePermissionIsDeviceLocal() = runBlocking {
+        val store = "xtreme_other_settings"
+        ReactiveSettingsRepository(app).use { repository ->
+            repository.preload()
+            val context = client(repository)
+            val defaults = OtherSettingsPreferences.playerExperienceSettings(context)
+            assertEquals(DsdOutputMode.AUTOMATIC, defaults.dsdOutputMode)
+            assertTrue(defaults.dacCompatibilityConversion)
+            assertFalse(defaults.allowFixedVolumeUsbDacs)
+
+            val observed = async { withTimeout(3_000) {
+                OtherSettingsPreferences.observePlayerExperience(context).first {
+                    it.dsdOutputMode == DsdOutputMode.DOP && !it.dacCompatibilityConversion && it.allowFixedVolumeUsbDacs
+                }
+            } }
+            OtherSettingsPreferences.setDsdOutputMode(context, DsdOutputMode.DOP)
+            OtherSettingsPreferences.setDacCompatibilityConversion(context, false)
+            OtherSettingsPreferences.setAllowFixedVolumeUsbDacs(context, true)
+            assertTrue(observed.await().allowFixedVolumeUsbDacs)
+            repository.awaitPendingWrites()
+
+            val portable = BackupSettings.read(context, setOf(store))
+            assertEquals("DOP", portable.getValue(store)["playback_dsd_output_mode"])
+            assertEquals(false, portable.getValue(store)["playback_dac_compatibility_conversion"])
+            assertFalse(portable.getValue(store).containsKey("playback_allow_fixed_volume_usb_dacs"))
+
+            val imported = BackupSettings.encode(portable)
+            imported.getJSONObject(store).put("playback_allow_fixed_volume_usb_dacs",
+                org.json.JSONObject().put("type", "boolean").put("value", true))
+            assertEquals(portable, BackupSettings.decode(imported))
+        }
+        ReactiveSettingsRepository(app).use { repository ->
+            repository.preload()
+            val context = client(repository)
+            val persisted = OtherSettingsPreferences.playerExperienceSettings(context)
+            assertEquals(DsdOutputMode.DOP, persisted.dsdOutputMode)
+            assertFalse(persisted.dacCompatibilityConversion)
+            assertTrue(persisted.allowFixedVolumeUsbDacs)
+            OtherSettingsPreferences.setAllowFixedVolumeUsbDacs(context, false)
+            assertFalse(OtherSettingsPreferences.playerExperienceSettings(context).allowFixedVolumeUsbDacs)
+        }
+        assertEquals(DsdOutputMode.AUTOMATIC, DsdOutputMode.fromStored("unknown"))
     }
 
     @Test fun legacyEffectIsObservedAndSurvivesOpeningANewSettingsRepository() = runBlocking {

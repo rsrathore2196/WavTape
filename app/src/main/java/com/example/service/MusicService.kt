@@ -5,6 +5,9 @@ import com.example.playback.canRetryAudioOutput
 import com.example.playback.restartAudioOutput
 import com.example.playback.PlaybackRecoveryGuard
 import com.example.playback.FlacPrecisionRecovery
+import com.example.playback.BitPerfectAudioSink
+import com.example.playback.dsd.DsdAudioSink
+import com.example.playback.dsd.DsdExtractorsFactory
 import com.example.playback.keepResolvedSource
 import com.example.playback.PlaybackDiagnostics
 import com.example.playback.PlaybackDiagnostics.StartupStage
@@ -864,22 +867,34 @@ class MusicService : MediaLibraryService() {
         val audioSettings = com.example.data.local.OtherSettingsPreferences.playerExperienceSettings(this)
         outputPrecision.set(audioSettings.outputPrecision)
         bitPerfect.set(audioSettings.bitPerfect)
+        val dsdMode = java.util.concurrent.atomic.AtomicReference(audioSettings.dsdOutputMode)
+        val fixedUsb = java.util.concurrent.atomic.AtomicBoolean(audioSettings.allowFixedVolumeUsbDacs)
+        val compatibilityConversion = java.util.concurrent.atomic.AtomicBoolean(audioSettings.dacCompatibilityConversion)
+        serviceScope.launch(AppDispatchers.Io) { com.example.playback.nativeaudio.UsbVolumeMemory.preload(this@MusicService) }
+
         com.example.playback.AudioSignalPath.update { it.copy(bitPerfectRequested = audioSettings.bitPerfect) }
         // 3. Audio-only Renderers Factory: suppresses video codecs and uses software-prioritized selector
         fun audioRenderersFactory(reportSignalPath: Boolean) = object : DefaultRenderersFactory(this) {
             override fun buildAudioSink(context: android.content.Context, enableFloatOutput: Boolean,
-                enableAudioTrackPlaybackParams: Boolean): androidx.media3.exoplayer.audio.AudioSink =
-                com.example.playback.BitPerfectAudioSink(context, reportSignalPath = reportSignalPath,
+                enableAudioTrackPlaybackParams: Boolean): androidx.media3.exoplayer.audio.AudioSink {
+                val pauseForRouteLoss: (() -> Unit)? = if (reportSignalPath) {
+                    { serviceScope.launch { exoPlayer?.pause() } }
+                } else null
+                val pcm = BitPerfectAudioSink(context, reportSignalPath = reportSignalPath,
                     allowDirect = { reportSignalPath && (bitPerfect.get() || crossfade?.enabled != true) },
                     outputPrecision = { outputPrecision.get() },
                     bitPerfectRequested = { reportSignalPath && bitPerfect.get() },
-                    pauseForLostRoute = if (reportSignalPath) {
-                        { serviceScope.launch { exoPlayer?.pause() } }
-                    } else null)
+                    pauseForLostRoute = pauseForRouteLoss,
+                    allowFixedUsbOutput = fixedUsb::get, allowDacConversion = compatibilityConversion::get)
+                return if (reportSignalPath) DsdAudioSink(context, pcm, bitPerfect::get, dsdMode::get,
+                    fixedUsb::get, pauseForRouteLoss) else pcm
+            }
             override fun buildAudioRenderers(context: android.content.Context, extensionRendererMode: Int,
                 mediaCodecSelector: MediaCodecSelector, enableDecoderFallback: Boolean,
                 audioSink: androidx.media3.exoplayer.audio.AudioSink, eventHandler: android.os.Handler,
                 eventListener: androidx.media3.exoplayer.audio.AudioRendererEventListener, out: java.util.ArrayList<Renderer>) {
+                val dsdSink = audioSink as? DsdAudioSink
+                val pcmSink = (dsdSink?.pcmSink ?: audioSink) as? BitPerfectAudioSink
                 // Ordinary route switches keep the current codec. A known FLAC
                 // precision recovery can drain and reopen it within this renderer.
                 out.add(object : androidx.media3.exoplayer.audio.MediaCodecAudioRenderer(context, codecAdapterFactory,
@@ -934,7 +949,8 @@ class MusicService : MediaLibraryService() {
                         super.onOutputStreamOffsetUsChanged(offsetUs)
                         if (reportSignalPath) {
                             val period = analysisPeriods[offsetUs to getOutputStreamStartPositionUs()]
-                            (audioSink as? com.example.playback.BitPerfectAudioSink)?.setAdaptivePeriod(period)
+                            pcmSink?.setAdaptivePeriod(period)
+                            dsdSink?.setOutputPeriod(period)
                         }
                     }
 
@@ -945,13 +961,14 @@ class MusicService : MediaLibraryService() {
                         encodedAudio = null
                         activeCodec = null
                         decodedPcm = C.ENCODING_INVALID
-                        (audioSink as? com.example.playback.BitPerfectAudioSink)?.setAdaptivePeriod(null)
+                        pcmSink?.setAdaptivePeriod(null)
+                        dsdSink?.setOutputPeriod(null)
                         super.onDisabled()
                     }
                     override fun getMediaFormat(format: Format, codecMimeType: String, codecMaxInputSize: Int,
                         codecOperatingRate: Float): android.media.MediaFormat =
                         super.getMediaFormat(format, codecMimeType, codecMaxInputSize, codecOperatingRate).apply {
-                            (audioSink as? com.example.playback.BitPerfectAudioSink)?.preferredPcmEncoding(format)?.let {
+                            pcmSink?.preferredPcmEncoding(format)?.let {
                                 setInteger(android.media.MediaFormat.KEY_PCM_ENCODING, it)
                             }
                         }
@@ -963,7 +980,7 @@ class MusicService : MediaLibraryService() {
                                 if (mediaFormat.containsKey(key)) mediaFormat.getInteger(key) else C.ENCODING_PCM_16BIT
                             }
                         }
-                        (audioSink as? com.example.playback.BitPerfectAudioSink)?.sourceFormat(format)
+                        pcmSink?.sourceFormat(format)
                         super.onOutputFormatChanged(format, mediaFormat)
                     }
                 })
@@ -990,8 +1007,7 @@ class MusicService : MediaLibraryService() {
 
         // 4. High-Fidelity 320kbps Audio Pipeline with Caching
         val cacheDataSourceFactory = MusicCache.createCacheDataSourceFactory(this)
-        val transportSources = DefaultMediaSourceFactory(this)
-            .setDataSourceFactory(cacheDataSourceFactory)
+        val transportSources = DefaultMediaSourceFactory(cacheDataSourceFactory, DsdExtractorsFactory())
             .setLoadErrorHandlingPolicy(PlaybackLoadErrorPolicy())
         val addonCache by lazy { MusicCache.createCacheDataSourceFactory(this, addonOnly = true) }
         val addonDrm by lazy { androidx.media3.exoplayer.drm.DefaultDrmSessionManagerProvider().apply {
@@ -1023,14 +1039,12 @@ class MusicService : MediaLibraryService() {
                     }
                     val manifests = FastStartManifests.takeFor(item)
                     if (com.example.data.remote.StreamingAddons.registeredSourceId(address?.toString().orEmpty()) != null) {
-                        val addonSources = DefaultMediaSourceFactory(this@MusicService)
-                            .setDataSourceFactory(manifests?.replaying(addonCache) ?: addonCache)
+                        val addonSources = DefaultMediaSourceFactory(manifests?.replaying(addonCache) ?: addonCache, DsdExtractorsFactory())
                             .setDrmSessionManagerProvider(addonDrm)
                             .setLoadErrorHandlingPolicy(PlaybackLoadErrorPolicy())
                         return addonSources.createMediaSource(com.example.data.remote.StreamingAddons.prepareMediaItem(item))
                     }
-                    val sources = if (manifests == null) transportSources else DefaultMediaSourceFactory(this@MusicService)
-                        .setDataSourceFactory(manifests.replaying(cacheDataSourceFactory))
+                    val sources = if (manifests == null) transportSources else DefaultMediaSourceFactory(manifests.replaying(cacheDataSourceFactory), DsdExtractorsFactory())
                         .setLoadErrorHandlingPolicy(PlaybackLoadErrorPolicy())
                     return sources.createMediaSource(com.example.data.remote.StreamingAddons.prepareMediaItem(item))
                 }
@@ -1095,6 +1109,9 @@ class MusicService : MediaLibraryService() {
                     com.example.playback.PsychoacousticAudioProcessor.spatialEnabled != spatial ||
                     player.skipSilenceEnabled != skipSilence) crossfade?.cancelTransition()
                 bitPerfect.set(it.bitPerfect)
+                dsdMode.set(it.dsdOutputMode)
+                fixedUsb.set(it.allowFixedVolumeUsbDacs)
+                compatibilityConversion.set(it.dacCompatibilityConversion)
                 outputPrecision.set(it.outputPrecision)
                 com.example.playback.PsychoacousticAudioProcessor.spatialEnabled = spatial
                 player.skipSilenceEnabled = skipSilence

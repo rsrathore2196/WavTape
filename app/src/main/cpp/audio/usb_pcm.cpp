@@ -15,6 +15,7 @@
 
 namespace {
 using namespace std::chrono;
+using wavtape::usb::DopFraming;
 using wavtape::usb::PacketCadence;
 using wavtape::usb::PcmRing;
 
@@ -41,7 +42,12 @@ struct UsbConfig {
     int interval;
     int feedbackInterval;
     int feature;
+    bool allowFixedVolume;
+    int wireMode;
 
+    bool fixedVolume() const { return feature == 0; }
+    bool dop() const { return wireMode == 3 || wireMode == 4; }
+    bool nativeDsd() const { return wireMode == 8; }
     bool uac2() const { return version == 2; }
     unsigned clockIndex() const { return uac2() ? (clock << 8) | control : output; }
     unsigned volumeIndex() const { return (feature << 8) | control; }
@@ -55,7 +61,11 @@ struct UsbConfig {
             rate >= 8000 && rate <= 768000 && frameBytes >= 2 && frameBytes <= 128 &&
             packetBytes >= frameBytes && packetBytes <= 3072 && interval >= 1 && interval <= 4 &&
             (feedback == 0 ? feedbackInterval == 0 : feedbackInterval >= 1 && feedbackInterval <= 12) &&
-            id(feature) && feature > 0;
+            id(feature) && (feature > 0 || allowFixedVolume) &&
+            (wireMode == 0 || (dop() && frameBytes % wireMode == 0 && frameBytes / wireMode <= 2 &&
+                    (rate == 176400 || rate == 352800 || rate == 705600)) ||
+                (nativeDsd() && uac2() && alternate == 2 && frameBytes % 4 == 0 && frameBytes / 4 <= 2 &&
+                    (rate == 88200 || rate == 176400 || rate == 352800 || rate == 705600)));
     }
 };
 
@@ -84,10 +94,9 @@ public:
                 if (cfg.uac2()) restoreClock();
             }
             if (volumeChanged && controlClaimed) {
-                // Keep the verified attenuation on returning the device to
-                // Android. Restoring a louder level could blast the next route.
-                readBackSafeVolume();
-                if (safeVolumeKnown_) writeMute(originalMute_ || softwareMuted_);
+                // Return the hardware in a verified range no louder than the
+                // safe entry state. Never carry the user's live ramp into a new route.
+                restoreSafeVolume();
             }
             if (streamClaimed) libusb_release_interface(handle, cfg.stream);
             if (controlClaimed) libusb_release_interface(handle, cfg.control);
@@ -119,49 +128,65 @@ public:
 
         require(libusb_set_interface_alt_setting(handle, cfg.stream, 0) == LIBUSB_SUCCESS);
         initializeVolume();
-        if (cfg.uac2()) configureClock();
+        // Most UAC2 clock entities are available before the stream alt is
+        // activated. Some expose their clock only on a nonzero alternate.
+        const bool beforeAlt = cfg.uac2() && readClock() >= 8000;
+        if (beforeAlt) configureClock();
         require(libusb_set_interface_alt_setting(handle, cfg.stream, cfg.alternate) == LIBUSB_SUCCESS);
-        if (!cfg.uac2()) configureClock();
-        require(readClock() == cfg.rate);
-        require(writeMute(originalMute_));
+        if (!beforeAlt || readClock() != cfg.rate) configureClock();
+        if (!cfg.fixedVolume()) require(writeMute(externallyMuted_));
     }
 
-    bool setGain(float gain) {
-        const auto target = wavtape::usb::boundedVolume(gain, minimum_, ceiling_, step_);
-        if (!target) return false;
+    bool setGain(float gain, bool userInitiated) {
+        if (!std::isfinite(gain) || gain < 0.f || gain > 1.f) return false;
+        if (cfg.fixedVolume()) return gain == 1.f;
         if (gain == 0.f) {
+            cancelRamp();
             softwareMuted_ = true;
             return writeMute(true);
         }
-
-        if (readMasterVolume() != *target) {
-            if (!writeMute(true) || !writeMasterVolume(*target)) return false;
-        }
-        verifiedVolume_ = *target;
+        const auto target = wavtape::usb::boundedVolume(gain, minimum_, maximum_, step_);
+        if (!target || !refreshGainAndMute()) return false;
+        const int desired = userInitiated ? *target : std::min(*target, verifiedVolume_);
+        if (desired < verifiedVolume_ && !writeMasterVolume(desired)) return false;
+        rampTarget_ = desired > verifiedVolume_ ? desired : noRamp_;
         softwareMuted_ = false;
-        return writeMute(originalMute_);
+        // Preserve a mute requested on the device itself.
+        return writeMute(externallyMuted_);
+    }
+
+    bool hasRamp() const { return rampTarget_ != noRamp_; }
+    void cancelRamp() { rampTarget_ = noRamp_; }
+
+    bool rampStep() {
+        if (!hasRamp()) return true;
+        // A physical DAC control wins over a pending app-side ramp.
+        if (!refreshGainAndMute()) return false;
+        if (!hasRamp()) return true;
+        const int next = wavtape::usb::nextVolumeStep(verifiedVolume_, rampTarget_, step_);
+        if (!writeMasterVolume(next)) return false;
+        if (next == rampTarget_) cancelRamp();
+        return true;
     }
 
     bool acceptReadBackVolume(const uint8_t* data) {
-        if (readVolume(data) == verifiedVolume_) return true;
-        writeMute(true);
-        return false;
+        return observeVolume(readVolume(data));
     }
 
     bool acceptReadBackMute(const uint8_t* data) {
-        if (data[0] == verifiedMute_) return true;
-        writeMute(true);
-        return false;
+        return observeMute(data[0]);
     }
 
     int hardwareState() const {
-        if (verifiedVolume_ < -32768 || verifiedVolume_ > 32767 || verifiedMute_ < 0) return -1;
+        if (cfg.fixedVolume() || !validVolume(verifiedVolume_) || verifiedMute_ < 0) return -1;
         return (verifiedMute_ << 16) | (verifiedVolume_ & 0xffff);
     }
 
     void silenceBeforeRelease() {
         if (volumeChanged) writeMute(true);
     }
+
+    bool hasReadableClock() const { return !descriptorOnlyClock_; }
 
     int clockSize() const { return cfg.uac2() ? 4 : 3; }
     uint8_t clockRecipient() const { return cfg.uac2() ? LIBUSB_RECIPIENT_INTERFACE : LIBUSB_RECIPIENT_ENDPOINT; }
@@ -179,9 +204,18 @@ private:
         libusb_config_descriptor* raw = nullptr;
         require(libusb_get_active_config_descriptor(libusb_get_device(handle), &raw) == LIBUSB_SUCCESS);
         std::unique_ptr<libusb_config_descriptor, decltype(&libusb_free_config_descriptor)> config(raw, libusb_free_config_descriptor);
+        libusb_device_descriptor deviceDescriptor{};
+        require(libusb_get_device_descriptor(libusb_get_device(handle), &deviceDescriptor) == LIBUSB_SUCCESS);
+        // A documented DSD-specific alternate must never receive ordinary PCM
+        // or DoP. Its raw format requires this exact device and alternate.
+        const bool nativeDsdAlt = deviceDescriptor.idVendor == 0x2772 &&
+            deviceDescriptor.idProduct == 0x0230 && cfg.uac2() && cfg.alternate == 2;
+        require(cfg.nativeDsd() == nativeDsdAlt);
         bool control = false;
         bool output = false;
         bool feedback = false;
+        bool legacyFeedback = false;
+        int linkedFeedback = 0;
         int sync = 0;
         const int protocol = cfg.uac2() ? 0x20 : 0;
         for (unsigned i = 0; i < config->bNumInterfaces; ++i) {
@@ -203,16 +237,25 @@ private:
                     const int usage = (ep.bmAttributes >> 4) & 3;
                     if (ep.bEndpointAddress == cfg.output && ep.bInterval == cfg.interval && usage == 0) {
                         output = maxBytes == cfg.packetBytes;
+                        if (!cfg.uac2() && output) {
+                            descriptorFixedClock_ = wavtape::usb::uac1FixedRate(setting.extra, setting.extra_length,
+                                ep.extra, ep.extra_length, cfg.rate);
+                        }
                         sync = (ep.bmAttributes >> 2) & 3;
+                        linkedFeedback = ep.bLength >= 9 ? ep.bSynchAddress : 0;
                     }
-                    if (cfg.feedback && ep.bEndpointAddress == cfg.feedback &&
-                            ep.bInterval == cfg.feedbackInterval && usage == 1) {
-                        feedback = multiplier == 1 && maxBytes >= (highSpeed ? 4 : 3) && maxBytes <= 64;
+                    if (cfg.feedback && ep.bEndpointAddress == cfg.feedback && ep.bInterval == cfg.feedbackInterval &&
+                            (usage == 1 || (!cfg.uac2() && usage == 0)) &&
+                            multiplier == 1 && maxBytes >= (highSpeed ? 4 : 3) && maxBytes <= 64) {
+                        feedback = usage == 1;
+                        legacyFeedback = usage == 0;
                         feedbackBytes = maxBytes;
                     }
                 }
             }
         }
+        feedback = (feedback || (legacyFeedback && linkedFeedback == cfg.feedback)) &&
+            (linkedFeedback == 0 || linkedFeedback == cfg.feedback);
         const auto requiredFrames = (static_cast<int64_t>(cfg.rate) * periodMicros + 999999) / 1000000;
         require(control && output && requiredFrames * cfg.frameBytes <= cfg.packetBytes &&
             (cfg.feedback != 0 ? feedback && sync == 1 : sync == 2 || sync == 3));
@@ -241,12 +284,28 @@ private:
     }
 
     void configureClock() {
-        initialClock_ = readClock();
-        if (initialClock_ != cfg.rate) require(setClock(cfg.rate));
+        const int current = readClock();
+        if (descriptorFixedClock_) {
+            // A Type I UAC1 alt with one discrete frequency and no rate
+            // control is itself the clock setting. A readable conflicting
+            // hardware clock is always rejected.
+            require(current < 0 || current == cfg.rate);
+            descriptorOnlyClock_ = current < 0;
+            return;
+        }
+        if (current == cfg.rate) return;
+        if (!clockChanged_) initialClock_ = current;
+        const bool written = setClock(cfg.rate);
+        clockChanged_ = clockChanged_ || written;
+        for (int attempt = 0; attempt < 3; ++attempt) {
+            if (readClock() == cfg.rate) return;
+            if (attempt != 2) std::this_thread::sleep_for(milliseconds(10));
+        }
+        require(false);
     }
 
     void restoreClock() {
-        if (initialClock_ >= 8000 && initialClock_ != cfg.rate) setClock(initialClock_);
+        if (clockChanged_ && initialClock_ >= 8000 && initialClock_ != cfg.rate) setClock(initialClock_);
     }
 
     int getMaster(uint16_t selector, uint8_t request, uint8_t* data, uint16_t size) const {
@@ -276,24 +335,58 @@ private:
         return verified;
     }
 
-    bool writeMasterVolume(int volume) {
-        uint8_t bytes[2]{static_cast<uint8_t>(volume), static_cast<uint8_t>(static_cast<unsigned>(volume) >> 8)};
-        safeVolumeKnown_ = control(false, LIBUSB_RECIPIENT_INTERFACE, 1, 0x200,
-            cfg.volumeIndex(), bytes, 2) == 2 && readMasterVolume() == volume;
-        verifiedVolume_ = safeVolumeKnown_ ? volume : 65536;
-        return safeVolumeKnown_;
+    bool validVolume(int value) const {
+        return value >= minimum_ && value <= maximum_ && (value - minimum_) % step_ == 0;
     }
 
-    void readBackSafeVolume() {
+    bool observeVolume(int current) {
+        if (!validVolume(current)) {
+            writeMute(true);
+            return false;
+        }
+        if (current != verifiedVolume_) cancelRamp();
+        verifiedVolume_ = current;
+        return true;
+    }
+
+    bool observeMute(int current) {
+        if (current < 0 || current > 1 || (softwareMuted_ && current == 0)) {
+            writeMute(true);
+            return false;
+        }
+        if (verifiedMute_ != current) {
+            cancelRamp();
+            externallyMuted_ = current != 0;
+        }
+        verifiedMute_ = current;
+        return true;
+    }
+
+    bool refreshGainAndMute() {
+        return observeVolume(readMasterVolume()) && observeMute(readMasterMute());
+    }
+
+    bool writeMasterVolume(int volume) {
+        uint8_t bytes[2]{static_cast<uint8_t>(volume), static_cast<uint8_t>(static_cast<unsigned>(volume) >> 8)};
+        const bool verified = control(false, LIBUSB_RECIPIENT_INTERFACE, 1, 0x200,
+            cfg.volumeIndex(), bytes, 2) == 2 && readMasterVolume() == volume;
+        verifiedVolume_ = verified ? volume : 65536;
+        if (!verified) writeMute(true);
+        return verified;
+    }
+
+    void restoreSafeVolume() {
         const int current = readMasterVolume();
-        safeVolumeKnown_ = current >= minimum_ && current <= ceiling_;
-        if (!safeVolumeKnown_) writeMute(true);
+        if (!validVolume(current) || !writeMute(true)) return;
+        if (current > startupVolume_ && !writeMasterVolume(startupVolume_)) return;
+        writeMute(externallyMuted_ || softwareMuted_);
     }
 
     void initializeVolume() {
+        if (cfg.fixedVolume()) return;
         const int mute = readMasterMute();
         require(mute >= 0);
-        originalMute_ = mute != 0;
+        externallyMuted_ = mute != 0;
         const int prior = readMasterVolume();
         if (cfg.uac2()) {
             std::array<uint8_t, 50> response{};
@@ -310,24 +403,25 @@ private:
                 const auto ceiling = wavtape::usb::safeCeiling(minimum, maximum, step, prior);
                 if (!ceiling) continue;
                 minimum_ = minimum;
+                maximum_ = maximum;
                 step_ = step;
-                ceiling_ = *ceiling;
+                startupVolume_ = *ceiling;
                 found = true;
                 break;
             }
             require(found);
         } else {
             minimum_ = readMasterVolume(0x82);
-            const int maximum = readMasterVolume(0x83);
+            maximum_ = readMasterVolume(0x83);
             step_ = readMasterVolume(0x84);
             require(step_ > 0 && step_ <= 32767);
-            const auto ceiling = wavtape::usb::safeCeiling(minimum_, maximum, step_, prior);
+            const auto ceiling = wavtape::usb::safeCeiling(minimum_, maximum_, step_, prior);
             require(ceiling.has_value());
-            ceiling_ = *ceiling;
+            startupVolume_ = *ceiling;
         }
 
         volumeChanged = true;
-        require(writeMute(true) && writeMasterVolume(ceiling_));
+        require(writeMute(true) && writeMasterVolume(startupVolume_));
     }
 
     int fd_ = -1;
@@ -335,12 +429,17 @@ private:
     bool streamClaimed = false;
     bool controlClaimed = false;
     bool volumeChanged = false;
-    bool originalMute_ = false;
+    bool descriptorFixedClock_ = false;
+    bool descriptorOnlyClock_ = false;
+    bool clockChanged_ = false;
+    bool externallyMuted_ = false;
     bool softwareMuted_ = false;
-    bool safeVolumeKnown_ = false;
     int minimum_ = 0;
-    int ceiling_ = 0;
+    int maximum_ = 0;
+    int startupVolume_ = 0;
     int step_ = 1;
+    static constexpr int noRamp_ = 65536;
+    int rampTarget_ = noRamp_;
     int verifiedVolume_ = 65536;
     int verifiedMute_ = -1;
 };
@@ -389,6 +488,7 @@ public:
           queue_(static_cast<size_t>(config.rate / 10) * config.frameBytes) {
         device_->open(fd);
         hardwareState_ = device_->hardwareState();
+        if (config.dop()) dop_.emplace(config.wireMode, config.frameBytes / config.wireMode);
         packetCount_ = std::clamp(4000 / device_->periodMicros, 1, kMaxPackets);
         for (auto& slot : audio_) slot = std::make_unique<Transfer>(packetCount_, config.packetBytes * packetCount_);
         if (config.feedback) feedback_ = std::make_unique<Transfer>(1, device_->feedbackBytes);
@@ -402,14 +502,21 @@ public:
     int write(const uint8_t* source, int count) {
         std::lock_guard<std::mutex> lock(mutex_);
         if (!healthy_ || stopping_ || count < 0 || count % config_.frameBytes) return -1;
-        const int result = static_cast<int>(queue_.write(source, static_cast<size_t>(count)));
+        const auto accepted = std::min(static_cast<size_t>(count), queue_.available());
+        if (dop_ && !dop_->validateInput(source, accepted / config_.frameBytes)) {
+            markInterrupted();
+            healthy_ = intact_ = false;
+            cv_.notify_all();
+            return -1;
+        }
+        const int result = static_cast<int>(queue_.write(source, accepted));
         cv_.notify_all();
         return result;
     }
 
     bool setPlaying(bool playing) {
         std::unique_lock<std::mutex> lock(mutex_);
-        if (!healthy_ || stopping_) return false;
+        if (!healthy_ || stopping_ || (playing && config_.fixedVolume() && !fixedUnityReady_)) return false;
         playing_ = playing;
         if (playing) quiescent_ = false;
         else intact_ = false;
@@ -422,12 +529,13 @@ public:
         return healthy_ && !stopping_;
     }
 
-    bool command(bool flush, float gain = 0.f) {
+    bool command(bool flush, float gain = 0.f, bool userInitiated = false) {
         std::lock_guard<std::mutex> owner(commandMutex_);
         std::unique_lock<std::mutex> lock(mutex_);
         if (!healthy_ || stopping_) return false;
         commandKind_ = flush ? Command::Flush : Command::Volume;
         gain_ = gain;
+        userVolume_ = userInitiated;
         commandDone_ = false;
         cv_.notify_all();
         if (!cv_.wait_for(lock, seconds(2), [this] { return commandDone_ || !healthy_ || stopping_; })) {
@@ -441,6 +549,11 @@ public:
     int64_t playedFrames() {
         std::lock_guard<std::mutex> lock(mutex_);
         return frames_;
+    }
+
+    int64_t discontinuities() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return discontinuities_;
     }
 
     int hardwareState() {
@@ -482,8 +595,13 @@ private:
         }
     }
 
+    void markInterrupted() {
+        if (hasMusic_ && discontinuities_ < std::numeric_limits<int64_t>::max()) ++discontinuities_;
+    }
+
     void fail() {
         std::lock_guard<std::mutex> lock(mutex_);
+        markInterrupted();
         healthy_ = intact_ = false;
         cv_.notify_all();
     }
@@ -493,7 +611,8 @@ private:
         bool running = false;
         bool feedbackReady = !feedback_;
         auto lastFeedback = steady_clock::now();
-        auto nextProbe = lastFeedback + milliseconds(750);
+        auto nextProbe = lastFeedback + milliseconds(500);
+        auto nextRamp = lastFeedback;
         for (;;) {
             std::unique_lock<std::mutex> lock(mutex_);
             if (!healthy_ || stopping_) return;
@@ -507,21 +626,29 @@ private:
                 if (probe_ == 1) require(device_->acceptReadBackVolume(data));
                 else if (probe_ == 2) require(device_->acceptReadBackMute(data));
                 else require(readUnsigned(data, device_->clockSize()) == static_cast<unsigned>(config_.rate));
+                hardwareState_ = device_->hardwareState();
             }
             if (commandKind_ != Command::None && !controlProbe_->active) {
                 const auto kind = commandKind_;
                 const float gain = gain_;
+                const bool userVolume = userVolume_;
                 commandKind_ = Command::None;
                 lock.unlock();
                 if (kind == Command::Flush) drain();
-                else require(device_->setGain(gain));
+                else require(device_->setGain(gain, userVolume));
                 lock.lock();
                 if (kind == Command::Flush) {
                     queue_.clear();
                     frames_ = 0;
                     intact_ = running = false;
+                    hasMusic_ = pendingGap_ = false;
+                    if (dop_) dop_->reset();
                     cadence = PacketCadence(config_.rate, device_->periodMicros);
                     feedbackReady = !feedback_;
+                }
+                if (kind == Command::Volume) {
+                    fixedUnityReady_ = config_.fixedVolume() && gain == 1.f;
+                    nextRamp = steady_clock::now() + milliseconds(200);
                 }
                 hardwareState_ = device_->hardwareState();
                 commandDone_ = true;
@@ -556,9 +683,21 @@ private:
                         response.submit();
                     }
                 }
+                if (!controlProbe_->active && device_->hasRamp() && now >= nextRamp) {
+                    lock.unlock();
+                    require(device_->rampStep());
+                    lock.lock();
+                    hardwareState_ = device_->hardwareState();
+                    nextRamp = steady_clock::now() + milliseconds(200);
+                }
                 if (!controlProbe_->active && now >= nextProbe) {
-                    probe_ = (probe_ + 1) % 3;
-                    submitControlProbe();
+                    for (int selection = 0; selection < 3; ++selection) {
+                        probe_ = (probe_ + 1) % 3;
+                        if (probe_ == 0 ? device_->hasReadableClock() : !config_.fixedVolume()) {
+                            submitControlProbe();
+                            break;
+                        }
+                    }
                     nextProbe = now + milliseconds(500);
                 }
                 for (auto& slot : audio_) {
@@ -566,6 +705,8 @@ private:
                 }
             } else {
                 running = false;
+                pendingGap_ = false;
+                device_->cancelRamp();
                 if (feedback_) feedback_->completePending = false;
                 const bool audioPending = std::any_of(audio_.begin(), audio_.end(), [](const auto& slot) {
                     return slot->active || slot->completePending;
@@ -597,10 +738,13 @@ private:
             auto* destination = slot.storage.data() + position;
             const auto fromQueue = clockReady ? queue_.read(destination, static_cast<size_t>(length)) : 0;
             slot.musicBytes[i] = static_cast<unsigned>(fromQueue);
-            if (fromQueue != static_cast<size_t>(length)) {
-                std::memset(destination + fromQueue, 0, length - fromQueue);
-                intact_ = false;
+            if (dop_) {
+                dop_->encodeWire(destination, fromQueue / config_.frameBytes, length / config_.frameBytes);
+            } else if (fromQueue != static_cast<size_t>(length)) {
+                std::memset(destination + fromQueue, config_.nativeDsd() ? DopFraming::kSilence : 0,
+                    length - fromQueue);
             }
+            if (fromQueue != static_cast<size_t>(length)) intact_ = false;
             position += length;
         }
         slot.iso(device_->handle, config_.output, packetCount_, position);
@@ -621,6 +765,7 @@ private:
             next->completePending = false;
             ++nextCompletion_;
             if (next->usb->status != LIBUSB_TRANSFER_COMPLETED) {
+                markInterrupted();
                 healthy_ = intact_ = false;
                 return;
             }
@@ -633,10 +778,17 @@ private:
                 sourceFrames += static_cast<int>(status.confirmedFrames);
                 if (!status.exact) {
                     frames_ += sourceFrames;
+                    markInterrupted();
                     healthy_ = intact_ = false;
                     return;
                 }
+                if (status.confirmedFrames > 0) {
+                    if (pendingGap_) markInterrupted();
+                    pendingGap_ = false;
+                    hasMusic_ = true;
+                }
                 clean = clean && next->musicBytes[i] == packet.length;
+                if (hasMusic_ && playing_ && next->musicBytes[i] < packet.length) pendingGap_ = true;
             }
             frames_ += sourceFrames;
             intact_ = clean && sourceFrames > 0 && playing_;
@@ -686,6 +838,7 @@ private:
     std::mutex commandMutex_;
     std::condition_variable cv_;
     PcmRing queue_;
+    std::optional<DopFraming> dop_;
     std::array<std::unique_ptr<Transfer>, kAudioSlots> audio_;
     std::unique_ptr<Transfer> feedback_;
     std::unique_ptr<Transfer> controlProbe_;
@@ -696,6 +849,10 @@ private:
     uint64_t nextSequence_ = 0;
     uint64_t nextCompletion_ = 0;
     bool playing_ = false;
+    bool hasMusic_ = false;
+    bool pendingGap_ = false;
+    bool fixedUnityReady_ = false;
+    int64_t discontinuities_ = 0;
     bool quiescent_ = true;
     bool stopping_ = false;
     bool healthy_ = true;
@@ -703,6 +860,7 @@ private:
     bool released_ = false;
     Command commandKind_ = Command::None;
     float gain_ = 0.f;
+    bool userVolume_ = false;
     bool commandDone_ = false;
 };
 
@@ -723,9 +881,9 @@ extern "C" JNIEXPORT jlong JNICALL
 Java_com_example_playback_nativeaudio_UsbPcmTransport_nativeOpen(
     JNIEnv*, jobject, jint fd, jint stream, jint alternate, jint endpoint, jint feedback, jint version,
     jint clock, jint control, jint rate, jint frameBytes, jint packetBytes, jint interval,
-    jint feedbackInterval, jint feature) {
+    jint feedbackInterval, jint feature, jboolean allowFixedVolume, jint wireMode) {
     const UsbConfig config{stream, alternate, endpoint, feedback, version, clock, control, rate,
-        frameBytes, packetBytes, interval, feedbackInterval, feature};
+        frameBytes, packetBytes, interval, feedbackInterval, feature, allowFixedVolume == JNI_TRUE, wireMode};
     if (fd < 0 || !config.valid()) return 0;
     std::lock_guard<std::mutex> transition(lifecycle);
     {
@@ -773,6 +931,12 @@ Java_com_example_playback_nativeaudio_UsbPcmTransport_nativeIntegrity(JNIEnv*, j
     return engine && engine->healthy(true);
 }
 
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_example_playback_nativeaudio_UsbPcmTransport_nativeDiscontinuities(JNIEnv*, jobject, jlong id) {
+    const auto engine = session(id);
+    return engine ? engine->discontinuities() : -1;
+}
+
 extern "C" JNIEXPORT jint JNICALL
 Java_com_example_playback_nativeaudio_UsbPcmTransport_nativeHardwareState(JNIEnv*, jobject, jlong id) {
     const auto engine = session(id);
@@ -801,6 +965,12 @@ extern "C" JNIEXPORT jboolean JNICALL
 Java_com_example_playback_nativeaudio_UsbPcmTransport_nativeSetVolume(JNIEnv*, jobject, jlong id, jfloat gain) {
     const auto engine = session(id);
     return engine && engine->command(false, gain);
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_example_playback_nativeaudio_UsbPcmTransport_nativeSetUserVolume(JNIEnv*, jobject, jlong id, jfloat gain) {
+    const auto engine = session(id);
+    return engine && engine->command(false, gain, true);
 }
 
 extern "C" JNIEXPORT void JNICALL

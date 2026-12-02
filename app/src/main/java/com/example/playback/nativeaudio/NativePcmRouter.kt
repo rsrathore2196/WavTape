@@ -6,7 +6,6 @@ import android.media.AudioManager
 import android.os.Build
 import android.os.SystemClock
 import android.media.AudioAttributes
-import androidx.media3.common.C
 import com.example.playback.BitPerfectPcm
 import kotlin.math.abs
 
@@ -48,6 +47,7 @@ internal class NativePcmRouter(private val context: Context) {
 
     fun open(
         device: AudioDeviceInfo, rate: Int, channels: Int, bits: Int, inputEncoding: Int, encodings: List<Int>,
+        allowFixedVolume: Boolean = false, allowConversion: Boolean = true,
         androidMixer: () -> NativePcmTransport?
     ): NativePcmTransport? {
         if (rate !in 8_000..768_000 || channels !in 1..8) return null
@@ -55,52 +55,61 @@ internal class NativePcmRouter(private val context: Context) {
             // The permission request happens only on an observed USB media route.
             val granted = UsbPcmTransport.permissionReady(context, device)
             val independent = if (!granted) {
-                UsbPcmTransport.open(context, device, rate, channels, encodings, bits)
+                UsbPcmTransport.open(context, device, rate, channels, encodings, bits, allowFixedVolume)
             } else attempt(Attempt(NativePcmKind.USB, device.id, rate, channels, bits)) {
-                UsbPcmTransport.open(context, device, rate, channels, encodings, bits)
+                UsbPcmTransport.open(context, device, rate, channels, encodings, bits, allowFixedVolume)
             }
             if (independent != null) return independent
-            val mixer = if (granted) attempt(Attempt(NativePcmKind.ANDROID_MIXER, device.id, rate, channels, bits)) {
-                if (UsbPcmTransport.safeMixerVolume(context, device, rate, channels, encodings, bits)) androidMixer() else null
+            val safeMixer = Build.VERSION.SDK_INT >= 34 &&
+                (allowFixedVolume && UsbPcmTransport.systemAtUnity(context) ||
+                    granted && UsbPcmTransport.safeMixerVolume(context, device, rate, channels, encodings, bits))
+            val mixer = if (safeMixer) attempt(Attempt(NativePcmKind.ANDROID_MIXER, device.id, rate, channels, bits)) {
+                androidMixer()
             } else null
-            return mixer ?: if (granted) openLimited(device, rate, channels, inputEncoding, bits, NativePcmKind.USB) else null
+            return mixer ?: if (granted && allowConversion)
+                openLimited(device, rate, channels, inputEncoding, bits, NativePcmKind.USB, allowFixedVolume) else null
         }
         if (device.type in wiredOutputTypes && Build.VERSION.SDK_INT >= 31) {
             val exact = attempt(Attempt(NativePcmKind.AAUDIO, device.id, rate, channels, bits)) {
                 ExclusivePcmTransport.open(device, rate, channels, encodings, context.getSystemService(AudioManager::class.java))
             }
-            return exact ?: openLimited(device, rate, channels, inputEncoding, bits, NativePcmKind.AAUDIO)
+            return exact ?: if (allowConversion)
+                openLimited(device, rate, channels, inputEncoding, bits, NativePcmKind.AAUDIO, false) else null
         }
         return null
     }
 
     private fun openLimited(
-        device: AudioDeviceInfo, rate: Int, channels: Int, inputEncoding: Int, bits: Int, kind: NativePcmKind
+        device: AudioDeviceInfo, rate: Int, channels: Int, inputEncoding: Int, bits: Int, kind: NativePcmKind,
+        allowFixedVolume: Boolean
     ): NativePcmTransport? {
         if (rate !in 44_100..768_000 || BitPerfectPcm.precisionBits(inputEncoding) <= 0) return null
-        val advertisedRates = device.sampleRates.filter { it in 44_100..768_000 &&
-            maxOf(it, rate).toLong() <= 4L * minOf(it, rate) }.distinct().sortedWith(
-            compareBy<Int> { if (it == rate) 0 else if ((it % 11_025 == 0) == (rate % 11_025 == 0)) 1 else 2 }
-                .thenBy { abs(it - rate) })
-        val formats = device.encodings.filter { it in listOf(C.ENCODING_PCM_16BIT, C.ENCODING_PCM_24BIT,
-            C.ENCODING_PCM_32BIT, C.ENCODING_PCM_FLOAT) }.distinct().sortedWith(
-            compareByDescending<Int> { minOf(BitPerfectPcm.precisionBits(it), bits) }
-                .thenBy { BitPerfectPcm.bytesPerSample(it) })
-        for (outputRate in advertisedRates.take(2)) {
-            for (encoding in formats.take(2)) {
-                val precision = BitPerfectPcm.precisionBits(encoding)
-                val validBits = minOf(precision, bits)
-                if (outputRate == rate && precision >= bits) continue
-                val key = Attempt(kind, device.id, outputRate, channels, -encoding)
-                val output = attempt(key) {
-                    if (kind == NativePcmKind.USB) {
-                        UsbPcmTransport.open(context, device, outputRate, channels, listOf(encoding), validBits)
-                    } else ExclusivePcmTransport.open(device, outputRate, channels, listOf(encoding), context.getSystemService(AudioManager::class.java))
-                } ?: continue
-                val resolution = (output as? UsbPcmTransport)?.validBits ?: precision
-                return runCatching { DacLimitedTransport(output, inputEncoding, rate, resolution) }
-                    .getOrElse { output.close(); null }
-            }
+        val capabilities = if (kind == NativePcmKind.USB) {
+            UsbPcmTransport.capabilities(context, device, channels, rate, allowFixedVolume)
+        } else device.sampleRates.flatMap { outputRate ->
+            device.encodings.map { UsbPcmTransport.Capability(outputRate, it, BitPerfectPcm.precisionBits(it)) }
+        }
+        val alternatives = capabilities.filter {
+            it.rate in 44_100..768_000 && it.validBits in 16..32 &&
+                maxOf(it.rate, rate).toLong() <= 4L * minOf(it.rate, rate) &&
+                (it.rate != rate || it.validBits < bits)
+        }.distinct().sortedWith(
+            compareBy<UsbPcmTransport.Capability> { if (it.rate == rate) 0 else if ((it.rate % 11_025 == 0) == (rate % 11_025 == 0)) 1 else 2 }
+                .thenBy { abs(it.rate - rate) }
+                .thenByDescending { minOf(it.validBits, bits) }
+                .thenBy { BitPerfectPcm.bytesPerSample(it.encoding) }
+        )
+        for ((outputRate, encoding, precision) in alternatives.take(4)) {
+            val validBits = minOf(precision, bits)
+            val key = Attempt(kind, device.id, outputRate, channels, -encoding)
+            val output = attempt(key) {
+                if (kind == NativePcmKind.USB) {
+                    UsbPcmTransport.open(context, device, outputRate, channels, listOf(encoding), validBits, allowFixedVolume)
+                } else ExclusivePcmTransport.open(device, outputRate, channels, listOf(encoding), context.getSystemService(AudioManager::class.java))
+            } ?: continue
+            val resolution = (output as? UsbPcmTransport)?.validBits ?: precision
+            return runCatching { DacLimitedTransport(output, inputEncoding, rate, resolution) }
+                .getOrElse { output.close(); null }
         }
         return null
     }

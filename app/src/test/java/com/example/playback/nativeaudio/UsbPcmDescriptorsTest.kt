@@ -16,7 +16,7 @@ class UsbPcmDescriptorsTest {
     private fun intf(number: Int, alt: Int, endpoints: Int, subclass: Int, protocol: Int) =
         bytes(9, 4, number, alt, endpoints, 1, subclass, protocol, 0)
 
-    private fun uac1(syncType: Int = 1, feedback: Boolean = true, masterControls: Int = 3, channelsMask: Int = 3): ByteArray =
+    private fun uac1(syncType: Int = 1, feedback: Boolean = true, masterControls: Int = 3, channelsMask: Int = 3, fixed: Boolean = false): ByteArray =
         configuration(1,
             intf(0, 0, 0, 1, 0),
             bytes(9, 0x24, 1, 0, 1, 30, 0, 1, 1),
@@ -26,17 +26,19 @@ class UsbPcmDescriptorsTest {
             intf(1, 0, 0, 2, 0),
             intf(1, 1, if (feedback) 2 else 1, 2, 0),
             bytes(7, 0x24, 1, 1, 1, 1, 0),
-            bytes(14, 0x24, 2, 1, 2, 3, 24, 2, 0x44, 0xac, 0, 0x80, 0xbb, 0),
+            if (fixed) bytes(11, 0x24, 2, 1, 2, 3, 24, 1, 0x44, 0xac, 0)
+            else bytes(14, 0x24, 2, 1, 2, 3, 24, 2, 0x44, 0xac, 0, 0x80, 0xbb, 0),
             bytes(9, 5, 1, 1 or (syncType shl 2), 0x20, 1, 1, 0, if (feedback) 0x81 else 0),
+            if (fixed) bytes(7, 0x25, 1, 0, 0, 0, 0) else ByteArray(0),
             if (feedback) bytes(9, 5, 0x81, 0x11, 3, 0, 1, 0, 0) else ByteArray(0)
         )
 
-    private fun uac2(clockType: Int = 0x0a, featureFlags: Int = 0x0f, validBits: Int = 24): ByteArray =
+    private fun uac2(clockType: Int = 0x0a, featureFlags: Int = 0x0f, validBits: Int = 24, clockFlags: Int = 3): ByteArray =
         configuration(2,
             bytes(8, 0x0b, 4, 2, 1, 0, 0x20, 0),
             intf(4, 0, 0, 1, 0x20),
             bytes(9, 0x24, 1, 0, 2, 1, 61, 0, 0),
-            bytes(8, 0x24, clockType, 8, 3, 3, 0, 0),
+            bytes(8, 0x24, clockType, 8, 3, clockFlags, 0, 0),
             bytes(17, 0x24, 2, 1, 1, 1, 0, 8, 2, 3, 0, 0, 0, 0, 0, 0, 0),
             bytes(18, 0x24, 6, 2, 1, featureFlags, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
             bytes(12, 0x24, 3, 3, 2, 3, 0, 2, 8, 0, 0, 0),
@@ -78,6 +80,33 @@ class UsbPcmDescriptorsTest {
         assertTrue(UsbPcmDescriptors.find(uac1(masterControls = 1), 1, 48000, 2, need, 24).isEmpty())
         assertTrue(UsbPcmDescriptors.find(uac1(channelsMask = 0x30), 1, 48000, 2, need, 24).isEmpty())
         assertEquals(0, UsbPcmDescriptors.find(uac1(syncType = 3, feedback = false), 1, 48000, 2, need, 24).single().feedbackEndpoint)
+    }
+
+    @Test fun fixedRateAndReadOnlyClocksRemainEligibleWithoutWritableFrequency() {
+        val fixed = uac1(fixed = true)
+        val pcm24 = listOf(C.ENCODING_PCM_24BIT)
+        assertTrue(UsbPcmDescriptors.find(fixed, 1, 44_100, 2, pcm24, 24).single().fixedClock)
+        assertTrue(UsbPcmDescriptors.find(fixed, 1, 48_000, 2, pcm24, 24).isEmpty())
+        val readOnly = UsbPcmDescriptors.find(uac2(clockFlags = 1), 2, 192_000, 2,
+            listOf(C.ENCODING_PCM_32BIT), 24)
+        assertEquals(8, readOnly.single().clockId)
+    }
+
+    @Test fun rawDsdRequiresDocumentedAlternateAndFixedVolumeRequiresConsent() {
+        val packed = listOf(C.ENCODING_PCM_32BIT)
+        val descriptors = uac2(validBits = 32)
+        fun nativeProfile(known: Boolean) = UsbPcmDescriptors.find(descriptors, 2, 705_600, 2, packed, 32,
+            wire = UsbWireFormat.NATIVE_DSD_U32_BE, knownDsdDevice = known)
+        assertTrue(nativeProfile(false).isEmpty())
+        assertEquals(2, nativeProfile(true).single().alternate)
+        assertTrue(UsbPcmDescriptors.find(descriptors, 2, 176_400, 2, packed, 24, wire = UsbWireFormat.DOP,
+            knownDsdDevice = true).isEmpty())
+        assertEquals(705_600, UsbDsdProfiles.carrierRate(0x2772, 0x0230, UsbWireFormat.NATIVE_DSD_U32_BE, 22_579_200))
+        assertNull(UsbDsdProfiles.carrierRate(0x2772, 0x0230, UsbWireFormat.DOP, 22_579_200))
+        val noFeature = uac2(featureFlags = 0)
+        assertTrue(UsbPcmDescriptors.find(noFeature, 2, 48_000, 2, packed, 24).isEmpty())
+        assertEquals(0, UsbPcmDescriptors.find(noFeature, 2, 48_000, 2, packed, 24,
+            allowFixedVolume = true).single().volumeUnit)
     }
 
     @Test fun activeConfigurationAndDescriptorBoundsAreEnforced() {

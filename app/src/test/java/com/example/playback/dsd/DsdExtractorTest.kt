@@ -1,0 +1,171 @@
+package com.example.playback.dsd
+
+import android.app.Application
+import androidx.media3.common.C
+import androidx.media3.common.DataReader
+import androidx.media3.common.Format
+import androidx.media3.common.ParserException
+import androidx.media3.common.util.ParsableByteArray
+import androidx.media3.extractor.DefaultExtractorInput
+import androidx.media3.extractor.DummyTrackOutput
+import androidx.media3.extractor.Extractor
+import androidx.media3.extractor.ExtractorOutput
+import androidx.media3.extractor.PositionHolder
+import androidx.media3.extractor.SeekMap
+import androidx.media3.extractor.TrackOutput
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33], application = Application::class)
+class DsdExtractorTest {
+    @Test fun dsfReversesOnlyLsbFirstBitsAndPreservesChronologicalChannelsAndSeeking() {
+        val bytes = dsf(bitOrder = 1)
+        val stream = Reader(bytes)
+        stream.consume()
+        assertEquals("DSF", stream.format.codecs)
+        assertEquals(DsdFormat.MIME, stream.format.sampleMimeType)
+        assertEquals(2_822_400, stream.format.sampleRate)
+        assertEquals(2, stream.format.channelCount)
+        assertEquals(11L, stream.seekMap.durationUs)
+        assertArrayEquals(byteArrayOf(0x80.toByte(), 0x40, 0x20, 0x10), stream.payloads[0])
+        assertArrayEquals(byteArrayOf(8, 4, 2, 1), stream.payloads[1])
+        assertEquals(listOf(0L, 5L), stream.times)
+
+        val point = stream.seekMap.getSeekPoints(6).first
+        assertEquals(96L, point.position)
+        stream.seek(point.position, point.timeUs)
+        stream.consume()
+        assertArrayEquals(byteArrayOf(8, 4, 2, 1), stream.payloads.single())
+        assertEquals(listOf(5L), stream.times)
+    }
+
+    @Test fun dffKeepsMsbOrderAndRearrangesByteInterleavingToTwoChronologicalBytesPerChannel() {
+        val stream = Reader(dff(), lengthKnown = false)
+        stream.consume()
+        assertEquals("DFF", stream.format.codecs)
+        assertEquals(11_289_600, stream.format.sampleRate)
+        assertArrayEquals(byteArrayOf(1, 2, 10, 20, 3, 4, 30, 40), stream.payloads.single())
+        assertTrue(stream.seekMap.isSeekable)
+
+        val point = stream.seekMap.getSeekPoints(2).first
+        stream.seek(point.position, 2)
+        stream.consume()
+        assertArrayEquals(byteArrayOf(3, 4, 30, 40), stream.payloads.single())
+    }
+
+    @Test fun partialFinalFramesKeepOriginalBitsAndPadOnlyWithDsdIdle() {
+        val dsf = Reader(dsf(bitOrder = 8, sampleCount = 20))
+        dsf.consume()
+        assertEquals(7L, dsf.seekMap.durationUs)
+        assertArrayEquals(byteArrayOf(0x19, 0x69, 0x49, 0x69), dsf.payloads.last())
+        val dff = Reader(dff(payload = byteArrayOf(1, 10, 2, 20, 3, 30)))
+        dff.consume()
+        assertArrayEquals(byteArrayOf(1, 2, 10, 20, 3, 0x69, 30, 0x69), dff.payloads.single())
+    }
+
+    @Test fun malformedBoundsAndCompressedDstNeverEmitDsdSamples() {
+        val truncated = Reader(dsf(bitOrder = 8).dropLast(1).toByteArray())
+        assertThrows(ParserException::class.java) { truncated.consume() }
+        assertTrue(truncated.payloads.isEmpty())
+
+        val dst = Reader(dff(compression = "DST "))
+        val unsupported = assertThrows(ParserException::class.java) { dst.consume() }
+        assertFalse(unsupported.contentIsMalformed)
+        assertTrue(dst.payloads.isEmpty())
+    }
+
+    private class Reader(private val contents: ByteArray, private val lengthKnown: Boolean = true) {
+        private val extractor = DsdExtractor()
+        private var input = input(0)
+        lateinit var format: Format
+        lateinit var seekMap: SeekMap
+        val payloads = mutableListOf<ByteArray>()
+        val times = mutableListOf<Long>()
+        private val track = object : TrackOutput by DummyTrackOutput() {
+            override fun format(format: Format) { this@Reader.format = format }
+            override fun sampleData(data: ParsableByteArray, length: Int, sampleDataPart: Int) {
+                payloads += ByteArray(length).also { data.readBytes(it, 0, it.size) }
+            }
+            override fun sampleMetadata(timeUs: Long, flags: Int, size: Int, offset: Int, cryptoData: TrackOutput.CryptoData?) {
+                times += timeUs
+            }
+        }
+
+        init {
+            assertTrue(extractor.sniff(input))
+            assertEquals(0L, input.peekPosition)
+            extractor.init(object : ExtractorOutput {
+                override fun track(id: Int, type: Int): TrackOutput {
+                    assertEquals(C.TRACK_TYPE_AUDIO, type)
+                    return track
+                }
+                override fun endTracks() = Unit
+                override fun seekMap(seekMap: SeekMap) { this@Reader.seekMap = seekMap }
+            })
+        }
+
+        fun seek(position: Long, timeUs: Long) {
+            payloads.clear()
+            times.clear()
+            input = input(position)
+            extractor.seek(position, timeUs)
+        }
+
+        fun consume() {
+            val next = PositionHolder()
+            repeat(32) {
+                when (extractor.read(input, next)) {
+                    Extractor.RESULT_END_OF_INPUT -> return
+                    Extractor.RESULT_SEEK -> input = input(next.position)
+                }
+            }
+            error("Extractor made no progress")
+        }
+
+        private fun input(position: Long): DefaultExtractorInput {
+            var next = position.toInt()
+            val reader = DataReader { destination, index, length ->
+                val count = minOf(length, contents.size - next)
+                if (count <= 0) C.RESULT_END_OF_INPUT else {
+                    contents.copyInto(destination, index, next, next + count)
+                    next += count
+                    count
+                }
+            }
+            return DefaultExtractorInput(reader, position, if (lengthKnown) contents.size.toLong() else C.LENGTH_UNSET.toLong())
+        }
+    }
+
+    private fun dsf(bitOrder: Int, sampleCount: Long = 32): ByteArray = ByteBuffer.allocate(100).order(ByteOrder.LITTLE_ENDIAN).run {
+        put("DSD ".toByteArray()).putLong(28).putLong(100).putLong(0)
+        put("fmt ".toByteArray()).putLong(52)
+        putInt(1).putInt(0).putInt(2).putInt(2).putInt(2_822_400).putInt(bitOrder).putLong(sampleCount).putInt(2).putInt(0)
+        put("data".toByteArray()).putLong(20).put(byteArrayOf(1, 2, 4, 8, 16, 32, 64, 0x80.toByte()))
+        array()
+    }
+
+    private fun dff(compression: String = "DSD ", payload: ByteArray = byteArrayOf(1, 10, 2, 20, 3, 30, 4, 40)): ByteArray {
+        val rate = chunk("FS  ", ByteBuffer.allocate(4).putInt(11_289_600).array())
+        val channels = chunk("CHNL", byteArrayOf(0, 2) + "SLFTSRGT".toByteArray())
+        val type = chunk("CMPR", compression.toByteArray() + byteArrayOf(0))
+        val properties = chunk("PROP", "SND ".toByteArray() + rate + channels + type)
+        val formVersion = chunk("FVER", byteArrayOf(1, 5, 0, 0))
+        val sound = chunk(compression, payload)
+        return chunk("FRM8", "DSD ".toByteArray() + formVersion + properties + sound)
+    }
+
+    private fun chunk(id: String, bytes: ByteArray): ByteArray = ByteBuffer
+        .allocate(12 + bytes.size + (bytes.size and 1))
+        .put(id.toByteArray()).putLong(bytes.size.toLong()).put(bytes).array()
+}

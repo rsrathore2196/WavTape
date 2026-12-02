@@ -84,3 +84,61 @@ gain, or transport failure withdraws that result until matching evidence is
 established. Android mixer and AAudio results are reported separately. They do
 not bind attestations without a stable measured hardware identity. Default
 builds contain no lab trust key or physical attestations.
+
+## USB volume and DSD
+
+Music & Playback has three controls for this path. DAC Compatibility Conversion
+defaults to on and attempts a compatible native PCM rate or precision when exact
+playback fails. DSD Output Mode defaults to Automatic. It tries documented
+Native DSD, then DoP, then filtered PCM when Bit-Perfect Mode is enabled. With
+Bit-Perfect Mode off, DSD uses PCM conversion. Allow Fixed-Volume USB DACs is off
+by default and requires confirmation that an external volume control is available.
+This permission is local and must be granted again on another installation.
+Fixed-volume output requires unity system volume. A fixed-volume DAC can deliver
+full-scale signal, so attenuate the external hardware before connecting it.
+
+USB hardware volume starts at or below −40 dB whenever a safe writable feature
+unit is present. Previously used volume may lower the initial gain. An increase
+through the player’s output volume slider is verified and ramped in DAC steps.
+System volume decreases still apply. A system volume increase alone cannot be
+attributed to a deliberate action on a specific DAC and does not raise USB
+hardware gain. Devices without a reliable USB identity do not persist volume.
+
+The progressive source path accepts uncompressed mono/stereo DSF and DSDIFF
+at DSD64, DSD128, DSD256 and DSD512. Open a local DSD document from a file
+manager that declares its DSF, DFF or DSD audio type and grants WavTape read
+access. App file media items and approved direct streams use the same parser.
+Range support is required for efficient remote seeking. DST-compressed DSDIFF
+requires a DST decoder and is currently rejected.
+The PCM fallback uses filtered decimation to 88.2 kHz before the ordinary PCM sink.
+Streaming-provider eligibility and offline download formats are independent of
+these extractor capabilities.
+
+Independent raw DSD and DoP are restricted to the documented Pro-Ject Pre Box
+S2 Digital USB profile (VID 2772, PID 0230 in hexadecimal). Raw DSD uses its UAC2
+alternate 2 with a big-endian 32-bit slot through DSD512. DoP uses a separate PCM
+alternate with 24-bit or 32-bit carriers through DSD256. Both require negotiated
+rates, valid descriptors, USB permission and a safe volume path. Unsupported
+hardware falls back to PCM. UAC3, USB SuperSpeed companion endpoints, implicit
+feedback, multi-input clock selectors and multichannel independent USB are
+outside the supported profiles. AAudio exclusive is attempted on verified wired
+outputs. Android mixer and AAudio cannot carry the app’s native DSD or DoP route.
+
+Run the following tools only with independently captured digital data. The DSD
+tool checks exact canonical payloads, DoP marker continuity, channel order and
+frame count before signing an evidence record.
+
+```sh
+python3 scripts/verify_dsd_capture.py generate reference.dsf \
+  --container dsf --dsd-rate 2822400 --channels 2
+python3 scripts/verify_dsd_capture.py compare --help
+python3 scripts/verify_dsd_capture.py attest --help
+```
+
+DSD evidence is an external lab record. The runtime reports negotiated transport
+and currently clean transfers. Only matching trusted PCM evidence can produce
+a Physical Test Passed status in the app. No physical DSD evidence or production
+lab key is bundled. For each device, exercise pause, seek, USB permission,
+disconnect, fixed-volume consent, rate changes and DSD-to-PCM fallback. Capture
+the initial and post-seek digital payloads and include intervals around any
+transport interruption. Test vectors must be started explicitly in a safe setup.

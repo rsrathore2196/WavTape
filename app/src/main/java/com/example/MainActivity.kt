@@ -29,11 +29,14 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.core.content.ContextCompat
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
+import com.example.performance.AppDispatchers
+import com.example.playback.dsd.DsdOpenRequest
 import com.example.ui.components.MainNavigationScaffold
 import com.example.ui.theme.MyApplicationTheme
 import com.example.ui.viewmodel.PlayerViewModel
@@ -44,6 +47,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private var mediaSearchIntentJob: Job? = null
+    private var dsdIntentJob: Job? = null
+    private var dsdIntentDispatched = false
     private var mediaSearchRequestId: String? = null
     private var mediaSearchDispatched = false
     private lateinit var updateLaunchId: String
@@ -287,19 +292,40 @@ class MainActivity : ComponentActivity() {
         mediaSearchRequestId = savedInstanceState?.getString("media_search_request_id")
         mediaSearchDispatched = savedInstanceState?.getBoolean("media_search_dispatched", false) == true
         handleMediaSearchIntent(intent, mediaSearchRequestId, mediaSearchDispatched)
+        dsdIntentDispatched = savedInstanceState?.getBoolean("dsd_document_dispatched") == true
+        if (!dsdIntentDispatched) handleDsdOpenIntent(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        dsdIntentJob?.cancel()
+        dsdIntentDispatched = false
         handleMediaSearchIntent(intent)
+        handleDsdOpenIntent(intent)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putString("update_launch_id", updateLaunchId)
         mediaSearchRequestId?.let { outState.putString("media_search_request_id", it) }
         outState.putBoolean("media_search_dispatched", mediaSearchDispatched)
+        outState.putBoolean("dsd_document_dispatched", dsdIntentDispatched)
         super.onSaveInstanceState(outState)
+    }
+
+    private fun handleDsdOpenIntent(incoming: Intent?) {
+        val uri = DsdOpenRequest.uri(incoming) ?: return
+        val persist = incoming != null && incoming.flags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION != 0
+        mediaSearchIntentJob?.cancel()
+        dsdIntentJob = lifecycleScope.launch {
+            val app = application as XtremeMusicApp
+            app.launchSettings.first { it != null }
+            playerViewModel.settingsReady.first { it }
+            playerViewModel.isOnboardingCompleted.first { it }
+            val track = withContext(AppDispatchers.Io) { DsdOpenRequest.track(this@MainActivity, uri, persist) }
+            dsdIntentDispatched = true
+            if (track != null) playerViewModel.playTrack(track, listOf(track), isExplicitPlaylist = true)
+        }
     }
 
     private fun handleMediaSearchIntent(incoming: Intent?, restoredRequestId: String? = null,
