@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -32,6 +33,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
@@ -61,7 +63,7 @@ internal fun HomeFeedRoute(
     onAddToQueue: (MusicTrack) -> Unit,
     onPlayArtistRadio: (MostListenedArtist) -> Unit,
     onPlayMoodRadio: (MoodRadio) -> Unit,
-    onWarmMoodRadio: suspend (List<MoodRadio>, Boolean) -> Map<MoodRadio, List<String>>,
+    onWarmMoodRadio: suspend (List<MoodRadio>, Boolean, suspend (Map<MoodRadio, List<String>>) -> Unit) -> Map<MoodRadio, List<String>>,
     moodRadioRequest: StateFlow<MoodRadioRequest>,
     isStartingRadio: Boolean,
     onOpenCatalog: (com.example.data.repository.CatalogDestination) -> Unit = {},
@@ -82,27 +84,35 @@ internal fun HomeFeedRoute(
     val preferences = AssistantMusicPreferences.from(profile, AppLanguage.catalogTag)
     var moodArtwork by remember(revision, preferences) { mutableStateOf(emptyMap<MoodRadio, List<String>>()) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val homePrepared by feed.initialHomePreparedAt.collectAsStateWithLifecycle()
-    val mayWarmMoods = isVisible && showMoodRadio && homePrepared != null && !player.isLoading && moodRequest.loading == null
-    LaunchedEffect(lifecycle, revision, preferences, mayWarmMoods, onWarmMoodRadio) {
-        if (!mayWarmMoods) return@LaunchedEffect
+    val density = LocalDensity.current
+    val mayFetchMoods = !player.isLoading && moodRequest.loading == null
+    LaunchedEffect(lifecycle, revision, preferences, isVisible, mayFetchMoods, onWarmMoodRadio, density) {
+        if (!isVisible || !showMoodRadio) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             val imagePermits = Semaphore(3)
+            val submitted = mutableSetOf<Pair<String, Int>>()
             fun publish(warmed: Map<MoodRadio, List<String>>) {
-                val urls = warmed.values.flatten().distinct() - moodArtwork.values.flatten().toSet()
                 moodArtwork = moodArtwork + warmed.filterValues { it.isNotEmpty() }
-                for (url in urls) launch {
-                    imagePermits.withPermit {
-                        context.imageLoader.execute(buildOptimizedImageRequest(context, url, 192, track = null,
-                            visibleThumbnail = true, requireSquareSongArtwork = true).newBuilder().size(192).build())
+                for (covers in warmed.values) covers.forEachIndexed { index, url ->
+                    val decodeSize = moodCoverDecodeSize(density, index == 0)
+                    if (submitted.add(url to decodeSize.width)) launch {
+                        imagePermits.withPermit {
+                            context.imageLoader.execute(buildOptimizedImageRequest(context, url, 192, track = null,
+                                decodeSize = decodeSize, visibleThumbnail = true, requireSquareSongArtwork = true))
+                        }
                     }
                 }
             }
             fun incompleteMoods() = MoodRadio.entries.filter { moodArtwork[it].orEmpty().size < 3 }
             suspend fun warmMissing() {
-                for (batch in incompleteMoods().chunked(3)) publish(onWarmMoodRadio(batch, true))
+                for (batch in incompleteMoods().chunked(6)) {
+                    channelFlow {
+                        send(onWarmMoodRadio(batch, true) { send(it) })
+                    }.collect(::publish)
+                }
             }
-            publish(onWarmMoodRadio(MoodRadio.entries, false))
+            publish(onWarmMoodRadio(MoodRadio.entries, false) {})
+            if (!mayFetchMoods) return@repeatOnLifecycle
             warmMissing()
             if (incompleteMoods().isNotEmpty()) {
                 delay(60_000L)

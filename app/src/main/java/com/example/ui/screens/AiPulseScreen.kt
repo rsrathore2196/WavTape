@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
@@ -39,6 +40,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -110,7 +112,7 @@ internal fun AiPulseScreen(
     discovery: PulseResult<List<PulseSuggestion>>?, discoveryLoading: Boolean, onRefresh: () -> Unit,
     onPlay: (MusicTrack, List<MusicTrack>) -> Unit, onSave: (List<MusicTrack>) -> Unit,
     saving: Boolean, snackbar: SnackbarHostState, scroll: LazyListState, handleBack: Boolean = true,
-    onOpenReplay: () -> Unit = {}
+    onOpenReplay: () -> Unit = {}, dockHeightPx: State<Int>? = null
 ) {
     BackHandler(enabled = handleBack, onBack = onClose)
     val colors = LocalAppColors.current
@@ -121,9 +123,11 @@ internal fun AiPulseScreen(
     Surface(Modifier.fillMaxSize().testTag("ai_pulse_page"), color = colors.scaffoldBackground) {
         AnimatedVisibility(visibleState = entrance,
             enter = fadeIn(tween(200)) + slideInVertically(tween(240)) { it / 34 }) {
-            Box(Modifier.fillMaxSize().then(pageGlow).statusBarsPadding().navigationBarsPadding(),
+            BoxWithConstraints(Modifier.fillMaxSize().then(pageGlow).statusBarsPadding().navigationBarsPadding(),
                 contentAlignment = Alignment.TopCenter) {
-                Column(Modifier.widthIn(max = 720.dp).fillMaxSize()) {
+                val dockHeight = with(LocalDensity.current) { (dockHeightPx?.value ?: 0).toDp() }
+                val bottomClearance = dockHeight.coerceIn(0.dp, maxHeight)
+                Column(Modifier.widthIn(max = 720.dp).fillMaxSize().padding(bottom = bottomClearance)) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 9.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                         PulseMark(40)
@@ -138,6 +142,7 @@ internal fun AiPulseScreen(
                         Column(
                             Modifier
                                 .fillMaxWidth()
+                                .verticalScroll(rememberScrollState())
                                 .padding(20.dp),
                             verticalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
@@ -148,8 +153,8 @@ internal fun AiPulseScreen(
                         PulsePeriods(period, onPeriod, Modifier.padding(start = 20.dp, end = 20.dp, bottom = 8.dp))
                         val writing = (insight as? PulseResult.Ready)?.value
                         val queue = remember(suggestions) { suggestions.map(PulseSuggestion::track) }
-                        LazyColumn(state = scroll, modifier = Modifier.fillMaxSize().testTag("ai_pulse_scroll"),
-                            contentPadding = PaddingValues(start = 20.dp, top = 8.dp, end = 20.dp, bottom = 170.dp),
+                        LazyColumn(state = scroll, modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds().testTag("ai_pulse_scroll"),
+                            contentPadding = PaddingValues(start = 20.dp, top = 8.dp, end = 20.dp, bottom = 14.dp),
                             verticalArrangement = Arrangement.spacedBy(14.dp)) {
                             item("pulse_replay") {
                                 PulseReplayEntryCard(onClick = onOpenReplay)
@@ -208,7 +213,7 @@ internal fun AiPulseScreen(
                         }
                     }
                 }
-                SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = 112.dp))
+                SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = bottomClearance + 8.dp))
             }
         }
     }
@@ -218,7 +223,6 @@ internal fun AiPulseScreen(
 private fun PulseReplayEntryCard(onClick: () -> Unit) {
     val today = remember { LocalDate.now() }
     val shortMonth = remember(today) { today.format(DateTimeFormatter.ofPattern("MMM")) }
-    val (updatedLabel, _) = remember(today) { PulseReplayStore.monthlyScheduleLabels(today) }
     val shape = RoundedCornerShape(24.dp)
     val palette = currentPulsePalette()
     val bgBrush = remember(palette) { Brush.linearGradient(palette.replayColors(.12f)) }
@@ -276,7 +280,7 @@ private fun PulseReplayEntryCard(onClick: () -> Unit) {
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = stringResource(R.string.pulse_replay_cadence, updatedLabel),
+                    text = stringResource(R.string.pulse_replay_cadence),
                     style = MaterialTheme.typography.labelSmall,
                     color = palette.secondaryHighlight,
                     fontWeight = FontWeight.Medium,

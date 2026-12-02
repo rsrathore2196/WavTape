@@ -66,9 +66,7 @@ internal object AssistantCatalogue {
         (if (starter) starterNetwork else network).withPermit {
             withTimeoutOrNull(4_500L) {
                 try {
-                    val page = YouTubeMusicApiService.searchSongsPage(query, useInnerTubeX = true,
-                        countryCode = region, languageCode = language, transportTimeoutMs = 3_500L)
-                    page.tracks.filter { it.id in page.catalogueSongIds }
+                    searchCataloguePage(query, region, language)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
@@ -77,12 +75,70 @@ internal object AssistantCatalogue {
             }.orEmpty()
         }
 
+    private suspend fun searchCataloguePage(query: String, region: String, language: String): List<MusicTrack> {
+        val page = YouTubeMusicApiService.searchSongsPage(query, useInnerTubeX = true,
+            countryCode = region, languageCode = language, transportTimeoutMs = 3_500L)
+        return page.tracks.filter { it.id in page.catalogueSongIds }
+    }
+
     private suspend fun resolve(query: CatalogueQuery, region: String, language: String,
         searchSongs: suspend (String, String, String) -> List<MusicTrack>): MusicTrack? {
         val title = assistantSearchTerm(query.title, 130) ?: return null
         val artist = assistantSearchTerm(query.artist, 110) ?: return null
         return matchingRecommendationSongs(query, searchSongs("$title $artist", region, language)).singleOrNull()
             ?.takeIf(HomeRecommendationPolicy::verified)
+    }
+
+    /** Interleave requests across moods and publish each usable cover as it arrives. */
+    suspend fun moodRecommendations(
+        groups: List<List<CatalogueQuery>>, cached: List<List<MusicTrack>>, region: String, language: String,
+        searchBudgetMs: Long, onReady: suspend (Int, List<MusicTrack>) -> Unit,
+        searchSongs: suspend (String, String, String) -> List<MusicTrack> = ::searchCataloguePage
+    ): List<List<MusicTrack>> {
+        val ordered = (0 until (groups.maxOfOrNull { it.size } ?: 0)).flatMap { rank ->
+            groups.mapIndexedNotNull { index, queries -> queries.getOrNull(rank)?.let { index to it } }
+        }
+        val picks = cached.map(::moodArtworkStarters).toMutableList()
+        val counts = java.util.concurrent.atomic.AtomicIntegerArray(IntArray(picks.size) { moodAlbumCoverUrls(picks[it]).size })
+        val slots = Semaphore(4)
+        withTimeoutOrNull(searchBudgetMs) {
+            coroutineScope {
+                val results = Channel<Pair<Int, MusicTrack?>>(Channel.UNLIMITED)
+                val jobs = ordered.map { (index, query) -> launch(start = CoroutineStart.UNDISPATCHED) {
+                    val track = slots.withPermit {
+                        if (counts.get(index) >= 3) null else withTimeoutOrNull(4_500L) {
+                            try {
+                                resolve(query, region, language, searchSongs)
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                null
+                            }
+                        }
+                    }
+                    results.send(index to track)
+                } }
+                try {
+                    repeat(jobs.size) {
+                        val (index, track) = results.receive()
+                        if (track != null && counts.get(index) < 3) {
+                            val next = moodArtworkStarters(picks[index] + track)
+                            val coverCount = moodAlbumCoverUrls(next).size
+                            picks[index] = next
+                            if (coverCount > counts.get(index)) {
+                                counts.set(index, coverCount)
+                                onReady(index, next)
+                                if ((0 until counts.length()).all { counts.get(it) >= 3 }) return@coroutineScope
+                            }
+                        }
+                    }
+                } finally {
+                    jobs.forEach { it.cancel() }
+                    results.cancel()
+                }
+            }
+        }
+        return picks
     }
 
     suspend fun firstRecommendation(queries: List<CatalogueQuery>, region: String, language: String,

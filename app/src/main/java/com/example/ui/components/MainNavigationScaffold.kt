@@ -109,6 +109,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -313,6 +314,7 @@ fun MainNavigationScaffold(
         }
     }
 
+    val dockHeightPx = remember { mutableIntStateOf(0) }
     var miniPlayerBounds by remember { mutableStateOf<Rect?>(null) }
     val playerCoversContent = playerVisibility.isIdle && playerVisibility.currentState && playerVisibility.targetState
     val transitionRunning = !playerVisibility.isIdle || tabTransition.isRunning || tabPagerState.isScrollInProgress
@@ -449,6 +451,7 @@ fun MainNavigationScaffold(
                                     onOpenArtist = { viewModel.catalogBrowser.open(com.example.data.repository.CatalogDestination.Artist(it)) },
                                     onImportPlaylistClick = { viewModel.openImportDialog() },
                                     pulseProfile = viewModel.userProfile,
+                                    pulseDockHeightPx = dockHeightPx,
                                     pulseVisible = selectedTabIndex == 2 && !isPlayerExpanded && catalogDetail == null && currentPlaylist == null,
                                     onPlayPulse = viewModel::playPlaylistTrack,
                                     onSavePulsePlaylist = viewModel::savePulsePlaylist
@@ -599,6 +602,7 @@ fun MainNavigationScaffold(
                         .fillMaxWidth()
                         .navigationBarsPadding()
                         .landscapeSafeHorizontalPadding(isLandscapeScaffold)
+                        .onSizeChanged { dockHeightPx.intValue = it.height }
                         .padding(bottom = if (isLandscapeScaffold) 10.dp else 12.dp),
                     miniPlayer = {
                     // Retain the mini surface through the handoff, then stop its

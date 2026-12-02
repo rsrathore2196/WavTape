@@ -26,12 +26,10 @@ internal object PulseReplayShareImage {
         val artistBitmap = withTimeoutOrNull(10_000L) {
             val winner = snapshot.topArtists.firstOrNull()
             val portrait = winner?.let { artist ->
-                loadListeningArtwork(context, artist.imageUrl, 360) ?: run {
-                    val cached = ArtistPhotoRepository.cachedArtist(artist.name)
-                    val reference = cached.copy(id = artist.artistId.ifBlank { cached.id })
-                    val url = listeningArtistPhotoUrl(context, reference, artist.imageUrl)
-                    loadListeningArtwork(context, url.orEmpty(), 360)
-                }
+                val cached = ArtistPhotoRepository.cachedArtist(artist.name)
+                val reference = cached.copy(id = artist.artistId.ifBlank { cached.id })
+                val track = MusicTrack(artist.artworkTrackId, "", artist.name, "", 0, "", "").takeIf { it.id.isNotBlank() }
+                loadListeningArtwork(context, artist.imageUrl, 360, track, artist = reference)
             }
             portrait ?: snapshot.topSongs.firstOrNull()?.let { song ->
                 loadListeningArtwork(context, song.coverUrl, 360,
@@ -165,12 +163,13 @@ internal object PulseReplayShareImage {
         canvas.drawLabel("Minutes listened", 48f, 956f, 19f, 280f, muted, bold = false)
         canvas.drawLabel(String.format(Locale.getDefault(), "%,d", snapshot.totalMinutes), 48f, 1022f, 52f, 290f, Color.WHITE, bold = true)
 
-        val genreLabel = snapshot.topGenres.firstOrNull() ?: "Eclectic"
-        canvas.drawLabel("Top genre", 376f, 956f, 19f, 290f, muted, bold = false)
-        canvas.drawLabel(genreLabel, 376f, 1022f, 46f, 296f, Color.rgb(112, 232, 255), bold = true)
+        snapshot.topGenres.firstOrNull()?.let { genre ->
+            canvas.drawLabel("Top genre", 376f, 956f, 19f, 290f, muted, bold = false)
+            canvas.drawLabel(genre, 376f, 1022f, 46f, 296f, rankColor, bold = true)
+        }
 
-        // Footer cadence label
-        canvas.drawLabel("WavTape AI Pulse • ${snapshot.updatedOnLabel}", 48f, 1216f, 17f, 624f, ColorUtils.setAlphaComponent(muted, 180), bold = false)
+        // Footer brand
+        canvas.drawLabel("WavTape AI Pulse", 48f, 1216f, 17f, 624f, ColorUtils.setAlphaComponent(muted, 180), bold = false)
 
         return output
     }

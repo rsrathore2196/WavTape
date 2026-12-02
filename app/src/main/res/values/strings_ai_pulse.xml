@@ -49,6 +49,6 @@
     <string name="pulse_replay_title">Pulse Replay</string>
     <string name="pulse_replay_subtitle">Relive your top songs, artists, peak day &amp; sound story.</string>
     <string name="pulse_replay_pill">REPLAY %1$s</string>
-    <string name="pulse_replay_cadence">%1$s • Monthly replay</string>
+    <string name="pulse_replay_cadence">Monthly replay</string>
     <string name="pulse_replay_open_desc">Open Pulse Replay</string>
 </resources>

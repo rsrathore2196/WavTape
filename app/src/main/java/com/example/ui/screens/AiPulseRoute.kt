@@ -33,7 +33,8 @@ internal fun AiPulseRoute(
     profileState: StateFlow<UserProfile>?,
     onPlay: (MusicTrack, List<MusicTrack>) -> Unit,
     onSavePlaylist: suspend (String, String, List<MusicTrack>) -> Long,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    dockHeightPx: androidx.compose.runtime.State<Int>? = null
 ) {
     val context = LocalContext.current
     val app = context.applicationContext
@@ -133,7 +134,7 @@ internal fun AiPulseRoute(
         onRefresh = { discover = true; discoveryRetry = (refreshes[mode] ?: 0) + 1 },
         onPlay = onPlay, saving = saving, snackbar = snackbar, scroll = scroll,
         onSave = { playlistTracks = it },
-        onOpenReplay = { showReplay = true }
+        onOpenReplay = { showReplay = true }, dockHeightPx = dockHeightPx
     )
     if (showReplay) {
         PulseReplayDialog(onDismiss = { showReplay = false })

@@ -6,16 +6,21 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import com.example.assistant.PulseReplayArtist
+import com.example.data.model.MusicTrack
+import com.example.ui.screens.ReplayArtworkImage
 import com.example.assistant.PulseReplayPeakDay
 import com.example.assistant.PulseReplaySnapshot
 import com.example.assistant.PulseReplayTrack
@@ -79,6 +84,51 @@ class PulseReplayLayoutUiTest {
         assertEquals(1, shares)
     }
 
+    @OptIn(ExperimentalComposeUiApi::class)
+    @Test fun replayArtworkFallsBackToTheRecordingCoverWhenTheStoryUrlFails() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<Application>()
+        val cover = java.io.File.createTempFile("replay-cover-", ".png", context.cacheDir)
+        val bitmap = android.graphics.Bitmap.createBitmap(32, 32, android.graphics.Bitmap.Config.ARGB_8888)
+        bitmap.eraseColor(android.graphics.Color.MAGENTA)
+        try {
+            cover.outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+            val track = MusicTrack("test-track", "Test recording", "Artist", "Album", 180_000L,
+                android.net.Uri.fromFile(cover).toString(), "")
+            compose.setContent {
+                Box(Modifier.width(72.dp).height(72.dp)) {
+                    ReplayArtworkImage("file:///missing-replay-artwork.png", 72, track)
+                }
+            }
+            compose.waitUntil(8_000) {
+                compose.onAllNodesWithTag("pulse_replay_loaded_artwork").fetchSemanticsNodes().isNotEmpty()
+            }
+            val node = compose.onNodeWithTag("pulse_replay_loaded_artwork").fetchSemanticsNode()
+            compose.runOnIdle {
+                val view = (node.root as ViewRootForTest).view
+                val rendered = android.graphics.Bitmap.createBitmap(view.width, view.height, android.graphics.Bitmap.Config.ARGB_8888)
+                try {
+                    view.draw(android.graphics.Canvas(rendered))
+                    val center = node.boundsInRoot.center
+                    assertEquals(android.graphics.Color.MAGENTA, rendered.getPixel(center.x.toInt(), center.y.toInt()))
+                } finally {
+                    rendered.recycle()
+                }
+            }
+        } finally {
+            cover.delete()
+            bitmap.recycle()
+        }
+    }
+
+    @Test fun coverNamesTheMonthWithoutADailyUpdateOrFutureDateBadge() {
+        render(320, 504, PulseReplaySlide.COVER)
+        compose.mainClock.advanceTimeBy(1_650)
+        compose.onNodeWithText("November").assertIsDisplayed()
+        compose.onNodeWithText("Pulse Replay · Nov 2026").assertIsDisplayed()
+        compose.onNodeWithText("Updated", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Next month", substring = true).assertDoesNotExist()
+    }
+
     private fun assertSummaryFits(width: Int, height: Int) {
         var shares = 0
         render(width, height) { shares++ }
@@ -110,10 +160,10 @@ class PulseReplayLayoutUiTest {
 }
 
 internal fun replayFixture(artwork: String = "") = PulseReplaySnapshot(
-    year = 2026, snapshotMonth = "2026-11", updatedOnLabel = "Updated Nov 1", nextUpdateLabel = "Next update Dec 1",
+    snapshotMonth = "2026-11",
     totalMillis = 36_780_000L, totalPlays = 212L, totalMinutes = 613, totalHours = 10, distinctSongs = 110,
     distinctArtists = 45, distinctAlbums = 72, collageArtworkUrls = emptyList(), dailyMillis = emptyMap(),
-    peakDay = null, peakHour = null, topGenres = listOf("Punjabi pop"), builtOnEpochDay = 0,
+    peakDay = null, peakHour = null, topGenres = listOf("Punjabi pop"),
     topArtists = (1..5).map { PulseReplayArtist("artist$it", "Artist $it", artwork, 600_000L, 12L) },
     topSongs = (1..5).map { PulseReplayTrack("track$it", "Track $it", "Artist $it", "Album $it", artwork, 300_000L, 5L) },
     topAlbums = emptyList()

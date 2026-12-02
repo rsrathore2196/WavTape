@@ -1,6 +1,5 @@
 package com.example.assistant
 
-import android.content.Context
 import com.example.data.local.ListeningTotal
 import com.example.data.repository.ArtistPhotoRepository
 import com.example.data.repository.CatalogNames
@@ -9,9 +8,6 @@ import com.example.data.repository.ListeningSummary
 import com.example.data.repository.PulseReplayRaw
 import com.example.performance.AppDispatchers
 import kotlinx.coroutines.withContext
-import org.json.JSONArray
-import org.json.JSONObject
-import java.io.File
 import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
@@ -36,7 +32,8 @@ internal data class PulseReplayArtist(
     val name: String,
     val imageUrl: String,
     val listenedMs: Long,
-    val plays: Long
+    val plays: Long,
+    val artworkTrackId: String = ""
 )
 
 internal data class PulseReplayAlbum(
@@ -66,10 +63,7 @@ internal data class PulseReplayPeakHour(
 )
 
 internal data class PulseReplaySnapshot(
-    val year: Int,
     val snapshotMonth: String,
-    val updatedOnLabel: String,
-    val nextUpdateLabel: String,
     val totalMillis: Long,
     val totalPlays: Long,
     val totalMinutes: Int,
@@ -84,8 +78,7 @@ internal data class PulseReplaySnapshot(
     val topGenres: List<String>,
     val topArtists: List<PulseReplayArtist>,
     val topSongs: List<PulseReplayTrack>,
-    val topAlbums: List<PulseReplayAlbum>,
-    val builtOnEpochDay: Long
+    val topAlbums: List<PulseReplayAlbum>
 ) {
     val hasData: Boolean
         get() = totalMillis > 0L || totalPlays > 0L || topSongs.isNotEmpty() || topArtists.isNotEmpty()
@@ -106,55 +99,17 @@ internal fun replayMonthWeeks(month: YearMonth): List<List<LocalDate?>> {
     } }
 }
 
-/**
- * Builds and persists the monthly Pulse Replay snapshot derived from local Listening Stats.
- * Refreshes daily from the active calendar month.
- */
+/** Assemble a fresh Replay from the current calendar month's committed listening history. */
 internal object PulseReplayStore {
-    private const val SNAPSHOT_FILE = "pulse_replay_monthly_v2.json"
-
-    fun monthlyScheduleLabels(today: LocalDate = LocalDate.now()): Pair<String, String> {
-        val locale = Locale.getDefault()
-        val currentMonthShort = today.month.getDisplayName(TextStyle.SHORT, locale)
-        val nextMonthShort = today.plusMonths(1).month.getDisplayName(TextStyle.SHORT, locale)
-        return "Updated $currentMonthShort ${today.dayOfMonth}" to "Next month $nextMonthShort 1"
-    }
-
-    suspend fun loadOrRefresh(
-        context: Context,
-        repository: ListeningStatsRepository,
-        forceRefresh: Boolean = false,
-        today: LocalDate = LocalDate.now()
-    ): PulseReplaySnapshot = withContext(AppDispatchers.Io) {
-        val monthKey = YearMonth.from(today).toString()
-        val file = File(context.applicationContext.noBackupFilesDir, SNAPSHOT_FILE)
-
-        val cached = if (!forceRefresh) readSnapshot(file) else null
-        val cacheValid = cached != null &&
-            cached.snapshotMonth == monthKey &&
-            cached.builtOnEpochDay == today.toEpochDay() &&
-            cached.hasData
-
-        if (cacheValid) {
-            val (updatedLabel, nextLabel) = monthlyScheduleLabels(today)
-            return@withContext cached!!.copy(
-                updatedOnLabel = updatedLabel,
-                nextUpdateLabel = nextLabel
-            )
-        }
-
+    suspend fun load(repository: ListeningStatsRepository, today: LocalDate = LocalDate.now()): PulseReplaySnapshot {
+        repository.flush()
         val raw = repository.pulseReplayRaw(YearMonth.from(today))
-        val built = withContext(AppDispatchers.CpuBounded) {
-            buildSnapshot(raw, today)
-        }
-        writeSnapshot(file, built)
-        built
+        return withContext(AppDispatchers.CpuBounded) { buildSnapshot(raw, today) }
     }
 
     internal fun buildSnapshot(raw: PulseReplayRaw, today: LocalDate): PulseReplaySnapshot {
         val locale = Locale.getDefault()
         val zone = ZoneId.systemDefault()
-        val (updatedLabel, nextLabel) = monthlyScheduleLabels(today)
         val monthKey = YearMonth.from(today).toString()
 
         // Aggregate songs and artists using the same canonical summary rules as Listening Stats.
@@ -233,7 +188,8 @@ internal object PulseReplayStore {
                 name = row.artist,
                 imageUrl = photo,
                 listenedMs = row.listenedMs,
-                plays = row.plays
+                plays = row.plays,
+                artworkTrackId = row.trackId
             )
         }
 
@@ -249,8 +205,7 @@ internal object PulseReplayStore {
         mergedSongRows.forEach { row ->
             val saved = raw.tracksById[row.trackId]
             val albumTitle = albumByTrackId[row.trackId]
-                ?.takeIf { it.isNotBlank() && !it.equals("Unknown Album", ignoreCase = true) }
-                ?: row.title.takeIf { it.isNotBlank() }
+                ?.takeUnless { it.lowercase(Locale.ROOT) in setOf("", "unknown album", "unknown", "single", "youtube music") }
                 ?: return@forEach
             val key = CatalogNames.normalize(albumTitle).ifBlank { albumTitle.lowercase(Locale.ROOT) }
             val cover = row.coverUrl.ifBlank { saved?.coverUrl.orEmpty() }
@@ -326,7 +281,7 @@ internal object PulseReplayStore {
             )
         } else null
 
-        // Build Top Genres from listening occurrences + saved track metadata (genre / language fallback).
+        // Genres use genre metadata only. A recording’s language is a separate attribute.
         val genreWeights = LinkedHashMap<String, Long>()
         fun addGenre(rawLabel: String?, ms: Long) {
             if (rawLabel.isNullOrBlank() || ms <= 0L) return
@@ -349,19 +304,13 @@ internal object PulseReplayStore {
             if (genreVal.isNotBlank()) {
                 genreVal.split(',', ';', '/').forEach { token -> addGenre(token.trim(), ms) }
             }
-            val langVal = occ.language.ifBlank { saved?.language.orEmpty() }
-            if (langVal.isNotBlank() && !langVal.equals("unknown", ignoreCase = true)) {
-                addGenre(langVal, (ms * 0.55).toLong().coerceAtLeast(1L))
-            }
         }
         if (genreWeights.isEmpty()) {
             mergedSongRows.forEach { row ->
                 val saved = raw.tracksById[row.trackId]
                 val ms = row.listenedMs.coerceAtLeast(1L)
                 if (!saved?.genre.isNullOrBlank()) {
-                    saved!!.genre.split(',', ';', '/').forEach { addGenre(it.trim(), ms) }
-                } else if (!saved?.language.isNullOrBlank()) {
-                    addGenre(saved!!.language, ms)
+                    saved.genre.split(',', ';', '/').forEach { addGenre(it.trim(), ms) }
                 }
             }
         }
@@ -381,10 +330,7 @@ internal object PulseReplayStore {
         }.distinct().take(15)
 
         return PulseReplaySnapshot(
-            year = raw.year,
             snapshotMonth = monthKey,
-            updatedOnLabel = updatedLabel,
-            nextUpdateLabel = nextLabel,
             totalMillis = totalMillis,
             totalPlays = totalPlays,
             totalMinutes = totalMinutes,
@@ -399,8 +345,7 @@ internal object PulseReplayStore {
             topGenres = topGenres,
             topArtists = topArtists,
             topSongs = topSongs,
-            topAlbums = topAlbums,
-            builtOnEpochDay = today.toEpochDay()
+            topAlbums = topAlbums
         )
     }
 
@@ -427,189 +372,4 @@ internal object PulseReplayStore {
         in 17..20 -> "Golden Hour" to "Evenings were when the music came out."
         else -> "Night Owl" to "After-dark sessions hit the hardest."
     }
-
-    private fun writeSnapshot(file: File, snapshot: PulseReplaySnapshot) {
-        runCatching {
-            val json = JSONObject().apply {
-                put("year", snapshot.year)
-                put("snapshotMonth", snapshot.snapshotMonth)
-                put("updatedOnLabel", snapshot.updatedOnLabel)
-                put("nextUpdateLabel", snapshot.nextUpdateLabel)
-                put("totalMillis", snapshot.totalMillis)
-                put("totalPlays", snapshot.totalPlays)
-                put("totalMinutes", snapshot.totalMinutes)
-                put("totalHours", snapshot.totalHours)
-                put("distinctSongs", snapshot.distinctSongs)
-                put("distinctArtists", snapshot.distinctArtists)
-                put("distinctAlbums", snapshot.distinctAlbums)
-                put("builtOnEpochDay", snapshot.builtOnEpochDay)
-                put("collage", JSONArray(snapshot.collageArtworkUrls))
-                put("topGenres", JSONArray(snapshot.topGenres))
-                put("dailyMillis", JSONObject().apply {
-                    snapshot.dailyMillis.forEach { (k, v) -> put(k, v) }
-                })
-                snapshot.peakDay?.let { day ->
-                    put("peakDay", JSONObject().apply {
-                        put("dateIso", day.dateIso)
-                        put("dayOfMonth", day.dayOfMonth)
-                        put("monthName", day.monthName)
-                        put("listenedMs", day.listenedMs)
-                        put("topTrackTitle", day.topTrackTitle)
-                        put("topTrackCoverUrl", day.topTrackCoverUrl)
-                        put("topTrackId", day.topTrackId)
-                    })
-                }
-                snapshot.peakHour?.let { hour ->
-                    put("peakHour", JSONObject().apply {
-                        put("hour24", hour.hour24)
-                        put("displayLabel", hour.displayLabel)
-                        put("title", hour.title)
-                        put("subtitle", hour.subtitle)
-                        put("weights", JSONArray(hour.hourlyWeights.map { it.toDouble() }))
-                    })
-                }
-                put("topArtists", JSONArray().apply {
-                    snapshot.topArtists.forEach { a ->
-                        put(JSONObject().apply {
-                            put("artistId", a.artistId)
-                            put("name", a.name)
-                            put("imageUrl", a.imageUrl)
-                            put("listenedMs", a.listenedMs)
-                            put("plays", a.plays)
-                        })
-                    }
-                })
-                put("topSongs", JSONArray().apply {
-                    snapshot.topSongs.forEach { s ->
-                        put(JSONObject().apply {
-                            put("trackId", s.trackId)
-                            put("title", s.title)
-                            put("artist", s.artist)
-                            put("album", s.album)
-                            put("coverUrl", s.coverUrl)
-                            put("listenedMs", s.listenedMs)
-                            put("plays", s.plays)
-                        })
-                    }
-                })
-                put("topAlbums", JSONArray().apply {
-                    snapshot.topAlbums.forEach { alb ->
-                        put(JSONObject().apply {
-                            put("title", alb.title)
-                            put("artist", alb.artist)
-                            put("coverUrl", alb.coverUrl)
-                            put("listenedMs", alb.listenedMs)
-                            put("trackId", alb.trackId)
-                        })
-                    }
-                })
-            }
-            val tmp = File(file.parentFile, "${file.name}.tmp")
-            tmp.writeText(json.toString())
-            if (!tmp.renameTo(file)) {
-                file.writeText(json.toString())
-                tmp.delete()
-            }
-        }
-    }
-
-    private fun readSnapshot(file: File): PulseReplaySnapshot? = runCatching {
-        if (!file.isFile) return null
-        val json = JSONObject(file.readText())
-        val collage = json.optJSONArray("collage")?.let { arr ->
-            (0 until arr.length()).map { arr.optString(it) }.filter { it.isNotBlank() }
-        }.orEmpty()
-        val genres = json.optJSONArray("topGenres")?.let { arr ->
-            (0 until arr.length()).map { arr.optString(it) }.filter { it.isNotBlank() }
-        }.orEmpty()
-        val daily = LinkedHashMap<String, Long>().apply {
-            val obj = json.optJSONObject("dailyMillis")
-            obj?.keys()?.forEach { k -> put(k, obj.optLong(k, 0L)) }
-        }
-        val peakDay = json.optJSONObject("peakDay")?.let { d ->
-            PulseReplayPeakDay(
-                dateIso = d.optString("dateIso"),
-                dayOfMonth = d.optInt("dayOfMonth", 1),
-                monthName = d.optString("monthName"),
-                listenedMs = d.optLong("listenedMs", 0L),
-                topTrackTitle = d.optString("topTrackTitle"),
-                topTrackCoverUrl = d.optString("topTrackCoverUrl"),
-                topTrackId = d.optString("topTrackId")
-            )
-        }
-        val peakHour = json.optJSONObject("peakHour")?.let { h ->
-            val wArr = h.optJSONArray("weights")
-            val weights = if (wArr != null && wArr.length() == 24) {
-                (0 until 24).map { wArr.optDouble(it, 0.0).toFloat() }
-            } else List(24) { 0f }
-            PulseReplayPeakHour(
-                hour24 = h.optInt("hour24", 18),
-                displayLabel = h.optString("displayLabel", "6 PM"),
-                title = h.optString("title", "Golden Hour"),
-                subtitle = h.optString("subtitle", "Evenings were when the music came out."),
-                hourlyWeights = weights
-            )
-        }
-        val artists = json.optJSONArray("topArtists")?.let { arr ->
-            (0 until arr.length()).mapNotNull { idx ->
-                val o = arr.optJSONObject(idx) ?: return@mapNotNull null
-                PulseReplayArtist(
-                    artistId = o.optString("artistId"),
-                    name = o.optString("name"),
-                    imageUrl = o.optString("imageUrl"),
-                    listenedMs = o.optLong("listenedMs"),
-                    plays = o.optLong("plays")
-                )
-            }
-        }.orEmpty()
-        val songs = json.optJSONArray("topSongs")?.let { arr ->
-            (0 until arr.length()).mapNotNull { idx ->
-                val o = arr.optJSONObject(idx) ?: return@mapNotNull null
-                PulseReplayTrack(
-                    trackId = o.optString("trackId"),
-                    title = o.optString("title"),
-                    artist = o.optString("artist"),
-                    album = o.optString("album"),
-                    coverUrl = o.optString("coverUrl"),
-                    listenedMs = o.optLong("listenedMs"),
-                    plays = o.optLong("plays")
-                )
-            }
-        }.orEmpty()
-        val albums = json.optJSONArray("topAlbums")?.let { arr ->
-            (0 until arr.length()).mapNotNull { idx ->
-                val o = arr.optJSONObject(idx) ?: return@mapNotNull null
-                PulseReplayAlbum(
-                    title = o.optString("title"),
-                    artist = o.optString("artist"),
-                    coverUrl = o.optString("coverUrl"),
-                    listenedMs = o.optLong("listenedMs"),
-                    trackId = o.optString("trackId")
-                )
-            }
-        }.orEmpty()
-
-        PulseReplaySnapshot(
-            year = json.getInt("year"),
-            snapshotMonth = json.getString("snapshotMonth"),
-            updatedOnLabel = json.optString("updatedOnLabel"),
-            nextUpdateLabel = json.optString("nextUpdateLabel"),
-            totalMillis = json.optLong("totalMillis"),
-            totalPlays = json.optLong("totalPlays"),
-            totalMinutes = json.optInt("totalMinutes"),
-            totalHours = json.optInt("totalHours"),
-            distinctSongs = json.optInt("distinctSongs"),
-            distinctArtists = json.optInt("distinctArtists"),
-            distinctAlbums = json.optInt("distinctAlbums"),
-            collageArtworkUrls = collage,
-            dailyMillis = daily,
-            peakDay = peakDay,
-            peakHour = peakHour,
-            topGenres = genres,
-            topArtists = artists,
-            topSongs = songs,
-            topAlbums = albums,
-            builtOnEpochDay = json.optLong("builtOnEpochDay", 0L)
-        )
-    }.getOrNull()
 }

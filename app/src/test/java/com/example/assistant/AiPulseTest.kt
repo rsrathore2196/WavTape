@@ -126,11 +126,19 @@ class AiPulseTest {
 
             totals.put(row(song, 5).copy(bucket = "2026-11"))
             totals.put(artist(song).copy(bucket = "2026-11"))
-            val monthly = repository.pulseReplayRaw(month)
-            val snapshot = PulseReplayStore.buildSnapshot(monthly, today)
+            val snapshot = PulseReplayStore.load(repository, today)
             assertEquals(5L, snapshot.totalPlays)
             assertEquals(song.id, snapshot.topSongs.single().trackId)
             assertEquals(song.artist, snapshot.topArtists.single().name)
+            assertEquals(song.id, snapshot.topArtists.single().artworkTrackId)
+            assertTrue(snapshot.topAlbums.isEmpty())
+            db.musicDao().insertOrUpdateTrack(TrackEntity.fromMusicTrack(song.copy(language = "Punjabi")))
+            totals.put(row(song, 8).copy(bucket = "2026-11"))
+            val reopened = PulseReplayStore.load(repository, today)
+            assertEquals(8L, reopened.totalPlays)
+            assertEquals(listOf(song.album), reopened.topAlbums.map { it.title })
+            assertTrue(reopened.topGenres.isEmpty())
+            assertEquals(25L, PulseReplayStore.load(repository, month.plusMonths(1).atDay(1)).totalPlays)
             assertFalse(PulseReplayStore.buildSnapshot(repository.pulseReplayRaw(month.plusMonths(2)),
                 today.plusMonths(2)).hasData)
 

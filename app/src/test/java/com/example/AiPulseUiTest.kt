@@ -7,6 +7,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.*
@@ -95,6 +96,27 @@ class AiPulseUiTest {
         assertEquals(weekly.top, lifetime.fetchSemanticsNode().boundsInRoot.top, 0f)
         lifetime.performClick().assertIsSelected()
         compose.onNodeWithText("Your Lifetime in Sound").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w740dp-h360dp-land")
+    fun discoveryViewportKeepsItsLastTrackAboveTheMeasuredDockAfterResize() {
+        val dock = mutableIntStateOf(60)
+        compose.setContent { MaterialTheme {
+            AiPulseScreen(true, ListeningPeriod.WEEKLY, {}, {}, facts, history, localFailed = false, insight = null,
+                onRetryInsight = {}, mode = PulseMode.COMFORT, onMode = {}, suggestions = picks,
+                discovery = PulseResult.Ready(picks), discoveryLoading = false, onRefresh = {},
+                onPlay = { _, _ -> }, onSave = {}, saving = false,
+                snackbar = remember { SnackbarHostState() }, scroll = rememberLazyListState(), dockHeightPx = dock)
+        } }
+        val scroll = compose.onNodeWithTag("ai_pulse_scroll")
+        val before = scroll.fetchSemanticsNode().boundsInRoot.bottom
+        compose.runOnIdle { dock.intValue = 116 }
+        val resized = scroll.fetchSemanticsNode().boundsInRoot.bottom
+        assertEquals(56f, before - resized, 1.1f)
+        scroll.performScrollToKey("pulse_track_${second.id}")
+        val last = compose.onNodeWithTag("pulse_track_${second.id}").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue(last.bottom <= resized)
     }
 
     @Test fun discoveryPlaybackShuffleSaveAndRefreshUseVerifiedTracks() {

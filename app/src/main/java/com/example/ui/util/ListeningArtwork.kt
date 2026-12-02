@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.drawable.BitmapDrawable
 import coil.imageLoader
 import coil.request.SuccessResult
+import com.example.data.local.MusicDatabase
 import com.example.data.model.MusicTrack
 import com.example.data.remote.resolveNativeSongCover
 import com.example.data.repository.ArtistPhotoRepository
@@ -39,7 +40,8 @@ internal suspend fun loadListeningArtwork(
     url: String,
     size: Int,
     track: MusicTrack? = null,
-    savedCover: String = ""
+    savedCover: String? = null,
+    artist: CatalogArtist? = null
 ): Bitmap? {
     suspend fun decode(source: String, videoFallback: Boolean): Bitmap? {
         if (source.isBlank() && !videoFallback) return null
@@ -47,7 +49,7 @@ internal suspend fun loadListeningArtwork(
             val request = buildOptimizedImageRequest(context, source, size, track,
                 preferStableArtwork = false, allowVideoFallback = videoFallback)
                 .newBuilder().size(size).allowHardware(false).bitmapConfig(Bitmap.Config.ARGB_8888).build()
-            val image = context.imageLoader.execute(request) as? SuccessResult
+            val image = withTimeoutOrNull(2_500L) { context.imageLoader.execute(request) } as? SuccessResult
             (image?.drawable as? BitmapDrawable)?.bitmap
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -56,10 +58,22 @@ internal suspend fun loadListeningArtwork(
         }
     }
 
-    decode(url, false)?.let { return it }
-    if (savedCover != url) decode(savedCover, false)?.let { return it }
-    if (track == null) return null
-    val resolved = listeningCoverUrl(track)
-    if (resolved != null && resolved != url && resolved != savedCover) decode(resolved, false)?.let { return it }
+    val tried = mutableSetOf<String>()
+    suspend fun tryUrl(candidate: String?): Bitmap? =
+        if (!candidate.isNullOrBlank() && tried.add(candidate)) decode(candidate, false) else null
+
+    tryUrl(url)?.let { return it }
+    if (artist != null) tryUrl(listeningArtistPhotoUrl(context, artist, url))?.let { return it }
+    if (track == null || track.id.isBlank()) return null
+    tryUrl(track.coverUrl)?.let { return it }
+    val stored = savedCover ?: try {
+        MusicDatabase.getDatabase(context).musicDao().getTrackById(track.id)?.coverUrl
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        null
+    }
+    tryUrl(stored)?.let { return it }
+    tryUrl(listeningCoverUrl(track))?.let { return it }
     return if (track.id.startsWith("yt_")) decode("", true) else null
 }

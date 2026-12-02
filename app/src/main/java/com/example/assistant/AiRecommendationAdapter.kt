@@ -327,9 +327,8 @@ internal class AiRecommendationAdapter(context: Context, private val store: Conn
             val skips = taste?.second?.skipIds.orEmpty()
             val recent = moodCache.get("$scope|${mood.name}")
                 ?.takeIf { SystemClock.elapsedRealtime() - it.at < AI_RADIO_TTL_MS }?.tracks.orEmpty()
-            val ready = newMoodRadioRecordings(recent, emptyList(), skips).take(8).ifEmpty {
-                listOfNotNull(moodStarters.read(scope)[mood].orEmpty().firstOrNull { it.id !in skips })
-            }
+            val warm = moodStarters.read(scope)[mood].orEmpty()
+            val ready = newMoodRadioRecordings(warm + recent, emptyList(), skips).take(8)
             if (!isCurrent(connection)) return@recover emptyList()
             if (ready.isNotEmpty() || GeminiAssistant.isCoolingDown(connection)) return@recover ready
             val track = currentRequest(connection, 12_000L) {
@@ -353,10 +352,10 @@ internal class AiRecommendationAdapter(context: Context, private val store: Conn
 
     /** Warm playable starters and collect the covers from the same verified mood picks. */
     suspend fun warmMoodStarters(moods: List<MoodRadio>, preferences: AssistantMusicPreferences,
-        fetchMissing: Boolean): Map<MoodRadio, List<String>> {
+        fetchMissing: Boolean, onProgress: suspend (Map<MoodRadio, List<String>>) -> Unit): Map<MoodRadio, List<String>> {
         val connection = store.state.value.assistant
         if (!isCurrent(connection)) return emptyMap()
-        val requested = moods.distinct().let { if (fetchMissing) it.take(3) else it }
+        val requested = moods.distinct().let { if (fetchMissing) it.take(6) else it }
         val scope = moodScope(connection, preferences)
         val now = SystemClock.elapsedRealtime()
         suspend fun availableTracks(): Map<MoodRadio, List<MusicTrack>> {
@@ -377,7 +376,7 @@ internal class AiRecommendationAdapter(context: Context, private val store: Conn
                 }
                 if (missing.isNotEmpty()) {
                     recover<MusicTrack>(connection) {
-                        currentRequest(connection, 33_000L) {
+                        currentRequest(connection, 37_000L) {
                             val input = JSONObject().put("moods", JSONArray(missing.map { mood ->
                                 JSONObject().put("mood_id", mood.name).put("brief", mood.musicBrief)
                                     .put("existing", JSONArray(available.getValue(mood).filter(::publicAssistantRecording)
@@ -388,19 +387,28 @@ internal class AiRecommendationAdapter(context: Context, private val store: Conn
                                     "avoid the existing picks for that mood, use preferred music languages when suitable, " +
                                     "and return the exact mood ID with recording titles and performing artists.",
                                 input, jsonObject("starters" to jsonArray(jsonObject("mood_id" to jsonString(),
-                                    "tracks" to jsonArray(catalogueQuerySchema(), 5)), missing.size)), 2_048)
+                                    "tracks" to jsonArray(catalogueQuerySchema(), 5)), missing.size)), 4_096)
                             val rows = answer.optJSONArray("starters") ?: return@currentRequest emptyList()
                             val groups = (0 until minOf(rows.length(), missing.size)).mapNotNull { index ->
                                 val row = rows.optJSONObject(index) ?: return@mapNotNull null
                                 val mood = MoodRadio.fromId(row.optString("mood_id"))?.takeIf(missing::contains) ?: return@mapNotNull null
                                 mood to decodeCatalogueQueries(row.optJSONArray("tracks"), 5)
                             }.distinctBy { it.first }
-                            val resolved = AssistantCatalogue.homeRecommendations(groups.map { it.second },
-                                preferences.region, preferences.catalogueLanguage, searchBudgetMs = 18_000L)
+                            val initial = groups.map { (mood, _) -> available.getValue(mood) }
+                            val resolved = AssistantCatalogue.moodRecommendations(groups.map { it.second }, initial,
+                                preferences.region, preferences.catalogueLanguage, searchBudgetMs = 18_000L,
+                                onReady = { index, tracks ->
+                                    val mood = groups[index].first
+                                    if (isCurrent(connection)) {
+                                        // Tapping the card can use the warm tracks as soon as the covers appear.
+                                        moodStarters.save(scope, mood, tracks) { isCurrent(connection) }
+                                        onProgress(mapOf(mood to moodAlbumCoverUrls(tracks)))
+                                    }
+                                })
                             groups.zip(resolved).forEach { (group, tracks) ->
-                                if (tracks.isNotEmpty()) {
-                                    val candidates = available.getValue(group.first) + tracks
-                                    moodStarters.save(scope, group.first, moodArtworkStarters(candidates)) { isCurrent(connection) }
+                                if (tracks.isNotEmpty() && tracks != available[group.first] &&
+                                    moodAlbumCoverUrls(tracks).isEmpty()) {
+                                    moodStarters.save(scope, group.first, tracks) { isCurrent(connection) }
                                 }
                             }
                             resolved.flatten()

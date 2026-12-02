@@ -50,6 +50,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -59,6 +60,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
@@ -143,9 +146,9 @@ private fun MoodRadioCard(mood: MoodRadio, covers: List<String>, loading: Boolea
             if (covers.isEmpty()) {
                 Icon(visual.icon, null, Modifier.align(Alignment.Center).size(52.dp), tint = Color.White.copy(alpha = .73f))
             } else {
-                covers.getOrNull(1)?.let { MoodCover(it, 64, Modifier.align(Alignment.Center).offset(x = (-29).dp, y = 4.dp).rotate(-15f), "${tag}_cover_1") }
-                covers.getOrNull(2)?.let { MoodCover(it, 64, Modifier.align(Alignment.Center).offset(x = 31.dp, y = 4.dp).rotate(15f), "${tag}_cover_2") }
-                MoodCover(covers.first(), 77, Modifier.align(Alignment.Center).offset(y = (-2).dp).rotate(5f), "${tag}_cover_0")
+                covers.getOrNull(1)?.let { MoodCover(it, false, Modifier.align(Alignment.Center).offset(x = (-29).dp, y = 4.dp).rotate(-15f), "${tag}_cover_1") }
+                covers.getOrNull(2)?.let { MoodCover(it, false, Modifier.align(Alignment.Center).offset(x = 31.dp, y = 4.dp).rotate(15f), "${tag}_cover_2") }
+                MoodCover(covers.first(), true, Modifier.align(Alignment.Center).offset(y = (-2).dp).rotate(5f), "${tag}_cover_0")
             }
             if (covers.isNotEmpty() || loading) {
                 val emblemShape = if (mood == MoodRadio.LOVE && !loading) MoodHeartShape else MoodEmblemShape
@@ -169,10 +172,19 @@ private fun MoodRadioCard(mood: MoodRadio, covers: List<String>, loading: Boolea
     }
 }
 
+private fun moodCoverSize(lead: Boolean) = if (lead) 77.dp else 64.dp
+
+internal fun moodCoverDecodeSize(density: Density, lead: Boolean): IntSize {
+    val pixels = with(density) { moodCoverSize(lead).roundToPx().coerceAtLeast(1) }
+    return IntSize(pixels, pixels)
+}
+
 @Composable
-private fun MoodCover(url: String, size: Int, modifier: Modifier, tag: String) {
-    AsyncImage(model = rememberOptimizedImageRequest(url, targetSize = 192, requireSquareSongArtwork = true), contentDescription = null,
-        contentScale = ContentScale.Crop, modifier = modifier.size(size.dp).shadow(4.dp, MoodCoverShape)
+private fun MoodCover(url: String, lead: Boolean, modifier: Modifier, tag: String) {
+    val decodeSize = moodCoverDecodeSize(LocalDensity.current, lead)
+    AsyncImage(model = rememberOptimizedImageRequest(url, targetSize = 192, decodeSize = decodeSize,
+        requireSquareSongArtwork = true), contentDescription = null,
+        contentScale = ContentScale.Crop, modifier = modifier.size(moodCoverSize(lead)).shadow(4.dp, MoodCoverShape)
             .clip(MoodCoverShape).background(Color.Black.copy(alpha = .30f))
             .border(1.dp, Color.White.copy(alpha = .24f), MoodCoverShape).testTag(tag))
 }

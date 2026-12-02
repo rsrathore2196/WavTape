@@ -100,7 +100,13 @@ internal fun PulseReplayDialog(
     LaunchedEffect(repository) {
         loading = true
         val startMs = System.currentTimeMillis()
-        val loaded = runCatching { PulseReplayStore.loadOrRefresh(app, repository) }.getOrNull()
+        val loaded = try {
+            PulseReplayStore.load(repository)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
         val elapsed = System.currentTimeMillis() - startMs
         if (elapsed < 950L) delay(950L - elapsed)
         snapshot = loaded
@@ -355,7 +361,7 @@ internal fun PulseReplayStory(
                 when {
                     loading -> PulseReplayLoadingSlide()
                     snapshot == null || !snapshot.hasData || slides.isEmpty() ->
-                        PulseReplayEmptyState(snapshot?.nextUpdateLabel ?: "For this month")
+                        PulseReplayEmptyState(loadFailed = snapshot == null)
                     else -> {
                         AnimatedContent(
                             targetState = slides.getOrNull(activeIndex),
@@ -473,7 +479,7 @@ private fun ReplaySlide(slide: PulseReplaySlide?, snapshot: PulseReplaySnapshot,
 }
 
 @Composable
-private fun PulseReplayEmptyState(updatedLabel: String) {
+private fun PulseReplayEmptyState(loadFailed: Boolean) {
     val palette = currentPulsePalette()
     Column(
         modifier = Modifier
@@ -499,7 +505,7 @@ private fun PulseReplayEmptyState(updatedLabel: String) {
         }
         Spacer(Modifier.height(20.dp))
         Text(
-            text = "Your Pulse Replay is warming up",
+            text = if (loadFailed) "Couldn’t load Pulse Replay" else "No listening this month yet",
             color = Color.White,
             fontSize = 24.sp,
             fontWeight = FontWeight.ExtraBold,
@@ -507,25 +513,11 @@ private fun PulseReplayEmptyState(updatedLabel: String) {
         )
         Spacer(Modifier.height(10.dp))
         Text(
-            text = "Play a few songs in WavTape to unlock your animated listening story. Start listening to build this month’s Replay.",
+            text = if (loadFailed) "Close Replay and try again." else "Play a few songs to build your Replay.",
             color = Color.White.copy(alpha = 0.80f),
             fontSize = 15.sp,
             lineHeight = 22.sp,
             textAlign = TextAlign.Center
         )
-        Spacer(Modifier.height(14.dp))
-        Box(
-            modifier = Modifier
-                .clip(RoundedCornerShape(16.dp))
-                .background(Color.White.copy(alpha = 0.12f))
-                .padding(horizontal = 14.dp, vertical = 7.dp)
-        ) {
-            Text(
-                text = updatedLabel,
-                color = palette.secondaryHighlight,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold
-            )
-        }
     }
 }

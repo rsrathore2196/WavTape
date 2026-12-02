@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -26,6 +27,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -36,14 +38,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
 import com.example.data.model.MusicTrack
 import com.example.data.repository.CatalogArtist
 import com.example.data.repository.ArtistPhotoRepository
 import com.example.ui.util.LocalArtworkRequestsActive
-import com.example.ui.util.listeningCoverUrl
-import com.example.ui.util.listeningArtistPhotoUrl
-import com.example.ui.util.youtubeArtworkAlternatives
+import com.example.ui.util.loadListeningArtwork
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -53,7 +52,6 @@ import com.example.assistant.PulseReplayPeakDay
 import com.example.assistant.PulseReplayPeakHour
 import com.example.assistant.PulseReplaySnapshot
 import com.example.assistant.PulseReplayTrack
-import com.example.ui.util.rememberOptimizedImageRequest
 import kotlinx.coroutines.delay
 import java.time.DayOfWeek
 import java.time.format.TextStyle
@@ -218,7 +216,7 @@ private fun ConfettiBurst(
 
 private data class ConfettiSpec(val angle: Float, val speed: Float, val w: Float, val h: Float, val colorIdx: Int)
 
-/** Slide 0: Cover ("Your 2026 in WavTape" + tilted drifting album collage + bold year pop). */
+/** Slide 0: Cover with a drifting artwork collage and the active month. */
 @Composable
 internal fun CoverReplaySlide(
     snapshot: PulseReplaySnapshot,
@@ -338,13 +336,6 @@ internal fun CoverReplaySlide(
                     text = "Let's look back at what you played.",
                     color = Color.White.copy(alpha = 0.90f),
                     fontSize = if (isCompactHeight) 16.sp else 20.sp,
-                    fontWeight = FontWeight.Medium
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "${snapshot.updatedOnLabel} • ${snapshot.nextUpdateLabel}",
-                    color = Color.White.copy(alpha = 0.60f),
-                    fontSize = 12.sp,
                     fontWeight = FontWeight.Medium
                 )
             }
@@ -889,6 +880,7 @@ internal fun TopArtistRevealSlide(
                     ReplayArtworkThumb(
                         url = winner.imageUrl,
                         artist = replayArtist(winner),
+                        track = replayArtistTrack(winner),
                         size = if (isCompactHeight) 142.dp else 212.dp,
                         circular = true,
                         modifier = Modifier
@@ -980,6 +972,7 @@ internal fun TopArtistsListSlide(
                     ReplayArtworkThumb(
                         url = artist.imageUrl,
                         artist = replayArtist(artist),
+                        track = replayArtistTrack(artist),
                         size = when {
                             isFirst && isCompactHeight -> 48.dp
                             isFirst -> 68.dp
@@ -1005,7 +998,7 @@ internal fun TopArtistsListSlide(
     }
 }
 
-/** Slide 7: Song of the year mystery "?" card wobble -> 3D flip reveal! */
+/** Slide 7: Song of the month mystery "?" card wobble -> 3D flip reveal! */
 @Composable
 internal fun TopSongRevealSlide(
     song: PulseReplayTrack,
@@ -1460,8 +1453,9 @@ internal fun SummaryReplaySlide(
             horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 16.dp)) {
             ReplaySummaryMetric("Minutes listened", String.format(Locale.getDefault(), "%,d", snapshot.totalMinutes),
                 Color.White, compact, Modifier.weight(1f))
-            ReplaySummaryMetric("Top genre", snapshot.topGenres.firstOrNull() ?: "Eclectic",
-                palette.secondaryHighlight, compact, Modifier.weight(1f))
+            snapshot.topGenres.firstOrNull()?.let { genre ->
+                ReplaySummaryMetric("Top genre", genre, palette.secondaryHighlight, compact, Modifier.weight(1f))
+            }
         }
     }
     if (wide) {
@@ -1488,7 +1482,7 @@ private fun ReplaySummaryHero(month: String, artwork: String, artist: PulseRepla
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 18.dp)) {
         ReplayArtworkThumb(artwork, if (wide) 56.dp else if (compact) 74.dp else 112.dp, circular = true,
-            track = song?.let(::replayTrack), artist = artist?.let(::replayArtist),
+            track = song?.let(::replayTrack) ?: artist?.let(::replayArtistTrack), artist = artist?.let(::replayArtist),
             modifier = Modifier.border(2.dp, palette.primaryHighlight.copy(alpha = .55f), CircleShape))
         Column(Modifier.weight(1f)) {
             Text("Your", color = Color.White, fontSize = if (compact) 27.sp else 42.sp,
@@ -1534,6 +1528,10 @@ private fun replayArtist(artist: PulseReplayArtist) = ArtistPhotoRepository.cach
     it.copy(id = artist.artistId.ifBlank { it.id })
 }
 
+private fun replayArtistTrack(artist: PulseReplayArtist) =
+    MusicTrack(artist.artworkTrackId, "", artist.name, "", 0, "", "")
+        .takeIf { it.id.isNotBlank() }
+
 @Composable
 private fun ReplayArtworkThumb(
     url: String,
@@ -1562,28 +1560,17 @@ private fun ReplayArtworkThumb(
 }
 
 @Composable
-private fun ReplayArtworkImage(url: String, targetSize: Int, track: MusicTrack? = null, artist: CatalogArtist? = null) {
+internal fun ReplayArtworkImage(url: String, targetSize: Int, track: MusicTrack? = null, artist: CatalogArtist? = null) {
     val context = LocalContext.current
     val active = LocalArtworkRequestsActive.current
-    var failed by remember(url, track?.id, artist?.id) { mutableStateOf(false) }
-    var replacement by remember(url, track?.id, artist?.id) { mutableStateOf<String?>(null) }
-    LaunchedEffect(active, url, track, artist, failed) {
-        if (!active || (!failed && url.isNotBlank())) return@LaunchedEffect
-        val portrait = artist?.let { listeningArtistPhotoUrl(context, it, url.takeIf { failed }.orEmpty()) }
-        replacement = portrait?.takeUnless { it == url }
-            ?: track?.takeIf { it.id.isNotBlank() }?.let {
-                listeningCoverUrl(it)?.takeUnless { cover -> cover == url }
-                    ?: youtubeArtworkAlternatives(it.id, emptyList()).firstOrNull { cover -> cover != url }
-            }
-    }
-    val image = replacement ?: url
-    if (image.isNotBlank()) {
-        AsyncImage(
-            model = rememberOptimizedImageRequest(image, targetSize = targetSize, track = track),
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            onError = { failed = true },
-            modifier = Modifier.fillMaxSize()
-        )
+    key(url, targetSize, track, artist, active) {
+        val image by produceState<android.graphics.Bitmap?>(null, context) {
+            if (active) value = loadListeningArtwork(context, url, targetSize, track, artist = artist)
+        }
+        val artwork = remember(image) { image?.asImageBitmap() }
+        if (artwork != null) {
+            Image(artwork, contentDescription = null, contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize().testTag("pulse_replay_loaded_artwork"))
+        }
     }
 }

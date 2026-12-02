@@ -218,15 +218,19 @@ internal class PersonalRecommendations private constructor(context: Context) {
         if (identity == identity() && language == AppLanguage.catalogTag) tracks else emptyList()
     }
 
-    suspend fun warmMoodStarters(moods: List<MoodRadio>, profile: UserProfile, fetchMissing: Boolean) = withContext(AppDispatchers.Io) {
+    suspend fun warmMoodStarters(moods: List<MoodRadio>, profile: UserProfile, fetchMissing: Boolean,
+        onProgress: suspend (Map<MoodRadio, List<String>>) -> Unit) = withContext(AppDispatchers.Io) {
         val identity = identity()
         if (!isAiIdentity(identity)) return@withContext emptyMap()
         val language = AppLanguage.catalogTag
         val preferences = com.example.assistant.AssistantMusicPreferences.from(profile, language)
-        val artwork = if (fetchMissing) DiscoveryRequestCoordinator.withPriority(kotlinx.coroutines.flow.MutableStateFlow(false)) {
-            ai.warmMoodStarters(moods, preferences, fetchMissing = true)
-        } else ai.warmMoodStarters(moods, preferences, fetchMissing = false)
-        if (identity == identity() && language == AppLanguage.catalogTag) artwork else emptyMap()
+        fun current() = identity == identity() && language == AppLanguage.catalogTag
+        val artwork = if (fetchMissing) DiscoveryRequestCoordinator.withPriority(
+            kotlinx.coroutines.flow.MutableStateFlow(false), awaitFrameQuiet = false
+        ) {
+            ai.warmMoodStarters(moods, preferences, fetchMissing = true) { if (current()) onProgress(it) }
+        } else ai.warmMoodStarters(moods, preferences, fetchMissing = false, onProgress = onProgress)
+        if (current()) artwork else emptyMap()
     }
 
     suspend fun moodRadio(mood: MoodRadio, queued: List<MusicTrack>, excluded: Set<String>, limit: Int,

@@ -167,6 +167,7 @@ internal fun LibraryScreen(
     onPrepareDownloads: (suspend (OfflineDownloads) -> Boolean)? = null,
     pulseProfile: kotlinx.coroutines.flow.StateFlow<com.example.data.local.UserProfile>? = null,
     pulseVisible: Boolean = true,
+    pulseDockHeightPx: androidx.compose.runtime.State<Int>? = null,
     onPlayPulse: (MusicTrack, List<MusicTrack>) -> Unit = onTrackClick,
     onSavePulsePlaylist: (suspend (String, String, List<MusicTrack>) -> Long)? = null
 ) {
@@ -183,7 +184,8 @@ internal fun LibraryScreen(
     val context = LocalContext.current
     var preparingDownloads by remember { mutableStateOf(false) }
     if (pulseOpen && onSavePulsePlaylist != null) {
-        AiPulseRoute(period, pulseVisible, pulseProfile, onPlayPulse, onSavePulsePlaylist, onClose = { pulseOpen = false })
+        AiPulseRoute(period, pulseVisible, pulseProfile, onPlayPulse, onSavePulsePlaylist,
+            onClose = { pulseOpen = false }, dockHeightPx = pulseDockHeightPx)
         return
     }
     if (downloadsOpen) {

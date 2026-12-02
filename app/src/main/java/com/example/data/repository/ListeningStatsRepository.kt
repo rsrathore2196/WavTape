@@ -390,7 +390,8 @@ class ListeningStatsRepository internal constructor(context: Context, suppliedDa
             val daily = dao.dailySongs(start, end)
             val songs = monthlySongs.ifEmpty { daily }
             val artists = monthlyArtists.ifEmpty { dao.range("artist", 10, start, end) }
-            val occurrences = database.listeningEventDao().getPulseOccurrences(startMs, endMs, limit = 2000)
+            // This query is already bounded by the calendar month. Keep every occurrence in that range.
+            val occurrences = database.listeningEventDao().getPulseOccurrences(startMs, endMs, limit = -1)
             val trackIds = (songs.map { it.trackId } + daily.map { it.trackId } + occurrences.map { it.trackId })
                 .filter { it.isNotBlank() }
                 .distinct()
@@ -399,7 +400,6 @@ class ListeningStatsRepository internal constructor(context: Context, suppliedDa
                 trackIds.chunked(200).flatMap { database.musicDao().getTracksByIds(it) }
             }
             PulseReplayRaw(
-                year = month.year,
                 songs = songs,
                 artists = artists,
                 dailySongs = daily,
@@ -495,7 +495,6 @@ internal data class PulseHistory(val period: ListeningPeriod, val selected: Puls
 internal data class PulseDiscoveryHistory(val songs: List<ListeningTotal>, val lastDays: Map<String, String>,
     val likes: List<com.example.data.model.MusicTrack>, val occurrences: List<ListeningEventEntity>)
 internal data class PulseReplayRaw(
-    val year: Int,
     val songs: List<ListeningTotal>,
     val artists: List<ListeningTotal>,
     val dailySongs: List<ListeningTotal>,

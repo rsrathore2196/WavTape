@@ -105,6 +105,25 @@ class AiRecommendationPolicyTest {
         assertEquals(3, moodAlbumCoverUrls(moodArtworkStarters(candidates)).size)
     }
 
+    @Test fun moodCoverWarmupPublishesThreeVerifiedCoversWhileASlowerMoodIsStillLoading() = runTest {
+        val tracks = (0..8).map { index ->
+            numberedSong(index).copy(coverUrl = "https://lh3.googleusercontent.com/cover-${index}=w240-h240")
+        }
+        val groups = tracks.chunked(3).map { group -> group.map { CatalogueQuery(it.title, it.artist) } }
+        val byQuery = tracks.associateBy { "${it.title} ${it.artist}" }
+        val progress = mutableListOf<Pair<Int, Int>>()
+        val result = AssistantCatalogue.moodRecommendations(groups, List(groups.size) { emptyList() }, "US", "en",
+            searchBudgetMs = 3_000L, onReady = { mood, picks -> progress += mood to moodAlbumCoverUrls(picks).size }
+        ) { query, _, _ ->
+            val track = byQuery.getValue(query)
+            delay(if (track in tracks.subList(3, 6)) 2_500L else 30L)
+            listOf(track)
+        }
+        assertTrue(progress.indexOf(0 to 3) in 0 until progress.indexOfFirst { it.first == 1 })
+        assertEquals(3, moodAlbumCoverUrls(result[0]).size)
+        assertEquals(3, moodAlbumCoverUrls(result[2]).size)
+    }
+
     @Test fun moodStartersRestoreAcrossProcessAndExpireWithinTheirProfileScope() = runTest {
         val track = song("yt_abcdefghijk", "Quiet Night", "Example Artist").copy(audioUrl = "https://example.test/signed")
         val root = directory.newFolder("starters")

@@ -51,7 +51,7 @@ internal fun listeningStatsPosterText(request: ListeningStatsImageRequest, name:
         summary.plays.toString() + " Plays · " + summary.songCount + " songs · " + summary.artistCount + " artists")
 }
 
-/** Explicit, bounded export work only. No startup work, catalog searches or extra image cache. */
+/** Explicit, bounded export work using the app’s artwork cache. */
 internal object ListeningStatsImage {
     private val regular by lazy { Typeface.create("sans-serif", Typeface.NORMAL) }
     private val bold by lazy { Typeface.create("sans-serif", Typeface.BOLD) }
@@ -97,7 +97,7 @@ internal object ListeningStatsImage {
         val images = ConcurrentHashMap<String, Bitmap>()
         val songs = request.summary.songs.take(5)
         val artists = request.summary.artists.take(5)
-        val trackIds = songs.map { it.trackId }.filter(String::isNotBlank).distinct()
+        val trackIds = (songs + artists).map { it.trackId }.filter(String::isNotBlank).distinct()
         val savedCovers = if (trackIds.isEmpty()) emptyMap() else try {
             MusicDatabase.getDatabase(context).musicDao().getTracksByIds(trackIds).associate { it.id to it.coverUrl }
         } catch (cancelled: CancellationException) {
@@ -105,24 +105,25 @@ internal object ListeningStatsImage {
         } catch (_: Exception) {
             emptyMap()
         }
-        val permits = Semaphore(4)
+        val songPermits = Semaphore(3)
+        val portraitPermits = Semaphore(2)
         // Spend the shared budget on both the top-ranked songs and portraits first.
         withTimeoutOrNull(12_000L) {
             coroutineScope {
                 for (index in 0 until maxOf(songs.size, artists.size)) {
                     songs.getOrNull(index)?.let { row -> launch {
-                        permits.withPermit {
+                        songPermits.withPermit {
                             loadListeningArtwork(context, row.coverUrl, 240, row.track(), savedCovers[row.trackId].orEmpty())
                                 ?.let { images["song:" + row.identity] = it }
                         }
                     } }
                     artists.getOrNull(index)?.let { row -> launch {
-                        permits.withPermit {
+                        portraitPermits.withPermit {
                             val cached = ArtistPhotoRepository.cachedArtist(row.artist)
                             val artist = if (cached.id.isBlank() && row.artistId.startsWith("UC")) cached.copy(id = row.artistId) else cached
                             val initial = ArtistPhotoRepository.initialPhoto(artist).orEmpty()
-                            val photo = loadListeningArtwork(context, initial, 240)
-                                ?: loadListeningArtwork(context, listeningArtistPhotoUrl(context, artist, initial).orEmpty(), 240)
+                            val photo = loadListeningArtwork(context, initial, 240, row.track(),
+                                savedCovers[row.trackId].orEmpty(), artist)
                             photo?.let { images["artist:" + row.identity] = it }
                         }
                     } }
