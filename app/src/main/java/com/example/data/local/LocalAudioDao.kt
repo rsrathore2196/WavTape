@@ -48,7 +48,9 @@ internal data class LocalAudioEntry(
     @ColumnInfo(defaultValue = "''") val contentDigest: String = "",
     @ColumnInfo(defaultValue = "0") val embeddedArtwork: Boolean = false,
     @ColumnInfo(defaultValue = "0") val digestRetryAfter: Long = 0,
-    @ColumnInfo(defaultValue = "''") val relocationFrom: String = ""
+    @ColumnInfo(defaultValue = "''") val relocationFrom: String = "",
+    @ColumnInfo(defaultValue = "0") val digestRetryCount: Int = 0,
+    @ColumnInfo(defaultValue = "0") val relocationExpiresAt: Long = 0
 ) {
     fun track() = MusicTrack(id, title, artist, album, durationMs, artwork, uri, bitrateKbps = bitrate / 1000,
         qualityBadge = codec, genre = genre, year = year.takeIf { it > 0 }?.toString().orEmpty(),
@@ -144,15 +146,34 @@ internal interface LocalAudioDao {
     """)
     suspend fun digestWork(scopes: List<String>, now: Long, limit: Int): List<LocalAudioEntry>
     @Query("""
-        SELECT EXISTS(SELECT 1 FROM local_audio WHERE fingerprint = :fingerprint AND contentDigest = ''
-            AND digestRetryAfter = 0 AND EXISTS (SELECT 1 FROM local_audio_locations AS location
-                WHERE location.trackId = local_audio.id AND location.state = 0 AND location.scope IN (:scopes)))
+        SELECT MIN(digestRetryAfter) FROM local_audio WHERE contentDigest = '' AND EXISTS (
+            SELECT 1 FROM local_audio_locations AS location WHERE location.trackId = local_audio.id
+                AND location.state = 0 AND location.scope IN (:scopes))
     """)
-    suspend fun unresolvedDigestPeer(fingerprint: String, scopes: List<String>): Boolean
-    @Query("UPDATE local_audio SET contentDigest = :digest, digestRetryAfter = :retryAfter WHERE id = :id")
-    suspend fun saveDigest(id: String, digest: String, retryAfter: Long)
-    @Query("UPDATE local_audio SET relocationFrom = '' WHERE relocationFrom = :id")
+    suspend fun nextDigest(scopes: List<String>): Long?
+    @Query("""
+        UPDATE local_audio SET digestRetryAfter = 0, digestRetryCount = 0 WHERE digestRetryAfter > 0 AND EXISTS (
+            SELECT 1 FROM local_audio_locations AS location WHERE location.trackId = local_audio.id
+                AND location.scope IN (:scopes))
+    """)
+    suspend fun resetDigestRetries(scopes: List<String>)
+    @Query("""
+        SELECT EXISTS(SELECT 1 FROM local_audio WHERE fingerprint = :fingerprint AND contentDigest = ''
+            AND EXISTS (SELECT 1 FROM local_audio_locations AS location
+                WHERE location.trackId = local_audio.id AND location.state != 5))
+    """)
+    suspend fun unresolvedDigestPeer(fingerprint: String): Boolean
+    @Query("UPDATE local_audio SET contentDigest = :digest, digestRetryAfter = :retryAfter, digestRetryCount = :retryCount WHERE id = :id")
+    suspend fun saveDigest(id: String, digest: String, retryAfter: Long, retryCount: Int)
+    @Query("UPDATE local_audio SET relocationFrom = '', relocationExpiresAt = 0 WHERE relocationFrom = :id")
     suspend fun releaseMoveCandidates(id: String)
+    @Query("SELECT MIN(relocationExpiresAt) FROM local_audio WHERE relocationFrom != ''")
+    suspend fun nextMoveExpiry(): Long?
+    @Query("""
+        UPDATE local_audio SET relocationFrom = '', relocationExpiresAt = 0 WHERE relocationFrom IN (
+            SELECT relocationFrom FROM local_audio WHERE relocationFrom != '' AND relocationExpiresAt <= :now)
+    """)
+    suspend fun expireMoveCandidates(now: Long): Int
     @Query("SELECT DISTINCT relocationFrom FROM local_audio WHERE relocationFrom != ''")
     suspend fun pendingMoves(): List<String>
     @Query("UPDATE local_audio_locations SET trackId = :toId WHERE trackId = :fromId")

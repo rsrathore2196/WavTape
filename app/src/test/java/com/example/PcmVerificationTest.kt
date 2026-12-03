@@ -24,6 +24,18 @@ class PcmVerificationTest {
 
     @After fun reset() { AudioSignalPath.reset() }
 
+    @Test fun earlierReducedPrecisionRemainsVisibleAfterExactOutputAndSamePeriodSeek() {
+        val exact = verifiedPath().copy(pcmPrecisionLost = true)
+        assertFalse(exact.sourcePrecisionReduced)
+        assertFalse(exact.bitPerfect)
+        assertEquals(PcmVerification.PRECISION_REDUCED, exact.pcmVerification)
+        AudioSignalPath.update { exact }
+        AudioSignalPath.selectOutputPeriod(exact.outputPeriod, discontinuity = true)
+        assertEquals(PcmVerification.PRECISION_REDUCED, AudioSignalPath.state.value.pcmVerification)
+        AudioSignalPath.selectOutputPeriod("next-period", discontinuity = false)
+        assertFalse(AudioSignalPath.state.value.pcmPrecisionLost)
+    }
+
     @Test fun verifiedOutputNeedsAcceptedExactPcmAndLiveRouteAndNoOtherProcessing() {
         val verified = verifiedPath()
         assertEquals(PcmVerification.ANDROID_VERIFIED, verified.pcmVerification)

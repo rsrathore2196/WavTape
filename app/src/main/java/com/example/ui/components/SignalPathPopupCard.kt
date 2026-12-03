@@ -241,6 +241,7 @@ fun SignalPathPopupCard(state: SignalPathState, modifier: Modifier = Modifier, o
             dsdPath == DsdPlaybackPath.CONVERTED -> "DSD → PCM"
             !outputKnown || state.decoderEncoding == C.ENCODING_INVALID -> "—"
             state.sourcePrecisionReduced -> "Precision reduction • ${encoding(state.decoderEncoding)} → ${encoding(state.outputEncoding)}"
+            state.pcmPrecisionLost -> "Earlier PCM was reduced • ${encoding(state.decoderEncoding)} → ${encoding(state.outputEncoding)} now"
             state.decoderEncoding == state.outputEncoding -> "None"
             state.submittedPcm?.matches(state) == true && state.decoderEncoding == C.ENCODING_PCM_FLOAT &&
                 state.outputEncoding == C.ENCODING_PCM_24BIT -> "Exact 24-bit packing"

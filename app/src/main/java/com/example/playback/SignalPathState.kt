@@ -131,7 +131,8 @@ data class SignalPathState(
     internal val submittedDsd: SubmittedDsd? = null,
     internal val dsdPhysicalEvidence: PhysicalDsdEvidence? = null,
     internal val dsdTransportFormat: String? = null,
-    internal val nativeContinuityLost: Boolean = false
+    internal val nativeContinuityLost: Boolean = false,
+    internal val pcmPrecisionLost: Boolean = false
 ) {
     internal val pcmIdentity: PcmPlaybackIdentity? get() = outputPeriod?.takeIf { trackId.isNotBlank() }?.let {
         PcmPlaybackIdentity(it, trackId, streamUri, pcmGeneration)
@@ -184,7 +185,8 @@ object AudioSignalPath {
     internal fun selectOutputPeriod(period: Any?, discontinuity: Boolean) = update { old ->
         if (old.outputPeriod == period && !discontinuity) old else old.copy(outputPeriod = period,
             pcmGeneration = old.pcmGeneration + 1, submittedPcm = null, pcmVerificationFailed = false, physicalEvidence = null,
-            submittedDsd = null, dsdPhysicalEvidence = null, nativeContinuityLost = old.nativeContinuityLost && old.outputPeriod == period)
+            submittedDsd = null, dsdPhysicalEvidence = null, nativeContinuityLost = old.nativeContinuityLost && old.outputPeriod == period,
+            pcmPrecisionLost = old.pcmPrecisionLost && old.outputPeriod == period)
     }
     internal fun source(id: String, provider: String, sourceId: String = "", originalSourceId: String = "", uri: String = "", originalUri: String = "", originalPolicyKey: String = "") = update { old ->
         if (old.trackId == id && old.streamUri == uri) {
@@ -201,7 +203,8 @@ object AudioSignalPath {
             streamUri = uri, quality = StreamQualityBadge(), glitches = 0, enhancerPolicyKey = originalPolicyKey,
             sourceChannels = 0, decoderName = "", pcmGeneration = old.pcmGeneration + 1,
             submittedPcm = null, pcmVerificationFailed = false, physicalEvidence = null,
-            dsdPath = null, dsdRateHz = 0, dsdTransportFormat = null, submittedDsd = null, dsdPhysicalEvidence = null, nativeContinuityLost = false)
+            dsdPath = null, dsdRateHz = 0, dsdTransportFormat = null, submittedDsd = null, dsdPhysicalEvidence = null, nativeContinuityLost = false,
+            pcmPrecisionLost = old.trackId == id && old.pcmPrecisionLost)
     }
     internal fun format(id: String, value: Format, bitrate: Int) = update { old ->
         if (old.trackId != id) old else old.copy(quality = StreamQualityBadge.from(value, bitrate), sourceChannels = value.channelCount.coerceAtLeast(0))
@@ -226,7 +229,8 @@ object AudioSignalPath {
             submittedDsd = old.submittedDsd.takeIf { sameSource },
             dsdPhysicalEvidence = old.dsdPhysicalEvidence.takeIf { sameSource },
             dsdTransportFormat = old.dsdTransportFormat.takeIf { sameSource },
-            nativeContinuityLost = sameSource && old.nativeContinuityLost)
+            nativeContinuityLost = sameSource && old.nativeContinuityLost,
+            pcmPrecisionLost = old.trackId == id && old.pcmPrecisionLost)
     }
     internal fun sourceRequest(id: String, pending: Boolean, owner: String = "", upgrading: Boolean = false) = update { old ->
         if (old.trackId == id && (pending || owner.isBlank() || old.sourceTransitionOwner == owner))

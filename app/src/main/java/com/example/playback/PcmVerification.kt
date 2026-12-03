@@ -86,7 +86,7 @@ internal fun SignalPathState.verifyPcm(): PcmVerification {
         return if (bitPerfectRequested) PcmVerification.NEGOTIATING else PcmVerification.UNAVAILABLE
     }
     if (dacLimited) return PcmVerification.DAC_LIMITED
-    if (sourcePrecisionReduced) return PcmVerification.PRECISION_REDUCED
+    if (sourcePrecisionReduced || pcmPrecisionLost) return PcmVerification.PRECISION_REDUCED
     if (appVolume == 1f && !dspActive && !skipSilenceActive && !spatialActive && !eqActive &&
         !appResampling && playbackSpeed == 1f && pitch == 1f && submittedPcm?.matches(this) == true &&
         outputEncoding != C.ENCODING_INVALID) {

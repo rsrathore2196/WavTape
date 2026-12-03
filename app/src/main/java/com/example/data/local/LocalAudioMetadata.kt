@@ -242,36 +242,49 @@ internal object LocalAudioMetadata {
     }.getOrDefault(false)
 
     /** One full streaming read, regardless of recording size. Never use a sampled hash as proof. */
-    suspend fun contentDigest(context: Context, uri: Uri, expectedSize: Long): String = coroutineScope {
+    suspend fun contentDigest(context: Context, uri: Uri, expectedSize: Long,
+        progress: (paused: Boolean) -> Unit, checkpoint: suspend () -> Unit): String = coroutineScope {
         val signal = CancellationSignal()
         val reader = async(AppDispatchers.Io) {
-            runInterruptible {
-                context.contentResolver.openTypedAssetFileDescriptor(uri, "*/*", null, signal)?.use { asset ->
-                    val length = asset.length
-                    if (expectedSize > 0 && length >= 0 && expectedSize != length) return@use ""
-                    asset.createInputStream().use read@{ input ->
-                        fun stamp() = runCatching { android.system.Os.fstat(asset.fileDescriptor) }.getOrNull()
-                        val before = stamp()
-                        val digest = MessageDigest.getInstance("SHA-256")
-                        val buffer = ByteArray(128 * 1024)
-                        var total = 0L
-                        val expected = expectedSize.takeIf { it > 0 } ?: length
-                        while (true) {
-                            signal.throwIfCanceled()
-                            if (Thread.currentThread().isInterrupted) throw InterruptedException()
-                            val count = input.read(buffer)
-                            if (count < 0) break
-                            if (count == 0) return@read ""
-                            total += count
-                            if (expected >= 0 && total > expected) return@read ""
-                            digest.update(buffer, 0, count)
+            var descriptor: android.content.res.AssetFileDescriptor? = null
+            try {
+                runInterruptible { descriptor = context.contentResolver.openTypedAssetFileDescriptor(uri, "*/*", null, signal) }
+                val asset = descriptor ?: return@async ""
+                val length = asset.length
+                if (expectedSize > 0 && length >= 0 && expectedSize != length) return@async ""
+                asset.createInputStream().use { input ->
+                    fun stamp() = runCatching { android.system.Os.fstat(asset.fileDescriptor) }.getOrNull()
+                    val before = stamp()
+                    val digest = MessageDigest.getInstance("SHA-256")
+                    val buffer = ByteArray(128 * 1024)
+                    var total = 0L
+                    val expected = expectedSize.takeIf { it > 0 } ?: length
+                    var nextCheckpoint = 4L * 1024 * 1024
+                    progress(false)
+                    while (true) {
+                        val count = runInterruptible { input.read(buffer) }
+                        progress(false)
+                        if (count < 0) break
+                        if (count == 0) return@async ""
+                        total += count
+                        if (expected >= 0 && total > expected) return@async ""
+                        digest.update(buffer, 0, count)
+                        if (total >= nextCheckpoint) {
+                            progress(true)
+                            checkpoint()
+                            progress(false)
+                            nextCheckpoint = total + 4L * 1024 * 1024
                         }
-                        val after = stamp()
-                        if (before != null && after != null && (before.st_size != after.st_size ||
-                            before.st_mtime != after.st_mtime || before.st_ctime != after.st_ctime)) return@read ""
-                        if (total > 0 && (expected < 0 || expected == total)) hex(digest.digest()) else ""
                     }
-                }.orEmpty()
+                    val after = stamp()
+                    if ((before == null) != (after == null)) return@async ""
+                    if (before != null && after != null && (before.st_dev != after.st_dev || before.st_ino != after.st_ino ||
+                        before.st_size != after.st_size || before.st_mtime != after.st_mtime || before.st_ctime != after.st_ctime ||
+                        Build.VERSION.SDK_INT >= 27 && (before.st_mtim != after.st_mtim || before.st_ctim != after.st_ctim))) return@async ""
+                    if (total > 0 && (expected < 0 || expected == total)) hex(digest.digest()) else ""
+                }
+            } finally {
+                descriptor?.close()
             }
         }
         try { reader.await() } finally { if (!reader.isCompleted) signal.cancel() }

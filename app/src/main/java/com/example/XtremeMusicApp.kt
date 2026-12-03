@@ -56,7 +56,7 @@ class XtremeMusicApp : Application(), ImageLoaderFactory, androidx.work.Configur
         }
     }
 
-    val playbackManager: PlaybackManager by lazy {
+    private val playbackManagerDelegate = lazy {
         PlaybackManager(this, repository).also {
             val player = it
             startupScope.launch {
@@ -65,6 +65,9 @@ class XtremeMusicApp : Application(), ImageLoaderFactory, androidx.work.Configur
             }
         }
     }
+    val playbackManager: PlaybackManager by playbackManagerDelegate
+    internal fun localDigestPlaybackActive(): Boolean = playbackManagerDelegate.isInitialized() &&
+        playbackManager.uiState.value.let { it.isPlaying || it.isLoading }
 
     private val asynchronousImageLoader by lazy {
         com.example.ui.util.AsyncImageLoader(this, ::createImageLoader)

@@ -11,6 +11,7 @@ import android.database.MatrixCursor
 import android.net.Uri
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
+import android.os.PowerManager
 import android.provider.MediaStore
 import androidx.room.Room
 import androidx.media3.common.MediaItem
@@ -33,7 +34,17 @@ import com.example.data.repository.StreamResolver
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -45,6 +56,93 @@ import org.robolectric.shadows.ShadowContentResolver
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33], application = Application::class)
 class LocalMusicCatalogTest {
+    @Test fun retriesAndExpiresPendingMovesAfterRestartWithoutCatalogueEvents() = runBlocking {
+        val app: Application = ApplicationProvider.getApplicationContext()
+        shadowOf(app).grantPermissions(Manifest.permission.READ_MEDIA_AUDIO)
+        val file = File(app.cacheDir, "digest.wav").apply { writeBytes(pcmWave()) }
+        val opens = AtomicInteger(0)
+        val provider = object : ContentProvider() {
+            override fun onCreate() = true
+            override fun getType(uri: Uri) = "audio/wav"
+            override fun query(uri: Uri, projection: Array<out String>?, selection: String?, selectionArgs: Array<out String>?,
+                sortOrder: String?) = MatrixCursor(projection ?: emptyArray())
+            override fun openTypedAssetFile(uri: Uri, mimeTypeFilter: String, opts: Bundle?): AssetFileDescriptor {
+                if (uri.lastPathSegment == "2") {
+                    opens.incrementAndGet()
+                    throw java.io.FileNotFoundException()
+                }
+                return AssetFileDescriptor(ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY), 0, file.length())
+            }
+            override fun insert(uri: Uri, values: ContentValues?) = null
+            override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?) = 0
+            override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?) = 0
+        }
+        provider.attachInfo(app, ProviderInfo().apply { authority = MediaStore.AUTHORITY })
+        ShadowContentResolver.registerProviderInternal(MediaStore.AUTHORITY, provider)
+        val volume = MediaStore.getExternalVolumeNames(app).minOrNull() ?: "external"
+        val scope = "media:$volume"
+        fun uri(id: Int) = Uri.withAppendedPath(MediaStore.Files.getContentUri(volume), id.toString())
+        val firstJob = SupervisorJob()
+        val restoredJob = SupervisorJob()
+        val dbName = "digest_restart_test.db"
+        app.deleteDatabase(dbName)
+        fun openDatabase() = Room.databaseBuilder(app, MusicDatabase::class.java, dbName).build()
+        var database = openDatabase()
+        var dao = database.localAudioDao()
+        val start = System.currentTimeMillis()
+        val pendingExpiry = start + 18_000L
+        try {
+            val pending = requireNotNull(LocalAudioMetadata.read(app, LocalAudioMetadata.Candidate(uri(1), "Retry.wav", "Music",
+                file.length(), 1, scope = scope), 0)).copy(uri = uri(2).toString(), relocationFrom = "old",
+                    relocationExpiresAt = pendingExpiry, fingerprint = "pending")
+            val healthy = pending.copy(id = "healthy", uri = uri(3).toString(), title = "Healthy", searchText = "healthy", relocationFrom = "",
+                relocationExpiresAt = 0, fingerprint = "independent")
+            val old = pending.copy(id = "old", uri = uri(4).toString(), relocationFrom = "", relocationExpiresAt = 0,
+                contentDigest = "a".repeat(64))
+            dao.save(listOf(pending, healthy, old))
+            dao.saveLocations(listOf(pending, healthy, old).map { row ->
+                LocalAudioLocation(row.uri, row.id, scope, 0,
+                    if (row.id == old.id) LocalFileState.DELETED.code else LocalFileState.READY.code, 0)
+            })
+            val power = shadowOf(app.getSystemService(PowerManager::class.java))
+            power.setIsPowerSaveMode(true)
+            val catalog = LocalMusicCatalog(app, database, scope = CoroutineScope(firstJob + Dispatchers.IO))
+            suspend fun entry(id: String) = dao.byId(listOf(id)).single()
+            suspend fun waitUntil(condition: suspend () -> Boolean) = withTimeout(8_000L) {
+                while (!condition()) delay(25L)
+            }
+            waitUntil { entry(pending.id).digestRetryCount == 1 }
+            assertTrue(entry(healthy.id).contentDigest.isEmpty())
+            power.setIsPowerSaveMode(false)
+            waitUntil { entry(healthy.id).contentDigest.length == 64 }
+            val retryAt = entry(pending.id).digestRetryAfter
+            assertTrue(retryAt >= start + 15_000L)
+            assertEquals(1, opens.get())
+            assertTrue(catalog.tracks("Retry", "", "", "Title", 10, 0).isEmpty())
+            firstJob.cancelAndJoin()
+            database.close()
+            database = openDatabase()
+            dao = database.localAudioDao()
+
+            // Start just before the stored deadline and provide no refresh signal.
+            val offset = retryAt - System.currentTimeMillis() - 250L
+            val restored = LocalMusicCatalog(app, database, now = { System.currentTimeMillis() + offset },
+                scope = CoroutineScope(restoredJob + Dispatchers.IO))
+            waitUntil { entry(pending.id).digestRetryCount == 2 }
+            assertTrue(entry(pending.id).digestRetryAfter >= retryAt + 30_000L)
+            assertEquals(2, opens.get())
+            waitUntil { restored.tracks("Retry", "", "", "Title", 10, 0).isNotEmpty() }
+            assertEquals(pending.id, restored.tracks("Retry", "", "", "Title", 10, 0).single().id)
+            assertEquals("a".repeat(64), entry(old.id).contentDigest)
+            assertTrue(file.isFile)
+        } finally {
+            firstJob.cancelAndJoin()
+            restoredJob.cancelAndJoin()
+            database.close()
+            app.deleteDatabase(dbName)
+        }
+    }
+
     @Test fun paginatesAndRescansAuthorizedMetadataWithoutChangingSavedTrackIdentity() = runBlocking {
         val app: Application = ApplicationProvider.getApplicationContext()
         shadowOf(app).grantPermissions(Manifest.permission.READ_MEDIA_AUDIO)
@@ -127,6 +225,18 @@ class LocalMusicCatalogTest {
         }
         provider.attachInfo(app, ProviderInfo().apply { authority = MediaStore.AUTHORITY })
         ShadowContentResolver.registerProviderInternal(MediaStore.AUTHORITY, provider)
+        val volume = MediaStore.getExternalVolumeNames(app).minOrNull() ?: "external"
+        val movingUri = Uri.withAppendedPath(MediaStore.Files.getContentUri(volume), "129")
+        val reachedCheckpoint = CompletableDeferred<Unit>()
+        val interruptedDigest = launch(Dispatchers.IO) {
+            LocalAudioMetadata.contentDigest(app, movingUri, moving.length(), progress = {}) {
+                reachedCheckpoint.complete(Unit)
+                awaitCancellation()
+            }
+        }
+        withTimeout(8_000L) { reachedCheckpoint.await() }
+        interruptedDigest.cancelAndJoin()
+        assertTrue(moving.isFile)
         val database = Room.inMemoryDatabaseBuilder(app, MusicDatabase::class.java).build()
         try {
             val catalog = LocalMusicCatalog(app, database)

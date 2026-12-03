@@ -193,13 +193,20 @@ class BitPerfectAudioSink private constructor(
         publishSignal { it.copy(submittedPcm = null, pcmVerificationFailed = pcmVerificationFailed, physicalEvidence = null) }
     }
 
-    private fun recordPcmSubmission(encoding: Int) {
-        if (!observation.reportSignalPath || pcmVerificationFailed) return
+    private fun recordPcmSubmission(encoding: Int, validBits: Int = 0, allowEvidence: Boolean = true) {
+        if (!observation.reportSignalPath) return
         val sourceInfo = configuredSourceInfo ?: return
-        if (configuredNativeBits == 0 || !identityChannelMap) return
         val period = adaptivePeriod ?: return
         val path = AudioSignalPath.state.value
         if (path.outputPeriod != period) return
+        if (sourceInfo.verified && sourceInfo.lossless && sourceInfo.bitDepth > 0 && !path.pcmPrecisionLost &&
+            (BitPerfectPcm.precisionBits(format.pcmEncoding) in 1 until sourceInfo.bitDepth ||
+                BitPerfectPcm.precisionBits(encoding) in 1 until sourceInfo.bitDepth ||
+                validBits in 1 until sourceInfo.bitDepth)) {
+            val owner = path.pcmIdentity ?: return
+            publishSignal { if (owner.isCurrent(it)) it.copy(pcmPrecisionLost = true) else it }
+        }
+        if (!allowEvidence || pcmVerificationFailed || configuredNativeBits == 0 || !identityChannelMap) return
         pcmOwner?.let { previous ->
             if (reportedEncoding == encoding && previous.isCurrent(path)) return
             // A new accepted buffer on the same source may re-establish
@@ -652,6 +659,7 @@ class BitPerfectAudioSink private constructor(
                 pendingEncoding = sharedEncoding
                 pendingInput = buffer
             }
+            var submissionStart = pending!!.position()
             val done = try { shared.handleBuffer(pending!!, sharedTimeUs, encodedAccessUnitCount) }
             catch (failure: AudioSink.InitializationException) {
                 // A route can advertise float yet reject AudioTrack creation.
@@ -662,11 +670,12 @@ class BitPerfectAudioSink private constructor(
                 pending = fallbackConverter.convert(pending!!, pendingEncoding, C.ENCODING_PCM_16BIT)
                 pendingEncoding = C.ENCODING_PCM_16BIT
                 configureShared(format, configuredBufferSize, configuredChannels, resetProcessor = false)
+                submissionStart = pending!!.position()
                 shared.handleBuffer(pending!!, sharedTimeUs, encodedAccessUnitCount)
             }
             observation.health()
+            if (pending!!.position() > submissionStart) recordPcmSubmission(pendingEncoding, allowEvidence = bitPerfect)
             if (done) {
-                if (bitPerfect && pending!!.position() > 0) recordPcmSubmission(pendingEncoding)
                 pending = null
                 pendingInput = null
                 resumedNativeFrames = 0L
@@ -745,7 +754,7 @@ class BitPerfectAudioSink private constructor(
                 history.append(buffer, sourceStart, written / frameSize * sourceFrame, bytesWritten / frameSize)
             }
             bytesWritten += written
-            if (!lease.dacLimited) recordPcmSubmission(lease.encoding)
+            recordPcmSubmission(lease.encoding, AudioSignalPath.state.value.nativeValidBits, allowEvidence = !lease.dacLimited)
             lastWriteMs = SystemClock.elapsedRealtime()
         } else if (playing && lastWriteMs > 0 && SystemClock.elapsedRealtime() - lastWriteMs > 4_000L) {
             failNative(lease)

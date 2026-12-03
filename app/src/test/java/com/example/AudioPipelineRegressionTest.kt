@@ -171,6 +171,41 @@ class AudioPipelineRegressionTest {
             .setSampleRate(96000).setPcmEncoding(C.ENCODING_PCM_FLOAT).build())
         assertEquals(0, unknown.bitDepth); assertFalse(unknown.label.contains("32-bit"))
     }
+    @Test fun theSinkLatchesPrecisionLossOnlyAfterAcceptingReducedPcm() {
+        var acceptSamples = false
+        val shared = Proxy.newProxyInstance(AudioSink::class.java.classLoader, arrayOf(AudioSink::class.java)) { _, method, args ->
+            when (method.name) {
+                "handleBuffer" -> {
+                    val buffer = args!![0] as ByteBuffer
+                    if (acceptSamples) buffer.position(buffer.position() + 4)
+                    false
+                }
+                "hasPendingData", "isEnded" -> false
+                else -> null
+            }
+        } as AudioSink
+        val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<Application>()
+        val source = Format.Builder().setSampleMimeType(MimeTypes.AUDIO_FLAC).setSampleRate(48_000)
+            .setChannelCount(2).setPcmEncoding(C.ENCODING_PCM_32BIT).build()
+        val sink = BitPerfectAudioSink(app, shared, bitPerfectRequested = { true }, reportSignalPath = true)
+        try {
+            AudioSignalPath.source("recording", "Local")
+            AudioSignalPath.format("recording", source, 0)
+            AudioSignalPath.selectOutputPeriod("period", discontinuity = false)
+            sink.setAdaptivePeriod("period")
+            sink.sourceFormat(source)
+            sink.configure(source.buildUpon().setSampleMimeType(MimeTypes.AUDIO_RAW)
+                .setPcmEncoding(C.ENCODING_PCM_16BIT).build(), 0, null)
+            val samples = ByteBuffer.allocateDirect(128).order(ByteOrder.LITTLE_ENDIAN)
+            assertFalse(sink.handleBuffer(samples, 0L, 1))
+            assertFalse(AudioSignalPath.state.value.pcmPrecisionLost)
+            acceptSamples = true
+            assertFalse(sink.handleBuffer(samples, 0L, 1))
+            assertTrue(AudioSignalPath.state.value.pcmPrecisionLost)
+        } finally {
+            sink.release()
+        }
+    }
     @Test fun staleAudioFormatCannotOverwriteNewTrack() {
         AudioSignalPath.source("new", "YouTube Music")
         AudioSignalPath.format("old", Format.Builder().setSampleMimeType(MimeTypes.AUDIO_FLAC).build(), 0)

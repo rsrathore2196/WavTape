@@ -11,7 +11,7 @@ import kotlinx.coroutines.asExecutor
 
 @Database(
     entities = [TrackEntity::class, PlaylistEntity::class, PlaylistTrackCrossRef::class, ListeningEventEntity::class, ListeningTotal::class, ListeningCheckpoint::class, ListeningIdentityMigration::class, HomeInputRevision::class, ConnectedCollectionEntity::class, LocalAudioEntry::class, LocalAudioSource::class, LocalAudioCheckpoint::class, LocalAudioLocation::class],
-    version = 20,
+    version = 21,
     exportSchema = true
 )
 abstract class MusicDatabase : RoomDatabase() {
@@ -313,6 +313,15 @@ abstract class MusicDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_20_21 = object : Migration(20, 21) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE local_audio ADD COLUMN digestRetryCount INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE local_audio ADD COLUMN relocationExpiresAt INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("UPDATE local_audio SET relocationExpiresAt = CAST(strftime('%s', 'now') AS INTEGER) * 1000 + 300000 WHERE relocationFrom != ''")
+                db.execSQL("UPDATE local_audio_locations SET retryAfter = CAST(strftime('%s', 'now') AS INTEGER) * 1000 WHERE state IN (1, 2) AND retryAfter = 0")
+            }
+        }
+
         val ALL_MIGRATIONS = arrayOf(
             MIGRATION_1_2,
             MIGRATION_2_3,
@@ -325,7 +334,7 @@ abstract class MusicDatabase : RoomDatabase() {
             MIGRATION_8_9,
             MIGRATION_9_10,
             MIGRATION_10_11,
-            MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20
+            MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21
         )
 
         fun getDatabase(context: Context): MusicDatabase {
