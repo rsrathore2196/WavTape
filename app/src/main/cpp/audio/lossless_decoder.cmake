@@ -1,5 +1,10 @@
 include(ExternalProject)
-find_program(WAVTAPE_MAKE NAMES gmake make REQUIRED)
+find_program(WAVTAPE_MAKE NAMES gmake make
+    HINTS
+        "${CMAKE_ANDROID_NDK}/prebuilt/${ANDROID_HOST_TAG}/bin"
+        "${ANDROID_NDK}/prebuilt/${ANDROID_HOST_TAG}/bin"
+    NO_CMAKE_FIND_ROOT_PATH
+    REQUIRED)
 
 set(lossless_cross)
 if(ANDROID)
@@ -23,6 +28,9 @@ if(ANDROID)
     list(APPEND lossless_cross --enable-cross-compile --target-os=android --arch=${lossless_arch}
         --extra-cflags=--target=${lossless_target}${ANDROID_PLATFORM_LEVEL}
         --extra-ldflags=--target=${lossless_target}${ANDROID_PLATFORM_LEVEL}
+        --host-cc=${CMAKE_C_COMPILER}
+        --host-cflags=--target=${lossless_target}${ANDROID_PLATFORM_LEVEL}
+        --host-ldflags=--target=${lossless_target}${ANDROID_PLATFORM_LEVEL}
         --ar=${CMAKE_AR} --ranlib=${CMAKE_RANLIB} --nm=${CMAKE_NM} --strip=${CMAKE_STRIP})
 endif()
 
