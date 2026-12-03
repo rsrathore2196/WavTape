@@ -21,18 +21,19 @@
 
   <!-- Badges -->
   <p>
-    <a href="https://github.com/rsrathore2196/WavTape/releases"><img src="https://img.shields.io/github/v/release/rsrathore2196/WavTape?style=flat-square&logo=github&label=Release&color=green" alt="Latest Release"></a>
-    <a href="https://github.com/rsrathore2196/WavTape/releases/latest"><img src="https://img.shields.io/badge/Download-Latest_APK-green?style=flat-square&logo=android&logoColor=white" alt="Download APK"></a>
-    <a href="https://developer.android.com/about/versions/nougat">
-  <img src="https://img.shields.io/badge/Android-7.0%2B-red?style=flat-square&logo=android&logoColor=white" alt="Android 7.0+">
-    </a>
-    <a href="LICENSE/GPL%203.0"><img src="https://img.shields.io/badge/License-GPL--3.0-blue?style=flat-square" alt="GNU General Public License v3.0"></a>
-    <a href="LICENSE/APACHE%202.0"><img src="https://img.shields.io/badge/License-Apache--2.0-blue?style=flat-square" alt="Apache License 2.0"></a>
+    <a href="https://github.com/rsrathore2196/WavTape/releases"><img src="https://img.shields.io/github/v/release/rsrathore2196/WavTape?style=flat&amp;logo=github&amp;label=Release&amp;labelColor=242B37&amp;color=1D4ED8" alt="Latest Release"></a>
+    <a href="https://github.com/rsrathore2196/WavTape/releases/latest"><img src="https://img.shields.io/badge/Download-Latest%20APK-0F766E?style=flat&amp;labelColor=242B37&amp;logo=android&amp;logoColor=white" alt="Download APK"></a>
   </p>
 
   <p>
-    <a href="https://t.me/WavTapeOfficial"><img src="https://img.shields.io/badge/Telegram-Updates%20%26%20Support-26A5E4?style=flat-square&logo=telegram&logoColor=white" alt="Telegram Updates"></a>
-    <a href="https://t.me/WavTapeDiscussion"><img src="https://img.shields.io/badge/Telegram-Discussion-26A5E4?style=flat-square&logo=telegram&logoColor=white" alt="Telegram Discussion"></a>
+    <a href="https://developer.android.com/about/versions/nougat"><img src="https://img.shields.io/badge/Android-7.0%2B-B91C1C?style=flat&amp;labelColor=242B37&amp;logo=android&amp;logoColor=white" alt="Android 7.0+"></a>
+    <a href="LICENSE/GPL%203.0"><img src="https://img.shields.io/badge/GPL--3.0-315681?style=flat&amp;logo=opensourceinitiative&amp;logoColor=white" alt="GNU General Public License v3.0"></a>
+    <a href="LICENSE/APACHE%202.0"><img src="https://img.shields.io/badge/Apache--2.0-315681?style=flat&amp;logo=opensourceinitiative&amp;logoColor=white" alt="Apache License 2.0"></a>
+  </p>
+
+  <p>
+    <a href="https://t.me/WavTapeOfficial"><img src="https://img.shields.io/badge/Updates%20%26%20Support-176B92?style=flat&amp;logo=telegram&amp;logoColor=white" alt="Telegram Updates"></a>
+    <a href="https://t.me/WavTapeDiscussion"><img src="https://img.shields.io/badge/Discussion-176B92?style=flat&amp;logo=telegram&amp;logoColor=white" alt="Telegram Discussion"></a>
   </p>
 
   <p>
@@ -43,6 +44,8 @@
   <p>
     <a href="#-app-interface">App Interface</a> •
     <a href="#-key-features">Key Features</a> •
+    <a href="#-wavtape-ai">WavTape AI</a>
+    <br />
     <a href="#-built-with">Built With</a> •
     <a href="#-getting-started">Getting Started</a>
   </p>
@@ -101,8 +104,11 @@
 ### 🎧 Premium Streaming & Audio Engine
 - **Hi-Res Lossless & HQ Listening:** Enjoy FLAC, WAV, AAC, and bitrate tiers up to 24-bit/192 kHz studio master quality, with adjustable audio quality settings for mobile or high-fidelity listening.
 - **Custom Add-ons for Hi-Res Lossless:** Extend studio-quality and Hi-Res Lossless playback with Custom Add-ons support.
+- **Bit-Perfect DAC Support.** Bypass app DSP with Bit-Perfect Mode. Compatible USB DACs can use native UAC1/UAC2 PCM output, and supported wired routes can use exclusive AAudio. The Audio Pipeline shows the active route and its verification status.
+- **Native DSD & DoP.** Play DSF and DFF, including supported DST-compressed DFF. Native DSD and DSD over PCM require Bit-Perfect Mode and a compatible USB DAC. Automatic routing and PCM conversion are also available.
+- **High-Precision FLAC & ALAC Decoding.** A software decoder can preserve 16-, 24-, or 32-bit integer PCM when a supported recording needs an alternative to the platform decoder.
 - **Dolby Atmos & Spatial Audio:** Experience immersive Dolby Atmos and Spatial Audio with enhanced output precision on compatible devices.
-- **Audio DSP & Equalizer:** Tune playback with a 5-band hardware equalizer, preset modes including Flat, Bass Boost, Studio Master, Vocal Enhance, Electronic, Rock, and Acoustic, plus Crystal Clarity and bass enhancement processing.
+- **Audio DSP & Equalizer.** Tune playback with a 15-band PCM equalizer, save custom presets, and choose from presets including Flat, Bass Boost, Studio Master, Vocal Enhance, Electronic, Rock, and Acoustic. Crystal Clarity and bass enhancement processing are also available.
 - **Audiophile Audio Pipeline:** Inspect detailed playback source, audio quality, and output precision insights directly inside the player.
 - **Gapless, Smooth Playback:** Gapless transitions, 16-bit PCM hardware output, predictive pre-buffering, and a local LRU cache help reduce stutter and lag on weaker connections.
 - **Seamless Crossfade:** Smoothly blend transitions between consecutive tracks for a natural, uninterrupted listening flow.
@@ -111,6 +117,17 @@
 - **Smart Recommendations:** Discover more relevant tracks, regional chart hits, personalized mixes, and artist-based suggestions without repetitive country tags.
 - **Fresh Genre Discovery:** Shuffle through curated genre sessions with better track rotation and new recommendations every time you open a section.
 
+### 🤖 WavTape AI
+
+Connect your own Google AI Studio API key under **Accounts & Connections → Configure WavTape Ai** to enable Gemini-powered features.
+
+- **AI Recommendations.** Choose WavTape AI as your recommendation provider to personalize Home shelves, radio, and autoplay. Suggestions are checked against the music catalogue.
+- **Mood Radio.** Pick a mood on Home to start a station that keeps queuing tracks for that mood. This shelf appears when WavTape AI is your selected recommendation provider.
+- **AI Pulse.** Explore listening highlights, Sonic DNA, and changes in your taste from Listening Stats. Discover verified tracks you can play, shuffle, or save to a playlist.
+- **Monthly Pulse Replay.** Revisit the current month’s top tracks, artists, albums, and peak listening times in an interactive story with a shareable recap.
+- **Gemini Lyrics Translation.** Translate synced lyrics into your chosen language while preserving line timing.
+- **AI Adaptive Sound.** Use the Equalizer’s live audio analysis and Gemini tuning to adapt EQ, bass boost, and stereo widening during playback. The Equalizer shows the applied curve, and Bit-Perfect Mode pauses adaptive processing.
+
 ### 🎨 Material You Interface & Customization
 - **Modern Material 3 UI:** Clean, glass-inspired layouts with dynamic AMOLED dark mode, light mode, or system theme matching.
 - **Liquid Glass Design & Adaptive Themes:** Translucent, adaptive Liquid Glass surfaces and refined visual depth harmonized with improved adaptive Material Design theming across the entire app.
@@ -118,6 +135,7 @@
 - **Fluid Motion & Smooth Transitions:** Refined screen transitions and responsive animations crafted for natural, effortless navigation across Android devices.
 - **Custom Themes & Colors:** Choose from 10 curated presets and fine-tune accent, canvas, card, and gradient colors with live visual changes.
 - **Player UX & Visuals:** Ambient album glow, dynamic blur/liquid glass effects, high-contrast typography, full-screen player polish, and tactile haptic feedback.
+- **Album Art Accent.** Let the current cover art tint app accents and add a matching glow to the player’s wavy progress bar.
 - **Text & Layout Controls:** Adjust text size, UI density, theme mode, and mini-player actions like the favorite heart and next-track control.
 - **Adaptive Personalization:** Save your preferred playback and visual settings for a consistent, tailored listening experience.
 
@@ -125,6 +143,9 @@
 - **Instant Online Search:** Search tracks, artists, albums, and top hits with a fast, debounced engine.
 - **Offline Downloads:** Download your favorite tracks for uninterrupted offline listening anytime, without depending on an active internet connection.
 - **Connected Music Accounts (YouTube, Spotify & Last.fm):** Link your **YouTube**, **Spotify**, and **Last.fm** accounts for **Two-Way Playlist Sync**, **Two-Way Liked Songs Sync**, and **Music Scrobbling**.
+- **Recommendation Provider.** Choose YouTube Music, connected Spotify, or WavTape AI to personalise Home, radio, and autoplay independently of your playback source.
+- **Local Files Library.** Browse on-device music by track, album, artist, or folder. Add storage folders or open individual audio files, then search, filter, sort, play all, or shuffle from Library.
+- **Genre Shuffle.** Start a shuffled queue directly from a genre’s music page.
 - **Listening Stats & Shareable Highlights:** Visualize your listening journey with **Weekly**, **Monthly**, and **Lifetime** insights, plus shareable Listening Stats highlights.
 - **Enhanced Artist Profiles:** Explore dedicated artist pages synced directly with YouTube Music artist accounts and profiles.
 - **Personalized Library:** Save favorites, track listening history, revisit recently played music, and follow most-listened artists and curated recommendations.
@@ -158,6 +179,8 @@
 - **Networking:** Retrofit2 & OkHttp3
 
 ---
+
+## 🚀 Getting Started
 
 ### Prerequisites
 - Android Studio Ladybug (2024.2.1 or newer)
