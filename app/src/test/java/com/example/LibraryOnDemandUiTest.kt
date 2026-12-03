@@ -49,4 +49,41 @@ class LibraryOnDemandUiTest {
         compose.waitUntil(5_000) { favorites.subscriptionCount.value == 1 }
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Saved song").fetchSemanticsNodes().isNotEmpty() }
     }
+
+    @Test
+    @Config(qualifiers = "w320dp-h720dp-port")
+    fun localFilesCentersCompactActionsAndKeepsTheTrackCountBelowThem() {
+        compose.setContent {
+            MaterialTheme {
+                LibraryScreen(favoriteTracks = emptyList(), playlists = emptyList(), onTrackClick = { _, _ -> },
+                    onToggleFavorite = {}, onOpenPlaylist = {}, onCreatePlaylistClick = {})
+            }
+        }
+        compose.onNodeWithTag("library_tab_2").performClick()
+        val search = compose.onNodeWithTag("local_search_query").assertIsDisplayed()
+        val filters = compose.onNodeWithTag("local_category_pills").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val divider = compose.onNodeWithTag("local_action_divider").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue(search.fetchSemanticsNode().boundsInRoot.bottom < filters.bottom)
+        assertTrue(filters.bottom <= divider.top)
+        assertEquals(filters.center.x, divider.center.x, 1f)
+
+        val actions = listOf("Allow audio access", "Add folder", "Open file", "Rescan").flatMap { label ->
+            compose.onAllNodesWithText(label).fetchSemanticsNodes()
+        }.map { it.boundsInRoot }
+        assertTrue(actions.size >= 3)
+        assertTrue(actions.all { it.top >= divider.bottom })
+        actions.groupBy { it.top }.values.forEach { row ->
+            assertEquals(filters.center.x, (row.minOf { it.left } + row.maxOf { it.right }) / 2f, 2f)
+        }
+
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("0 local tracks").fetchSemanticsNodes().isNotEmpty() }
+        val count = compose.onNodeWithTag("local_track_count").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue(count.top > actions.maxOf { it.bottom } + 36f)
+        assertEquals(filters.center.x, count.center.x, 1f)
+        compose.onNodeWithText("Tracks").assertIsSelected()
+        compose.onNodeWithText("Folders").performClick().assertIsSelected()
+        search.performTextInput("Test song")
+        search.assertTextContains("Test song")
+    }
+
 }

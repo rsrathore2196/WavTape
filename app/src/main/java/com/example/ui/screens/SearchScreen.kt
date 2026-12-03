@@ -97,14 +97,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.ExperimentalComposeUiApi
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.key.onPreInterceptKeyBeforeSoftKeyboard
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -714,22 +711,7 @@ fun SearchScreen(
     }
     DisposableEffect(Unit) { onDispose { exploreVisibilityChanged(false) } }
     val appColors = LocalAppColors.current
-    // These pills tint a surface; they do not use the solid accent button fill.
-    val selectedPillContentColor = remember(appColors) {
-        val surfaces = if (appColors.dynamicGlassEnabled) {
-            listOf(
-                Color.White.copy(alpha = if (appColors.isDark) 0.08f else 0.35f).compositeOver(
-                    appColors.primaryAccent.copy(alpha = if (appColors.isDark) 0.35f else 0.25f)
-                        .compositeOver(appColors.scaffoldBackground)),
-                Color.White.copy(alpha = if (appColors.isDark) 0.02f else 0.08f).compositeOver(
-                    appColors.primaryAccent.copy(alpha = if (appColors.isDark) 0.18f else 0.12f)
-                        .compositeOver(appColors.scaffoldBackground))
-            )
-        } else listOf(appColors.primaryAccent.copy(alpha = 0.16f).compositeOver(appColors.cardBackground))
-        val whiteContrast = surfaces.minOf { 1.05f / (it.luminance() + 0.05f) }
-        val blackContrast = surfaces.minOf { (it.luminance() + 0.05f) / 0.05f }
-        if (whiteContrast >= blackContrast) Color.White else Color.Black
-    }
+    val selectedPillContentColor = searchPillContentColor(appColors)
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
     var searchFocused by remember { mutableStateOf(false) }
@@ -1052,7 +1034,7 @@ fun SearchScreen(
                         }
                     ),
                     singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
+                    shape = SearchFieldShape,
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedContainerColor = appColors.inputBackground,
                         unfocusedContainerColor = appColors.inputBackground,
@@ -1063,19 +1045,7 @@ fun SearchScreen(
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .shadow(
-                            elevation = if (appColors.isDark) 4.dp else 6.dp,
-                            shape = RoundedCornerShape(16.dp),
-                            spotColor = if (appColors.isDark) Color.Black.copy(alpha = 0.40f) else appColors.primaryAccent.copy(alpha = 0.10f),
-                            ambientColor = if (appColors.isDark) Color.Black.copy(alpha = 0.20f) else Color.Black.copy(alpha = 0.05f)
-                        )
-                        .border(
-                            BorderStroke(
-                                1.3.dp,
-                                LiquidGlass.specularBorderBrush(appColors, highlightAlpha = if (appColors.isDark) 0.35f else 0.55f)
-                            ),
-                            RoundedCornerShape(16.dp)
-                        )
+                        .searchFieldFrame(appColors)
                         .onPreInterceptKeyBeforeSoftKeyboard { event ->
                             if (searchFocused &&
                                 event.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_BACK &&
@@ -1110,38 +1080,18 @@ fun SearchScreen(
                 ) {
                     val filterCategories = listOf("All", "Tracks", "Artists", "Albums")
                     filterCategories.forEach { filterName ->
-                        val isSelected = catalogState.type == filterName
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .rememberLiquidGlassPill(
-                                    colors = appColors,
-                                    shape = RoundedCornerShape(20.dp),
-                                    isActive = isSelected,
-                                    elevation = if (isSelected) 6.dp else 2.dp
-                                )
-                                .bouncyClickable {
-                                    onSelectType(filterName)
-                                }
-                                .testTag("filter_pill_${filterName.lowercase()}"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = when (filterName) {
-                                    "Tracks" -> stringResource(R.string.filter_tracks)
-                                    "Artists" -> stringResource(R.string.filter_artists)
-                                    "Albums" -> stringResource(R.string.filter_albums)
-                                    else -> stringResource(R.string.filter_all)
-                                },
-                                color = if (isSelected) selectedPillContentColor else (if (appColors.isDark) Color.White else appColors.textPrimary),
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
-                                fontSize = 13.5.sp,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp)
-                            )
-                        }
+                        SearchCategoryPill(
+                            text = when (filterName) {
+                                "Tracks" -> stringResource(R.string.filter_tracks)
+                                "Artists" -> stringResource(R.string.filter_artists)
+                                "Albums" -> stringResource(R.string.filter_albums)
+                                else -> stringResource(R.string.filter_all)
+                            },
+                            selected = catalogState.type == filterName,
+                            colors = appColors,
+                            selectedContent = selectedPillContentColor,
+                            modifier = Modifier.weight(1f).testTag("filter_pill_${filterName.lowercase()}")
+                        ) { onSelectType(filterName) }
                     }
                 }
             }
