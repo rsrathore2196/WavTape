@@ -50,6 +50,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -340,13 +341,16 @@ internal fun PulseReplayStory(
             Column(Modifier.fillMaxWidth().padding(horizontal = sideInset, vertical = if (shortScreen) 4.dp else 8.dp),
                 verticalArrangement = Arrangement.spacedBy(if (shortScreen) 5.dp else 10.dp)) {
                 if (!inlineControls) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        if (onShare != null) ReplayShareControl(sharing, onShare)
+                        Spacer(Modifier.weight(1f))
                         ReplayHeaderControls(muted, onMute, onClose)
                     }
                 }
                 if (!inlineControls) ReplayProgress(slides.size, loading, activeIndex, progress)
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (inlineControls && onShare != null) ReplayShareControl(sharing, onShare)
                     Text(snapshot?.let { "Pulse Replay · ${it.periodLabel}" } ?: "Pulse Replay",
                         color = Color.White.copy(alpha = .92f), fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
                         maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
@@ -379,22 +383,22 @@ internal fun PulseReplayStory(
                     }
                 }
             }
+        }
+    }
+}
 
-            if (onShare != null) {
-                val palette = currentPulsePalette()
-                val shareBrush = remember(palette) { palette.accentGradient(.28f) }
-                Box(Modifier.align(Alignment.End).padding(end = sideInset, top = 4.dp, bottom = 6.dp)
-                    .size(48.dp).clip(CircleShape).background(shareBrush)
-                    .border(1.dp, palette.primaryHighlight.copy(alpha = .48f), CircleShape)
-                    .clickable(enabled = !sharing, onClick = onShare).testTag("pulse_replay_share"),
-                    contentAlignment = Alignment.Center) {
-                    if (sharing) {
-                        CircularProgressIndicator(Modifier.size(18.dp), color = palette.secondaryHighlight, strokeWidth = 2.dp)
-                    } else {
-                        Icon(Icons.Rounded.IosShare, "Share Pulse Replay", tint = Color.White, modifier = Modifier.size(20.dp))
-                    }
-                }
-            }
+@Composable
+private fun ReplayShareControl(sharing: Boolean, onShare: () -> Unit) {
+    val palette = currentPulsePalette()
+    val shareBrush = remember(palette) { palette.accentGradient(.28f) }
+    Box(Modifier.size(44.dp).clip(CircleShape).background(shareBrush)
+        .border(1.dp, palette.primaryHighlight.copy(alpha = .48f), CircleShape)
+        .clickable(enabled = !sharing, onClick = onShare).testTag("pulse_replay_share"),
+        contentAlignment = Alignment.Center) {
+        if (sharing) {
+            CircularProgressIndicator(Modifier.size(18.dp), color = palette.secondaryHighlight, strokeWidth = 2.dp)
+        } else {
+            Icon(Icons.Rounded.IosShare, "Share Pulse Replay", tint = Color.White, modifier = Modifier.size(20.dp))
         }
     }
 }
@@ -435,46 +439,46 @@ private fun ReplayHeaderControls(muted: Boolean, onMute: () -> Unit, onClose: ()
 private fun ReplayStoryViewport(slide: PulseReplaySlide?, snapshot: PulseReplaySnapshot, paused: Boolean) {
     BoxWithConstraints(Modifier.fillMaxSize().clipToBounds()) {
         val compact = maxHeight < 510.dp || maxWidth < 360.dp
+        val extraHeight = (maxHeight - 500.dp).coerceIn(0.dp, 240.dp)
         if (slide == PulseReplaySlide.SUMMARY) {
-            val viewportHeight = maxHeight
             val wide = maxWidth >= 460.dp && compact
             Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).testTag("pulse_replay_story_scroll")) {
-                SummaryReplaySlide(snapshot, compact, wide, Modifier.heightIn(min = viewportHeight))
+                SummaryReplaySlide(snapshot, compact, wide, extraHeight)
             }
         } else if (slide == PulseReplaySlide.BIGGEST_DAY && snapshot.peakDay != null) {
-            val viewportHeight = maxHeight
             Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).testTag("pulse_replay_story_scroll")) {
-                BiggestDayReplaySlide(snapshot, snapshot.peakDay, compact, Modifier.heightIn(min = viewportHeight))
+                BiggestDayReplaySlide(snapshot, snapshot.peakDay, compact, extraHeight)
             }
         } else {
             val textAllowance = ((LocalDensity.current.fontScale - 1f).coerceAtLeast(0f) * 190).dp
             val minHeight = 388.dp + textAllowance
             if (maxHeight < minHeight) {
                 Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).testTag("pulse_replay_story_scroll")) {
-                    Box(Modifier.fillMaxWidth().height(minHeight)) { ReplaySlide(slide, snapshot, true, paused) }
+                    Box(Modifier.fillMaxWidth().height(minHeight)) { ReplaySlide(slide, snapshot, true, paused, 0.dp) }
                 }
             } else {
-                ReplaySlide(slide, snapshot, compact, paused)
+                ReplaySlide(slide, snapshot, compact, paused, extraHeight)
             }
         }
     }
 }
 
 @Composable
-private fun ReplaySlide(slide: PulseReplaySlide?, snapshot: PulseReplaySnapshot, compact: Boolean, paused: Boolean) {
+private fun ReplaySlide(slide: PulseReplaySlide?, snapshot: PulseReplaySnapshot, compact: Boolean, paused: Boolean,
+    extraHeight: Dp) {
+    val rowSpacing = extraHeight * .045f
     when (slide) {
         PulseReplaySlide.COVER -> CoverReplaySlide(snapshot, compact)
         PulseReplaySlide.MINUTES -> MinutesReplaySlide(snapshot, compact, paused)
-        PulseReplaySlide.BIGGEST_DAY -> snapshot.peakDay?.let { BiggestDayReplaySlide(snapshot, it, compact) }
         PulseReplaySlide.PEAK_HOUR -> snapshot.peakHour?.let { PeakHourReplaySlide(it, compact) }
-        PulseReplaySlide.TOP_GENRES -> TopGenresReplaySlide(snapshot.topGenres, compact)
+        PulseReplaySlide.TOP_GENRES -> TopGenresReplaySlide(snapshot.topGenres, compact, rowSpacing)
         PulseReplaySlide.TOP_ARTIST_REVEAL -> TopArtistRevealSlide(snapshot.topArtists, compact, paused)
-        PulseReplaySlide.TOP_ARTISTS -> TopArtistsListSlide(snapshot.topArtists, compact)
+        PulseReplaySlide.TOP_ARTISTS -> TopArtistsListSlide(snapshot.topArtists, compact, rowSpacing)
         PulseReplaySlide.TOP_SONG_REVEAL -> snapshot.topSongs.firstOrNull()?.let { TopSongRevealSlide(it, compact, paused) }
-        PulseReplaySlide.REST_OF_TOP_SONGS -> RestOfTopSongsSlide(snapshot.topSongs, compact)
-        PulseReplaySlide.TOP_ALBUMS -> TopAlbumsSlide(snapshot.topAlbums, compact)
-        PulseReplaySlide.EXPLORED -> ExploredCountsSlide(snapshot, compact)
-        PulseReplaySlide.SUMMARY, null -> Unit
+        PulseReplaySlide.REST_OF_TOP_SONGS -> RestOfTopSongsSlide(snapshot.topSongs, compact, rowSpacing)
+        PulseReplaySlide.TOP_ALBUMS -> TopAlbumsSlide(snapshot.topAlbums, compact, rowSpacing)
+        PulseReplaySlide.EXPLORED -> ExploredCountsSlide(snapshot, compact, rowSpacing)
+        PulseReplaySlide.BIGGEST_DAY, PulseReplaySlide.SUMMARY, null -> Unit
     }
 }
 

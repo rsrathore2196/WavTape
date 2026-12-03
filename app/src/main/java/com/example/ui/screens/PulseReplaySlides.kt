@@ -16,6 +16,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
@@ -75,6 +76,8 @@ internal enum class PulseReplaySlide {
     EXPLORED,
     SUMMARY
 }
+
+private val ReplayVisualAlignment = BiasAlignment(horizontalBias = 0f, verticalBias = -.24f)
 
 internal fun pulseReplayGradientFor(slide: PulseReplaySlide?, palette: PulsePalette = TideglassPulsePalette): List<Color> =
     palette.replayColors(
@@ -253,7 +256,7 @@ internal fun CoverReplaySlide(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .align(Alignment.Center)
+                .align(ReplayVisualAlignment)
                 .height(if (isCompactHeight) 210.dp else 340.dp)
                 .graphicsLayer {
                     rotationZ = -9f
@@ -312,7 +315,7 @@ internal fun CoverReplaySlide(
 
             Box(
                 modifier = Modifier.fillMaxWidth().weight(1f),
-                contentAlignment = Alignment.Center
+                contentAlignment = ReplayVisualAlignment
             ) {
                 Text(
                     text = snapshot.monthLabel,
@@ -329,7 +332,7 @@ internal fun CoverReplaySlide(
 
             Column(
                 modifier = Modifier
-                    .padding(bottom = if (isCompactHeight) 8.dp else 44.dp)
+                    .padding(bottom = if (isCompactHeight) 8.dp else 24.dp)
                     .alpha(subAlpha.value)
             ) {
                 Text(
@@ -380,14 +383,14 @@ internal fun MinutesReplaySlide(
             paused = paused,
             modifier = Modifier
                 .size(if (isCompactHeight) 220.dp else 310.dp)
-                .align(Alignment.Center)
+                .align(ReplayVisualAlignment)
         )
         ConfettiBurst(
             trigger = burst,
             palette = listOf(palette.secondaryHighlight, palette.primaryHighlight, Color.White, palette.primaryHighlight),
             modifier = Modifier
                 .size(260.dp)
-                .align(Alignment.Center)
+                .align(ReplayVisualAlignment)
         )
 
         Column(
@@ -403,29 +406,28 @@ internal fun MinutesReplaySlide(
                 letterSpacing = (-0.5).sp
             )
 
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalAlignment = Alignment.Start
-            ) {
-                Text(
-                    text = String.format(Locale.getDefault(), "%,d", shownMinutes),
-                    color = Color.White,
-                    fontSize = if (isCompactHeight) 68.sp else 92.sp,
-                    fontWeight = FontWeight.Black,
-                    letterSpacing = (-2).sp
-                )
-                Text(
-                    text = if (shownMinutes == 1) "minute" else "minutes",
-                    color = palette.secondaryHighlight,
-                    fontSize = if (isCompactHeight) 30.sp else 40.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    letterSpacing = (-0.5).sp
-                )
+            Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = ReplayVisualAlignment) {
+                Column(Modifier.fillMaxWidth()) {
+                    Text(
+                        text = String.format(Locale.getDefault(), "%,d", shownMinutes),
+                        color = Color.White,
+                        fontSize = if (isCompactHeight) 68.sp else 92.sp,
+                        fontWeight = FontWeight.Black,
+                        letterSpacing = (-2).sp
+                    )
+                    Text(
+                        text = if (shownMinutes == 1) "minute" else "minutes",
+                        color = palette.secondaryHighlight,
+                        fontSize = if (isCompactHeight) 30.sp else 40.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = (-0.5).sp
+                    )
+                }
             }
 
             Row(
                 modifier = Modifier
-                    .padding(bottom = if (isCompactHeight) 8.dp else 44.dp)
+                    .padding(bottom = if (isCompactHeight) 8.dp else 24.dp)
                     .alpha(bottomAlpha.value),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -458,6 +460,7 @@ internal fun BiggestDayReplaySlide(
     snapshot: PulseReplaySnapshot,
     peakDay: PulseReplayPeakDay,
     isCompactHeight: Boolean,
+    extraHeight: Dp,
     modifier: Modifier = Modifier
 ) {
     val palette = currentPulsePalette()
@@ -483,12 +486,15 @@ internal fun BiggestDayReplaySlide(
     val maxDayMs = remember(snapshot.dailyMillis) { (snapshot.dailyMillis.values.maxOrNull() ?: 1L).coerceAtLeast(1L) }
     val dayMinutes = (peakDay.listenedMs / 60_000.0).roundToInt().coerceAtLeast(1)
 
+    val sectionSpacing = (if (isCompactHeight) 12.dp else 22.dp) + extraHeight * .11f
+    val dayHeight = (if (isCompactHeight) 19.dp else 23.dp) + extraHeight * .045f
+
     Column(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 24.dp, vertical = if (isCompactHeight) 6.dp else 18.dp)
             .testTag("pulse_replay_slide_biggest_day"),
-        verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 12.dp else 26.dp, Alignment.CenterVertically)
+        verticalArrangement = Arrangement.spacedBy(sectionSpacing)
     ) {
         Column {
             Text(
@@ -539,7 +545,7 @@ internal fun BiggestDayReplaySlide(
                     week.forEach { date ->
                         val ms = date?.let { snapshot.dailyMillis[it.toString()] } ?: 0L
                         val peak = date?.toString() == peakDay.dateIso
-                        Box(Modifier.weight(1f).height(if (isCompactHeight) 19.dp else 23.dp),
+                        Box(Modifier.weight(1f).height(dayHeight),
                             contentAlignment = Alignment.Center) {
                             if (date != null) Canvas(Modifier.size(if (isCompactHeight) 12.dp else 15.dp).semantics {
                                 val minutes = (ms / 60_000.0).roundToInt()
@@ -640,7 +646,7 @@ internal fun PeakHourReplaySlide(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f),
-            contentAlignment = Alignment.Center
+            contentAlignment = ReplayVisualAlignment
         ) {
             Canvas(modifier = Modifier.size(if (isCompactHeight) 180.dp else 260.dp)) {
                 val c = center
@@ -698,7 +704,7 @@ internal fun PeakHourReplaySlide(
 
         Column(
             modifier = Modifier
-                .padding(bottom = if (isCompactHeight) 6.dp else 44.dp)
+                .padding(bottom = if (isCompactHeight) 6.dp else 24.dp)
                 .alpha(labelAlpha.value),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
@@ -724,6 +730,7 @@ internal fun PeakHourReplaySlide(
 internal fun TopGenresReplaySlide(
     genres: List<String>,
     isCompactHeight: Boolean,
+    extraRowSpacing: Dp,
     modifier: Modifier = Modifier
 ) {
     val palette = currentPulsePalette()
@@ -733,7 +740,7 @@ internal fun TopGenresReplaySlide(
             .fillMaxSize()
             .padding(horizontal = 24.dp, vertical = if (isCompactHeight) 8.dp else 20.dp)
             .testTag("pulse_replay_slide_genres"),
-        verticalArrangement = Arrangement.SpaceBetween
+        verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 14.dp else 26.dp)
     ) {
         Text(
             text = "Your sound this month",
@@ -744,8 +751,8 @@ internal fun TopGenresReplaySlide(
         )
 
         Column(
-            modifier = Modifier.fillMaxWidth().weight(1f),
-            verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 6.dp else 12.dp, Alignment.CenterVertically)
+            modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
+            verticalArrangement = Arrangement.spacedBy((if (isCompactHeight) 6.dp else 12.dp) + extraRowSpacing)
         ) {
             genres.take(5).forEachIndexed { idx, genre ->
                 val anim = remember(genre) { Animatable(0f) }
@@ -789,7 +796,6 @@ internal fun TopGenresReplaySlide(
                 }
             }
         }
-        Spacer(Modifier.height(if (isCompactHeight) 4.dp else 36.dp))
     }
 }
 
@@ -839,12 +845,12 @@ internal fun TopArtistRevealSlide(
             ConcentricPulseRings(
                 tint = palette.secondaryHighlight,
                 paused = paused,
-                modifier = Modifier.size(if (isCompactHeight) 220.dp else 320.dp).align(Alignment.Center)
+                modifier = Modifier.size(if (isCompactHeight) 220.dp else 320.dp).align(ReplayVisualAlignment)
             )
             ConfettiBurst(
                 trigger = revealed,
                 palette = listOf(palette.secondaryHighlight, Color.White, palette.primaryHighlight),
-                modifier = Modifier.size(280.dp).align(Alignment.Center)
+                modifier = Modifier.size(280.dp).align(ReplayVisualAlignment)
             )
         }
 
@@ -863,7 +869,7 @@ internal fun TopArtistRevealSlide(
 
             Box(
                 modifier = Modifier.fillMaxWidth().weight(1f),
-                contentAlignment = Alignment.Center
+                contentAlignment = ReplayVisualAlignment
             ) {
                 if (!revealed && countdownIndex in countdownList.indices) {
                     val (rank, name) = countdownList[countdownIndex]
@@ -892,7 +898,7 @@ internal fun TopArtistRevealSlide(
 
             Column(
                 modifier = Modifier
-                    .padding(bottom = if (isCompactHeight) 6.dp else 44.dp)
+                    .padding(bottom = if (isCompactHeight) 6.dp else 24.dp)
                     .alpha(textAlpha.value),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
@@ -921,6 +927,7 @@ internal fun TopArtistRevealSlide(
 internal fun TopArtistsListSlide(
     artists: List<PulseReplayArtist>,
     isCompactHeight: Boolean,
+    extraRowSpacing: Dp,
     modifier: Modifier = Modifier
 ) {
     val palette = currentPulsePalette()
@@ -930,7 +937,7 @@ internal fun TopArtistsListSlide(
             .fillMaxSize()
             .padding(horizontal = 24.dp, vertical = if (isCompactHeight) 8.dp else 20.dp)
             .testTag("pulse_replay_slide_top_artists"),
-        verticalArrangement = Arrangement.SpaceBetween
+        verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 14.dp else 26.dp)
     ) {
         Text(
             text = "Your top artists",
@@ -941,8 +948,8 @@ internal fun TopArtistsListSlide(
         )
 
         Column(
-            modifier = Modifier.fillMaxWidth().weight(1f),
-            verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 8.dp else 16.dp, Alignment.CenterVertically)
+            modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
+            verticalArrangement = Arrangement.spacedBy((if (isCompactHeight) 8.dp else 16.dp) + extraRowSpacing)
         ) {
             artists.take(5).forEachIndexed { idx, artist ->
                 val anim = remember(artist.name) { Animatable(0f) }
@@ -994,7 +1001,6 @@ internal fun TopArtistsListSlide(
                 }
             }
         }
-        Spacer(Modifier.height(if (isCompactHeight) 4.dp else 36.dp))
     }
 }
 
@@ -1036,12 +1042,12 @@ internal fun TopSongRevealSlide(
             ConcentricPulseRings(
                 tint = palette.primaryHighlight,
                 paused = paused,
-                modifier = Modifier.size(if (isCompactHeight) 220.dp else 320.dp).align(Alignment.Center)
+                modifier = Modifier.size(if (isCompactHeight) 220.dp else 320.dp).align(ReplayVisualAlignment)
             )
             ConfettiBurst(
                 trigger = revealed,
                 palette = listOf(palette.primaryHighlight, Color.White, palette.secondaryHighlight),
-                modifier = Modifier.size(280.dp).align(Alignment.Center)
+                modifier = Modifier.size(280.dp).align(ReplayVisualAlignment)
             )
         }
 
@@ -1060,7 +1066,7 @@ internal fun TopSongRevealSlide(
 
             Box(
                 modifier = Modifier.fillMaxWidth().weight(1f),
-                contentAlignment = Alignment.Center
+                contentAlignment = ReplayVisualAlignment
             ) {
                 Box(
                     modifier = Modifier
@@ -1095,7 +1101,7 @@ internal fun TopSongRevealSlide(
 
             Column(
                 modifier = Modifier
-                    .padding(bottom = if (isCompactHeight) 6.dp else 44.dp)
+                    .padding(bottom = if (isCompactHeight) 6.dp else 24.dp)
                     .alpha(textAlpha.value),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
@@ -1132,6 +1138,7 @@ internal fun TopSongRevealSlide(
 internal fun RestOfTopSongsSlide(
     songs: List<PulseReplayTrack>,
     isCompactHeight: Boolean,
+    extraRowSpacing: Dp,
     modifier: Modifier = Modifier
 ) {
     val palette = currentPulsePalette()
@@ -1141,7 +1148,7 @@ internal fun RestOfTopSongsSlide(
             .fillMaxSize()
             .padding(horizontal = 24.dp, vertical = if (isCompactHeight) 8.dp else 20.dp)
             .testTag("pulse_replay_slide_rest_songs"),
-        verticalArrangement = Arrangement.SpaceBetween
+        verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 14.dp else 26.dp)
     ) {
         Text(
             text = "The rest of your top\nsongs",
@@ -1153,8 +1160,8 @@ internal fun RestOfTopSongsSlide(
         )
 
         Column(
-            modifier = Modifier.fillMaxWidth().weight(1f),
-            verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 8.dp else 18.dp, Alignment.CenterVertically)
+            modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
+            verticalArrangement = Arrangement.spacedBy((if (isCompactHeight) 8.dp else 18.dp) + extraRowSpacing)
         ) {
             rest.forEachIndexed { i, song ->
                 val rank = i + 2
@@ -1213,7 +1220,6 @@ internal fun RestOfTopSongsSlide(
                 }
             }
         }
-        Spacer(Modifier.height(if (isCompactHeight) 4.dp else 36.dp))
     }
 }
 
@@ -1222,6 +1228,7 @@ internal fun RestOfTopSongsSlide(
 internal fun TopAlbumsSlide(
     albums: List<PulseReplayAlbum>,
     isCompactHeight: Boolean,
+    extraRowSpacing: Dp,
     modifier: Modifier = Modifier
 ) {
     val palette = currentPulsePalette()
@@ -1231,7 +1238,7 @@ internal fun TopAlbumsSlide(
             .fillMaxSize()
             .padding(horizontal = 24.dp, vertical = if (isCompactHeight) 8.dp else 20.dp)
             .testTag("pulse_replay_slide_albums"),
-        verticalArrangement = Arrangement.SpaceBetween
+        verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 14.dp else 26.dp)
     ) {
         Text(
             text = "Albums you lived in",
@@ -1242,8 +1249,8 @@ internal fun TopAlbumsSlide(
         )
 
         Column(
-            modifier = Modifier.fillMaxWidth().weight(1f),
-            verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 7.dp else 16.dp, Alignment.CenterVertically)
+            modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
+            verticalArrangement = Arrangement.spacedBy((if (isCompactHeight) 7.dp else 16.dp) + extraRowSpacing)
         ) {
             albums.take(5).forEachIndexed { idx, album ->
                 val anim = remember(album.title) { Animatable(0f) }
@@ -1301,7 +1308,6 @@ internal fun TopAlbumsSlide(
                 }
             }
         }
-        Spacer(Modifier.height(if (isCompactHeight) 4.dp else 36.dp))
     }
 }
 
@@ -1310,6 +1316,7 @@ internal fun TopAlbumsSlide(
 internal fun ExploredCountsSlide(
     snapshot: PulseReplaySnapshot,
     isCompactHeight: Boolean,
+    extraRowSpacing: Dp,
     modifier: Modifier = Modifier
 ) {
     val palette = currentPulsePalette()
@@ -1337,7 +1344,7 @@ internal fun ExploredCountsSlide(
             .fillMaxSize()
             .padding(horizontal = 24.dp, vertical = if (isCompactHeight) 8.dp else 20.dp)
             .testTag("pulse_replay_slide_explored"),
-        verticalArrangement = Arrangement.SpaceBetween
+        verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 14.dp else 26.dp)
     ) {
         Text(
             text = "This month you\nexplored",
@@ -1349,8 +1356,8 @@ internal fun ExploredCountsSlide(
         )
 
         Column(
-            modifier = Modifier.fillMaxWidth().weight(1f),
-            verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 10.dp else 24.dp, Alignment.CenterVertically)
+            modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
+            verticalArrangement = Arrangement.spacedBy((if (isCompactHeight) 10.dp else 24.dp) + extraRowSpacing)
         ) {
             Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 Text(
@@ -1405,7 +1412,6 @@ internal fun ExploredCountsSlide(
                 }
             }
         }
-        Spacer(Modifier.height(if (isCompactHeight) 4.dp else 36.dp))
     }
 }
 
@@ -1415,6 +1421,7 @@ internal fun SummaryReplaySlide(
     snapshot: PulseReplaySnapshot,
     compact: Boolean,
     wide: Boolean,
+    extraHeight: Dp,
     modifier: Modifier = Modifier
 ) {
     val palette = currentPulsePalette()
@@ -1431,12 +1438,14 @@ internal fun SummaryReplaySlide(
     val topArtist = snapshot.topArtists.firstOrNull()
     val topSong = snapshot.topSongs.firstOrNull()
     val topArtistPhoto = topArtist?.imageUrl?.takeIf(String::isNotBlank) ?: topSong?.coverUrl.orEmpty()
-    val spacing = if (compact) 16.dp else 34.dp
+    val spacing = (if (compact) 16.dp else 28.dp) + extraHeight * .13f
+    val rankSpacing = (if (compact) 4.dp else 8.dp) + extraHeight * .04f
+    val artworkSize = if (wide) 56.dp else (if (compact) 74.dp else 112.dp) + extraHeight * .075f
     val layout = modifier.fillMaxWidth()
-        .padding(horizontal = if (compact) 16.dp else 24.dp, vertical = 8.dp)
+        .padding(horizontal = if (compact) 16.dp else 24.dp, vertical = if (wide) 8.dp else 16.dp)
         .testTag("pulse_replay_slide_summary")
     val hero: @Composable () -> Unit = {
-        ReplaySummaryHero(snapshot.monthLabel, topArtistPhoto, topArtist, topSong, compact, wide, Modifier.graphicsLayer {
+        ReplaySummaryHero(snapshot.monthLabel, topArtistPhoto, topArtist, topSong, compact, artworkSize, Modifier.graphicsLayer {
             alpha = headerAnim.value
             translationY = (1f - headerAnim.value) * 18f
         })
@@ -1444,8 +1453,8 @@ internal fun SummaryReplaySlide(
     val rankings: @Composable (Modifier) -> Unit = { bounds ->
         Row(bounds.fillMaxWidth().alpha(listsAnim.value).testTag("pulse_replay_rankings"),
             horizontalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 16.dp)) {
-            ReplaySummaryRankings("Top artists", snapshot.topArtists.map(PulseReplayArtist::name), compact, Modifier.weight(1f))
-            ReplaySummaryRankings("Top songs", snapshot.topSongs.map(PulseReplayTrack::title), compact, Modifier.weight(1f))
+            ReplaySummaryRankings("Top artists", snapshot.topArtists.map(PulseReplayArtist::name), compact, rankSpacing, Modifier.weight(1f))
+            ReplaySummaryRankings("Top songs", snapshot.topSongs.map(PulseReplayTrack::title), compact, rankSpacing, Modifier.weight(1f))
         }
     }
     val metrics: @Composable () -> Unit = {
@@ -1459,7 +1468,7 @@ internal fun SummaryReplaySlide(
         }
     }
     if (wide) {
-        Row(layout, horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(layout, horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.Top) {
             Column(Modifier.weight(.85f), verticalArrangement = Arrangement.spacedBy(spacing)) {
                 hero()
                 metrics()
@@ -1467,7 +1476,7 @@ internal fun SummaryReplaySlide(
             rankings(Modifier.weight(1.15f))
         }
     } else {
-        Column(layout, verticalArrangement = Arrangement.spacedBy(spacing, Alignment.CenterVertically)) {
+        Column(layout, verticalArrangement = Arrangement.spacedBy(spacing)) {
             hero()
             rankings(Modifier)
             metrics()
@@ -1477,11 +1486,11 @@ internal fun SummaryReplaySlide(
 
 @Composable
 private fun ReplaySummaryHero(month: String, artwork: String, artist: PulseReplayArtist?, song: PulseReplayTrack?,
-    compact: Boolean, wide: Boolean, modifier: Modifier) {
+    compact: Boolean, artworkSize: Dp, modifier: Modifier) {
     val palette = currentPulsePalette()
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 18.dp)) {
-        ReplayArtworkThumb(artwork, if (wide) 56.dp else if (compact) 74.dp else 112.dp, circular = true,
+        ReplayArtworkThumb(artwork, artworkSize, circular = true,
             track = song?.let(::replayTrack) ?: artist?.let(::replayArtistTrack), artist = artist?.let(::replayArtist),
             modifier = Modifier.border(2.dp, palette.primaryHighlight.copy(alpha = .55f), CircleShape))
         Column(Modifier.weight(1f)) {
@@ -1494,9 +1503,9 @@ private fun ReplaySummaryHero(month: String, artwork: String, artist: PulseRepla
 }
 
 @Composable
-private fun ReplaySummaryRankings(title: String, names: List<String>, compact: Boolean, modifier: Modifier) {
+private fun ReplaySummaryRankings(title: String, names: List<String>, compact: Boolean, spacing: Dp, modifier: Modifier) {
     val palette = currentPulsePalette()
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 8.dp)) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(spacing)) {
         Text(title, color = Color.White.copy(alpha = .70f), fontSize = 13.sp, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
         names.take(5).forEachIndexed { index, name ->

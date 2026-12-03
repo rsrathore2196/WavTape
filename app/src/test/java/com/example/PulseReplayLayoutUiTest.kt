@@ -46,6 +46,23 @@ class PulseReplayLayoutUiTest {
         assertSummaryFits(320, 504)
     }
 
+    @Test fun tallPortraitStartsTheSummaryNearTheHeader() {
+        render(393, 830)
+        compose.mainClock.advanceTimeBy(1_650)
+        assertStartsNearTop("Your", 60)
+        compose.onNodeWithTag("pulse_replay_metrics").assertIsDisplayed()
+    }
+
+    @Test fun tallPortraitStartsTheListeningCalendarNearTheHeader() {
+        val date = "2026-11-29"
+        val snapshot = replayFixture().copy(dailyMillis = mapOf(date to 4_620_000L),
+            peakDay = PulseReplayPeakDay(date, 29, "November", 4_620_000L, "Track 1", "", "track1"))
+        render(393, 830, PulseReplaySlide.BIGGEST_DAY, snapshot)
+        compose.mainClock.advanceTimeBy(2_200)
+        assertStartsNearTop("Your biggest day was", 32)
+        compose.onNodeWithText("Mostly Track 1").assertIsDisplayed()
+    }
+
     @Test
     @Config(qualifiers = "w740dp-h360dp-land")
     fun shortLandscapeKeepsBothRankingsAndShareReadable() {
@@ -136,12 +153,25 @@ class PulseReplayLayoutUiTest {
         val stage = compose.onNodeWithTag("pulse_replay_stage").fetchSemanticsNode().boundsInRoot
         val metrics = compose.onNodeWithTag("pulse_replay_metrics").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val share = compose.onNodeWithTag("pulse_replay_share").assertIsDisplayed()
+        val shareBounds = share.fetchSemanticsNode().boundsInRoot
+        val mute = compose.onNodeWithTag("pulse_replay_mute").fetchSemanticsNode().boundsInRoot
+        val close = compose.onNodeWithTag("pulse_replay_close").fetchSemanticsNode().boundsInRoot
         assertTrue(metrics.bottom <= stage.bottom)
-        assertTrue(stage.bottom < share.fetchSemanticsNode().boundsInRoot.top)
+        assertTrue(shareBounds.bottom < stage.top)
+        assertTrue(shareBounds.right < mute.left)
+        assertEquals(mute.center.y, shareBounds.center.y, 1f)
+        assertEquals(mute.height, shareBounds.height, 1f)
+        assertEquals(stage.right - close.right, shareBounds.left - stage.left, 1f)
         compose.onNodeWithText("Artist 5").assertIsDisplayed()
         compose.onNodeWithText("Track 5").assertIsDisplayed()
         share.performClick()
         assertEquals(1, shares)
+    }
+
+    private fun assertStartsNearTop(text: String, maximumGapDp: Int) {
+        val stage = compose.onNodeWithTag("pulse_replay_stage").fetchSemanticsNode().boundsInRoot
+        val heading = compose.onNodeWithText(text).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue(heading.top - stage.top <= with(compose.density) { maximumGapDp.dp.toPx() })
     }
 
     private fun render(width: Int, height: Int, slide: PulseReplaySlide = PulseReplaySlide.SUMMARY,
