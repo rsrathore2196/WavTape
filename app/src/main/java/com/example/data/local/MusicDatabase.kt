@@ -11,7 +11,7 @@ import kotlinx.coroutines.asExecutor
 
 @Database(
     entities = [TrackEntity::class, PlaylistEntity::class, PlaylistTrackCrossRef::class, ListeningEventEntity::class, ListeningTotal::class, ListeningCheckpoint::class, ListeningIdentityMigration::class, HomeInputRevision::class, ConnectedCollectionEntity::class, LocalAudioEntry::class, LocalAudioSource::class, LocalAudioCheckpoint::class, LocalAudioLocation::class],
-    version = 19,
+    version = 20,
     exportSchema = true
 )
 abstract class MusicDatabase : RoomDatabase() {
@@ -289,6 +289,30 @@ abstract class MusicDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_19_20 = object : Migration(19, 20) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE local_audio ADD COLUMN digestRetryAfter INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE local_audio ADD COLUMN relocationFrom TEXT NOT NULL DEFAULT ''")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_local_audio_contentDigest ON local_audio(contentDigest)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_local_audio_relocationFrom ON local_audio(relocationFrom)")
+                db.execSQL("ALTER TABLE local_audio_locations RENAME TO local_audio_locations_old")
+                db.execSQL("""
+                    CREATE TABLE local_audio_locations (
+                        uri TEXT NOT NULL, trackId TEXT NOT NULL, scope TEXT NOT NULL,
+                        seen INTEGER NOT NULL, state INTEGER NOT NULL, retryAfter INTEGER NOT NULL,
+                        retryCount INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (uri, scope)
+                    )
+                """.trimIndent())
+                db.execSQL("""
+                    INSERT INTO local_audio_locations (uri, trackId, scope, seen, state, retryAfter)
+                    SELECT uri, trackId, scope, seen, state, retryAfter FROM local_audio_locations_old
+                """.trimIndent())
+                db.execSQL("DROP TABLE local_audio_locations_old")
+                db.execSQL("CREATE INDEX index_local_audio_locations_trackId_state_scope ON local_audio_locations(trackId, state, scope)")
+                db.execSQL("CREATE INDEX index_local_audio_locations_scope_seen ON local_audio_locations(scope, seen)")
+            }
+        }
+
         val ALL_MIGRATIONS = arrayOf(
             MIGRATION_1_2,
             MIGRATION_2_3,
@@ -301,7 +325,7 @@ abstract class MusicDatabase : RoomDatabase() {
             MIGRATION_8_9,
             MIGRATION_9_10,
             MIGRATION_10_11,
-            MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19
+            MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20
         )
 
         fun getDatabase(context: Context): MusicDatabase {

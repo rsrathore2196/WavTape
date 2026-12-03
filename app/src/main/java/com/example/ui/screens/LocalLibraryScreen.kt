@@ -38,6 +38,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -73,6 +74,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.collectLatest
 
 @Composable
 internal fun LocalLibraryScreen(
@@ -181,6 +183,13 @@ internal fun LocalLibraryScreen(
             rows = catalog.tracks(query, grouping, group.orEmpty(), ordering, 65, page * 64, filter)
             if (rows.isEmpty() && page > 0) page = 0
         }
+    }
+    LaunchedEffect(catalog, category, group, query, page) {
+        snapshotFlow {
+            val rowIds = if (grouped) groups.associate { it.id to it.coverCandidate }
+                else rows.associate { it.id to it.id.takeIf { _ -> it.embeddedArtwork } }
+            listState.layoutInfo.visibleItemsInfo.mapNotNull { rowIds[it.key] }.distinct()
+        }.collectLatest { visible -> catalog.loadVisibleArtwork(visible) }
     }
     val tracks = remember(rows, liked) { rows.take(64).map { row -> row.track().copy(isLiked = row.id in liked) } }
     fun playCollection(shuffle: Boolean, selectedId: String? = null) {

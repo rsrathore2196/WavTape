@@ -188,12 +188,12 @@ class MusicDatabaseMigrationTest {
 
     @Test
     fun everySupportedVersionPreservesAllExistingRecordsAndOrder() = runBlocking {
-        for (version in 1..18) {
+        for (version in 1..19) {
             context.deleteDatabase(testDbName)
             val before = createOldDatabase(version)
             openCurrentDatabase().withClose { db ->
                 val sqlite = db.openHelper.writableDatabase // Force the real Room migration and validation.
-                assertEquals(19, sqlite.version)
+                assertEquals(20, sqlite.version)
                 sqlite.query("SELECT COUNT(*) FROM sqlite_master WHERE name = 'artwork_cache'").use {
                     assertTrue(it.moveToFirst()); assertEquals(0, it.getInt(0))
                 }
@@ -263,7 +263,7 @@ class MusicDatabaseMigrationTest {
 
     @Test
     fun unsupportedFutureDowngradeFailsWithoutDeletingAnyRecords() {
-        val before = createOldDatabase(version = 20, schemaVersion = 12)
+        val before = createOldDatabase(version = 21, schemaVersion = 12)
         val room = openCurrentDatabase()
         try {
             room.openHelper.writableDatabase
@@ -273,8 +273,8 @@ class MusicDatabaseMigrationTest {
         } finally {
             room.close()
         }
-        helper(20).use { original ->
-            assertEquals(20, original.writableDatabase.version)
+        helper(21).use { original ->
+            assertEquals(21, original.writableDatabase.version)
             assertPreserved(before, snapshot(original.writableDatabase))
         }
     }

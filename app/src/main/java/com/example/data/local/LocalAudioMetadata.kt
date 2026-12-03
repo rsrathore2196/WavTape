@@ -29,6 +29,10 @@ import com.example.downloads.OfflineArtwork
 import com.example.playback.dsd.DsdExtractorsFactory
 import com.example.playback.dsd.DsdFormat
 import com.example.playback.sourceBitDepth
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.runInterruptible
+import com.example.performance.AppDispatchers
 import java.io.ByteArrayOutputStream
 import java.io.EOFException
 import java.io.FileNotFoundException
@@ -47,12 +51,10 @@ internal object LocalAudioMetadata {
     private const val ARTWORK_GRACE_MS = 10 * 60 * 1000L
     private const val ARTWORK_LIMIT = 96L * 1024 * 1024
     private const val FINGERPRINT_BLOCK = 24 * 1024
-    const val FULL_DIGEST_LIMIT = 8L * 1024 * 1024
 
     internal data class Candidate(val uri: Uri, val title: String, val folder: String, val bytes: Long, val modified: Long,
         val generation: Long = 0, val scope: String = "", val added: Long = 0)
     data class ReadResult(val entry: LocalAudioEntry?, val state: LocalFileState)
-    private data class Identity(val fingerprint: String = "", val contentDigest: String = "")
     private data class Parsed(val format: Format, val metadata: MediaMetadata, val durationMs: Long)
 
     fun canonicalUri(context: Context, uri: Uri): Uri {
@@ -62,12 +64,22 @@ internal object LocalAudioMetadata {
         } else uri
         val row = media.lastPathSegment
         return if (media.authority == MediaStore.AUTHORITY && media.pathSegments.size >= 3 && row?.toLongOrNull() != null)
-            Uri.withAppendedPath(MediaStore.Files.getContentUri(media.pathSegments.first()), row)
+            Uri.withAppendedPath(MediaStore.Files.getContentUri(mediaVolume(context, media)), row)
         else runCatching {
             resolver.canonicalize(media) ?: if (DocumentsContract.isDocumentUri(context, media)) {
                 DocumentsContract.buildDocumentUri(checkNotNull(media.authority), DocumentsContract.getDocumentId(media))
             } else media
         }.getOrDefault(media)
+    }
+
+    private fun mediaVolume(context: Context, uri: Uri): String {
+        val volume = uri.pathSegments.first()
+        if (Build.VERSION.SDK_INT < 29 || volume != MediaStore.VOLUME_EXTERNAL) return volume
+        return runCatching {
+            context.contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.VOLUME_NAME), null, null, null)?.use {
+                if (it.moveToFirst()) it.getString(0) else null
+            }
+        }.getOrNull()?.takeIf(String::isNotBlank) ?: volume
     }
 
     fun identity(context: Context, uri: Uri, dsd: Boolean) = canonicalIdentity(canonicalUri(context, uri), dsd)
@@ -92,6 +104,7 @@ internal object LocalAudioMetadata {
         } catch (_: IllegalStateException) {
             return failed(LocalFileState.UNREADABLE)
         }
+        val fingerprint = contentFingerprint(context, candidate) ?: return failed(LocalFileState.UNSUPPORTED)
         val format = parsed.format
         val dsd = format.sampleMimeType == DsdFormat.MIME
         val codec = when (format.sampleMimeType) {
@@ -122,7 +135,6 @@ internal object LocalAudioMetadata {
             candidate.folder.split('/').any { it.equals(name, ignoreCase = true) }
         } || listOf("is_ringtone", "is_alarm", "is_notification", "is_podcast", "is_audiobook")
             .any { indexed[it] == "1" }
-        val identity = contentFingerprint(context, candidate)
         val entry = LocalAudioEntry(id, uri.toString(), candidate.title, candidate.folder, candidate.bytes, candidate.modified,
             candidate.generation, seen, true, title, artist, album, albumArtist, genre,
             tags.recordingYear ?: tags.releaseYear ?: indexed["year"]?.toIntOrNull() ?: 0,
@@ -132,7 +144,7 @@ internal object LocalAudioMetadata {
             tags.artworkData?.let { saveArtwork(context, it) }.orEmpty(), codec, format.sampleRate.coerceAtLeast(0),
             format.channelCount.coerceAtLeast(0), if (dsd) 1 else format.sourceBitDepth(), format.bitrate.coerceAtLeast(0),
             dsd || codec in listOf("FLAC", "ALAC", "AIFF", "AIFC", "PCM"), scope = candidate.scope,
-            fingerprint = identity.fingerprint, contentDigest = identity.contentDigest,
+            fingerprint = fingerprint,
             embeddedArtwork = tags.artworkData?.isNotEmpty() == true,
             searchText = localSearchText(title, artist, album, albumArtist, genre, candidate.folder),
             added = candidate.added, nonMusic = nonMusic)
@@ -192,10 +204,14 @@ internal object LocalAudioMetadata {
     }
 
     // Require a seekable provider with a known length. Large files include samples throughout the recording.
-    private fun contentFingerprint(context: Context, candidate: Candidate): Identity = runCatching {
-        context.contentResolver.openTypedAssetFileDescriptor(candidate.uri, "*/*", null)?.use { descriptor ->
-            val size = descriptor.length.takeIf { it > 0 } ?: return@use Identity()
-            if (candidate.bytes > 0 && candidate.bytes != size) return@use Identity()
+    private fun contentFingerprint(context: Context, candidate: Candidate): String? = runCatching {
+        val descriptor = context.contentResolver.openTypedAssetFileDescriptor(candidate.uri, "*/*", null)
+            ?: return@runCatching ""
+        descriptor.use {
+            val target = runCatching { android.system.Os.readlink("/proc/self/fd/${descriptor.parcelFileDescriptor.fd}") }.getOrNull()
+            if (target != null && ownsDownloadStorage(context.noBackupFilesDir, File(target))) return@use null
+            val size = descriptor.length.takeIf { it > 0 } ?: return@use ""
+            if (candidate.bytes > 0 && candidate.bytes != size) return@use ""
             descriptor.createInputStream().use stream@{ stream ->
                 val channel = stream.channel
                 val digest = MessageDigest.getInstance("SHA-256")
@@ -210,27 +226,56 @@ internal object LocalAudioMetadata {
                     var offset = Math.addExact(descriptor.startOffset, location)
                     while (block.hasRemaining()) {
                         val count = channel.read(block, offset)
-                        if (count <= 0) return@stream Identity()
+                        if (count <= 0) return@stream ""
                         offset += count
                     }
                     digest.update(block.array())
                 }
-                val fingerprint = hex(digest.digest())
-                if (size > FULL_DIGEST_LIMIT) return@stream Identity(fingerprint)
-                // A relocation must match the complete bytes, not only the sampled windows.
-                stream.channel.position(descriptor.startOffset)
-                val full = MessageDigest.getInstance("SHA-256")
-                var remaining = size
-                while (remaining > 0) {
-                    val count = stream.read(block.array(), 0, minOf(remaining, block.capacity().toLong()).toInt())
-                    if (count <= 0) return@stream Identity(fingerprint)
-                    full.update(block.array(), 0, count)
-                    remaining -= count
-                }
-                Identity(fingerprint, hex(full.digest()))
+                hex(digest.digest())
             }
-        } ?: Identity()
-    }.getOrDefault(Identity())
+        }
+    }.getOrDefault("")
+
+    internal fun ownsDownloadStorage(noBackupDir: File, target: File): Boolean = runCatching {
+        val root = File(noBackupDir, "offline_audio").canonicalPath
+        target.canonicalPath.startsWith(root + File.separator)
+    }.getOrDefault(false)
+
+    /** One full streaming read, regardless of recording size. Never use a sampled hash as proof. */
+    suspend fun contentDigest(context: Context, uri: Uri, expectedSize: Long): String = coroutineScope {
+        val signal = CancellationSignal()
+        val reader = async(AppDispatchers.Io) {
+            runInterruptible {
+                context.contentResolver.openTypedAssetFileDescriptor(uri, "*/*", null, signal)?.use { asset ->
+                    val length = asset.length
+                    if (expectedSize > 0 && length >= 0 && expectedSize != length) return@use ""
+                    asset.createInputStream().use read@{ input ->
+                        fun stamp() = runCatching { android.system.Os.fstat(asset.fileDescriptor) }.getOrNull()
+                        val before = stamp()
+                        val digest = MessageDigest.getInstance("SHA-256")
+                        val buffer = ByteArray(128 * 1024)
+                        var total = 0L
+                        val expected = expectedSize.takeIf { it > 0 } ?: length
+                        while (true) {
+                            signal.throwIfCanceled()
+                            if (Thread.currentThread().isInterrupted) throw InterruptedException()
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            if (count == 0) return@read ""
+                            total += count
+                            if (expected >= 0 && total > expected) return@read ""
+                            digest.update(buffer, 0, count)
+                        }
+                        val after = stamp()
+                        if (before != null && after != null && (before.st_size != after.st_size ||
+                            before.st_mtime != after.st_mtime || before.st_ctime != after.st_ctime)) return@read ""
+                        if (total > 0 && (expected < 0 || expected == total)) hex(digest.digest()) else ""
+                    }
+                }.orEmpty()
+            }
+        }
+        try { reader.await() } finally { if (!reader.isCompleted) signal.cancel() }
+    }
 
     private fun inspect(context: Context, uri: Uri): Parsed? {
         val source = ContentDataSource(context)

@@ -148,6 +148,10 @@ class XtremeMusicApp : Application(), ImageLoaderFactory, androidx.work.Configur
             com.example.performance.BackgroundWorkCoordinator.maintenance {
                 com.example.performance.BackgroundWorkCoordinator.awaitMaintenanceIdle()
                 runCatching { com.example.connections.ScrobbleOutbox.get(this@XtremeMusicApp).resumeIfPending() }
+                try {
+                    com.example.data.local.LocalMusicCatalog.startIfIndexed(this@XtremeMusicApp, database)
+                } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                catch (_: Exception) { android.util.Log.w("LocalMusicCatalog", "Could not start catalogue maintenance") }
                 runCatching {
                     // Previous versions downloaded up to two large speech packs into this directory.
                     val legacySpeech = noBackupFilesDir.resolve("assistant_speech")

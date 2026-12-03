@@ -17,6 +17,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import com.example.data.local.LocalAudioLocation
 import com.example.data.local.LocalFileState
+import com.example.data.local.LocalAudioMetadata
 import com.example.service.PlaybackSessionStore
 import com.example.service.localRecordingReference
 import com.example.service.localRecordingTrack
@@ -49,9 +50,9 @@ class LocalMusicCatalogTest {
         shadowOf(app).grantPermissions(Manifest.permission.READ_MEDIA_AUDIO)
         val wave = File(app.cacheDir, "example.wav").apply { writeBytes(pcmWave()) }
         val aiff = File(app.cacheDir, "reference.aiff").apply { writeBytes(pcmAiff()) }
-        val moving = File(app.cacheDir, "moving.wav").apply {
-            writeBytes(pcmWave().also { it[100] = 7 })
-        }
+        val moving = largeWave(File(app.cacheDir, "moving.wav"), 7)
+        val ambiguous = largeWave(File(app.cacheDir, "ambiguous.wav"), 9)
+        val inaccessibleIds = mutableSetOf<Long>()
         val oldArtwork = File(app.noBackupFilesDir, "library-artwork/old/cover").apply {
             parentFile!!.mkdirs()
             java.io.RandomAccessFile(this, "rw").use { it.setLength(96L * 1024 * 1024) }
@@ -91,7 +92,12 @@ class LocalMusicCatalogTest {
                         when (column) {
                             MediaStore.MediaColumns._ID -> id
                             MediaStore.MediaColumns.DISPLAY_NAME -> name
-                            MediaStore.MediaColumns.SIZE -> if (id == 130L) aiff.length() else wave.length()
+                            MediaStore.MediaColumns.SIZE -> when (id) {
+                                129L, 132L, 133L -> moving.length()
+                                128L, 134L, 135L -> ambiguous.length()
+                                130L, in 136L..147L -> aiff.length()
+                                else -> wave.length()
+                            }
                             MediaStore.MediaColumns.DATE_ADDED -> id
                             MediaStore.MediaColumns.DATE_MODIFIED,
                             MediaStore.MediaColumns.GENERATION_MODIFIED -> rowGeneration
@@ -103,11 +109,13 @@ class LocalMusicCatalogTest {
             }
             }
             override fun openTypedAssetFile(uri: Uri, mimeTypeFilter: String, opts: Bundle?): AssetFileDescriptor {
-                if (inaccessible != null && uri.lastPathSegment?.toLongOrNull() == inaccessible)
+                if (uri.lastPathSegment?.toLongOrNull() in inaccessibleIds ||
+                    inaccessible != null && uri.lastPathSegment?.toLongOrNull() == inaccessible)
                     throw java.io.FileNotFoundException()
                 val file = when (uri.lastPathSegment?.toLongOrNull()) {
                     129L, 132L, 133L -> moving
-                    130L -> aiff
+                    128L, 134L, 135L -> ambiguous
+                    130L, in 136L..147L -> aiff
                     131L -> fake
                     else -> wave
                 }
@@ -123,6 +131,7 @@ class LocalMusicCatalogTest {
         try {
             val catalog = LocalMusicCatalog(app, database)
             catalog.refresh()
+            catalog.completeDigests()
             val accessible = catalog.tracks("", "", "", "Title", 1, 0).single()
             database.localAudioDao().save((1..20).map { id ->
                 accessible.copy(id = "unavailable-$id", uri = "content://ungranted/audio/$id",
@@ -148,6 +157,7 @@ class LocalMusicCatalogTest {
             assertFalse("An unreferenced older image cannot keep new covers out", oldArtwork.exists())
             assertTrue(cover.delete())
             catalog.refresh()
+            catalog.loadVisibleArtwork(listOf(testAiff.id))
             assertEquals(testAiff.artwork, catalog.tracks("Reference", "", "", "Title", 10, 0).single().artwork)
             assertTrue(cover.isFile)
             val original = catalog.tracks("Song 001", "", "", "Title", 10, 0).single()
@@ -164,7 +174,7 @@ class LocalMusicCatalogTest {
                 catalog.collection("", "", "", "Title", filter, shuffle = true).map { it.id }.toSet())
             assertEquals(0, catalog.count("", "", "", filter.copy(excludedFolders = listOf("Music/Collection"))))
             assertEquals(1, catalog.count("tag album", "", "", filter))
-            assertEquals(0, catalog.count("", "", "", filter.copy(minDurationMs = 1000)))
+            assertEquals(2, catalog.count("", "", "", filter.copy(minDurationMs = 1000)))
             generation = 2L
             rowGenerations[130L] = generation
             selections.clear()
@@ -184,13 +194,17 @@ class LocalMusicCatalogTest {
             val playlist = database.musicDao().insertPlaylist(PlaylistEntity(title = "Local tracks"))
             database.musicDao().appendPlaylistTrack(playlist, TrackEntity.fromMusicTrack(original.track()))
 
+            val oldAmbiguous = catalog.tracks("Song 128", "", "", "Title", 10, 0).single()
             val movingOriginal = catalog.tracks("Song 129", "", "", "Title", 10, 0).single()
+            assertTrue(movingOriginal.size > 8 * 1024 * 1024)
+            assertEquals(64, movingOriginal.contentDigest.length)
             database.musicDao().mergeTrackMetadata(TrackEntity.fromMusicTrack(movingOriginal.track()).copy(isLiked = true))
             contents[1L] = "Renamed.wav"
             contents.remove(129L)
             contents[132L] = "Moved.wav"
             contents.remove(2L)
             catalog.refresh()
+            catalog.completeDigests()
             val renamed = catalog.tracks("Renamed", "", "", "Title", 10, 0).single()
             assertEquals(original.id, renamed.id)
             assertTrue(catalog.tracks("Song 002", "", "", "Title", 10, 0).isEmpty())
@@ -226,6 +240,58 @@ class LocalMusicCatalogTest {
             assertNotEquals(movingOriginal.id, catalog.tracks("Independent copy", "", "", "Title", 10, 0).single().id)
             assertTrue(database.musicDao().getTrackById(original.id)!!.isLiked)
             assertEquals(original.id, database.musicDao().playlistTracks(playlist).single().id)
+
+            contents.remove(128L)
+            contents[134L] = "Ambiguous first.wav"
+            contents[135L] = "Ambiguous second.wav"
+            catalog.refresh()
+            catalog.completeDigests()
+            val copies = catalog.tracks("Ambiguous", "", "", "Title", 10, 0)
+            assertEquals(2, copies.size)
+            assertFalse(copies.any { it.id == oldAmbiguous.id })
+            assertNull(catalog.resolve(oldAmbiguous.track()))
+
+            val dao = database.localAudioDao()
+            val originalLocation = dao.locationByUri(listOf(original.uri)).single()
+            val overlapping = originalLocation.copy(scope = "content://test/tree/overlap")
+            dao.saveLocations(listOf(overlapping))
+            assertEquals(2, dao.locationByUri(listOf(original.uri)).size)
+            dao.missing(overlapping.scope, overlapping.uri)
+            assertEquals(original.uri, catalog.resolve(original.track())?.audioUrl)
+
+            val retryRows = first.filter { it.uri.substringAfterLast('/').toLong() in 10L..49L }
+            assertEquals(40, retryRows.size)
+            val retryLocations = dao.locationByUri(retryRows.map { it.uri })
+            inaccessibleIds += 10L..49L
+            val now = System.currentTimeMillis()
+            dao.saveLocations(retryLocations.map { it.copy(state = LocalFileState.INACCESSIBLE.code, retryAfter = 1L) })
+            catalog.retryDueFiles(listOf(original.scope), now)
+            var attempts = dao.locationByUri(retryRows.map { it.uri })
+            assertEquals(32, attempts.count { it.retryCount == 1 })
+            assertEquals(8, attempts.count { it.retryCount == 0 })
+            catalog.retryDueFiles(listOf(original.scope), now + 20_000L)
+            catalog.retryDueFiles(listOf(original.scope), now + 20_000L)
+            attempts = dao.locationByUri(retryRows.map { it.uri })
+            assertEquals(40, attempts.count { it.retryCount == 2 })
+            assertTrue(attempts.all { it.retryAfter >= now + 30_000L })
+            inaccessibleIds.clear()
+            catalog.retryDueFiles(listOf(original.scope), now + 60_000L)
+            catalog.retryDueFiles(listOf(original.scope), now + 60_000L)
+            assertTrue(dao.locationByUri(retryRows.map { it.uri }).all { it.state == LocalFileState.READY.code && it.retryCount == 0 })
+
+            for (id in 136L..147L) contents[id] = "Extra image $id.aiff"
+            catalog.refresh()
+            val visibleCovers = catalog.tracks("Reference", "", "", "Title", 20, 0)
+            assertEquals(13, visibleCovers.size)
+            assertTrue(cover.delete())
+            catalog.loadVisibleArtwork(visibleCovers.map { it.id })
+            assertTrue(catalog.tracks("Reference", "", "", "Title", 20, 0).all { it.artwork == testAiff.artwork })
+
+            assertTrue(LocalAudioMetadata.ownsDownloadStorage(app.noBackupFilesDir,
+                File(app.noBackupFilesDir, "offline_audio/record/media/0.exo")))
+            assertFalse(LocalAudioMetadata.ownsDownloadStorage(app.noBackupFilesDir,
+                File(app.noBackupFilesDir, "offline_audio_copy/0.exo")))
+
             shadowOf(app).denyPermissions(Manifest.permission.READ_MEDIA_AUDIO)
             assertTrue(catalog.tracks("", "", "", "Title", 128, 0).isEmpty())
             assertEquals(0, catalog.count("", "", "", filter))
@@ -235,6 +301,19 @@ class LocalMusicCatalogTest {
             assertEquals(original.id, database.musicDao().playlistTracks(playlist).single().id)
             assertTrue(wave.isFile)
         } finally { database.close() }
+    }
+
+    private fun largeWave(file: File, marker: Int): File {
+        val bytes = 12 * 1024 * 1024
+        val header = pcmWave().copyOf(44)
+        ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN).putInt(4, bytes + 36).putInt(40, bytes)
+        java.io.RandomAccessFile(file, "rw").use {
+            it.write(header)
+            it.setLength(bytes.toLong() + header.size)
+            it.seek(1024)
+            it.write(marker)
+        }
+        return file
     }
 
     private fun pcmWave() = ByteBuffer.allocate(444).order(ByteOrder.LITTLE_ENDIAN).apply {

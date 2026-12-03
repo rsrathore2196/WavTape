@@ -141,18 +141,24 @@ per source. App-managed downloads use private storage and their existing
 download index.
 
 A move to a different URI can retain identity when the old locations are
-confirmed missing, the match is unique, and the complete content digest
-agrees. Full digests are recorded for files up to 8 MiB. Larger files can
-retain identity through a stable MediaStore row or a provider-supplied
-canonical alias. A sampled fingerprint alone cannot authorize a move. A
-backup can restore an existing catalogue ID even after its URI changes.
-A fresh installation cannot infer a different ID using private metadata
-removed from the backup. Local files are opened read-only.
+confirmed missing, the match is unique, and the full SHA-256 digest agrees.
+WavTape streams the entire recording through a bounded buffer on its
+background I/O lane and stores the digest in the private catalogue. Existing
+tracks receive a digest while the source remains accessible. Likely
+relocations take priority. A sampled fingerprint identifies candidates and
+cannot authorize a move. Historical files that disappeared before a
+complete digest was saved require an existing provider identity. Original
+recordings are only read, and independent copies keep separate identities.
+Device-private download cache files belong to the downloads index, while
+independent user-owned copies remain in the local catalogue.
 
-The private artwork cache stores bounded, content-deduplicated thumbnails.
-Eviction clears catalogue and saved-track references. Visible pages can
-rebuild covers from authorized files. Device-local URIs, artwork paths and
-folder preferences stay outside portable backups.
+An exact URI can retain multiple source associations. Losing one grant
+leaves other authorized associations usable. Temporary failures retry with
+bounded backoff and receive a new retry budget on storage or grant recovery.
+The 96 MiB private artwork cache uses deduplicated thumbnails up to 512 px.
+Visible tracks, albums and artists request missing artwork progressively.
+Device-local URIs, fingerprints, artwork paths and folder preferences stay
+outside portable backups.
 
 The converter primes its filter with source bytes preceding the seek,
 compensates filter delay and drains to the recording's PCM duration. If USB
