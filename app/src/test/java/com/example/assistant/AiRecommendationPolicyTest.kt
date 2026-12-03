@@ -105,6 +105,14 @@ class AiRecommendationPolicyTest {
         assertEquals(3, moodAlbumCoverUrls(moodArtworkStarters(candidates)).size)
     }
 
+    @Test fun moodCoversDoNotCountWideImagesOrAnotherSizeOfTheSameCover() {
+        val base = "https://lh3.googleusercontent.com/"
+        val covers = listOf("cover=w120-h120", "cover=w240-h240", "video=w320-h180", "second=s120", "third=s120")
+        val tracks = covers.mapIndexed { index, image -> numberedSong(index).copy(coverUrl = base + image) }
+        assertEquals(listOf(tracks[0], tracks[3], tracks[4]), moodArtworkStarters(tracks))
+        assertEquals(listOf(covers[0], covers[3], covers[4]).map { base + it }, moodAlbumCoverUrls(tracks))
+    }
+
     @Test fun moodCoverWarmupPublishesThreeVerifiedCoversWhileASlowerMoodIsStillLoading() = runTest {
         val tracks = (0..8).map { index ->
             numberedSong(index).copy(coverUrl = "https://lh3.googleusercontent.com/cover-${index}=w240-h240")
@@ -129,7 +137,11 @@ class AiRecommendationPolicyTest {
         val root = directory.newFolder("starters")
         var now = 100L
         val another = song("yt_bcdefghijkl", "Moonlight", "Example Artist").copy(coverUrl = "https://example.test/moonlight.jpg")
-        AiMoodStarterCache(root) { now }.save("first-key|US|en", MoodRadio.SLEEP, listOf(track, another, track)) { true }
+        val current = AiMoodStarterCache(root) { now }
+        current.remember("first-key|US|en", MoodRadio.SLEEP, listOf(track, another, track)) { true }
+        assertEquals(listOf(track, another), current.read("first-key|US|en")[MoodRadio.SLEEP])
+        assertTrue(AiMoodStarterCache(root) { now }.read("first-key|US|en").isEmpty())
+        current.persist("first-key|US|en") { true }
         val restarted = AiMoodStarterCache(root) { now }
         assertEquals(listOf(track.copy(audioUrl = ""), another), restarted.read("first-key|US|en")[MoodRadio.SLEEP])
         assertTrue(restarted.read("second-key|US|en").isEmpty())

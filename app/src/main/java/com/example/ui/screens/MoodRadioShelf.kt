@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -94,6 +95,7 @@ internal fun MoodRadioShelf(listState: LazyListState, inset: Dp, startingMood: M
 }
 
 private val MoodShape = RoundedCornerShape(19.dp)
+private val MoodArtworkHeight = 109.dp
 private val MoodArtworkShape = RoundedCornerShape(13.dp)
 private val MoodCoverShape = RoundedCornerShape(6.dp)
 private val MoodEmblemShape = RoundedCornerShape(12.dp)
@@ -122,13 +124,13 @@ private fun MoodRadioCard(mood: MoodRadio, covers: List<String>, loading: Boolea
     val rim = Brush.linearGradient(listOf(Color.White.copy(alpha = if (colors.isDark) .58f else .85f),
         visual.highlight.copy(alpha = .30f), colors.textMuted.copy(alpha = .22f)))
 
-    Column(Modifier.size(HomeSquareCardSize).clip(MoodShape).background(shell).border(1.dp, rim, MoodShape)
+    Box(Modifier.size(HomeSquareCardSize).clip(MoodShape).background(shell).border(1.dp, rim, MoodShape)
         .clickable(enabled = !loading, role = Role.Button, onClick = onClick)
         .semantics { if (loading) stateDescription = loadingLabel }
         .testTag(tag).padding(6.dp)) {
-        Box(Modifier.fillMaxWidth().height(109.dp).clip(MoodArtworkShape).background(visual.gradient)
+        Column(Modifier.fillMaxSize().clip(MoodArtworkShape).background(visual.gradient)
             .drawWithCache {
-                val center = Offset(size.width * .62f, size.height * .47f)
+                val center = Offset(size.width * .62f, MoodArtworkHeight.toPx() * .47f)
                 val glow = Brush.radialGradient(listOf(visual.highlight, Color.Transparent), center, size.width * .53f)
                 val shadow = Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .52f)))
                 val arc = Brush.horizontalGradient(listOf(Color.Transparent, Color.White.copy(alpha = .51f), Color.Transparent))
@@ -142,32 +144,35 @@ private fun MoodRadioCard(mood: MoodRadio, covers: List<String>, loading: Boolea
                     }
                     drawRect(shadow)
                 }
-            }.testTag("${tag}_artwork")) {
-            if (covers.isEmpty()) {
-                Icon(visual.icon, null, Modifier.align(Alignment.Center).size(52.dp), tint = Color.White.copy(alpha = .73f))
-            } else {
-                covers.getOrNull(1)?.let { MoodCover(it, false, Modifier.align(Alignment.Center).offset(x = (-29).dp, y = 4.dp).rotate(-15f), "${tag}_cover_1") }
-                covers.getOrNull(2)?.let { MoodCover(it, false, Modifier.align(Alignment.Center).offset(x = 31.dp, y = 4.dp).rotate(15f), "${tag}_cover_2") }
-                MoodCover(covers.first(), true, Modifier.align(Alignment.Center).offset(y = (-2).dp).rotate(5f), "${tag}_cover_0")
-            }
-            if (covers.isNotEmpty() || loading) {
-                val emblemShape = if (mood == MoodRadio.LOVE && !loading) MoodHeartShape else MoodEmblemShape
-                val emblemWidth = if (mood == MoodRadio.ENERGETIC && !loading) 45.dp else 36.dp
-                Box(Modifier.align(Alignment.BottomEnd).padding(end = 7.dp, bottom = 6.dp).size(emblemWidth, 36.dp)
-                    .shadow(4.dp, emblemShape).clip(emblemShape)
-                    .background(Brush.linearGradient(listOf(lerp(visual.highlight, Color.White, .36f),
-                        lerp(visual.highlight, Color.Black, .66f))))
-                    .border(1.dp, Brush.linearGradient(listOf(Color.White.copy(alpha = .75f), Color.White.copy(alpha = .15f))), emblemShape),
-                    contentAlignment = Alignment.Center) {
-                    if (loading) CircularProgressIndicator(Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
-                    else Icon(visual.icon, null, Modifier.size(21.dp), tint = Color.White)
+            }.testTag("${tag}_color")) {
+            Box(Modifier.fillMaxWidth().height(MoodArtworkHeight).testTag("${tag}_artwork")) {
+                if (covers.isEmpty()) {
+                    Icon(visual.icon, null, Modifier.align(Alignment.Center).size(52.dp), tint = Color.White.copy(alpha = .73f))
+                } else {
+                    covers.getOrNull(1)?.let { MoodCover(it, false, Modifier.align(Alignment.Center).offset(x = (-29).dp, y = 4.dp).rotate(-15f), "${tag}_cover_1") }
+                    covers.getOrNull(2)?.let { MoodCover(it, false, Modifier.align(Alignment.Center).offset(x = 31.dp, y = 4.dp).rotate(15f), "${tag}_cover_2") }
+                    MoodCover(covers.first(), true, Modifier.align(Alignment.Center).offset(y = (-2).dp).rotate(5f), "${tag}_cover_0")
+                }
+                if (covers.isNotEmpty() || loading) {
+                    val emblemShape = if (mood == MoodRadio.LOVE && !loading) MoodHeartShape else MoodEmblemShape
+                    val emblemWidth = if (mood == MoodRadio.ENERGETIC && !loading) 45.dp else 36.dp
+                    Box(Modifier.align(Alignment.BottomEnd).padding(end = 7.dp, bottom = 6.dp).size(emblemWidth, 36.dp)
+                        .shadow(4.dp, emblemShape).clip(emblemShape)
+                        .background(Brush.linearGradient(listOf(lerp(visual.highlight, Color.White, .36f),
+                            lerp(visual.highlight, Color.Black, .66f))))
+                        .border(1.dp, Brush.linearGradient(listOf(Color.White.copy(alpha = .75f), Color.White.copy(alpha = .15f))), emblemShape)
+                        .testTag("${tag}_emblem"),
+                        contentAlignment = Alignment.Center) {
+                        if (loading) CircularProgressIndicator(Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
+                        else Icon(visual.icon, null, Modifier.size(21.dp), tint = Color.White)
+                    }
                 }
             }
-        }
-        Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 6.dp), contentAlignment = Alignment.Center) {
-            Text(stringResource(mood.titleRes), color = colors.textPrimary,
-                style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold,
-                textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 6.dp), contentAlignment = Alignment.Center) {
+                Text(stringResource(mood.titleRes), color = Color.White,
+                    style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold,
+                    textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
         }
     }
 }

@@ -7,6 +7,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.unit.dp
 import com.example.connections.AssistantConnection
 import com.example.connections.ConnectionState
 import com.example.connections.RecommendationProvider
@@ -82,7 +83,15 @@ class HomeRadioUiTest {
         }
         val loveCard = compose.onNodeWithTag("mood_radio_love").fetchSemanticsNode().boundsInRoot
         val loveTitle = compose.onNodeWithText("Love", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val color = compose.onNodeWithTag("mood_radio_love_color", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val artwork = compose.onNodeWithTag("mood_radio_love_artwork", useUnmergedTree = true)
+            .assertHeightIsEqualTo(109.dp).fetchSemanticsNode().boundsInRoot
+        val emblem = compose.onNodeWithTag("mood_radio_love_emblem", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         assertEquals(loveCard.center.x, loveTitle.center.x, 1f)
+        assertEquals(color.width, color.height, 1f)
+        assertEquals(color.top, artwork.top, 1f)
+        assertTrue(loveTitle.top >= artwork.bottom && loveTitle.bottom < color.bottom)
+        assertTrue(emblem.bottom <= artwork.bottom)
         compose.onNodeWithTag("mood_radio_energetic_cover_0", useUnmergedTree = true).assertDoesNotExist()
         assertEquals(12, MoodRadio.entries.size)
         MoodRadio.entries.forEachIndexed { i, mood ->

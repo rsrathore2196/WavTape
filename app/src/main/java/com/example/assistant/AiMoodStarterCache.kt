@@ -21,11 +21,19 @@ internal class AiMoodStarterCache(private val directory: File, private val now: 
         load(scope).filterValues(::fresh).mapValues { it.value.tracks }
     }
 
-    suspend fun save(scope: String, mood: MoodRadio, candidates: List<MusicTrack>, stillCurrent: () -> Boolean) = lock.withLock {
-        val tracks = newMoodRadioRecordings(candidates, emptyList(), emptySet()).take(3)
-        if (!stillCurrent() || tracks.isEmpty()) return@withLock
-        val updated = load(scope).filterValues(::fresh) + (mood to Starter(tracks, now()))
-        memory.put(scope, updated)
+    suspend fun remember(scope: String, mood: MoodRadio, candidates: List<MusicTrack>, stillCurrent: () -> Boolean): Boolean = lock.withLock {
+        val tracks = moodArtworkStarters(candidates)
+        if (!stillCurrent() || tracks.isEmpty()) return@withLock false
+        val previous = load(scope).filterValues(::fresh)
+        if (previous[mood]?.tracks == tracks) return@withLock false
+        memory.put(scope, previous + (mood to Starter(tracks, now())))
+        true
+    }
+
+    suspend fun persist(scope: String, stillCurrent: () -> Boolean) = lock.withLock {
+        if (!stillCurrent()) return@withLock
+        val updated = memory.get(scope)?.filterValues(::fresh).orEmpty()
+        if (updated.isEmpty()) return@withLock
         val payload = JSONObject().apply {
             updated.forEach { (mood, starter) ->
                 put(mood.name, JSONObject().put("savedAt", starter.savedAt)

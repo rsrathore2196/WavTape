@@ -71,9 +71,12 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
     internal val homePresentation = personal?.let { service ->
         combine(_serverCards, _profileShelf, personalPicks, service.changes) { cards, nativeProfile, picks, identity ->
             val current = picks?.takeIf { it.first == identity }?.second
-            if (current != null && com.example.recommendation.isAiIdentity(identity)) presentAiHome(cards, nativeProfile, current)
-            else HomeRecommendationsPresentation(applyPersonalQuickPicks(cards, current?.quickPicks.orEmpty()),
-                applyPersonalForYou(nativeProfile, current?.forYou.orEmpty()))
+            if (current == null) HomeRecommendationsPresentation(cards, nativeProfile)
+            else withContext(AppDispatchers.CpuBounded) {
+                if (com.example.recommendation.isAiIdentity(identity)) presentAiHome(cards, nativeProfile, current)
+                else HomeRecommendationsPresentation(applyPersonalQuickPicks(cards, current.quickPicks),
+                    applyPersonalForYou(nativeProfile, current.forYou))
+            }
         }
     }?.stateIn(owner, SharingStarted.Eagerly, HomeRecommendationsPresentation(_serverCards.value, null))
     val serverCards = homePresentation?.map { it.cards }?.stateIn(owner, SharingStarted.Eagerly, _serverCards.value)
@@ -237,7 +240,7 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
                             shelves.asSequence().filter { it.nativeKind() != NativeShelfKind.MUSIC_VIDEOS }
                                 .flatMap { it.tracks.asSequence() }.distinctBy(MusicTrack::id)
                                 .take(if (aiSelected) 80 else 40).toList()
-                        }.distinctUntilChanged()
+                        }.distinctUntilChanged().flowOn(AppDispatchers.CpuBounded)
                         val liveTracks = if (aiSelected)
                             playbackManager.uiState.map { it.currentTrack }.distinctUntilChanged() else flowOf(null)
                         val liveAndNative = combine(native, liveTracks, ::Pair)
@@ -369,7 +372,8 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
             localRestored.await()
             combine(historyRetry, homeVisible, historyAdmitted) { retry, active, admitted -> retry.takeIf { active && admitted } }
                 .distinctUntilChanged().flatMapLatest { retry -> if (retry == null) emptyFlow() else flow {
-                    emitAll(database.listeningEventDao().observeActualPlaySnapshot().distinctUntilChanged(::sameLocalHomeSnapshot))
+                    emitAll(database.listeningEventDao().observeActualPlaySnapshot()
+                        .distinctUntilChanged(::sameLocalHomeSnapshot).flowOn(AppDispatchers.CpuBounded))
                 }.catch { error ->
                     if (error is CancellationException) throw error
                     android.util.Log.w("HomeFeed", "Listening snapshot unavailable: ${error.javaClass.simpleName}")
@@ -644,7 +648,7 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
             shelfIndex.deduplicate(shelves.mapNotNull(::songRecommendations))
         }
         val presented = if (nativeStageReadyAt.value == null && !_additionalShelvesUnlocked.value) initialHomeShelves(unique)
-            else initialHomeShelves(unique).let { first -> first + unique.filterNot { it.id in first.map(ServerHomeShelf::id) } }
+            else initialHomeShelves(unique).let { first -> first + unique.filterNot { shelf -> first.any { it.id == shelf.id } } }
         if (key != homeKey || generation != serverGeneration) return
         if (_serverShelves.value.isEmpty() && unique.isNotEmpty()) nativeRevealAt.value = elapsedTime()
         // Publish eligibility before rows so a ready shelf cannot appear hidden
@@ -871,7 +875,7 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
             android.util.Log.d("NativeHome", "project shelves=${allShelves.size} at=${elapsedTime()}")
         }
         val shelves = if (nativeStageReadyAt.value == null && !_additionalShelvesUnlocked.value) initialHomeShelves(allShelves) else
-            initialHomeShelves(allShelves).let { first -> first + allShelves.filterNot { it.id in first.map(ServerHomeShelf::id) } }
+            initialHomeShelves(allShelves).let { first -> first + allShelves.filterNot { shelf -> first.any { it.id == shelf.id } } }
         if (_serverShelves.value.isEmpty() && shelves.isNotEmpty()) nativeRevealAt.value = elapsedTime()
         var count = maxOf(3, _revealedShelfCount.value).coerceAtMost(shelves.size)
         if (!_additionalShelvesUnlocked.value) count = minOf(3, shelves.size)

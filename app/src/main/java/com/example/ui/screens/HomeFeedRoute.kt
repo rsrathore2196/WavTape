@@ -5,8 +5,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.lifecycle.Lifecycle
@@ -17,10 +19,12 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.imageLoader
 import com.example.XtremeMusicApp
 import com.example.assistant.AssistantMusicPreferences
+import com.example.assistant.MOOD_STARTER_RETRY_MS
 import com.example.connections.ConnectionStore
 import com.example.data.local.AppLanguage
 import com.example.data.model.MusicTrack
 import com.example.data.repository.CatalogArtist
+import com.example.performance.AppDispatchers
 import com.example.playback.PlayerUiState
 import com.example.recommendation.MoodRadio
 import com.example.recommendation.MoodRadioRequest
@@ -32,9 +36,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 @Composable
@@ -81,41 +86,46 @@ internal fun HomeFeedRoute(
     val showMoodRadio = revision != null
     val moodRequest by moodRadioRequest.collectAsStateWithLifecycle()
     val profile by feed.userProfile.collectAsStateWithLifecycle()
-    val preferences = AssistantMusicPreferences.from(profile, AppLanguage.catalogTag)
+    val language = AppLanguage.catalogTag
+    val preferences = remember(profile, language) { AssistantMusicPreferences.from(profile, language) }
     var moodArtwork by remember(revision, preferences) { mutableStateOf(emptyMap<MoodRadio, List<String>>()) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val density = LocalDensity.current
-    val mayFetchMoods = !player.isLoading && moodRequest.loading == null
-    LaunchedEffect(lifecycle, revision, preferences, isVisible, mayFetchMoods, onWarmMoodRadio, density) {
+    val mayFetchMoods by rememberUpdatedState(!player.isLoading && moodRequest.loading == null)
+    LaunchedEffect(lifecycle, revision, preferences, isVisible, onWarmMoodRadio, density) {
         if (!isVisible || !showMoodRadio) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             val imagePermits = Semaphore(3)
             val submitted = mutableSetOf<Pair<String, Int>>()
             fun publish(warmed: Map<MoodRadio, List<String>>) {
-                moodArtwork = moodArtwork + warmed.filterValues { it.isNotEmpty() }
+                val changed = warmed.filter { (mood, covers) -> covers.isNotEmpty() && moodArtwork[mood] != covers }
+                if (changed.isNotEmpty()) moodArtwork = moodArtwork + changed
                 for (covers in warmed.values) covers.forEachIndexed { index, url ->
                     val decodeSize = moodCoverDecodeSize(density, index == 0)
-                    if (submitted.add(url to decodeSize.width)) launch {
+                    if (submitted.add(url to decodeSize.width)) launch(AppDispatchers.Io) {
                         imagePermits.withPermit {
                             context.imageLoader.execute(buildOptimizedImageRequest(context, url, 192, track = null,
-                                decodeSize = decodeSize, visibleThumbnail = true, requireSquareSongArtwork = true))
+                                preferStableArtwork = false, decodeSize = decodeSize, visibleThumbnail = true,
+                                requireSquareSongArtwork = true))
                         }
                     }
                 }
             }
             fun incompleteMoods() = MoodRadio.entries.filter { moodArtwork[it].orEmpty().size < 3 }
             suspend fun warmMissing() {
-                for (batch in incompleteMoods().chunked(6)) {
-                    channelFlow {
-                        send(onWarmMoodRadio(batch, true) { send(it) })
-                    }.collect(::publish)
+                if (incompleteMoods().isEmpty()) return
+                // Wait before starting optional work. During verification the shared
+                // discovery gate handles playback priority without discarding partial results.
+                snapshotFlow { mayFetchMoods }.first { it }
+                val warmed = onWarmMoodRadio(incompleteMoods(), true) { progress ->
+                    withContext(AppDispatchers.Main) { publish(progress) }
                 }
+                publish(warmed)
             }
             publish(onWarmMoodRadio(MoodRadio.entries, false) {})
-            if (!mayFetchMoods) return@repeatOnLifecycle
             warmMissing()
             if (incompleteMoods().isNotEmpty()) {
-                delay(60_000L)
+                delay(MOOD_STARTER_RETRY_MS)
                 warmMissing()
             }
         }

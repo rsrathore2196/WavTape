@@ -57,13 +57,13 @@ internal object GeminiAssistant {
     }
 
     suspend fun structured(connection: AssistantConnection, instruction: String, input: JSONObject, schema: JSONObject,
-        tokens: Int = 768, lyricsTranslation: Boolean = false): JSONObject {
+        tokens: Int = 768, lyricsTranslation: Boolean = false, minimalThinking: Boolean = lyricsTranslation): JSONObject {
         if (isCoolingDown(connection)) throw AssistantApiException(AiFailure.QUOTA)
         val payload = geminiPayload(instruction, input, tokens).apply {
             getJSONObject("generationConfig").put("responseMimeType", "application/json").put("responseJsonSchema", schema)
         }
         val response = try {
-            request(connection.key, payload, lyricsTranslation = lyricsTranslation)
+            request(connection.key, payload, lyricsTranslation = lyricsTranslation, minimalThinking = minimalThinking)
         } catch (failure: AssistantApiException) {
             if (failure.reason == AiFailure.QUOTA) quotaCooldown.defer(connection.revision, failure.retryAfterSeconds)
             throw failure
@@ -74,18 +74,17 @@ internal object GeminiAssistant {
     fun isCoolingDown(connection: AssistantConnection) = quotaCooldown.active(connection.revision)
 
     private suspend fun request(key: String, payload: JSONObject, statusOnly: Boolean = false,
-        lyricsTranslation: Boolean = false): JSONObject = try {
-        transport(GEMINI_ASSISTANT_MODEL, key, payload, statusOnly, lyricsTranslation)
+        lyricsTranslation: Boolean = false, minimalThinking: Boolean = false): JSONObject = try {
+        transport(GEMINI_ASSISTANT_MODEL, key, payload, statusOnly, lyricsTranslation, minimalThinking)
     } catch (error: AssistantApiException) {
         // Before Google's alias rollover, new projects may only have access to the successor.
         if (error.httpStatus != 404) throw error
-        transport(SUCCESSOR_MODEL, key, payload, statusOnly, lyricsTranslation)
+        transport(SUCCESSOR_MODEL, key, payload, statusOnly, lyricsTranslation, minimalThinking)
     }
 
     private suspend fun transport(model: String, key: String, payload: JSONObject, statusOnly: Boolean,
-        lyricsTranslation: Boolean): JSONObject {
-        if (lyricsTranslation) {
-            // Reserve the response budget for translated lines and their indices.
+        lyricsTranslation: Boolean, minimalThinking: Boolean): JSONObject {
+        if (minimalThinking) {
             val thinking = if (model == GEMINI_ASSISTANT_MODEL) JSONObject().put("thinkingBudget", 0)
                 else JSONObject().put("thinkingLevel", "MINIMAL")
             payload.getJSONObject("generationConfig").put("thinkingConfig", thinking)

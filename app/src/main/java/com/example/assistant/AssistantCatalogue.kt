@@ -89,14 +89,25 @@ internal object AssistantCatalogue {
             ?.takeIf(HomeRecommendationPolicy::verified)
     }
 
-    /** Interleave requests across moods and publish each usable cover as it arrives. */
+    /** Warm the leading cards first, then interleave the remaining candidate searches. */
     suspend fun moodRecommendations(
         groups: List<List<CatalogueQuery>>, cached: List<List<MusicTrack>>, region: String, language: String,
-        searchBudgetMs: Long, onReady: suspend (Int, List<MusicTrack>) -> Unit,
+        searchBudgetMs: Long, eligible: (MusicTrack) -> Boolean = { true }, onReady: suspend (Int, List<MusicTrack>) -> Unit,
         searchSongs: suspend (String, String, String) -> List<MusicTrack> = ::searchCataloguePage
     ): List<List<MusicTrack>> {
-        val ordered = (0 until (groups.maxOfOrNull { it.size } ?: 0)).flatMap { rank ->
-            groups.mapIndexedNotNull { index, queries -> queries.getOrNull(rank)?.let { index to it } }
+        val firstPass = groups.indices.map { index ->
+            val alreadyWarm = moodAlbumCoverUrls(cached[index]).size
+            if (index < 2) (3 - alreadyWarm).coerceAtMost(groups[index].size) else 0
+        }
+        val ordered = buildList {
+            for (rank in 0 until 3) {
+                groups.forEachIndexed { index, queries -> if (rank < firstPass[index]) add(index to queries[rank]) }
+            }
+            for (rank in 0 until (groups.maxOfOrNull { it.size } ?: 0)) {
+                groups.forEachIndexed { index, queries ->
+                    if (rank >= firstPass[index]) queries.getOrNull(rank)?.let { add(index to it) }
+                }
+            }
         }
         val picks = cached.map(::moodArtworkStarters).toMutableList()
         val counts = java.util.concurrent.atomic.AtomicIntegerArray(IntArray(picks.size) { moodAlbumCoverUrls(picks[it]).size })
@@ -106,7 +117,7 @@ internal object AssistantCatalogue {
                 val results = Channel<Pair<Int, MusicTrack?>>(Channel.UNLIMITED)
                 val jobs = ordered.map { (index, query) -> launch(start = CoroutineStart.UNDISPATCHED) {
                     val track = slots.withPermit {
-                        if (counts.get(index) >= 3) null else withTimeoutOrNull(4_500L) {
+                        if (counts.get(index) >= 3) null else withTimeoutOrNull(8_000L) {
                             try {
                                 resolve(query, region, language, searchSongs)
                             } catch (cancelled: CancellationException) {
@@ -121,7 +132,7 @@ internal object AssistantCatalogue {
                 try {
                     repeat(jobs.size) {
                         val (index, track) = results.receive()
-                        if (track != null && counts.get(index) < 3) {
+                        if (track != null && eligible(track) && counts.get(index) < 3) {
                             val next = moodArtworkStarters(picks[index] + track)
                             val coverCount = moodAlbumCoverUrls(next).size
                             picks[index] = next
