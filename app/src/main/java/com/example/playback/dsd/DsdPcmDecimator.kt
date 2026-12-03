@@ -120,13 +120,16 @@ internal class DsdPcmDecimator(private val dsdRateHz: Int, private val channels:
         check(inputFrames == 0L && history.remaining() % inputFrameBytes == 0)
         val firstHistoryFrame = firstFrame - history.remaining() / inputFrameBytes
         require(firstHistoryFrame >= 0)
-        val alignment = ((carrierFramesPerPcm - firstHistoryFrame % carrierFramesPerPcm) % carrierFramesPerPcm).toInt()
-        val skip = minOf(history.remaining(), alignment * inputFrameBytes)
-        history.position(history.position() + skip)
-        val count = history.remaining() / inputFrameBytes
+        val atPhase = (firstHistoryFrame % carrierFramesPerPcm).toInt()
+        val preceding = if (atPhase == 0) history else ByteBuffer.allocateDirect(atPhase * inputFrameBytes + history.remaining()).apply {
+            repeat(atPhase * inputFrameBytes) { put(QUIET_BYTE) }
+            put(history)
+            flip()
+        }
+        val count = preceding.remaining() / inputFrameBytes
         val warmed = if (count == 0) 0 else {
-            val discarded = ByteBuffer.allocateDirect(maxOutputBytes(history.remaining()))
-            process(history, discarded) / frameBytes
+            val discarded = ByteBuffer.allocateDirect(maxOutputBytes(preceding.remaining()))
+            process(preceding, discarded) / frameBytes
         }
         return ((count + carrierFramesPerPcm - 1) / carrierFramesPerPcm - warmed).coerceAtLeast(0)
     }

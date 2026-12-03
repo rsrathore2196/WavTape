@@ -26,14 +26,14 @@ import java.nio.ByteOrder
 internal class DsdExtractorsFactory(
     private val delegate: ExtractorsFactory = DefaultExtractorsFactory()
 ) : ExtractorsFactory {
-    override fun createExtractors(): Array<Extractor> = arrayOf(DsdExtractor(), *delegate.createExtractors())
+    override fun createExtractors(): Array<Extractor> = arrayOf(DsdExtractor(), AiffPcmExtractor(), *delegate.createExtractors())
 
     override fun createExtractors(uri: Uri, responseHeaders: Map<String, List<String>>): Array<Extractor> =
         arrayOf(DsdExtractor(readTrailingTags = uri.scheme == "file" || uri.scheme == "content",
             allowIndexSeek = uri.scheme == "file" || uri.scheme == "content" || responseHeaders.any { (name, values) ->
                 name.equals("Accept-Ranges", true) && values.any { it.equals("bytes", true) }
             }),
-            *delegate.createExtractors(uri, responseHeaders))
+            AiffPcmExtractor(), *delegate.createExtractors(uri, responseHeaders))
 }
 
 @UnstableApi

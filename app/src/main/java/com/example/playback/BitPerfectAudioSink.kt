@@ -872,7 +872,9 @@ class BitPerfectAudioSink private constructor(
         }
         val completedEnd = writtenFrames()
         val confirmedStart = when {
-            replayPcm != null || startUs == C.TIME_UNSET || lease.dacLimited -> null
+            replayPcm != null || startUs == C.TIME_UNSET -> null
+            lease is DacLimitedTransport -> lease.unsubmittedInputFrames().takeIf { it in 1..completedEnd }
+                ?.let { completedEnd - it }
             mayReplayOnStop && lease !is DirectLease && lease.healthy() -> playedFrames()
             lease is UsbPcmTransport -> lease.unsubmittedFrames().takeIf { it in 1..completedEnd }
                 ?.let { completedEnd - it }

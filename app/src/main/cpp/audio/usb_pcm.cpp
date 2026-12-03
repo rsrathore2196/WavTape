@@ -34,6 +34,7 @@ struct UsbConfig {
     int alternate;
     int output;
     int feedback;
+    int channels;
     int version;
     int clock;
     int control;
@@ -61,7 +62,9 @@ struct UsbConfig {
         return id(stream) && id(control) && id(alternate) && alternate > 0 && stream != control &&
             endpoint(output) && output < 128 && (feedback == 0 || (endpoint(feedback) && feedback >= 128)) &&
             (version == 1 || version == 2) && id(clock) && (!uac2() || clock > 0) &&
-            rate >= 8000 && rate <= (wireMode == 0 ? 768000 : 2822400) && frameBytes >= 2 && frameBytes <= 128 &&
+            rate >= 8000 && rate <= (wireMode == 0 ? 768000 : 2822400) &&
+            channels >= 1 && channels <= (wireMode == 0 ? 8 : 2) &&
+            frameBytes >= channels * 2 && frameBytes <= channels * 4 && frameBytes % channels == 0 &&
             packetBytes >= frameBytes && packetBytes <= 49152 && interval >= 1 && interval <= 4 &&
             (feedback == 0 ? feedbackInterval == 0 : feedbackInterval >= 1 && feedbackInterval <= 12) &&
             id(feature) && (feature > 0 || allowFixedVolume) &&
@@ -116,7 +119,8 @@ public:
         require(libusb_init_context(&context, &option, 1) == LIBUSB_SUCCESS);
         require(libusb_wrap_sys_device(context, fd_, &handle) == LIBUSB_SUCCESS);
         const auto speed = libusb_get_device_speed(libusb_get_device(handle));
-        superSpeed = speed == LIBUSB_SPEED_SUPER || speed == LIBUSB_SPEED_SUPER_PLUS;
+        superSpeedPlus = speed == LIBUSB_SPEED_SUPER_PLUS || speed == LIBUSB_SPEED_SUPER_PLUS_X2;
+        superSpeed = speed == LIBUSB_SPEED_SUPER || superSpeedPlus;
         require(speed == LIBUSB_SPEED_FULL || speed == LIBUSB_SPEED_HIGH || (superSpeed && cfg.uac2()));
         highSpeed = speed == LIBUSB_SPEED_HIGH || superSpeed;
         periodMicros = (highSpeed ? 125 : 1000) << (cfg.interval - 1);
@@ -241,6 +245,8 @@ private:
                 if (setting.bAlternateSetting == profile.nativeAlternate) rawSibling = true;
                 if (setting.bAlternateSetting != cfg.alternate) continue;
                 require(wavtape::usb::verifyDsdWire(setting.extra, setting.extra_length, cfg.wireMode, cfg.frameBytes));
+                if (cfg.channels > 2) require(wavtape::usb::verifyMultichannelPcm(
+                    setting.extra, setting.extra_length, cfg.uac2(), cfg.channels, cfg.frameBytes));
                 for (unsigned j = 0; j < setting.bNumEndpoints; ++j) {
                     const auto& ep = setting.endpoint[j];
                     if ((ep.bmAttributes & 3) != LIBUSB_TRANSFER_TYPE_ISOCHRONOUS) continue;
@@ -284,6 +290,14 @@ private:
         std::unique_ptr<libusb_ss_endpoint_companion_descriptor, decltype(&libusb_free_ss_endpoint_companion_descriptor)>
             companion(raw, libusb_free_ss_endpoint_companion_descriptor);
         if (!companion || companion->bLength != 6) return 0;
+        if (companion->bmAttributes & 0x80) {
+            const auto* extra = endpoint.extra;
+            if (!superSpeedPlus || !extra || endpoint.extra_length < 14 ||
+                extra[0] != 6 || extra[1] != 0x30 || extra[6] != 8 ||
+                extra[7] != 0x31 || extra[8] != 0 || extra[9] != 0) return 0;
+            return wavtape::usb::superSpeedPlusIntervalBytes(companion->bMaxBurst, companion->bmAttributes,
+                readUnsigned(extra + 10, 4));
+        }
         return wavtape::usb::superSpeedIntervalBytes(packet, companion->bMaxBurst,
             companion->bmAttributes, companion->wBytesPerInterval);
     }
@@ -467,6 +481,7 @@ private:
     bool volumeChanged = false;
     bool descriptorFixedClock_ = false;
     bool descriptorOnlyClock_ = false;
+    bool superSpeedPlus = false;
     bool clockChanged_ = false;
     bool externallyMuted_ = false;
     bool softwareMuted_ = false;
@@ -950,10 +965,10 @@ Java_com_example_playback_nativeaudio_UsbDsdProfiles_nativeProfile(
 
 extern "C" JNIEXPORT jlong JNICALL
 Java_com_example_playback_nativeaudio_UsbPcmTransport_nativeOpen(
-    JNIEnv* env, jobject, jint fd, jint stream, jint alternate, jint endpoint, jint feedback, jint version,
+    JNIEnv* env, jobject, jint fd, jint stream, jint alternate, jint endpoint, jint feedback, jint channels, jint version,
     jint clock, jint control, jint rate, jint frameBytes, jint packetBytes, jint interval,
     jint feedbackInterval, jint feature, jboolean allowFixedVolume, jint wireMode, jintArray clockSelectors) {
-    UsbConfig config{stream, alternate, endpoint, feedback, version, clock, control, rate,
+    UsbConfig config{stream, alternate, endpoint, feedback, channels, version, clock, control, rate,
         frameBytes, packetBytes, interval, feedbackInterval, feature, allowFixedVolume == JNI_TRUE, wireMode};
     if (fd < 0 || !config.valid() || !clockSelectors) return 0;
     const auto count = env->GetArrayLength(clockSelectors);

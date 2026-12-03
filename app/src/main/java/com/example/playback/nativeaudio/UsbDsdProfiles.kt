@@ -47,7 +47,7 @@ internal object UsbDsdProfiles {
     fun find(raw: ByteArray, vendor: Int, product: Int): Profile {
         val matchesDevice = raw.size >= 18 && raw[0] == 18.toByte() && raw[1] == 1.toByte() &&
             u16(raw, 8) == vendor && u16(raw, 10) == product
-        return find(vendor, product, if (matchesDevice) u16(raw, 12) else -1)
+        return if (matchesDevice) find(vendor, product, u16(raw, 12)) else none
     }
 
     private fun u16(bytes: ByteArray, index: Int) =

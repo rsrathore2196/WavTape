@@ -80,6 +80,8 @@ internal class DsdAudioSink(
     private var permissionDeadlineMs = 0L
     private var lastPermissionCheckMs = 0L
     private var firstWrittenUs = C.TIME_UNSET
+    private var firstWireFrame: Long? = null
+    private var paddedWireFrame: Long? = null
     private var writtenFrames = 0L
     private var sawContinuityLoss = false
     private var blockedUntilPause = false
@@ -96,10 +98,13 @@ internal class DsdAudioSink(
     private var pending: ByteBuffer? = null
     private var buffer = ByteBuffer.allocateDirect(0).order(ByteOrder.LITTLE_ENDIAN)
     private var pendingTimeUs = C.TIME_UNSET
+    private var pendingWireFrame: Long? = null
     private var carry: ByteBuffer? = null
     private var nextCarry: ByteBuffer? = null
     private var nextCarryTimeUs = C.TIME_UNSET
     private var carryTimeUs = C.TIME_UNSET
+    private var nextCarryFrame: Long? = null
+    private var carryFrame: Long? = null
     private var startingSourcePosition = 0
     private var carriedAtStart = false
     private var sourceTimeUs = C.TIME_UNSET
@@ -292,11 +297,7 @@ internal class DsdAudioSink(
             start * 1_000_000 / input.sampleRate
         val done = if (lease == null) {
             if (pcmStartUs == C.TIME_UNSET && inputOwner == null && pcmRecoveryFrame == null) {
-                val converter = checkNotNull(decimator)
-                pcmFramesToDiscard = converter.prime(current.history.duplicate(), current.frame)
-                val align = converter.shiftToPcmFrame(current.frame)
-                pcmStartUs = presentationTimeUs + (start + align * 16) * 1_000_000 / input.sampleRate -
-                    start * 1_000_000 / input.sampleRate
+                primeConverter(current.frame, presentationTimeUs, current.history.duplicate())
             }
             handleConverted(current.payload, presentationTimeUs)
         } else handleUsb(current.payload, presentationTimeUs)
@@ -306,6 +307,14 @@ internal class DsdAudioSink(
             packet = null
         }
         return done
+    }
+
+    private fun primeConverter(frame: Long, timeUs: Long, preceding: ByteBuffer) {
+        val converter = checkNotNull(decimator)
+        val rate = checkNotNull(format).sampleRate
+        pcmFramesToDiscard = converter.prime(preceding, frame)
+        val aligned = frame + converter.shiftToPcmFrame(frame)
+        pcmStartUs = timeUs + aligned * 16_000_000 / rate - frame * 16_000_000 / rate
     }
 
     private fun drainReplay(): Boolean {
@@ -472,8 +481,14 @@ internal class DsdAudioSink(
                 nextCarryTimeUs = if (copy.hasRemaining()) timeUs + 16L * 1_000_000 *
                     (copy.position() - startingSourcePosition) / wire.sourceFrameBytes / checkNotNull(format).sampleRate
                     else carryTimeUs
+                nextCarryFrame = if (copy.hasRemaining()) packet?.takeIf { it.payload === source }?.let {
+                    it.frame + copy.position() / wire.sourceFrameBytes
+                } else carryFrame
             }
             pendingTimeUs = if (carriedAtStart) carryTimeUs else timeUs
+            pendingWireFrame = if (carriedAtStart) carryFrame else packet?.takeIf { it.payload === source }?.let {
+                it.frame + startingSourcePosition / wire.sourceFrameBytes
+            }
             out.flip()
             pending = out
         } else check(inputOwner === source)
@@ -489,7 +504,10 @@ internal class DsdAudioSink(
                 return false
             }
             if (written > 0) {
-                if (firstWrittenUs == C.TIME_UNSET) firstWrittenUs = pendingTimeUs
+                if (firstWrittenUs == C.TIME_UNSET) {
+                    firstWrittenUs = pendingTimeUs
+                    firstWireFrame = pendingWireFrame
+                }
                 lastProgressMs = now
                 history?.append(data, before, written, writtenFrames)
                 writtenFrames += written / wire.outputFrameBytes
@@ -509,6 +527,7 @@ internal class DsdAudioSink(
         source.position(source.limit())
         carry = nextCarry
         carryTimeUs = nextCarryTimeUs
+        carryFrame = nextCarryFrame
         nextCarry = null
         pending = null
         inputOwner = null
@@ -525,8 +544,26 @@ internal class DsdAudioSink(
         val unsubmitted = usb.unsubmittedFrames()
         val tailStart = writtenFrames - unsubmitted
         val confirmedTail = if (firstWrittenUs != C.TIME_UNSET && unsubmitted in 1..writtenFrames) {
-            history?.recover(tailStart, writtenFrames)?.let(wire::unpack)
+            history?.recover(tailStart, writtenFrames)?.let(wire::unpack)?.apply {
+                if (paddedWireFrame == writtenFrames - 1) limit(limit() - wire.sourceFrameBytes)
+            }
         } else null
+        val conversionFrame = when {
+            confirmedTail != null -> firstWireFrame?.plus(tailStart * wire.sourceFramesPerOutput)
+            carryToRecover != null -> carryFrame
+            else -> packet?.takeIf { it.payload === source }?.let { it.frame + source!!.position() / wire.sourceFrameBytes }
+        }
+        val prior = conversionFrame?.let { frame ->
+            val input = checkNotNull(format)
+            val want = DsdPacket.historyFrames(input.sampleRate)
+            val atWire = firstWireFrame?.let { (frame - it) / wire.sourceFramesPerOutput }
+            val backed = atWire?.takeIf { it > 0 && firstWireFrame!! + it * wire.sourceFramesPerOutput == frame }
+                ?.let { end ->
+                    val begin = (end - (want + wire.sourceFramesPerOutput - 1) / wire.sourceFramesPerOutput).coerceAtLeast(0)
+                    history?.recover(begin, end)?.let(wire::unpack)
+                }
+            backed ?: packet?.let { DsdPacket.historyBefore(it, frame, input.sampleRate, input.channelCount) }
+        }
         pcmRecoveryFrame = when {
             confirmedTail != null && carryToRecover != null -> ByteBuffer.allocateDirect(
                 confirmedTail.remaining() + carryToRecover.remaining()).apply {
@@ -557,6 +594,9 @@ internal class DsdAudioSink(
             else -> C.TIME_UNSET
         }
         configurePcm()
+        if (conversionFrame != null && prior != null && pcmStartUs != C.TIME_UNSET) {
+            primeConverter(conversionFrame, pcmStartUs, prior)
+        }
     }
 
     private fun finishCurrent(): Boolean {
@@ -616,7 +656,12 @@ internal class DsdAudioSink(
                 if (playing && now - drainStartMs >= 2_500L) fallback(null, wire, 0)
                 return false
             }
-            if (firstWrittenUs == C.TIME_UNSET) firstWrittenUs = carryTimeUs
+            if (firstWrittenUs == C.TIME_UNSET) {
+                firstWrittenUs = carryTimeUs
+                firstWireFrame = carryFrame
+            }
+            history?.append(data, 0, wire.outputFrameBytes, writtenFrames)
+            paddedWireFrame = writtenFrames
             writtenFrames++
             carry = null
             pending = null
@@ -808,6 +853,9 @@ internal class DsdAudioSink(
         nextCarry = null
         pcmRecoveryFrame = null
         carryTimeUs = C.TIME_UNSET
+        carryFrame = null
+        nextCarryFrame = null
+        pendingWireFrame = null
         pcmStartUs = C.TIME_UNSET
         sourceTimeUs = C.TIME_UNSET
         pcmOutputFrames = 0L
@@ -816,6 +864,8 @@ internal class DsdAudioSink(
         packet = null
         lastPacketEndUs = C.TIME_UNSET
         firstWrittenUs = C.TIME_UNSET
+        firstWireFrame = null
+        paddedWireFrame = null
         writtenFrames = 0
         lastProgressMs = 0
         lastPositionUs = C.TIME_UNSET

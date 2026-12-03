@@ -21,6 +21,18 @@ int main() {
     static_assert(nagra.permits(2, 8, 176400) && !nagra.permits(2, 8, 352800));
     static_assert(bryston.permits(3, 8, 352800) && !bryston.permits(2, 8, 352800));
     static_assert(!nagra.permits(1, 3, 176400) && !bryston.permits(1, 4, 176400));
+    constexpr auto nuprime = wavtape::usb::dsdProfile(0x16d0, 0x09db, 1);
+    constexpr auto audiolab = wavtape::usb::dsdProfile(0x2622, 0x0041, 1);
+    static_assert(nuprime.permits(3, 8, 352800) && nuprime.permits(1, 4, 352800));
+    static_assert(!nuprime.permits(2, 4, 352800) && !nuprime.permits(1, 4, 705600));
+    static_assert(audiolab.permits(3, 8, 352800) && !audiolab.permits(1, 3, 176400));
+    static_assert(superSpeedPlusIntervalBytes(2, 0x80, 65536) == 49152);
+    static_assert(superSpeedPlusIntervalBytes(2, 0x80, 8000) == 8000);
+    static_assert(superSpeedPlusIntervalBytes(2, 0x40, 65536) == 0);
+    const uint8_t pcmEight[]{16,0x24,1,1,0,1,1,0,0,0,8,0x3f,6,0,0,0, 6,0x24,2,1,4,24};
+    assert(verifyMultichannelPcm(pcmEight, sizeof pcmEight, true, 8, 32));
+    assert(!verifyMultichannelPcm(pcmEight, sizeof pcmEight - 1, true, 8, 32));
+    assert(!verifyMultichannelPcm(pcmEight, sizeof pcmEight, true, 8, 24));
     const uint8_t wireDescriptors[]{16,0x24,1,1,0,1,1,0,0,0,2,3,0,0,0,0, 6,0x24,2,1,4,32};
     assert(wavtape::usb::verifyDsdWire(wireDescriptors, sizeof wireDescriptors, 9, 8));
     assert(!wavtape::usb::verifyDsdWire(wireDescriptors, sizeof wireDescriptors, 3, 8));

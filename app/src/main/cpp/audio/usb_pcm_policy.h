@@ -167,6 +167,40 @@ inline constexpr int superSpeedIntervalBytes(int packet, int burst, int attribut
         intervalBytes >= 1 && intervalBytes <= packet * (burst + 1) * (attributes + 1) ? intervalBytes : 0;
 }
 
+inline constexpr int superSpeedPlusIntervalBytes(int burst, int attributes, uint32_t intervalBytes) {
+    return burst >= 0 && burst <= 15 && attributes >= 0x80 && attributes <= 0x83 &&
+        intervalBytes > 0 && intervalBytes <= 0x00ffffffu ? static_cast<int>(std::min(intervalBytes, 49152u)) : 0;
+}
+
+// bNrChannels and the channel mask must describe Media3's Android order.
+inline bool verifyMultichannelPcm(const uint8_t* bytes, int length, bool uac2, int channels, int frameBytes) {
+    if (channels < 3 || channels > 8 || frameBytes % channels) return false;
+    constexpr unsigned masks[] = {0, 0, 0, 0x007, 0x033, 0x037, 0x03f, 0x13f, 0x63f};
+    const int width = frameBytes / channels;
+    bool general = false, format = false;
+    for (int offset = 0; offset < length;) {
+        if (!bytes || length - offset < 3) return false;
+        const uint8_t* p = bytes + offset;
+        const int size = p[0];
+        if (size < 3 || size > length - offset) return false;
+        if (p[1] == 0x24 && p[2] == 1) {
+            if (general) return false;
+            if (uac2) {
+                if (size < 16 || p[5] != 1 || p[6] != 1 || p[7] || p[8] || p[9] ||
+                    p[10] != channels || (static_cast<unsigned>(p[11]) | (static_cast<unsigned>(p[12]) << 8)) != masks[channels] ||
+                    p[13] || p[14]) return false;
+            } else if (size < 7 || p[5] != 1 || p[6]) return false;
+            general = true;
+        } else if (p[1] == 0x24 && p[2] == 2) {
+            if (format || size < (uac2 ? 6 : 8) || p[3] != 1 ||
+                (uac2 ? p[4] != width : p[4] != channels || p[5] != width)) return false;
+            format = true;
+        }
+        offset += size;
+    }
+    return general && format;
+}
+
 class PcmRing {
 public:
     explicit PcmRing(size_t bytes) : bytes_(bytes) {

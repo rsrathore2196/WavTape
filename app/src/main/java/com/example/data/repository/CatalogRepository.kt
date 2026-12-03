@@ -12,7 +12,7 @@ import com.example.data.remote.OnlineMusicApiService
 import com.example.data.remote.AudioRoutingService
 import com.example.data.remote.YouTubeMusicApiService
 import com.example.playback.AudioQuality
-import com.example.playback.dsd.LocalDsdCatalog
+import com.example.data.local.LocalMusicCatalog
 import com.example.data.remote.catalogGet
 import com.example.data.remote.catalogRequest
 import kotlinx.coroutines.*
@@ -360,16 +360,20 @@ class CatalogRepository(context: Context? = null,
     }
 
     private suspend fun trackSearch(query: String, page: Int, previousPage: CatalogPage?): CatalogPage = coroutineScope {
-        val localSearch = application?.takeIf { page == 1 && previousPage == null }?.let { app ->
-            async { LocalDsdCatalog.search(app, query) }
-        }
         val cursor = previousPage?.trackSearchContinuation?.takeIf { it.query == query }
             ?: TrackSearchContinuation(query, standardPage = page)
+        val localSearch = application?.let { app -> cursor.localOffset?.let { offset ->
+            async {
+                LocalMusicCatalog.get(app).tracks(query, "", "", "Title", 5, offset).map { it.track() }
+            }
+        } }
         val fetch = cursor.pendingTracks.size < 10
         val result = if (fetch) trackSearchLoader?.invoke(query, cursor) ?: AudioRoutingService.searchPage(query, cursor.standardPage,
             cursor.youtubeContinuation, cursor.youtubeHasMore,
             youtubeVideoContinuation = cursor.youtubeVideoContinuation, fetchYouTubeVideos = cursor.youtubeVideoHasMore) else null
-        val localResults = localSearch?.await().orEmpty()
+        val localPage = localSearch?.await().orEmpty()
+        val localResults = localPage.take(4)
+        val localNext = cursor.localOffset?.let { offset -> (offset + 4).takeIf { localPage.size > 4 } }
         if (result?.standardFailed == true && result.youtubeFailed && result.youtubeVideoFailed &&
             cursor.pendingTracks.isEmpty() && localResults.isEmpty())
             throw IOException("Search unavailable")
@@ -384,12 +388,12 @@ class CatalogRepository(context: Context? = null,
         val youtubeHasMore = if (!fetch || result?.youtubeFailed == true) cursor.youtubeHasMore else youtubeNext != null
         val videoNext = if (!fetch || result?.youtubeVideoFailed == true) cursor.youtubeVideoContinuation else result?.youtubeVideoNext
         val videoHasMore = if (!fetch || result?.youtubeVideoFailed == true) cursor.youtubeVideoHasMore else videoNext != null
-        val hasMore = pending.isNotEmpty() || standardNext != null || youtubeHasMore || videoHasMore
+        val hasMore = pending.isNotEmpty() || standardNext != null || youtubeHasMore || videoHasMore || localNext != null
         CatalogPage(tracks = tracks.take(10), nextPage = if (hasMore) page + 1 else null,
             warning = if (result?.standardFailed == true || result?.youtubeFailed == true || result?.youtubeVideoFailed == true)
                 "Some catalog results couldn't load. Tap to retry." else previousPage?.warning?.takeIf { !fetch },
             trackSearchContinuation = TrackSearchContinuation(query, standardNext, pending, youtubeNext, youtubeHasMore,
-                videoNext, videoHasMore))
+                videoNext, videoHasMore, localNext))
     }
     private fun sameArtistName(requested: String, credited: String): Boolean {
         val first = CatalogNames.normalize(requested)

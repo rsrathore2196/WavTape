@@ -169,10 +169,13 @@ internal fun LibraryScreen(
     pulseVisible: Boolean = true,
     pulseDockHeightPx: androidx.compose.runtime.State<Int>? = null,
     onPlayPulse: (MusicTrack, List<MusicTrack>) -> Unit = onTrackClick,
-    onSavePulsePlaylist: (suspend (String, String, List<MusicTrack>) -> Long)? = null
+    onSavePulsePlaylist: (suspend (String, String, List<MusicTrack>) -> Long)? = null,
+    onPlayLocal: (MusicTrack, List<MusicTrack>) -> Unit = onTrackClick,
+    onQueueLocal: (MusicTrack, Boolean) -> Unit = { _, _ -> },
+    onAddLocalToPlaylist: (Long, MusicTrack) -> Unit = { _, _ -> }
 ) {
     var selectedTab by androidx.compose.runtime.saveable.rememberSaveable { mutableIntStateOf(0) }
-    val tabs = listOf("Playlists", "Listening Stats")
+    val tabs = listOf("Playlists", "Listening Stats", "Local files")
     var likedOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var downloadsOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     val downloadsScroll = rememberLazyListState()
@@ -280,12 +283,13 @@ internal fun LibraryScreen(
                             .padding(4.dp)
                             .drawWithCache {
                                 val gap = 4.dp.toPx()
-                                val tabWidth = (size.width - gap) / 2f
+                                val lastTab = tabs.lastIndex.toFloat()
+                                val tabWidth = (size.width - gap * lastTab) / tabs.size
                                 val fill = Brush.horizontalGradient(listOf(appColors.primaryAccent, appColors.secondaryAccent),
                                     endX = tabWidth)
                                 onDrawBehind {
-                                    val progress = tabPosition.value.coerceIn(0f, 1f)
-                                    val position = if (layoutDirection == LayoutDirection.Rtl) 1f - progress else progress
+                                    val progress = tabPosition.value.coerceIn(0f, lastTab)
+                                    val position = if (layoutDirection == LayoutDirection.Rtl) lastTab - progress else progress
                                     translate(left = (tabWidth + gap) * position) {
                                         drawRoundRect(fill, size = Size(tabWidth, size.height), cornerRadius = CornerRadius(12.dp.toPx()))
                                     }
@@ -321,7 +325,18 @@ internal fun LibraryScreen(
         val coverSize = if (landscape) with(LocalDensity.current) {
             tileWidth.dp.roundToPx().coerceIn(120, 1000)
         } else ImageConfig.PLAYLIST_HEADER_SIZE
-        if (selectedTab == 1) {
+        if (selectedTab == 2) {
+            val localFavorites = favoriteTracksState?.collectAsStateWithLifecycle()?.value ?: favoriteTracks
+            val localLikes = remember(localFavorites) { localFavorites.mapTo(mutableSetOf()) { it.id } }
+            Column(
+                (if (landscape) Modifier.fillMaxSize() else Modifier.fillMaxWidth().widthIn(max = 640.dp))
+                    .padding(top = headerInsets.calculateTopPadding()).testTag("library_screen")
+            ) {
+                libraryHeader()
+                LocalLibraryScreen(Modifier.weight(1f), currentPlayingId, localLikes, playlists, onPlayLocal,
+                    onQueueLocal, onToggleFavorite, onAddLocalToPlaylist, onCreatePlaylistClick)
+            }
+        } else if (selectedTab == 1) {
             Column(
                 (if (landscape) Modifier.fillMaxSize() else Modifier.fillMaxWidth().widthIn(max = 640.dp))
                     .padding(top = headerInsets.calculateTopPadding())

@@ -328,7 +328,11 @@ class MainActivity : ComponentActivity() {
             app.launchSettings.first { it != null }
             playerViewModel.settingsReady.first { it }
             playerViewModel.isOnboardingCompleted.first { it }
-            val track = withContext(AppDispatchers.Io) { DsdOpenRequest.track(this@MainActivity, uri, persist) }
+            val track = withContext(AppDispatchers.Io) {
+                DsdOpenRequest.track(this@MainActivity, uri, persist)?.also {
+                    if (persist) com.example.data.local.LocalMusicCatalog.get(this@MainActivity).rememberDocument(uri)
+                }
+            }
             dsdIntentDispatched = true
             if (track != null) playerViewModel.playTrack(track, listOf(track), isExplicitPlaylist = true)
         }

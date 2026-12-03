@@ -10,14 +10,15 @@ import com.example.performance.AppDispatchers
 import kotlinx.coroutines.asExecutor
 
 @Database(
-    entities = [TrackEntity::class, PlaylistEntity::class, PlaylistTrackCrossRef::class, ListeningEventEntity::class, ListeningTotal::class, ListeningCheckpoint::class, ListeningIdentityMigration::class, HomeInputRevision::class, ConnectedCollectionEntity::class],
-    version = 16,
+    entities = [TrackEntity::class, PlaylistEntity::class, PlaylistTrackCrossRef::class, ListeningEventEntity::class, ListeningTotal::class, ListeningCheckpoint::class, ListeningIdentityMigration::class, HomeInputRevision::class, ConnectedCollectionEntity::class, LocalAudioEntry::class, LocalAudioSource::class],
+    version = 17,
     exportSchema = true
 )
 abstract class MusicDatabase : RoomDatabase() {
     abstract fun listeningStatsDao(): ListeningStatsDao
     abstract fun musicDao(): MusicDao
     abstract fun listeningEventDao(): ListeningEventDao
+    internal abstract fun localAudioDao(): LocalAudioDao
 
     companion object {
         @Volatile
@@ -227,6 +228,27 @@ abstract class MusicDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_16_17 = object : Migration(16, 17) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS local_audio (
+                      id TEXT NOT NULL PRIMARY KEY, uri TEXT NOT NULL, fileName TEXT NOT NULL, folder TEXT NOT NULL,
+                      size INTEGER NOT NULL, modified INTEGER NOT NULL, generation INTEGER NOT NULL, seen INTEGER NOT NULL,
+                      available INTEGER NOT NULL, title TEXT NOT NULL, artist TEXT NOT NULL, album TEXT NOT NULL,
+                      albumArtist TEXT NOT NULL, genre TEXT NOT NULL, year INTEGER NOT NULL, trackNumber INTEGER NOT NULL,
+                      discNumber INTEGER NOT NULL, durationMs INTEGER NOT NULL, artwork TEXT NOT NULL,
+                      codec TEXT NOT NULL, sampleRate INTEGER NOT NULL, channels INTEGER NOT NULL,
+                      bitDepth INTEGER NOT NULL, bitrate INTEGER NOT NULL, lossless INTEGER NOT NULL
+                    )
+                """.trimIndent())
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_local_audio_uri ON local_audio(uri)")
+                for (column in listOf("title", "album", "artist", "folder")) {
+                    db.execSQL("CREATE INDEX IF NOT EXISTS index_local_audio_available_$column ON local_audio(available, $column)")
+                }
+                db.execSQL("CREATE TABLE IF NOT EXISTS local_audio_sources (uri TEXT NOT NULL PRIMARY KEY)")
+            }
+        }
+
         val ALL_MIGRATIONS = arrayOf(
             MIGRATION_1_2,
             MIGRATION_2_3,
@@ -239,7 +261,7 @@ abstract class MusicDatabase : RoomDatabase() {
             MIGRATION_8_9,
             MIGRATION_9_10,
             MIGRATION_10_11,
-            MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16
+            MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17
         )
 
         fun getDatabase(context: Context): MusicDatabase {

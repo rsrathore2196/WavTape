@@ -39,6 +39,8 @@ constexpr DsdProfile dsdProfile(uint16_t vendor, uint16_t product, int revision)
     if (vendor == 0x20b1 && product == 0x3089) return {2, 8, 2, 1, 2};  // Mola Mola Tambaqui
     if (vendor == 0x139f && product == 0x5504) return {2, 8, 1, 0, 0};  // Nagra HD DAC
     if (vendor == 0x1db5 && product == 0x0003) return {3, 8, 2, 0, 0};  // Bryston BDA-3
+    if (vendor == 0x16d0 && product == 0x09db) return {3, 8, 2, 1, 1};  // NuPrime DAC-9, USB DoP through 352.8 kHz
+    if (vendor == 0x2622 && product == 0x0041) return {3, 8, 2, 0, 0};  // Audiolab M-DAC+
     if (vendor == 0x16d0 && product == 0x071a) {                         // Amanero Combo384
         if (revision == 0x199) return {2, 9, 1, 0, 0};
         if (revision == 0x19b || revision == 0x203) return {2, 8, 1, 0, 0};

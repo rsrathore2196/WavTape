@@ -53,7 +53,7 @@ internal class UsbPcmTransport private constructor(
         val fd = connection.fileDescriptor
         if (fd < 0) return false
         handle = nativeOpen(
-            fd, profile.streamInterface, profile.alternate, profile.endpoint, profile.feedbackEndpoint,
+            fd, profile.streamInterface, profile.alternate, profile.endpoint, profile.feedbackEndpoint, channelCount,
             profile.protocol, profile.clockId, profile.controlInterface, sampleRate, profile.bytesPerFrame,
             profile.maxPacketBytes, profile.interval, profile.feedbackInterval, profile.volumeUnit,
             allowFixedVolume, when (dsdWire) {
@@ -196,7 +196,7 @@ internal class UsbPcmTransport private constructor(
     }
 
     private external fun nativeOpen(
-        fd: Int, streamInterface: Int, alternate: Int, endpoint: Int, feedbackEndpoint: Int, protocol: Int,
+        fd: Int, streamInterface: Int, alternate: Int, endpoint: Int, feedbackEndpoint: Int, channels: Int, protocol: Int,
         clockId: Int, controlInterface: Int, sampleRate: Int, bytesPerFrame: Int, maxPacketBytes: Int,
         interval: Int, feedbackInterval: Int, volumeUnit: Int, allowFixedVolume: Boolean, wireMode: Int,
         clockSelectors: IntArray
@@ -270,7 +270,8 @@ internal class UsbPcmTransport private constructor(
             allowFixedVolume: Boolean,
             wire: UsbWireFormat
         ): UsbPcmTransport? {
-            if (!supportsUsbHostOutput(device) || channels !in 1..2 || sourceValidBits !in 1..32 || !available) return null
+            if (!supportsUsbHostOutput(device) || channels !in 1..(if (wire == UsbWireFormat.PCM) 8 else 2) ||
+                sourceValidBits !in 1..32 || !available) return null
             val manager = context.getSystemService(UsbManager::class.java) ?: return null
             val usb = runCatching { selectDevice(context, manager, device) }.getOrNull() ?: return null
             if (wire != UsbWireFormat.PCM && UsbDsdProfiles.find(usb.vendorId, usb.productId).nativeAlternate == 0) return null
@@ -388,7 +389,7 @@ internal class UsbPcmTransport private constructor(
          * has to confirm the selected rate after opening the alternate. */
         fun capabilities(context: Context, output: AudioDeviceInfo, channels: Int, preferredRate: Int,
             allowFixedVolume: Boolean): List<Capability> {
-            if (!supportsUsbHostOutput(output) || channels !in 1..2) return emptyList()
+            if (!supportsUsbHostOutput(output) || channels !in 1..8) return emptyList()
             val manager = context.getSystemService(UsbManager::class.java) ?: return emptyList()
             return runCatching {
                 val usb = selectDevice(context, manager, output) ?: return emptyList()

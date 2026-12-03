@@ -43,3 +43,5 @@ target_link_options(wavtape_audio PRIVATE "-Wl,-z,max-page-size=16384" "-Wl,--ex
 add_library(wavtape_dst SHARED dst_frame.cpp dst_jni.cpp)
 target_compile_options(wavtape_dst PRIVATE -Wall -Wextra -fvisibility=hidden)
 target_link_options(wavtape_dst PRIVATE "-Wl,-z,max-page-size=16384")
+
+include(lossless_decoder.cmake)

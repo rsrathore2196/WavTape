@@ -95,7 +95,7 @@ object AudioRoutingService {
                 track.id.startsWith("xtreme_") || track.audioUrl.contains("soundhelix", true)) continue
             val identity = RecordingIdentity.signature(track)
             val existing = result.indices.firstOrNull { result[it].id == track.id ||
-                !result[it].id.startsWith("local-dsd-") && !track.id.startsWith("local-dsd-") &&
+                result[it].source != "LOCAL" && track.source != "LOCAL" &&
                 !(result[it].id.startsWith("yt_") && track.id.startsWith("yt_")) &&
                 RecordingIdentity.same(identities[it], identity, requireAlbum = true) }
             if (existing == null) { result.add(track); identities.add(identity) }

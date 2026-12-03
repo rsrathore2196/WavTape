@@ -34,7 +34,8 @@ class UsbPcmDescriptorsTest {
         )
 
     private fun uac2(clockType: Int = 0x0a, featureFlags: Int = 0x0f, validBits: Int = 24, clockFlags: Int = 3,
-        multiClock: Boolean = false, superSpeedBytes: Int? = null): ByteArray =
+        multiClock: Boolean = false, superSpeedBytes: Int? = null, superSpeedPlusBytes: Int? = null,
+        channels: Int = 2, mask: Int = 3): ByteArray =
         configuration(2,
             bytes(8, 0x0b, 4, 2, 1, 0, 0x20, 0),
             intf(4, 0, 0, 1, 0x20),
@@ -42,18 +43,23 @@ class UsbPcmDescriptorsTest {
             if (multiClock) bytes(9, 0x24, 0x0b, 8, 2, 9, 10, clockFlags, 0) +
                 bytes(8, 0x24, 0x0a, 9, 3, 3, 0, 0) + bytes(8, 0x24, 0x0a, 10, 3, 1, 0, 0)
             else bytes(8, 0x24, clockType, 8, 3, clockFlags, 0, 0),
-            bytes(17, 0x24, 2, 1, 1, 1, 0, 8, 2, 3, 0, 0, 0, 0, 0, 0, 0),
-            bytes(18, 0x24, 6, 2, 1, featureFlags, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+            bytes(17, 0x24, 2, 1, 1, 1, 0, 8, channels, mask and 255, mask shr 8, 0, 0, 0, 0, 0, 0),
+            bytes(10 + channels * 4, 0x24, 6, 2, 1, featureFlags, 0, 0, 0) + ByteArray(1 + channels * 4),
             bytes(12, 0x24, 3, 3, 2, 3, 0, 2, 8, 0, 0, 0),
             intf(5, 0, 0, 2, 0x20),
             intf(5, 2, 2, 2, 0x20),
-            bytes(16, 0x24, 1, 1, 0, 1, 1, 0, 0, 0, 2, 3, 0, 0, 0, 0),
+            bytes(16, 0x24, 1, 1, 0, 1, 1, 0, 0, 0, channels, mask and 255, mask shr 8, 0, 0, 0),
             bytes(6, 0x24, 2, 1, 4, validBits),
             bytes(7, 5, 2, 5, 0, 4, 1),
-            if (superSpeedBytes != null) bytes(6, 0x30, 1, 1, superSpeedBytes and 255, superSpeedBytes ushr 8)
-            else ByteArray(0),
+            when {
+                superSpeedPlusBytes != null -> bytes(6, 0x30, 1, 0x80, 0, 4) + bytes(8, 0x31, 0, 0,
+                    superSpeedPlusBytes and 255, superSpeedPlusBytes ushr 8 and 255,
+                    superSpeedPlusBytes ushr 16 and 255, superSpeedPlusBytes ushr 24)
+                superSpeedBytes != null -> bytes(6, 0x30, 1, 1, superSpeedBytes and 255, superSpeedBytes ushr 8)
+                else -> ByteArray(0)
+            },
             bytes(7, 5, 0x82, 0x11, 4, 0, 4),
-            if (superSpeedBytes != null) bytes(6, 0x30, 0, 0, 4, 0) else ByteArray(0)
+            if (superSpeedBytes != null || superSpeedPlusBytes != null) bytes(6, 0x30, 0, 0, 4, 0) else ByteArray(0)
         )
 
     @Test fun readsTheSelectedMultiInputClockAndRejectsUnknownSelections() {
@@ -77,6 +83,17 @@ class UsbPcmDescriptorsTest {
         assertEquals(4096, find(4096).single().maxPacketBytes)
         assertTrue(find(4097).isEmpty())
         assertTrue(find(0).isEmpty())
+    }
+
+    @Test fun eightChannelPcmRequiresTheExactAndroidChannelOrderAndCompanionCapacity() {
+        fun find(mask: Int, bytes: Int) = UsbPcmDescriptors.find(
+            uac2(channels = 8, mask = mask, superSpeedPlusBytes = bytes), 2, 192_000, 8,
+            listOf(C.ENCODING_PCM_32BIT), 24)
+        val pcm = find(0x63f, 65_536).single()
+        assertEquals(32, pcm.bytesPerFrame)
+        assertEquals(49_152, pcm.maxPacketBytes)
+        assertTrue(find(0x60f, 65_536).isEmpty())
+        assertTrue(find(0x63f, 0).isEmpty())
     }
 
     @Test fun classOneMatchesDiscreteRatesAndLinkedFeedback() {

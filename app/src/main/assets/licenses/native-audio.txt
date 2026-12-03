@@ -14,3 +14,15 @@ debugging those modifications as allowed by the LGPL.
 
 DST decoder adapted from FFmpeg 8.0 (Peter Ross), LGPL-2.1-or-later.
 Corresponding source and replacement instructions are in docs/NATIVE_AUDIO_VERIFICATION.md.
+
+The WavTape software FLAC and ALAC decoder uses libavcodec and libavutil
+from FFmpeg 8.0.2 under LGPL-2.1-or-later. The APK ships those two codecs
+and the JNI interface in the separately replaceable libwavtape_lossless.so.
+The full corresponding FFmpeg source is available at
+https://ffmpeg.org/releases/ffmpeg-8.0.2.tar.xz
+
+The build configuration and JNI source are in app/src/main/cpp/audio.
+Build the library with the instructions in docs/NATIVE_AUDIO_VERIFICATION.md
+and replace the matching ABI's library in an APK before signing it for
+installation. You may modify and reverse engineer the library for debugging
+your modifications under the terms of the included LGPL.

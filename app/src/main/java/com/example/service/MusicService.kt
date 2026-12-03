@@ -5,6 +5,7 @@ import com.example.playback.canRetryAudioOutput
 import com.example.playback.restartAudioOutput
 import com.example.playback.PlaybackRecoveryGuard
 import com.example.playback.FlacPrecisionRecovery
+import com.example.playback.LosslessSoftwareCodec
 import com.example.playback.BitPerfectAudioSink
 import com.example.playback.dsd.DsdAudioSink
 import com.example.playback.dsd.DsdExtractorsFactory
@@ -902,7 +903,8 @@ class MusicService : MediaLibraryService() {
                 val pcmSink = (dsdSink?.pcmSink ?: audioSink) as? BitPerfectAudioSink
                 // Ordinary route switches keep the codec. A lossless precision
                 // recovery drains the old decoder inside the same renderer.
-                out.add(object : androidx.media3.exoplayer.audio.MediaCodecAudioRenderer(context, codecAdapterFactory,
+                out.add(object : androidx.media3.exoplayer.audio.MediaCodecAudioRenderer(context,
+                    LosslessSoftwareCodec.factory(codecAdapterFactory),
                     mediaCodecSelector, enableDecoderFallback, eventHandler, eventListener, audioSink) {
                     private val analysisPeriods = LinkedHashMap<Pair<Long, Long>, Any>()
 
@@ -917,23 +919,36 @@ class MusicService : MediaLibraryService() {
                     private var activeCodec: String? = null
                     private var decodedPcm = C.ENCODING_INVALID
 
+                    override fun supportsFormat(selector: MediaCodecSelector, format: Format): Int {
+                        val platform = super.supportsFormat(selector, format)
+                        if (androidx.media3.exoplayer.RendererCapabilities.getFormatSupport(platform) == C.FORMAT_HANDLED ||
+                            LosslessSoftwareCodec.decoderInfo(format) == null) return platform
+                        val stream = checkNotNull(LosslessSoftwareCodec.stream(format))
+                        val pcm = androidx.media3.common.util.Util.getPcmFormat(stream.encoding, stream.channels, stream.rate)
+                        return if (audioSink.supportsFormat(pcm)) androidx.media3.exoplayer.RendererCapabilities.create(C.FORMAT_HANDLED)
+                        else platform
+                    }
+
                     override fun getDecoderInfos(selector: MediaCodecSelector, format: Format, requiresSecureDecoder: Boolean):
                         List<androidx.media3.exoplayer.mediacodec.MediaCodecInfo> {
                         val decoders = super.getDecoderInfos(selector, format, requiresSecureDecoder)
+                        val fallback = LosslessSoftwareCodec.decoderInfo(format).takeUnless { requiresSecureDecoder }
+                        val available = if (fallback == null) decoders else decoders + fallback
                         if (!reportSignalPath || requiresSecureDecoder || !FlacPrecisionRecovery.eligible(format)) {
                             recoveryCandidate = null
                             recoveryDecoders = emptyList()
-                            return decoders
+                            return available
                         }
                         val supported = decoders.filter { it.isFormatSupported(format) }
                             .filter { FlacPrecisionRecovery.preferredPcmEncoding(format, it.name) != null }
-                        recoveryDecoders = supported.map { it.name }.distinct()
+                        recoveryDecoders = supported.map { it.name }.distinct().take(if (fallback == null) 3 else 2) +
+                            listOfNotNull(fallback?.name)
                         recoveryCandidate = format.takeIf { recoveryDecoders.isNotEmpty() }
-                        val preferred = supported.firstOrNull { it.name == pendingPrecisionDecoder }
+                        val preferred = available.firstOrNull { it.name == pendingPrecisionDecoder }
                             ?: supported.firstOrNull { it.name == FlacPrecisionRecovery.DECODER_NAME }
                             ?: supported.firstOrNull()
-                        return if (preferred != null && bitPerfect.get()) listOf(preferred) + decoders.filterNot { it === preferred }
-                            else decoders
+                        return if (preferred != null && bitPerfect.get()) listOf(preferred) + available.filterNot { it === preferred }
+                            else available
                     }
 
                     override fun onCodecInitialized(name: String,
@@ -953,6 +968,7 @@ class MusicService : MediaLibraryService() {
                         if (!reportSignalPath || !bitPerfect.get()) return false
                         val source = encodedAudio ?: return false
                         val active = activeCodec ?: return false
+                        if (active == LosslessSoftwareCodec.NAME) return false
                         if (recoveryCandidate != source || !FlacPrecisionRecovery.measuredPrecisionReduced(source, decodedPcm)) return false
                         val replacement = decoderAttempts.next(precisionPeriod, source, active, activePrecisionRequest,
                             recoveryDecoders) { FlacPrecisionRecovery.preferredPcmEncoding(source, it) } ?: return false
@@ -1706,6 +1722,17 @@ class MusicService : MediaLibraryService() {
     }
 
     private inner class CustomMediaLibrarySessionCallback : MediaLibrarySession.Callback {
+        override fun onMediaButtonEvent(session: MediaSession, controllerInfo: MediaSession.ControllerInfo, intent: Intent): Boolean {
+            val key = androidx.core.content.IntentCompat.getParcelableExtra(intent, Intent.EXTRA_KEY_EVENT,
+                android.view.KeyEvent::class.java)
+            if (controllerInfo.uid == android.os.Process.SYSTEM_UID && controllerInfo.isTrusted && session.player.isPlaying &&
+                key?.action == android.view.KeyEvent.ACTION_DOWN && key.flags and android.view.KeyEvent.FLAG_FROM_SYSTEM != 0 &&
+                key.keyCode in android.view.KeyEvent.KEYCODE_VOLUME_UP..android.view.KeyEvent.KEYCODE_VOLUME_DOWN) {
+                return com.example.playback.nativeaudio.UsbVolumeIntent.stepHardware(key.keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP)
+            }
+            return false
+        }
+
         override fun onConnect(
             session: MediaSession,
             controller: MediaSession.ControllerInfo

@@ -15,6 +15,7 @@ internal object FlacPrecisionRecovery {
 
     fun preferredPcmEncoding(format: Format, decoder: String? = null): Int? {
         if (!isLosslessCodec(format) || format.drmInitData != null) return null
+        if (decoder == LosslessSoftwareCodec.NAME) return LosslessSoftwareCodec.stream(format)?.encoding
         return when (format.sourceBitDepth()) {
             in 1..16 -> C.ENCODING_PCM_16BIT
             in 17..24 -> if (format.sampleMimeType == MimeTypes.AUDIO_ALAC && decoder != null)

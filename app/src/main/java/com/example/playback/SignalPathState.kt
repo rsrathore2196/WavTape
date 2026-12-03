@@ -69,7 +69,7 @@ data class StreamQualityBadge(
                 mime == MimeTypes.AUDIO_E_AC3 -> "E-AC-3"
                 mime == MimeTypes.AUDIO_FLAC -> "FLAC"
                 mime == MimeTypes.AUDIO_ALAC -> "ALAC"
-                mime == MimeTypes.AUDIO_RAW -> "PCM"
+                mime == MimeTypes.AUDIO_RAW -> if (format.codecs == "AIFF") "AIFF" else "PCM"
                 mime == MimeTypes.AUDIO_OPUS || codecs?.contains("opus", ignoreCase = true) == true -> "OPUS"
                 mime == MimeTypes.AUDIO_AAC || codecs?.contains("mp4a", ignoreCase = true) == true -> "AAC"
                 mime == MimeTypes.AUDIO_MPEG -> "MP3"

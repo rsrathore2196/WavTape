@@ -80,15 +80,15 @@ class DsdExtractorTest {
         provider.attachInfo(app, ProviderInfo().apply { authority = MediaStore.AUTHORITY })
         ShadowContentResolver.registerProviderInternal(MediaStore.AUTHORITY, provider)
         val uri = android.content.ContentUris.withAppendedId(MediaStore.Files.getContentUri("external"), 1)
-        assertTrue("The authorized MediaStore file must have readable DSD data",
-            DsdOpenRequest.track(app, uri, false, validateContainer = true) != null)
-        val found = LocalDsdCatalog.search(app, "Test Recording").single()
-        val selected = DsdOpenRequest.track(app, Uri.parse(found.audioUrl), false, validateContainer = true)!!
-        assertEquals("DSF", found.qualityBadge)
-        assertEquals("LOCAL", found.source)
-        assertEquals("Local Artist", found.artist)
-        assertTrue(File(checkNotNull(Uri.parse(found.coverUrl).path)).isFile)
-        assertEquals(found.id, selected.id)
+        val selected = DsdOpenRequest.track(app, uri, false)!!
+        val indexed = com.example.data.local.LocalAudioMetadata.read(app,
+            com.example.data.local.LocalAudioMetadata.Candidate(uri, "Test Recording.dsf", "Music", valid.length(), 1), 2)!!
+        assertEquals("DSF", indexed.codec)
+        assertEquals("LOCAL", indexed.track().source)
+        assertEquals("Local Artist", indexed.artist)
+        assertTrue(File(checkNotNull(Uri.parse(indexed.artwork).path)).isFile)
+        assertEquals(indexed.id, selected.id)
+
     }
 
     private fun id3Frame(id: String, data: ByteArray): ByteArray =
@@ -224,6 +224,29 @@ class DsdExtractorTest {
         fallback.consume()
         assertEquals(148L, fallback.seekMap.getSeekPoints(request).first.position)
         assertArrayEquals(expected, fallback.payloads.single())
+    }
+
+    @Test fun independentlyDecodedDst128AndDst256PreserveAllPayloadBytes() {
+        assumeTrue(System.getenv("WAVTAPE_DST_FATE_FIXTURE") != null)
+        check(DstDecoder.isAvailable)
+        fun verify(rate: Int, header: String, padding: Int, expected: String) {
+            val samples = rate / 75
+            val packet = header.chunked(2).map { it.toInt(16).toByte() }.toByteArray() + ByteArray(padding)
+            val decoded = DstDecoder(samples / 4 + 1).decode(packet, packet.size, 2, samples, -1)!!
+            assertEquals(expected, digest(ByteArray(decoded.remaining()).also { decoded.get(it) }))
+        }
+        // The Philips reference was built with its per-bit table size
+        // increased from a DSD64 frame to a DSD256 frame.
+        verify(5_644_800, "e0004080f0000001ff04000020204000", 205,
+            "8215966ccc6fa668b0afa3319892dc45333e6ebbb20b864d56ccccc112e35913")
+        verify(11_289_600, "e00020203c0000007fc1000008081000", 414,
+            "5c89242be0cbf765002f9549f295e8ade53ebec3ea8f95d92af078422129763b")
+
+        val bits256 = 11_289_600 / 75
+        val bytes = ByteArray(bits256 / 4) { (it * 29 + it / 11).toByte() }
+        val packet256 = byteArrayOf(0) + bytes
+        val raw = DstDecoder(packet256.size).decode(packet256, packet256.size, 2, bits256, -1)!!
+        assertArrayEquals(bytes, ByteArray(raw.remaining()).also { raw.get(it) })
     }
 
     @Test fun dstSeekMapUsesOnlyPreviouslyVerifiedOffsets() {

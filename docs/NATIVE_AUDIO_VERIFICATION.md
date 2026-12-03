@@ -7,7 +7,8 @@ sdkmanager 'ndk;28.2.13676358' 'cmake;3.22.1'
 bash gradlew :app:assembleDebug
 ```
 
-The build pins and checks the source archives for Oboe and libusb. The app ships
+The build pins and checks Oboe, libusb and FFmpeg source archives. The
+software decoder build requires a POSIX shell and GNU Make. The app ships
 libusb as a replaceable shared library and bundles its license with Oboe's
 license. Check all native libraries for every packaged ABI with
 `llvm-readelf -lW`. Each LOAD segment must have at least 16 KiB alignment.
@@ -119,25 +120,28 @@ Without a valid table it walks frame headers from the nearest verified sparse
 anchor, without decoding all skipped audio. Remote seeking depends on the
 data source's range support.
 
-Open files from a file manager that grants WavTape read access, or use track
-search for DSD files visible to WavTape in MediaStore or under existing
-persisted file grants. Search recognizes DSD extensions and verifies the
-container before surfacing a file. It uses the container duration and recognized
-title, artist, album and embedded artwork tags. Search is bounded to accessible
-files. Audio keeps the existing document, queue, playlist and history flow.
+Use Library → Local files for indexed MediaStore audio and explicitly
+selected folders or files. The index verifies playable containers, reads
+available tags and stores artwork privately. It supports paging and
+tracks, albums, artists and folders. It revisits changed MediaStore rows and
+retains favourite and playlist references when a volume disappears or access
+expires. MediaStore identity is stable while Android retains its row.
+A document alias can be merged with a MediaStore entry when Android supplies
+its equivalent URI. The library leaves source files untouched.
 The converter primes its filter with source bytes preceding the seek,
-compensates filter delay and drains to the recording's PCM duration.
+compensates filter delay and drains to the recording's PCM duration. If USB
+fails, the PCM converter uses retained original payload to reconstruct its
+phase when the corresponding source position and history are available.
 
 The native two-stage FIR converter uses 88.2, 176.4 or 352.8 kHz PCM. It
 prefers a compatible active mixer rate, then a compatible direct PCM
 configuration, then the lowest compatible advertised rate. For unknown
 routes it uses 88.2 kHz. All three use the same ultrasonic low-pass and headroom. The
 Kotlin implementation is the reference fallback. Decoder precision recovery
-requests suitable integer or float PCM from available FLAC and ALAC decoders.
-It tries a bounded set of distinct codec and precision requests per output
-period after measured precision reduction. It has no bundled PCM decoder for
-platforms that cannot recover the requested precision.
-Genuine 32-bit samples require a decoder that actually emits integer PCM.
+uses a bounded set of platform requests per output period. The software
+fallback uses FFmpeg 8.0.2 with only FLAC and ALAC enabled. Media3 retains
+the existing extractor, timeline and audio sink. The software decoder emits
+PCM16, packed PCM24 or PCM32 and checks decoded layout, rate and precision.
 Media3’s internal float resampler is downstream of the app’s exact decoder
 boundary, so its convention does not establish decoder precision.
 
@@ -149,11 +153,13 @@ boundary, so its convention does not establish decoder precision.
 | Mola Mola Tambaqui, `20b1:3089` | UAC2 alternate 2, 32-bit BE, DSD256 | DSD256 on the corresponding alternate 1 |
 | Nagra HD DAC, `139f:5504` | UAC2 alternate 2, 32-bit BE, DSD128 | No profile |
 | Bryston BDA-3, `1db5:0003` | UAC2 alternate 3, 32-bit BE, DSD256 | No profile |
+| NuPrime DAC-9, `16d0:09db` | UAC2 alternate 3, 32-bit BE, DSD256 | DSD128 on the corresponding alternate 1 |
+| Audiolab M-DAC+, `2622:0041` | UAC2 alternate 3, 32-bit BE, DSD256 | No profile |
 | Amanero Combo384, `16d0:071a`, firmware `0199` | UAC2 alternate 2, 32-bit LE, DSD128 | No profile |
 | Amanero Combo384, `16d0:071a`, firmware `019b` or `0203` | UAC2 alternate 2, 32-bit BE, DSD128 | No profile |
 
 These identities and word orders follow the Linux USB audio quirk table.
-The Mola Mola and Pro-Ject specifications document native DSD and DoP.
+The Mola Mola, Pro-Ject and NuPrime specifications document native DSD and DoP.
 The native driver and Kotlin descriptor parser use the same compatibility
 registry. Before writing, the driver reconfirms the active configuration,
 format descriptor, connected USB interface and carrier bandwidth. Unknown
@@ -161,15 +167,19 @@ hardware uses the PCM path. For a paused and quiescent native device, the DSD
 sink can release the lease and replay only the known unplayed part of its
 bounded history. During an active USB failure the sinks can freeze the audio
 queue and recover its unsubmitted suffix. Frames in transfers with uncertain
-completion are ineligible for replay. The earlier interruption remains in
+completion are ineligible for replay. Same-rate DAC-limited USB can recover
+its unsubmitted source frames because the conversion maps frames one-to-one.
+Rate-converted USB and AAudio cannot safely replay frames whose submission
+or source mapping is uncertain. The earlier interruption remains in
 verification and withdraws matching historical evidence.
 
 No current direct profile enables a 1.4112 MHz or 2.8224 MHz carrier. DSD1024
-uses PCM. UAC2 supports a bounded clock-selector path when its selected pins
-and common clock can be read back, and standard USB SuperSpeed isochronous
-endpoint companions with verified interval capacity. UAC3, SuperSpeedPlus
-isochronous extensions, implicit feedback, channel-only gain, and independent
-multichannel USB remain unsupported. AAudio and Android’s mixer retain their
+uses PCM. UAC1 and UAC2 can open up to eight PCM channels when the USB layout
+matches Android's channel order. UAC2 supports a bounded clock-selector path
+with readback and SuperSpeed/SuperSpeedPlus isochronous companions when the
+active link and interval capacity are verified. UAC3, implicit feedback,
+channel-only gain and multichannel DSD remain unsupported.
+AAudio and Android’s mixer retain their
 existing PCM paths. Decoded PCM transport is reported by backend, separately
 from lossless source verification and physical capture.
 
@@ -216,7 +226,17 @@ the corresponding canonical payload, with and without the DSDIFF CRC chunks.
 The synthetic two-segment reference vector's raw output SHA-256 is
 `96256272d2de107c13af78fb83a51238181bd46796ae3674e71882d96542da26`,
 also checked against the independent Philips decoder.
+Separate tests compare segmented DST128 and DST256 frames to the Philips
+reference with its per-bit table sized for DSD256. A raw DST256 frame is
+also compared to its original payload.
 The fixture stays outside the repository. The JNI tests use host builds of the
 actual decoder and decimator. To run those tests, set
 `WAVTAPE_DST_FATE_FIXTURE` to the fixture path and `WAVTAPE_DSD_NATIVE_TEST=1`,
 then set the Gradle test JVM’s `java.library.path` to the host JNI build.
+
+For the FLAC and ALAC JNI test, use a host build of the exact pinned libraries
+and JNI wrapper. `scripts/generate_lossless_test_vectors.py` makes six
+reference vectors using Xiph's libFLAC and Apple's ALAC reference encoder
+with ffprobe for packet extraction. Set `WAVTAPE_LOSSLESS_FIXTURES` to
+their directory. Tests compare all original 16-, 24- and 32-bit samples,
+including the final partial packet and decoding after a flush.

@@ -1,0 +1,81 @@
+package com.example.playback
+
+import android.app.Application
+import android.media.MediaCodec
+import android.media.MediaFormat
+import androidx.media3.common.C
+import androidx.media3.common.Format
+import androidx.media3.common.MimeTypes
+import androidx.media3.exoplayer.mediacodec.MediaCodecAdapter
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.nio.ByteBuffer
+import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33], application = Application::class)
+class LosslessSoftwareCodecTest {
+    @Test fun independentFlacAndAlacMatchEveryIntegerSampleAcrossPacketsAndSeeks() {
+        val fixtures = System.getenv("WAVTAPE_LOSSLESS_FIXTURES")
+        assumeTrue(fixtures != null)
+        val root = File(checkNotNull(fixtures))
+        for (codec in listOf("flac", "alac")) for ((bits, encoding) in listOf(
+            16 to C.ENCODING_PCM_16BIT, 24 to C.ENCODING_PCM_24BIT, 32 to C.ENCODING_PCM_32BIT)) {
+            val prefix = "$codec-$bits"
+            val config = File(root, "$prefix.cfg").readBytes()
+            val expected = File(root, "$prefix.pcm").readBytes()
+            val packetData = ByteBuffer.wrap(File(root, "$prefix.packets").readBytes())
+            val mime = if (codec == "flac") MimeTypes.AUDIO_FLAC else MimeTypes.AUDIO_ALAC
+            val initialization = if (codec == "flac") "fLaC".toByteArray() + byteArrayOf(0, 0, 0, 34) + config else config
+            val format = Format.Builder().setSampleMimeType(mime).setChannelCount(2).setSampleRate(48_000)
+                .setInitializationData(listOf(initialization)).build()
+            val info = checkNotNull(LosslessSoftwareCodec.decoderInfo(format)) { "Missing host lossless JNI library" }
+            val factory = LosslessSoftwareCodec.factory { error("software routing selected a platform codec") }
+            val adapter = factory.createAdapter(MediaCodecAdapter.Configuration.createForAudioDecoding(info,
+                MediaFormat.createAudioFormat(mime, 48_000, 2), format, null, null))
+            try {
+                var gotFormat = false
+                fun decode(bytes: ByteArray, timestamp: Long): ByteArray {
+                    val index = adapter.dequeueInputBufferIndex()
+                    checkNotNull(adapter.getInputBuffer(index)).put(bytes)
+                    adapter.queueInputBuffer(index, 0, bytes.size, timestamp, 0)
+                    assertEquals(MediaCodec.INFO_TRY_AGAIN_LATER, adapter.dequeueInputBufferIndex())
+                    val bufferInfo = MediaCodec.BufferInfo()
+                    if (!gotFormat) {
+                        assertEquals(MediaCodec.INFO_OUTPUT_FORMAT_CHANGED, adapter.dequeueOutputBufferIndex(bufferInfo))
+                        assertEquals(encoding, adapter.outputFormat.getInteger(MediaFormat.KEY_PCM_ENCODING))
+                        gotFormat = true
+                    }
+                    val output = adapter.dequeueOutputBufferIndex(bufferInfo)
+                    assertEquals(timestamp, bufferInfo.presentationTimeUs)
+                    return ByteArray(bufferInfo.size).also { checkNotNull(adapter.getOutputBuffer(output)).get(it) }
+                        .also { adapter.releaseOutputBuffer(output, false) }
+                }
+                val decoded = ByteArrayOutputStream()
+                var last = ByteArray(0)
+                var lastLength = 0
+                while (packetData.hasRemaining()) {
+                    last = ByteArray(packetData.int).also { packetData.get(it) }
+                    val next = decode(last, 10_000L + decoded.size())
+                    lastLength = next.size
+                    decoded.write(next)
+                }
+                assertArrayEquals(prefix, expected, decoded.toByteArray())
+                adapter.flush()
+                gotFormat = false
+                assertArrayEquals(prefix, expected.takeLast(lastLength).toByteArray(), decode(last, 99_000L))
+                val eos = adapter.dequeueInputBufferIndex()
+                adapter.queueInputBuffer(eos, 0, 0, 100_000L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                val tail = MediaCodec.BufferInfo()
+                assertEquals(0, adapter.dequeueOutputBufferIndex(tail))
+                assertEquals(MediaCodec.BUFFER_FLAG_END_OF_STREAM, tail.flags)
+                assertEquals(0, tail.size)
+            } finally { adapter.release() }
+        }
+    }
+}

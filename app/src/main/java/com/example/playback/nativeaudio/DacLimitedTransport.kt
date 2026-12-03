@@ -1,6 +1,7 @@
 package com.example.playback.nativeaudio
 
 import com.example.playback.DacLimitedPcm
+import com.example.playback.BitPerfectPcm
 import java.nio.ByteBuffer
 
 /** Feeds a negotiated DAC format while keeping the renderer clock in input frames. */
@@ -58,6 +59,15 @@ internal class DacLimitedTransport(
     override fun playedFrames(): Long {
         val frames = output.playedFrames().coerceAtLeast(0)
         return frames / sampleRate * inputRate + frames % sampleRate * inputRate / sampleRate
+    }
+
+    /** Recover source PCM only when pending and device frames map one-to-one. */
+    fun unsubmittedInputFrames(): Long {
+        if (inputRate != sampleRate) return -1
+        val queued = (output as? UsbPcmTransport)?.unsubmittedFrames() ?: return -1
+        if (queued < 0) return -1
+        val frameBytes = channelCount * BitPerfectPcm.bytesPerSample(encoding)
+        return queued + pending.remaining() / frameBytes
     }
 
     override fun flush() {

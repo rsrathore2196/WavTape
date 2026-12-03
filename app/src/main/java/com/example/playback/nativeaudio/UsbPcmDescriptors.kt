@@ -71,7 +71,7 @@ internal object UsbPcmDescriptors {
         dsdProfile: UsbDsdProfiles.Profile? = null,
         readSelector: (controlInterface: Int, entity: Int) -> Int? = { _, _ -> null }
     ): List<UsbPcmProfile> {
-        if (raw.size !in 9..65535 || configuration !in 1..255 || channels !in 1..2 ||
+        if (raw.size !in 9..65535 || configuration !in 1..255 || channels !in 1..(if (wire == UsbWireFormat.PCM) 8 else 2) ||
             (dsdProfile == null && wire != UsbWireFormat.PCM)) return emptyList()
         val descriptors = configurationDescriptors(raw, configuration) ?: return emptyList()
         val interfaces = mutableListOf<UsbAudioInterface>()
@@ -148,10 +148,11 @@ internal object UsbPcmDescriptors {
         if (endpoints.size !in 1..2 || endpoints.size != streaming.interfaceEndpointCount ||
             endpoints.any { it.size < 7 || it[2] and 0x70 != 0 || it[2] and 0x0f == 0 ||
                 it[3] and 3 != 1 || it[6] !in 1..16 }) return null
-        if (streaming.descriptors.any { it.type == SSP_COMPANION }) return null
         val companions = streaming.descriptors.filter { it.type == SS_COMPANION }
+        val plusDescriptors = streaming.descriptors.count { it.type == SSP_COMPANION }
         val superspeed = companions.isNotEmpty()
-        if (superspeed && (!classTwo || companions.size != endpoints.size)) return null
+        if (superspeed && (!classTwo || companions.size != endpoints.size) ||
+            plusDescriptors != companions.count { it[3] and 0x80 != 0 }) return null
         fun capacity(endpoint: Descriptor): Int? {
             val raw = endpoint.le(4, 2).toInt()
             val payload = raw and 0x7ff
@@ -161,6 +162,11 @@ internal object UsbPcmDescriptors {
             val after = streaming.descriptors.indexOf(endpoint) + 1
             val companion = streaming.descriptors.getOrNull(after) ?: return null
             if (companion.type != SS_COMPANION || companion.size != 6 || transactions != 0) return null
+            if (companion[3] and 0x80 != 0) {
+                val plus = streaming.descriptors.getOrNull(after + 1) ?: return null
+                if (plus.type != SSP_COMPANION || plus.size != 8 || plus.le(2, 2) != 0L) return null
+                return superSpeedPlusIntervalBytes(companion[2], companion[3], plus.le(4, 4))
+            }
             return superSpeedIntervalBytes(payload, companion[2], companion[3], companion.le(4, 2).toInt())
         }
         val output = endpoints.singleOrNull { it[2] and 0x80 == 0 && (it[3] shr 4) and 3 == 0 } ?: return null
@@ -227,8 +233,21 @@ internal object UsbPcmDescriptors {
         return frequencies.takeIf { it.all { rate -> rate > 0 } && it.distinct().size == count }?.let { Uac1Rates(it) }
     }
 
-    private fun matchesChannels(mask: Long, channels: Int): Boolean =
-        if (channels == 1) mask == 0L || mask == 4L else mask == 3L
+    internal fun superSpeedPlusIntervalBytes(burst: Int, attributes: Int, intervalBytes: Long): Int? =
+        if (burst in 0..15 && attributes in 0x80..0x83 && intervalBytes in 1..0x00ff_ffff)
+            minOf(intervalBytes, 49_152).toInt() else null
+
+    private fun matchesChannels(mask: Long, channels: Int): Boolean = when (channels) {
+        1 -> mask == 0L || mask == 4L
+        2 -> mask == 0x003L
+        3 -> mask == 0x007L
+        4 -> mask == 0x033L
+        5 -> mask == 0x037L
+        6 -> mask == 0x03fL
+        7 -> mask == 0x13fL
+        8 -> mask == 0x63fL
+        else -> false
+    }
 
     private data class ClockPath(val source: Int, val selectors: List<UsbClockSelector>)
     private data class ControlPath(val interfaceNumber: Int, val volumeUnit: Int, val clockId: Int,

@@ -18,35 +18,39 @@ class DsdNativeDecimatorTest {
 
     @Test fun seekWithHistoryIsSampleExactForNativeAndKotlinDecimation() {
         assumeTrue(System.getenv("WAVTAPE_DSD_NATIVE_TEST") == "1")
-        val rate = 45_158_400
-        val data = ByteBuffer.allocateDirect(13_001 * 4)
-        repeat(13_001) { index ->
-            data.put((index * 97 + index / 23).toByte()).put(index.toByte())
-                .put((index * 7).toByte()).put((index * 13).toByte())
-        }
-        data.flip()
-        for (native in listOf(false, true)) for (outputRate in listOf(88_200, 176_400, 352_800)) {
-            DsdPcmDecimator(rate, 2, outputRate, allowNative = native).use { converter ->
-                fun decode(input: ByteBuffer): ByteArray {
-                    val out = ByteBuffer.allocateDirect(converter.maxOutputBytes(input.remaining()) + converter.maxDrainBytes)
-                    converter.process(input, out)
-                    converter.drain(out)
-                    out.flip()
-                    return ByteArray(out.remaining()).also { out.get(it) }
+        val frames = 4_099
+        for (rate in listOf(2_822_400, 5_644_800, 11_289_600, 22_579_200, 45_158_400)) for (channels in 1..2) {
+            val sourceFrameBytes = 2 * channels
+            val targetFrameBytes = 4 * channels
+            val data = ByteBuffer.allocateDirect(frames * sourceFrameBytes)
+            repeat(data.capacity()) { index -> data.put((index * 97 + index / 23).toByte()) }
+            data.flip()
+            for (native in listOf(false, true)) for (outputRate in listOf(88_200, 176_400, 352_800)) {
+                if (outputRate > rate / 16) continue
+                DsdPcmDecimator(rate, channels, outputRate, allowNative = native).use { converter ->
+                    fun decode(input: ByteBuffer): ByteArray {
+                        val out = ByteBuffer.allocateDirect(converter.maxOutputBytes(input.remaining()) + converter.maxDrainBytes)
+                        converter.process(input, out)
+                        converter.drain(out)
+                        out.flip()
+                        return ByteArray(out.remaining()).also { out.get(it) }
+                    }
+                    val played = decode(data.duplicate())
+                    assertEquals(native, converter.usingNative)
+                    for (start in listOf(0, 3, 3863, frames - 1)) {
+                        converter.reset()
+                        val prefix = data.duplicate().apply {
+                            position((start - DsdPacket.historyFrames(rate)).coerceAtLeast(0) * sourceFrameBytes)
+                            limit(start * sourceFrameBytes)
+                        }
+                        val remove = converter.prime(prefix, start.toLong())
+                        val after = decode(data.duplicate().apply { position(start * sourceFrameBytes) })
+                        val step = converter.carrierFramesPerPcm
+                        val expectedStart = (start + step - 1) / step * targetFrameBytes
+                        assertArrayEquals("DSD $rate to $outputRate Hz, $channels channels at $start",
+                            played.copyOfRange(expectedStart, played.size), after.copyOfRange(remove * targetFrameBytes, after.size))
+                    }
                 }
-                val played = decode(data.duplicate())
-                assertEquals(native, converter.usingNative)
-                converter.reset()
-                val start = 8_731
-                val prefix = data.duplicate().apply {
-                    position((start - DsdPacket.historyFrames(rate)) * 4)
-                    limit(start * 4)
-                }
-                val remove = converter.prime(prefix, start.toLong())
-                val after = decode(data.duplicate().apply { position(start * 4) })
-                val step = converter.carrierFramesPerPcm
-                val expectedStart = (start + step - 1) / step * 8
-                assertArrayEquals(played.copyOfRange(expectedStart, played.size), after.copyOfRange(remove * 8, after.size))
             }
         }
     }

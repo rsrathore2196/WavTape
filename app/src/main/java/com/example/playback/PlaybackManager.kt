@@ -2675,7 +2675,7 @@ class PlaybackManager(
     /**
      * Appends a selected track into the next-up playback queue and the Infinite Autoplay pool.
      */
-    fun addToQueue(track: MusicTrack) {
+    fun addToQueue(track: MusicTrack, insertNext: Boolean = true) {
         if (moodRadio != null) {
             reportPlaybackLookupFailure(context.getString(R.string.mood_radio_manual_queue))
             return
@@ -2695,7 +2695,7 @@ class PlaybackManager(
                 if (generation != queueGeneration || resolved.audioUrl.isBlank()) return@launch
                 val player = awaitController()
                 if (generation != queueGeneration) return@launch
-                val insertIndex = (player.currentMediaItemIndex + 1).coerceIn(0, activeQueue.size)
+                val insertIndex = if (insertNext) (player.currentMediaItemIndex + 1).coerceIn(0, activeQueue.size) else activeQueue.size
                 activeQueue.add(insertIndex, resolved)
                 queueRevision++
                 try {

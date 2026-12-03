@@ -454,7 +454,10 @@ fun MainNavigationScaffold(
                                     pulseDockHeightPx = dockHeightPx,
                                     pulseVisible = selectedTabIndex == 2 && !isPlayerExpanded && catalogDetail == null && currentPlaylist == null,
                                     onPlayPulse = viewModel::playPlaylistTrack,
-                                    onSavePulsePlaylist = viewModel::savePulsePlaylist
+                                    onSavePulsePlaylist = viewModel::savePulsePlaylist,
+                                    onPlayLocal = viewModel::playPlaylistTrack,
+                                    onQueueLocal = viewModel::addLocalAudioToQueue,
+                                    onAddLocalToPlaylist = viewModel::addTrackToPlaylist
                                 )
                             }
                             3 -> {

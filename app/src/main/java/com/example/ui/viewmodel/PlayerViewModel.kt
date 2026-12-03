@@ -905,6 +905,10 @@ class PlayerViewModel(
         playbackManager.addToQueue(track)
     }
 
+    fun addLocalAudioToQueue(track: MusicTrack, next: Boolean) {
+        if (track.source == "LOCAL") playbackManager.addToQueue(track, insertNext = next)
+    }
+
     private var activePlaybackLaunchJob: Job?
         get() = playbackLaunches.current
         set(value) { playbackLaunches.current = value }

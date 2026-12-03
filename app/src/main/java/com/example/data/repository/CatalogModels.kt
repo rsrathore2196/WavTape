@@ -49,7 +49,7 @@ data class TrackSearchContinuation(
     val query: String, val standardPage: Int? = null,
     val pendingTracks: List<MusicTrack> = emptyList(),
     val youtubeContinuation: String? = null, val youtubeHasMore: Boolean = true,
-    val youtubeVideoContinuation: String? = null, val youtubeVideoHasMore: Boolean = true
+    val youtubeVideoContinuation: String? = null, val youtubeVideoHasMore: Boolean = true, val localOffset: Int? = 0
 )
 /** Opaque YouTube Music cursor, kept independent of JioSaavn's numeric pages. */
 @androidx.compose.runtime.Immutable

@@ -17,6 +17,19 @@ internal object DsdPacket {
 
     data class Data(val frame: Long, val validBitsPerChannel: Int, val history: ByteBuffer, val payload: ByteBuffer)
 
+    fun historyBefore(packet: Data, frame: Long, rate: Int, channels: Int): ByteBuffer? {
+        val frameBytes = channels * 2
+        val distance = frame - packet.frame
+        if (distance !in 0..(packet.payload.limit() / frameBytes).toLong()) return null
+        val past = packet.history.duplicate()
+        val prefix = packet.payload.duplicate().apply { position(0); limit(distance.toInt() * frameBytes) }
+        val bytes = minOf(past.remaining() + prefix.remaining(), historyBytes(rate, channels))
+        val fromPrefix = minOf(prefix.remaining(), bytes)
+        past.position(past.limit() - (bytes - fromPrefix))
+        prefix.position(prefix.limit() - fromPrefix)
+        return ByteBuffer.allocateDirect(bytes).apply { put(past); put(prefix); flip() }
+    }
+
     fun read(source: ByteBuffer, rate: Int, channels: Int): Data {
         val bytesPerFrame = 2 * channels
         val packet = source.duplicate().order(ByteOrder.BIG_ENDIAN)
