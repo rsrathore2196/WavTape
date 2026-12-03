@@ -241,10 +241,83 @@ internal fun LibraryScreen(
     val currentPlayingId = currentPlayingTrackId ?: playerUiState?.currentTrack?.id
     val configuration = LocalConfiguration.current
     val landscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-    com.example.ui.components.TabHeaderScaffold(
-        modifier.fillMaxSize().background(appColors.scaffoldBackground), header = {
+    val libraryModifier = modifier.fillMaxSize().background(appColors.scaffoldBackground)
+    val topBar: @Composable (@Composable () -> Unit) -> Unit = { actions ->
         com.example.ui.components.AccentPageHeader(stringResource(R.string.library_title),
-            stringResource(R.string.library_subtitle), "library_fixed_header") {
+            stringResource(R.string.library_subtitle), "library_fixed_header") { actions() }
+    }
+    val libraryHeader: @Composable () -> Unit = {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(
+                    start = 20.dp,
+                    end = 20.dp,
+                    top = if (landscape) 4.dp else 6.dp,
+                    bottom = if (landscape) 8.dp else 10.dp
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                Modifier
+                    .then(if (landscape) Modifier.widthIn(max = 520.dp) else Modifier)
+                    .fillMaxWidth()
+                    .testTag("library_tabs")
+            ) {
+                Box(Modifier.matchParentSize().liquidGlassCard(appColors,
+                    shape = RoundedCornerShape(16.dp), elevation = 4.dp, translucency = 0.95f))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(4.dp)
+                        .drawWithCache {
+                            val gap = 4.dp.toPx()
+                            val lastTab = tabs.lastIndex.toFloat()
+                            val tabWidth = (size.width - gap * lastTab) / tabs.size
+                            val fill = Brush.horizontalGradient(listOf(appColors.primaryAccent, appColors.secondaryAccent),
+                                endX = tabWidth)
+                            onDrawBehind {
+                                val progress = tabPosition.value.coerceIn(0f, lastTab)
+                                val position = if (layoutDirection == LayoutDirection.Rtl) lastTab - progress else progress
+                                translate(left = (tabWidth + gap) * position) {
+                                    drawRoundRect(fill, size = Size(tabWidth, size.height), cornerRadius = CornerRadius(12.dp.toPx()))
+                                }
+                            }
+                        },
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    tabs.forEachIndexed { index, title ->
+                        val isSelected = selectedTab == index
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .bouncyClickable { selectedTab = index }
+                                .semantics { selected = isSelected; role = androidx.compose.ui.semantics.Role.Tab }
+                                .testTag("library_tab_$index")
+                                .padding(vertical = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(text = title,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                color = tabLabelColors[index].value, fontSize = 14.sp)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if (selectedTab == 2) {
+        val localFavorites = favoriteTracksState?.collectAsStateWithLifecycle()?.value ?: favoriteTracks
+        val localLikes = remember(localFavorites) { localFavorites.mapTo(mutableSetOf()) { it.id } }
+        localLibraryState.SaveableStateProvider("local_library") {
+            LocalLibraryScreen(libraryModifier, landscape, topBar, libraryHeader, currentPlayingId, localLikes,
+                playlists, onPlayLocal, onQueueLocal, onToggleFavorite, onAddLocalToPlaylist, onCreatePlaylistClick)
+        }
+        return
+    }
+    com.example.ui.components.TabHeaderScaffold(libraryModifier, header = {
+        topBar {
             if (selectedTab == 0) {
                 val foreground = androidx.compose.material3.LocalContentColor.current
                 IconButton(onClick = onCreatePlaylistClick, modifier = Modifier.size(46.dp).clip(CircleShape)
@@ -258,67 +331,6 @@ internal fun LibraryScreen(
         Modifier.fillMaxSize().landscapeSafeHorizontalPadding(landscape).clipToBounds(),
         contentAlignment = Alignment.TopCenter
     ) {
-        val libraryHeader: @Composable () -> Unit = {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(
-                        start = 20.dp,
-                        end = 20.dp,
-                        top = if (landscape) 4.dp else 6.dp,
-                        bottom = if (landscape) 8.dp else 10.dp
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                Box(
-                    Modifier
-                        .then(if (landscape) Modifier.widthIn(max = 520.dp) else Modifier)
-                        .fillMaxWidth()
-                        .testTag("library_tabs")
-                ) {
-                    Box(Modifier.matchParentSize().liquidGlassCard(appColors,
-                        shape = RoundedCornerShape(16.dp), elevation = 4.dp, translucency = 0.95f))
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(4.dp)
-                            .drawWithCache {
-                                val gap = 4.dp.toPx()
-                                val lastTab = tabs.lastIndex.toFloat()
-                                val tabWidth = (size.width - gap * lastTab) / tabs.size
-                                val fill = Brush.horizontalGradient(listOf(appColors.primaryAccent, appColors.secondaryAccent),
-                                    endX = tabWidth)
-                                onDrawBehind {
-                                    val progress = tabPosition.value.coerceIn(0f, lastTab)
-                                    val position = if (layoutDirection == LayoutDirection.Rtl) lastTab - progress else progress
-                                    translate(left = (tabWidth + gap) * position) {
-                                        drawRoundRect(fill, size = Size(tabWidth, size.height), cornerRadius = CornerRadius(12.dp.toPx()))
-                                    }
-                                }
-                            },
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        tabs.forEachIndexed { index, title ->
-                            val isSelected = selectedTab == index
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .bouncyClickable { selectedTab = index }
-                                    .semantics { selected = isSelected; role = androidx.compose.ui.semantics.Role.Tab }
-                                    .testTag("library_tab_$index")
-                                    .padding(vertical = 10.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(text = title,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                    color = tabLabelColors[index].value, fontSize = 14.sp)
-                            }
-                        }
-                    }
-                }
-            }
-        }
         val availWidth = maxWidth
         val columns = if (landscape) landscapePlaylistColumns(availWidth.value) else 2
         val tileWidth = if (landscape) landscapePlaylistTileWidth(availWidth.value) else 0f
@@ -326,20 +338,7 @@ internal fun LibraryScreen(
         val coverSize = if (landscape) with(LocalDensity.current) {
             tileWidth.dp.roundToPx().coerceIn(120, 1000)
         } else ImageConfig.PLAYLIST_HEADER_SIZE
-        if (selectedTab == 2) {
-            val localFavorites = favoriteTracksState?.collectAsStateWithLifecycle()?.value ?: favoriteTracks
-            val localLikes = remember(localFavorites) { localFavorites.mapTo(mutableSetOf()) { it.id } }
-            Column(
-                (if (landscape) Modifier.fillMaxSize() else Modifier.fillMaxWidth().widthIn(max = 640.dp))
-                    .padding(top = headerInsets.calculateTopPadding()).testTag("library_screen")
-            ) {
-                libraryHeader()
-                localLibraryState.SaveableStateProvider("local_library") {
-                    LocalLibraryScreen(Modifier.weight(1f), currentPlayingId, localLikes, playlists, onPlayLocal,
-                        onQueueLocal, onToggleFavorite, onAddLocalToPlaylist, onCreatePlaylistClick)
-                }
-            }
-        } else if (selectedTab == 1) {
+        if (selectedTab == 1) {
             Column(
                 (if (landscape) Modifier.fillMaxSize() else Modifier.fillMaxWidth().widthIn(max = 640.dp))
                     .padding(top = headerInsets.calculateTopPadding())
