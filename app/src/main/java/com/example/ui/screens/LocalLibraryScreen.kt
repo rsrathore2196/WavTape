@@ -71,6 +71,7 @@ import com.example.ui.theme.rememberLiquidGlassPill
 import com.example.ui.util.rememberOptimizedImageRequest
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
 @Composable
@@ -98,16 +99,22 @@ internal fun LocalLibraryScreen(
         catalog.requestRefresh()
     }
     var notice by remember { mutableStateOf("") }
+    var loadingQueue by remember { mutableStateOf<Job?>(null) }
+    var preparing by remember { mutableStateOf(false) }
     val chooseFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) scope.launch {
             notice = if (catalog.addFolder(uri)) "" else "Couldn’t read that folder."
         }
     }
     val chooseFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) scope.launch {
-            val entry = catalog.open(uri)
-            if (entry == null) notice = "Couldn’t open this audio file."
-            else onPlay(entry.track(), listOf(entry.track()))
+        if (uri != null) {
+            loadingQueue?.cancel()
+            preparing = false
+            loadingQueue = scope.launch {
+                val entry = catalog.open(uri)
+                if (entry == null) notice = "Couldn’t open this audio file."
+                else onPlay(entry.track(), listOf(entry.track()))
+            }
         }
     }
     androidx.compose.runtime.DisposableEffect(lifecycle, catalog) {
@@ -132,8 +139,7 @@ internal fun LocalLibraryScreen(
     var page by rememberSaveable(query, category, group, sort, musicOnly, duration, excluded) { mutableIntStateOf(0) }
     val listState = rememberLazyListState()
     var count by remember { mutableIntStateOf(0) }
-    var loadingQueue by remember { mutableStateOf<Job?>(null) }
-    var preparing by remember { mutableStateOf(false) }
+    var preferencesLoaded by rememberSaveable { mutableStateOf(false) }
     var filterMenu by remember { mutableStateOf(false) }
     var sortMenu by remember { mutableStateOf(false) }
     var missingFolders by remember { mutableStateOf(emptySet<String>()) }
@@ -146,6 +152,21 @@ internal fun LocalLibraryScreen(
     val grouping = category.takeIf { group != null }.orEmpty()
     val ordering = if (sort == "Auto") { if (grouping == "Albums") "Track order" else "Title" } else sort
     BackHandler(group != null) { group = null }
+
+    LaunchedEffect(catalog) {
+        if (!preferencesLoaded) {
+            val saved = catalog.preferences()
+            sort = saved.sort
+            musicOnly = saved.musicOnly
+            duration = saved.minimumSeconds
+            excluded = ArrayList(saved.excludedFolders)
+            preferencesLoaded = true
+        }
+    }
+    LaunchedEffect(preferencesLoaded, sort, musicOnly, duration, excluded) {
+        if (preferencesLoaded) catalog.rememberPreferences(
+            LocalMusicCatalog.LocalLibraryPreferences(sort, musicOnly, duration, excluded.toSet()))
+    }
 
     LaunchedEffect(catalog, query, category, group, ordering, page, scanned, filter, allowed) {
         folders = catalog.folderUris()
@@ -170,6 +191,7 @@ internal fun LocalLibraryScreen(
         loadingQueue = scope.launch {
             try {
                 val queue = catalog.collection(selectedQuery, grouping, selectedGroup, ordering, filter, shuffle)
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
                 val selected = if (selectedId == null) queue.firstOrNull() else queue.firstOrNull { it.id == selectedId }
                 if (selected == null) notice = "This local selection is unavailable. Check audio access or rescan."
                 else {
@@ -256,7 +278,7 @@ internal fun LocalLibraryScreen(
                         Box {
                             LocalLibraryActionPill("Sort by $ordering") { sortMenu = true }
                             DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
-                                for (choice in listOf("Auto", "Title", "Artist", "Album", "Added", "Modified", "Track order")) {
+                                for (choice in LocalMusicCatalog.SORTS) {
                                     DropdownMenuItem(text = { Text(choice) }, onClick = { sort = choice; sortMenu = false })
                                 }
                             }

@@ -97,6 +97,15 @@ class LosslessSoftwareCodecTest {
 
             val actual = checkNotNull(format)
             val decoder = checkNotNull(LosslessSoftwareCodec.decoderInfo(actual)) { "$codec $bits: $actual" }
+            if (bits > 16) {
+                val attempts = LosslessDecoderAttempts()
+                val selectEncoding: (String) -> Int? = { FlacPrecisionRecovery.preferredPcmEncoding(actual, it) }
+                assertTrue(FlacPrecisionRecovery.measuredPrecisionReduced(actual, C.ENCODING_PCM_16BIT))
+                assertEquals(decoder.name, attempts.next("period", actual, FlacPrecisionRecovery.DECODER_NAME,
+                    C.ENCODING_PCM_16BIT, listOf(decoder.name), selectEncoding))
+                assertNull(attempts.next("period", actual, decoder.name, selectEncoding(decoder.name),
+                    listOf(decoder.name), selectEncoding))
+            }
             val configuration = MediaCodecAdapter.Configuration.createForAudioDecoding(decoder,
                 MediaFormat.createAudioFormat(checkNotNull(actual.sampleMimeType), 48_000, 2), actual, null, null)
             val adapter = LosslessSoftwareCodec.factory { error("unexpected platform codec") }.createAdapter(configuration)

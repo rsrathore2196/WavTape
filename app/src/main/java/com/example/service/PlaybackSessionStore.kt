@@ -140,6 +140,8 @@ internal object PlaybackSessionStore {
 
     fun isReal(item: MediaItem): Boolean {
         val uri = item.localConfiguration?.uri ?: return false
+        if (com.example.data.model.isLocalRecording(item.mediaId))
+            return uri == localRecordingReference(item.mediaId) || uri.scheme in setOf("file", "content")
         val host = uri.host.orEmpty().lowercase(java.util.Locale.ROOT)
         return item.mediaId.isNotBlank() && uri.toString().isNotBlank() &&
             host != "soundhelix.com" && !host.endsWith(".soundhelix.com") &&
@@ -199,7 +201,10 @@ internal object PlaybackSessionStore {
                         currentCoroutineContext().ensureActive()
                         val entry = queue.getJSONObject(index)
                         val id = entry.getString("id")
-                        val url = YouTubeAudioStreamService.playbackUri(id, entry.getString("uri"))
+                        val address = entry.getString("uri")
+                        val url = if (com.example.data.model.isLocalRecording(id) &&
+                            Uri.parse(address).scheme !in setOf("content", "file")) localRecordingReference(id).toString()
+                        else YouTubeAudioStreamService.playbackUri(id, address)
                         val metadata = MediaMetadata.Builder().setTitle(com.example.data.repository.CatalogNames.clean(entry.optString("originalProviderTitle").ifBlank { entry.getString("title") }))
                             .setArtist(entry.getString("artist")).setAlbumTitle(entry.optString("album"))
                             .setGenre(entry.optString("genre")).setArtworkUri(entry.optString("artwork")

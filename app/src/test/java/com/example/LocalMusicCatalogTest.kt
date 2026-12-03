@@ -13,6 +13,14 @@ import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
 import androidx.room.Room
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import com.example.data.local.LocalAudioLocation
+import com.example.data.local.LocalFileState
+import com.example.service.PlaybackSessionStore
+import com.example.service.localRecordingReference
+import com.example.service.localRecordingTrack
+import com.example.service.withLocalRecording
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.LocalAudioFilter
 import com.example.data.local.LocalMusicCatalog
@@ -44,6 +52,12 @@ class LocalMusicCatalogTest {
         val moving = File(app.cacheDir, "moving.wav").apply {
             writeBytes(pcmWave().also { it[100] = 7 })
         }
+        val oldArtwork = File(app.noBackupFilesDir, "library-artwork/old/cover").apply {
+            parentFile!!.mkdirs()
+            java.io.RandomAccessFile(this, "rw").use { it.setLength(96L * 1024 * 1024) }
+            setLastModified(1L)
+        }
+        var inaccessible: Long? = null
         val fake = File(app.cacheDir, "malformed.wav").apply { writeText("This is not PCM.") }
         val contents = (1L..131L).associateWith { if (it == 131L) "Invalid.wav" else "Song %03d.wav".format(it) }.toMutableMap()
         contents[130L] = "Reference.aiff"
@@ -89,6 +103,8 @@ class LocalMusicCatalogTest {
             }
             }
             override fun openTypedAssetFile(uri: Uri, mimeTypeFilter: String, opts: Bundle?): AssetFileDescriptor {
+                if (inaccessible != null && uri.lastPathSegment?.toLongOrNull() == inaccessible)
+                    throw java.io.FileNotFoundException()
                 val file = when (uri.lastPathSegment?.toLongOrNull()) {
                     129L, 132L, 133L -> moving
                     130L -> aiff
@@ -112,6 +128,10 @@ class LocalMusicCatalogTest {
                 accessible.copy(id = "unavailable-$id", uri = "content://ungranted/audio/$id",
                     scope = "content://ungranted/tree/music", title = "000 $id")
             })
+            database.localAudioDao().saveLocations((1..20).map { id ->
+                LocalAudioLocation("content://ungranted/audio/$id", "unavailable-$id", "content://ungranted/tree/music",
+                    0L, LocalFileState.READY.code, 0L)
+            })
             val first = catalog.tracks("", "", "", "Title", 128, 0)
             assertEquals(128, first.size)
             val rest = catalog.tracks("", "", "", "Title", 128, 128)
@@ -125,6 +145,7 @@ class LocalMusicCatalogTest {
             assertEquals(44_100, testAiff.sampleRate)
             val cover = File(requireNotNull(Uri.parse(testAiff.artwork).path))
             assertTrue(cover.isFile)
+            assertFalse("An unreferenced older image cannot keep new covers out", oldArtwork.exists())
             assertTrue(cover.delete())
             catalog.refresh()
             assertEquals(testAiff.artwork, catalog.tracks("Reference", "", "", "Title", 10, 0).single().artwork)
@@ -173,8 +194,33 @@ class LocalMusicCatalogTest {
             val renamed = catalog.tracks("Renamed", "", "", "Title", 10, 0).single()
             assertEquals(original.id, renamed.id)
             assertTrue(catalog.tracks("Song 002", "", "", "Title", 10, 0).isEmpty())
-            assertEquals(movingOriginal.id, catalog.tracks("Moved", "", "", "Title", 10, 0).single().id)
+            val moved = catalog.tracks("Moved", "", "", "Title", 10, 0).single()
+            assertEquals(movingOriginal.id, moved.id)
+            val localReference = MediaItem.Builder().setMediaId(moved.id).setUri(localRecordingReference(moved.id))
+                .setMediaMetadata(MediaMetadata.Builder().setExtras(Bundle().apply { putLong("playlist_entry_id", 77L) }).build())
+                .build()
+            assertTrue(PlaybackSessionStore.isReal(localReference))
+            assertEquals(moved.uri, catalog.resolve(movingOriginal.track())?.audioUrl)
+            val recovered = requireNotNull(catalog.resolve(localReference.localRecordingTrack()))
+            val media = withLocalRecording(localReference, recovered)
+            assertEquals(moved.uri, media.localConfiguration?.uri.toString())
+            assertEquals(77L, media.mediaMetadata.extras?.getLong("playlist_entry_id"))
+            assertEquals(movingOriginal.id, recovered.id)
             assertTrue(database.musicDao().getTrackById(movingOriginal.id)!!.isLiked)
+
+            inaccessible = 132L
+            assertNull(catalog.resolve(recovered))
+            assertEquals(LocalFileState.INACCESSIBLE.code,
+                database.localAudioDao().locationByUri(listOf(moved.uri)).single().state)
+            assertEquals(0, catalog.count("Moved", "", "", filter))
+            val alternative = Uri.parse(moved.uri).buildUpon().path(Uri.parse(moved.uri).path!!.replace("/file/", "/audio/media/")).build()
+            database.localAudioDao().saveLocations(listOf(LocalAudioLocation(alternative.toString(), moved.id,
+                moved.scope, moved.seen, LocalFileState.READY.code, 0L)))
+            inaccessible = null
+            assertEquals(alternative.toString(), catalog.resolve(recovered)?.audioUrl)
+            database.localAudioDao().missing(moved.scope, alternative.toString())
+            catalog.refresh()
+            assertEquals(moved.uri, catalog.resolve(recovered)?.audioUrl)
             contents[133L] = "Independent copy.wav"
             catalog.refresh()
             assertNotEquals(movingOriginal.id, catalog.tracks("Independent copy", "", "", "Title", 10, 0).single().id)

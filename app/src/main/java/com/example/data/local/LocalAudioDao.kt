@@ -44,7 +44,9 @@ internal data class LocalAudioEntry(
     @ColumnInfo(defaultValue = "''") val fingerprint: String = "",
     @ColumnInfo(defaultValue = "''") val searchText: String = "",
     @ColumnInfo(defaultValue = "0") val added: Long = 0,
-    @ColumnInfo(defaultValue = "0") val nonMusic: Boolean = false
+    @ColumnInfo(defaultValue = "0") val nonMusic: Boolean = false,
+    @ColumnInfo(defaultValue = "''") val contentDigest: String = "",
+    @ColumnInfo(defaultValue = "0") val embeddedArtwork: Boolean = false
 ) {
     fun track() = MusicTrack(id, title, artist, album, durationMs, artwork, uri, bitrateKbps = bitrate / 1000,
         qualityBadge = codec, genre = genre, year = year.takeIf { it > 0 }?.toString().orEmpty(),
@@ -53,6 +55,20 @@ internal data class LocalAudioEntry(
 
 @Entity(tableName = "local_audio_sources")
 internal data class LocalAudioSource(@PrimaryKey val uri: String)
+
+internal enum class LocalFileState(val code: Int) {
+    READY(0), INACCESSIBLE(1), UNREADABLE(2), CORRUPT(3), UNSUPPORTED(4), DELETED(5)
+}
+
+@Entity(tableName = "local_audio_locations", indices = [Index("trackId", "state", "scope"), Index("scope", "seen")])
+internal data class LocalAudioLocation(
+    @PrimaryKey val uri: String,
+    val trackId: String,
+    val scope: String,
+    val seen: Long,
+    val state: Int,
+    val retryAfter: Long
+)
 
 @Entity(tableName = "local_audio_checkpoints")
 internal data class LocalAudioCheckpoint(@PrimaryKey val scope: String, val version: String, val generation: Long)
@@ -69,7 +85,8 @@ internal data class LocalAudioFilter(
 internal fun localSearchText(vararg fields: String) = fields.joinToString("\u001f").lowercase(Locale.ROOT)
 
 private const val FILTER = """
-    available = 1 AND scope IN (:scopes)
+    EXISTS (SELECT 1 FROM local_audio_locations AS location WHERE location.trackId = local_audio.id
+        AND location.state = 0 AND location.scope IN (:scopes))
       AND (:musicOnly = 0 OR nonMusic = 0) AND durationMs >= :minDuration
       AND (:folder = '' OR folder = :folder) AND folder NOT IN (:excluded)
       AND (:query = '' OR instr(searchText, :query) > 0)
@@ -105,12 +122,18 @@ internal interface LocalAudioDao {
     suspend fun byId(ids: List<String>): List<LocalAudioEntry>
     @Query("SELECT * FROM local_audio WHERE fingerprint = :fingerprint AND uri != :uri LIMIT 2")
     suspend fun byFingerprint(fingerprint: String, uri: String): List<LocalAudioEntry>
-    @Query("UPDATE local_audio SET seen = :scan, available = 1 WHERE id IN (:ids)")
-    suspend fun present(ids: List<String>, scan: Long)
-    @Query("UPDATE local_audio SET available = 0 WHERE scope = :scope AND seen != :scan AND available = 1")
+    @Upsert suspend fun saveLocations(locations: List<LocalAudioLocation>)
+    @Query("SELECT * FROM local_audio_locations WHERE uri IN (:uris)")
+    suspend fun locationByUri(uris: List<String>): List<LocalAudioLocation>
+    @Query("SELECT * FROM local_audio_locations WHERE trackId = :id ORDER BY CASE WHEN scope LIKE 'media:%' THEN 0 ELSE 1 END, uri")
+    suspend fun locations(id: String): List<LocalAudioLocation>
+    @Query("SELECT * FROM local_audio_locations WHERE state IN (1, 2) AND retryAfter <= :now AND scope IN (:scopes) ORDER BY retryAfter LIMIT :limit")
+    suspend fun retryLocations(scopes: List<String>, now: Long, limit: Int): List<LocalAudioLocation>
+    @Query("UPDATE local_audio_locations SET state = 5, retryAfter = 0 WHERE scope = :scope AND seen != :scan AND state != 5")
     suspend fun finish(scope: String, scan: Long)
-    @Query("UPDATE local_audio SET available = 0 WHERE scope = :scope AND uri = :uri")
+    @Query("UPDATE local_audio_locations SET state = 5, retryAfter = 0 WHERE scope = :scope AND uri = :uri")
     suspend fun missing(scope: String, uri: String)
+
     @Query("SELECT DISTINCT artwork FROM local_audio WHERE artwork != ''")
     suspend fun artwork(): List<String>
     @Query("SELECT * FROM local_audio WHERE artwork IN (:paths)")
@@ -125,13 +148,13 @@ internal interface LocalAudioDao {
         minDuration: Long, folder: String, excluded: List<String>, limit: Int, offset: Int): List<LocalAudioEntry>
 
     @Query("SELECT id, title, artist, album, durationMs, artwork, uri, bitrate, codec, genre, year, lossless FROM local_audio WHERE "
-        + SELECTION + ORDER)
+        + SELECTION + ORDER + " LIMIT :limit OFFSET :offset")
     suspend fun queue(scopes: List<String>, query: String, groupBy: String, group: String, sort: String, musicOnly: Boolean,
-        minDuration: Long, folder: String, excluded: List<String>): List<LocalQueueTrack>
+        minDuration: Long, folder: String, excluded: List<String>, limit: Int, offset: Int): List<LocalQueueTrack>
 
     @Query("SELECT " + GROUP + """ AS id,
         CASE :groupBy WHEN 'Albums' THEN album WHEN 'Artists' THEN artist ELSE folder END AS label,
-        COUNT(*) AS count, MAX(artwork) AS artwork
+        COUNT(*) AS count, coalesce(MIN(nullif(artwork, '')), '') AS artwork
         FROM local_audio WHERE """ + FILTER + " GROUP BY 1 ORDER BY label COLLATE NOCASE, id LIMIT :limit OFFSET :offset")
     suspend fun groups(scopes: List<String>, query: String, groupBy: String, musicOnly: Boolean, minDuration: Long,
         folder: String, excluded: List<String>, limit: Int, offset: Int): List<LocalAudioGroup>

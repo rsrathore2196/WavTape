@@ -1349,7 +1349,8 @@ class PlaybackManager(
         stopProgressTicker()
         positionClock.sample(_playbackPosition.value, false)
         _uiState.update { it.copy(isPlaying = false) }
-        if (current.isLossless && losslessFallback == null && !error.isAudioPipelineFailure() &&
+        if (current.isLossless && !com.example.data.model.isLocalRecording(current.id) &&
+            losslessFallback == null && !error.isAudioPipelineFailure() &&
             Uri.parse(current.audioUrl).scheme !in setOf("file", "content", "xtreme-offline")) {
             val failure = com.example.data.remote.ArchiveFileKey.nativeTransport(current.audioUrl)?.let {
                 com.example.data.remote.ArchiveFileTransport.failureOf(error)
@@ -2025,12 +2026,9 @@ class PlaybackManager(
 
     private suspend fun playTrackInternal(track: MusicTrack, queue: List<MusicTrack>, isExplicitPlaylist: Boolean = false,
         preserveQueue: Boolean = false, playbackMode: PlaybackMode = PlaybackMode.BEST_QUALITY) {
-        if (com.example.data.model.isLocalRecording(track.id) && Uri.parse(track.audioUrl).scheme !in setOf("file", "content")) {
-            showPlaybackFailure("This local file is unavailable. Check storage access or rescan your library.")
-            return
-        }
-        if (track.audioUrl.isBlank() || (Uri.parse(track.audioUrl).scheme !in setOf("http", "https", "file", "content", "xtreme-offline", "xtreme-youtube", "xtreme-sabr", com.example.service.MusicCache.OFFLINE_SCHEME) &&
-            com.example.data.remote.StreamingAddons.mime(track.audioUrl) != androidx.media3.common.MimeTypes.APPLICATION_MPD)) {
+        val isLocal = com.example.data.model.isLocalRecording(track.id)
+        if (!isLocal && (track.audioUrl.isBlank() || (Uri.parse(track.audioUrl).scheme !in setOf("http", "https", "file", "content", "xtreme-offline", "xtreme-youtube", "xtreme-sabr", com.example.service.MusicCache.OFFLINE_SCHEME) &&
+            com.example.data.remote.StreamingAddons.mime(track.audioUrl) != androidx.media3.common.MimeTypes.APPLICATION_MPD))) {
             showPlaybackFailure("No playable stream is available for '${track.title}'.")
             return
         }
@@ -2045,7 +2043,7 @@ class PlaybackManager(
         val startupTrace = selectionStartupTrace
         val preparedPolicy = withContext(AppDispatchers.Io) { NetworkQualityMonitor.getInstance(context).sourcePolicySnapshot() }
         if (!ownsSelection(track.id, generation)) return
-        if (!preparedPolicy.acceptsRemoteTrack(track)) {
+        if (!isLocal && !preparedPolicy.acceptsRemoteTrack(track)) {
             pendingPolicyRestart?.invoke()
             return
         }
@@ -2700,7 +2698,7 @@ class PlaybackManager(
                     if (!com.example.data.repository.StreamResolver.needsResolution(track)) track
                     else repository?.resolvePlayableTrack(track)
                 } ?: return@launch
-                if (generation != queueGeneration || resolved.audioUrl.isBlank()) return@launch
+                if (generation != queueGeneration || !resolved.hasQueueSource()) return@launch
                 val player = awaitController()
                 if (generation != queueGeneration) return@launch
                 val insertIndex = if (insertNext) (player.currentMediaItemIndex + 1).coerceIn(0, activeQueue.size) else activeQueue.size
@@ -2783,7 +2781,7 @@ class PlaybackManager(
 
     // Persisted YouTube metadata intentionally has no signed URL. Keep these
     // recordings in playlist/search queues; their stable reference resolves on load.
-    private fun MusicTrack.hasQueueSource(): Boolean = audioUrl.isNotBlank() ||
+    private fun MusicTrack.hasQueueSource(): Boolean = com.example.data.model.isLocalRecording(id) || audioUrl.isNotBlank() ||
         id.startsWith("yt_") && com.example.data.remote.YouTubeAudioStreamService.isVideoId(id.removePrefix("yt_"))
 
     private fun MusicTrack.saavnBitrateFor(quality: AudioQuality): Int {
@@ -2808,10 +2806,13 @@ class PlaybackManager(
         preparedPolicy: PlaybackSourcePolicy? = null, startupTrace: Long = 0L,
         metadata: QueueMetadata = queueMetadata(), playbackMode: PlaybackMode? = null): MediaItem {
         val availableBitrate = saavnBitrateFor(targetQuality)
-        val effectiveUrl = if (audioUrl.contains("saavncdn.com")) {
-            com.example.data.remote.OnlineMusicApiService.formatUrlForQuality(audioUrl, availableBitrate.toString())
-        } else {
-            audioUrl
+        val effectiveUrl = when {
+            com.example.data.model.isLocalRecording(id) ->
+                audioUrl.takeIf { Uri.parse(it).scheme in setOf("content", "file") }
+                    ?: com.example.service.localRecordingReference(id).toString()
+            audioUrl.contains("saavncdn.com") ->
+                com.example.data.remote.OnlineMusicApiService.formatUrlForQuality(audioUrl, availableBitrate.toString())
+            else -> audioUrl
         }
         val effectiveBitrate = if (audioUrl.contains("saavncdn.com")) availableBitrate else bitrateKbps
         val rawBadge = if (audioUrl.contains("saavncdn.com")) {

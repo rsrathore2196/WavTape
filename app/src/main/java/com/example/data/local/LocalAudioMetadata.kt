@@ -2,6 +2,9 @@ package com.example.data.local
 
 import android.content.ContentResolver
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.os.CancellationSignal
 import android.net.Uri
 import android.os.Build
 import android.provider.DocumentsContract
@@ -11,6 +14,7 @@ import androidx.media3.common.DataReader
 import androidx.media3.common.Format
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.ParserException
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.ContentDataSource
 import androidx.media3.datasource.DataSpec
@@ -25,7 +29,9 @@ import com.example.downloads.OfflineArtwork
 import com.example.playback.dsd.DsdExtractorsFactory
 import com.example.playback.dsd.DsdFormat
 import com.example.playback.sourceBitDepth
+import java.io.ByteArrayOutputStream
 import java.io.EOFException
+import java.io.FileNotFoundException
 import java.io.File
 import java.nio.ByteBuffer
 import java.io.IOException
@@ -37,12 +43,16 @@ internal object LocalAudioMetadata {
         "aif", "aifc", "ogg", "oga", "opus", "dsf", "dff", "dsd", "dst")
     private val artworkLock = Any()
     private val artworkSizes = mutableMapOf<File, Long>()
+    private val evictedArtwork = mutableMapOf<File, MutableSet<String>>()
     private const val ARTWORK_GRACE_MS = 10 * 60 * 1000L
     private const val ARTWORK_LIMIT = 96L * 1024 * 1024
     private const val FINGERPRINT_BLOCK = 24 * 1024
+    const val FULL_DIGEST_LIMIT = 8L * 1024 * 1024
 
     internal data class Candidate(val uri: Uri, val title: String, val folder: String, val bytes: Long, val modified: Long,
         val generation: Long = 0, val scope: String = "", val added: Long = 0)
+    data class ReadResult(val entry: LocalAudioEntry?, val state: LocalFileState)
+    private data class Identity(val fingerprint: String = "", val contentDigest: String = "")
     private data class Parsed(val format: Format, val metadata: MediaMetadata, val durationMs: Long)
 
     fun canonicalUri(context: Context, uri: Uri): Uri {
@@ -60,14 +70,32 @@ internal object LocalAudioMetadata {
         }.getOrDefault(media)
     }
 
-    fun read(context: Context, candidate: Candidate, seen: Long): LocalAudioEntry? {
+    fun identity(context: Context, uri: Uri, dsd: Boolean) = canonicalIdentity(canonicalUri(context, uri), dsd)
+
+    private fun canonicalIdentity(uri: Uri, dsd: Boolean) =
+        (if (dsd) "local-dsd-" else "local-audio-") + hash(uri.toString().toByteArray(Charsets.UTF_8))
+
+    fun read(context: Context, candidate: Candidate, seen: Long): LocalAudioEntry? =
+        readResult(context, candidate, seen).entry
+
+    fun readResult(context: Context, candidate: Candidate, seen: Long): ReadResult {
         val uri = candidate.uri
-        if (uri.scheme != ContentResolver.SCHEME_CONTENT) return null
-        val parsed = runCatching { inspect(context, uri) }.getOrNull() ?: return null
+        if (uri.scheme != ContentResolver.SCHEME_CONTENT) return failed(LocalFileState.UNSUPPORTED)
+        val parsed = try {
+            inspect(context, uri) ?: return failed(LocalFileState.UNSUPPORTED)
+        } catch (error: IOException) {
+            return failed(readFailure(error))
+        } catch (_: SecurityException) {
+            return failed(LocalFileState.INACCESSIBLE)
+        } catch (_: IllegalArgumentException) {
+            return failed(LocalFileState.CORRUPT)
+        } catch (_: IllegalStateException) {
+            return failed(LocalFileState.UNREADABLE)
+        }
         val format = parsed.format
         val dsd = format.sampleMimeType == DsdFormat.MIME
         val codec = when (format.sampleMimeType) {
-            DsdFormat.MIME -> format.codecs ?: return null
+            DsdFormat.MIME -> format.codecs ?: return failed(LocalFileState.UNSUPPORTED)
             MimeTypes.AUDIO_FLAC -> "FLAC"
             MimeTypes.AUDIO_ALAC -> "ALAC"
             MimeTypes.AUDIO_RAW -> format.codecs?.takeIf { it in setOf("AIFF", "AIFC") } ?: "PCM"
@@ -76,11 +104,10 @@ internal object LocalAudioMetadata {
             MimeTypes.AUDIO_AAC -> "AAC"
             MimeTypes.AUDIO_OPUS -> "Opus"
             MimeTypes.AUDIO_VORBIS -> "Vorbis"
-            else -> return null
+            else -> return failed(LocalFileState.UNSUPPORTED)
         }
         val canonical = canonicalUri(context, uri)
-        val canonicalKey = hash(canonical.toString().toByteArray(Charsets.UTF_8))
-        val id = (if (dsd) "local-dsd-" else "local-audio-") + canonicalKey
+        val id = canonicalIdentity(canonical, dsd)
         val tags = parsed.metadata
         fun label(raw: CharSequence?): String = raw?.toString()?.take(500)?.filterNot(Char::isISOControl)?.trim().orEmpty()
         val indexed = mediaStoreTags(context, canonical)
@@ -95,7 +122,8 @@ internal object LocalAudioMetadata {
             candidate.folder.split('/').any { it.equals(name, ignoreCase = true) }
         } || listOf("is_ringtone", "is_alarm", "is_notification", "is_podcast", "is_audiobook")
             .any { indexed[it] == "1" }
-        return LocalAudioEntry(id, uri.toString(), candidate.title, candidate.folder, candidate.bytes, candidate.modified,
+        val identity = contentFingerprint(context, candidate)
+        val entry = LocalAudioEntry(id, uri.toString(), candidate.title, candidate.folder, candidate.bytes, candidate.modified,
             candidate.generation, seen, true, title, artist, album, albumArtist, genre,
             tags.recordingYear ?: tags.releaseYear ?: indexed["year"]?.toIntOrNull() ?: 0,
             tags.trackNumber ?: track?.rem(1000) ?: 0,
@@ -104,10 +132,45 @@ internal object LocalAudioMetadata {
             tags.artworkData?.let { saveArtwork(context, it) }.orEmpty(), codec, format.sampleRate.coerceAtLeast(0),
             format.channelCount.coerceAtLeast(0), if (dsd) 1 else format.sourceBitDepth(), format.bitrate.coerceAtLeast(0),
             dsd || codec in listOf("FLAC", "ALAC", "AIFF", "AIFC", "PCM"), scope = candidate.scope,
-            fingerprint = contentFingerprint(context, candidate),
+            fingerprint = identity.fingerprint, contentDigest = identity.contentDigest,
+            embeddedArtwork = tags.artworkData?.isNotEmpty() == true,
             searchText = localSearchText(title, artist, album, albumArtist, genre, candidate.folder),
             added = candidate.added, nonMusic = nonMusic)
+        return ReadResult(entry, LocalFileState.READY)
     }
+
+    private fun failed(state: LocalFileState) = ReadResult(null, state)
+
+    private fun readFailure(error: IOException): LocalFileState {
+        generateSequence<Throwable>(error) { it.cause }.take(8).forEach {
+            when (it) {
+                is SecurityException, is FileNotFoundException -> return LocalFileState.INACCESSIBLE
+                is ParserException -> return if (it.contentIsMalformed) LocalFileState.CORRUPT else LocalFileState.UNSUPPORTED
+                is EOFException -> return LocalFileState.CORRUPT
+            }
+        }
+        return LocalFileState.UNREADABLE
+    }
+
+    fun probe(context: Context, uri: Uri, cancellation: CancellationSignal): LocalFileState = try {
+        when (uri.scheme) {
+            "file" -> if (uri.path?.let { File(it).isFile && File(it).canRead() && File(it).length() > 0 } == true)
+                LocalFileState.READY else LocalFileState.INACCESSIBLE
+            ContentResolver.SCHEME_CONTENT -> context.contentResolver.openTypedAssetFileDescriptor(uri, "*/*", null, cancellation)
+                ?.use { if (it.length == 0L) LocalFileState.CORRUPT else LocalFileState.READY } ?: LocalFileState.INACCESSIBLE
+            else -> LocalFileState.UNSUPPORTED
+        }
+    } catch (error: IOException) {
+        readFailure(error)
+    } catch (_: SecurityException) {
+        LocalFileState.INACCESSIBLE
+    } catch (_: IllegalArgumentException) {
+        LocalFileState.INACCESSIBLE
+    }
+
+    fun artwork(context: Context, uri: Uri): String = runCatching {
+        inspect(context, uri)?.metadata?.artworkData?.let { saveArtwork(context, it) }.orEmpty()
+    }.getOrDefault("")
 
     private val nonMusicFolders = listOf("Alarms", "Ringtones", "Notifications", "Podcasts", "Audiobooks", "Recordings")
     private val mediaFields = setOf("title", "artist", "album", "album_artist", "genre", "year", "track", "duration",
@@ -129,10 +192,10 @@ internal object LocalAudioMetadata {
     }
 
     // Require a seekable provider with a known length. Large files include samples throughout the recording.
-    private fun contentFingerprint(context: Context, candidate: Candidate): String = runCatching {
+    private fun contentFingerprint(context: Context, candidate: Candidate): Identity = runCatching {
         context.contentResolver.openTypedAssetFileDescriptor(candidate.uri, "*/*", null)?.use { descriptor ->
-            val size = descriptor.length.takeIf { it > 0 } ?: return@use ""
-            if (candidate.bytes > 0 && candidate.bytes != size) return@use ""
+            val size = descriptor.length.takeIf { it > 0 } ?: return@use Identity()
+            if (candidate.bytes > 0 && candidate.bytes != size) return@use Identity()
             descriptor.createInputStream().use stream@{ stream ->
                 val channel = stream.channel
                 val digest = MessageDigest.getInstance("SHA-256")
@@ -147,15 +210,27 @@ internal object LocalAudioMetadata {
                     var offset = Math.addExact(descriptor.startOffset, location)
                     while (block.hasRemaining()) {
                         val count = channel.read(block, offset)
-                        if (count <= 0) return@stream ""
+                        if (count <= 0) return@stream Identity()
                         offset += count
                     }
                     digest.update(block.array())
                 }
-                hex(digest.digest())
+                val fingerprint = hex(digest.digest())
+                if (size > FULL_DIGEST_LIMIT) return@stream Identity(fingerprint)
+                // A relocation must match the complete bytes, not only the sampled windows.
+                stream.channel.position(descriptor.startOffset)
+                val full = MessageDigest.getInstance("SHA-256")
+                var remaining = size
+                while (remaining > 0) {
+                    val count = stream.read(block.array(), 0, minOf(remaining, block.capacity().toLong()).toInt())
+                    if (count <= 0) return@stream Identity(fingerprint)
+                    full.update(block.array(), 0, count)
+                    remaining -= count
+                }
+                Identity(fingerprint, hex(full.digest()))
             }
-        }.orEmpty()
-    }.getOrDefault("")
+        } ?: Identity()
+    }.getOrDefault(Identity())
 
     private fun inspect(context: Context, uri: Uri): Parsed? {
         val source = ContentDataSource(context)
@@ -226,6 +301,13 @@ internal object LocalAudioMetadata {
     fun missingArtwork(path: String): Boolean =
         path.isNotEmpty() && Uri.parse(path).path?.let { !File(it).isFile } != false
 
+    fun touchArtwork(path: String) {
+        if (path.isEmpty()) return
+        val image = Uri.parse(path).path?.let(::File) ?: return
+        val now = System.currentTimeMillis()
+        if (image.isFile && now - image.lastModified() > 3_600_000L) image.setLastModified(now)
+    }
+
     fun pruneArtwork(context: Context, referenced: Set<String>) = synchronized(artworkLock) {
         val root = artworkRoot(context)
         var kept = 0L
@@ -239,21 +321,65 @@ internal object LocalAudioMetadata {
         artworkSizes[root] = kept
     }
 
-    private fun saveArtwork(context: Context, data: ByteArray): String = synchronized(artworkLock) {
-        if (data.isEmpty() || data.size > 8 * 1024 * 1024) return@synchronized ""
-        runCatching {
+    fun takeEvictedArtwork(context: Context): Set<String> = synchronized(artworkLock) {
+        evictedArtwork.remove(artworkRoot(context)).orEmpty()
+    }
+
+    private fun thumbnail(data: ByteArray): ByteArray? {
+        if (data.isEmpty() || data.size > 8 * 1024 * 1024) return null
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(data, 0, data.size, bounds)
+        val side = maxOf(bounds.outWidth, bounds.outHeight)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0 || side > 16_384 ||
+            bounds.outWidth.toLong() * bounds.outHeight > 64L * 1024 * 1024) return null
+        if (side <= 512 && data.size <= 256 * 1024) return data
+        var sample = 1
+        while (side / sample > 1024) sample *= 2
+        val bitmap = BitmapFactory.decodeByteArray(data, 0, data.size, BitmapFactory.Options().apply { inSampleSize = sample })
+            ?: return null
+        val largest = maxOf(bitmap.width, bitmap.height)
+        val preview = if (largest <= 512) bitmap else Bitmap.createScaledBitmap(bitmap,
+            (bitmap.width * 512 / largest).coerceAtLeast(1), (bitmap.height * 512 / largest).coerceAtLeast(1), true)
+        try {
+            return ByteArrayOutputStream().use { buffer ->
+                val format = if (Build.VERSION.SDK_INT >= 30) Bitmap.CompressFormat.WEBP_LOSSY else Bitmap.CompressFormat.JPEG
+                if (!preview.compress(format, 85, buffer)) null else buffer.toByteArray()
+            }
+        } finally {
+            if (preview !== bitmap) preview.recycle()
+            bitmap.recycle()
+        }
+    }
+
+    private fun saveArtwork(context: Context, data: ByteArray): String = runCatching {
+        val preview = thumbnail(data) ?: return ""
+        synchronized(artworkLock) {
             val root = artworkRoot(context)
-            val entry = File(root, hash(data))
+            val entry = File(root, hash(preview))
             val image = File(entry, "cover")
             if (!image.isFile) {
-                val kept = artworkSizes.getOrPut(root) { root.listFiles().orEmpty().sumOf { File(it, "cover").length() } }
-                if (kept + data.size > ARTWORK_LIMIT) return@synchronized ""
+                var kept = artworkSizes.getOrPut(root) { root.listFiles().orEmpty().sumOf { File(it, "cover").length() } }
+                if (kept + preview.size > ARTWORK_LIMIT) {
+                    val covers = root.listFiles().orEmpty().map { File(it, "cover") }.filter { it.isFile }
+                    kept = covers.sumOf(File::length)
+                    for (older in covers.sortedWith(compareBy(File::lastModified, File::getName))) {
+                        if (kept + preview.size <= ARTWORK_LIMIT) break
+                        val size = older.length()
+                        if (older.delete()) {
+                            kept -= size
+                            evictedArtwork.getOrPut(root, ::mutableSetOf).add(Uri.fromFile(older).toString())
+                        }
+                    }
+                    artworkSizes[root] = kept
+                }
+                if (kept + preview.size > ARTWORK_LIMIT) return ""
                 entry.mkdirs()
-                OfflineArtwork.save(entry, data.size.toLong()) { data.inputStream() }
-                if (!image.isFile) return@synchronized ""
+                OfflineArtwork.save(entry, preview.size.toLong()) { preview.inputStream() }
                 artworkSizes[root] = kept + image.length()
             }
+            image.setLastModified(System.currentTimeMillis())
+            entry.setLastModified(System.currentTimeMillis())
             Uri.fromFile(image).toString()
-        }.getOrDefault("")
-    }
+        }
+    }.getOrDefault("")
 }

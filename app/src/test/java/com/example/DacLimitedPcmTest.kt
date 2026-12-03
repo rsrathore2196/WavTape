@@ -3,6 +3,9 @@ package com.example
 import androidx.media3.common.C
 import com.example.playback.BitPerfectPcm
 import com.example.playback.DacLimitedPcm
+import com.example.playback.nativeaudio.DacLimitedTransport
+import com.example.playback.nativeaudio.NativePcmKind
+import com.example.playback.nativeaudio.NativePcmTransport
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.PI
@@ -16,6 +19,35 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DacLimitedPcmTest {
+    @Test fun convertedTransportRejectsWriteCountsThatDisagreeWithTheBufferPosition() {
+        var valid = false
+        val hardware = object : NativePcmTransport {
+            override val encoding = C.ENCODING_PCM_16BIT
+            override val sampleRate = 48_000
+            override val channelCount = 2
+            override val deviceName = "Test DAC"
+            override val kind = NativePcmKind.AAUDIO
+            override fun play() = true
+            override fun pause() = Unit
+            override fun flush() = Unit
+            override fun healthy() = true
+            override fun playedFrames() = 0L
+            override fun write(buffer: ByteBuffer): Int = 4.also {
+                if (valid) buffer.position(buffer.position() + it)
+            }
+            override fun close() = Unit
+        }
+        val transport = DacLimitedTransport(hardware, C.ENCODING_PCM_16BIT, 48_000, 16)
+        val input = ByteBuffer.allocateDirect(8)
+        assertEquals(8, transport.write(input))
+        assertFalse(transport.healthy())
+        assertEquals(-1, transport.write(ByteBuffer.allocateDirect(4)))
+        transport.flush()
+        valid = true
+        assertEquals(4, transport.write(ByteBuffer.allocateDirect(4)))
+        assertTrue(transport.healthy())
+    }
+
     @Test fun recoversOnlyInputOutsideTheLastSubmittedSincWindow() {
         val converter = DacLimitedPcm(C.ENCODING_PCM_16BIT, 2, 96_000, 48_000, C.ENCODING_PCM_16BIT)
         val decoded = ByteBuffer.allocate(4000)

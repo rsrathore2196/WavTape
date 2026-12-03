@@ -132,13 +132,28 @@ or folder finishes enumerating. Older Android versions and broad notifications
 can require a complete identity pass. Storage providers that hide generic
 audio from MediaStore require explicit folder or document access.
 
-The library keeps favourite and playlist references when storage or access
-disappears. MediaStore identity is stable while Android retains its row.
-The system's canonical URI can link a document alias to a MediaStore entry.
-A move to a different URI can retain identity when the old URI is confirmed
-missing and the new file has a unique matching bounded content fingerprint.
-The library leaves source files untouched. Explicit backups retain playlist
-and favourite references while stripping device-local media and artwork paths.
+The library keeps favourite, playlist, history and saved-queue identities
+when storage or access disappears. Playback checks the current authorized
+location on the loader before opening audio. MediaStore and authorized
+document aliases for one file retain independent access state. Temporary
+access failures can be retried, and authoritative scans reconcile deletions
+per source. App-managed downloads use private storage and their existing
+download index.
+
+A move to a different URI can retain identity when the old locations are
+confirmed missing, the match is unique, and the complete content digest
+agrees. Full digests are recorded for files up to 8 MiB. Larger files can
+retain identity through a stable MediaStore row or a provider-supplied
+canonical alias. A sampled fingerprint alone cannot authorize a move. A
+backup can restore an existing catalogue ID even after its URI changes.
+A fresh installation cannot infer a different ID using private metadata
+removed from the backup. Local files are opened read-only.
+
+The private artwork cache stores bounded, content-deduplicated thumbnails.
+Eviction clears catalogue and saved-track references. Visible pages can
+rebuild covers from authorized files. Device-local URIs, artwork paths and
+folder preferences stay outside portable backups.
+
 The converter primes its filter with source bytes preceding the seek,
 compensates filter delay and drains to the recording's PCM duration. If USB
 fails, the PCM converter uses retained original payload to reconstruct its
@@ -186,7 +201,9 @@ bounded history. During an active USB failure the sinks can freeze the audio
 queue and recover its unsubmitted suffix. Frames in transfers with uncertain
 completion are ineligible for replay. Same-rate DAC-limited USB maps frames one-to-one. Rate-converted USB can
 also recover the source suffix beyond the last submitted sinc window. The
-transition can omit overlapping or uncertain frames. An AAudio failure
+transition can omit overlapping or uncertain frames. Converted transports
+reject partial-write results that disagree with the actual buffer position
+and disallow replay when that accounting becomes uncertain. An AAudio failure
 can recover only data that the app can establish the stream never accepted.
 The earlier interruption remains in verification and withdraws matching
 historical evidence.

@@ -36,6 +36,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
@@ -176,6 +177,10 @@ class MusicService : MediaLibraryService() {
 
     /** Used by lazy Media3 sources for shuffle, restored queues and external controllers. */
     private suspend fun resolveQueuedSource(item: MediaItem): MediaItem {
+        if (com.example.data.model.isLocalRecording(item.mediaId)) {
+            val local = com.example.data.local.LocalMusicCatalog.get(this).resolve(item.localRecordingTrack())
+            return withLocalRecording(item, local ?: throw LocalRecordingUnavailable())
+        }
         val metadata = item.mediaMetadata
         val previous = metadata.extras
         val selected = MusicTrack(item.mediaId, metadata.title?.toString().orEmpty(),
@@ -417,6 +422,7 @@ class MusicService : MediaLibraryService() {
     }
 
     private fun realTrack(track: MusicTrack): Boolean {
+        if (com.example.data.model.isLocalRecording(track.id)) return true
         val host = Uri.parse(track.audioUrl).host.orEmpty().lowercase(java.util.Locale.ROOT)
         return host != "soundhelix.com" && !host.endsWith(".soundhelix.com") && track.id.isNotBlank() &&
             (track.audioUrl.isNotBlank() || track.id.startsWith("online_") ||
@@ -1072,6 +1078,9 @@ class MusicService : MediaLibraryService() {
         } }
         val mediaSourceFactory = object : androidx.media3.exoplayer.source.MediaSource.Factory by transportSources {
             override fun createMediaSource(item: MediaItem): androidx.media3.exoplayer.source.MediaSource {
+                if (com.example.data.model.isLocalRecording(item.mediaId))
+                    return PolicyResolvingMediaSource(item, transportSources, serviceScope,
+                        resolutionTimeoutMs = 5_000L, resolve = ::resolveQueuedSource)
                 val address = item.localConfiguration?.uri
                 if (address?.scheme == com.example.downloads.OfflineDownloads.SCHEME)
                     return com.example.downloads.OfflineDownloads.get(this@MusicService).source(item, serviceScope)
@@ -1219,6 +1228,7 @@ class MusicService : MediaLibraryService() {
             com.example.playback.AudioSignalPath.selectOutputPeriod(uid, discontinuity)
             com.example.playback.AdaptiveAudioInput.select(player.currentMediaItem?.mediaId, uid, discontinuity)
         }
+        val failedLocalFiles = LocalFileSkipGuard()
         player.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
             override fun onLoadStarted(
                 eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime,
@@ -1322,6 +1332,7 @@ class MusicService : MediaLibraryService() {
             ) {
                 val item = currentAudioEventItem(player, eventTime) ?: return
                 markAudioStartup(item, StartupStage.FIRST_AUDIO)
+                failedLocalFiles.reset()
                 com.example.data.remote.ArchiveFileKey.nativeTransport(item.localConfiguration?.uri?.toString().orEmpty())?.let {
                     com.example.data.remote.ArchivePlaybackEvents.record("activation", "first_audio", it)
                 }
@@ -1351,12 +1362,16 @@ class MusicService : MediaLibraryService() {
                     player.isPlaying && (!JioSaavnPlaybackFallback.handles(item) || jioFallback?.audioStarted == true))
             }
         }
-        val failedLocalFiles = LocalFileSkipGuard()
+        var localRecovery: Job? = null
+        var installingLocalRecovery = false
         player.addListener(object : Player.Listener {
             override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
                 if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) {
                     queueGeneration++
-                    failedLocalFiles.reset()
+                    if (!installingLocalRecovery) {
+                        localRecovery?.cancel()
+                        failedLocalFiles.reset()
+                    }
                     scheduleUpcomingCeilings()
                 }
             }
@@ -1415,10 +1430,7 @@ class MusicService : MediaLibraryService() {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 // Buffering during a natural transition is not a user stop. The
                 // lazy MediaSource retains ownership of the required next item.
-                if (isPlaying) {
-                    failedLocalFiles.reset()
-                    scheduleUpcomingCeilings()
-                }
+                if (isPlaying) scheduleUpcomingCeilings()
                 checkpointJob?.cancel()
                 checkpoint(sampleListeningTime = false)
                 if (isPlaying) checkpointJob = serviceScope.launch {
@@ -1542,17 +1554,39 @@ class MusicService : MediaLibraryService() {
                     return
                 }
                 if (failedItem != null && com.example.data.model.isLocalRecording(failedItem.mediaId)) {
-                    if (!error.isUnreadableLocalFile() || failedUri?.scheme !in setOf("content", "file")) return
+                    if (!error.isUnreadableLocalFile() || localRecovery?.isActive == true) return
                     val failedIndex = player.currentMediaItemIndex
-                    val repeat = if (player.repeatMode == Player.REPEAT_MODE_ALL) Player.REPEAT_MODE_ALL else Player.REPEAT_MODE_OFF
-                    val next = failedLocalFiles.next(failedIndex,
-                        player.currentTimeline.getNextWindowIndex(failedIndex, repeat, player.shuffleModeEnabled)) ?: return
                     val generation = queueGeneration
+                    val position = player.currentPosition.coerceAtLeast(0L)
                     val resume = player.playWhenReady
-                    // Wait until all error listeners have observed the failed occurrence.
-                    android.os.Handler(player.applicationLooper).post {
-                        if (exoPlayer === player && generation == queueGeneration &&
-                            player.currentMediaItemIndex == failedIndex && player.playerError === error) {
+                    localRecovery = serviceScope.launch {
+                        // Let the controller observe the failed occurrence before changing the timeline.
+                        kotlinx.coroutines.yield()
+                        val replacement = if (failedUri?.scheme in setOf("content", "file") &&
+                            failedLocalFiles.claimRepair(failedIndex)) {
+                            val catalog = com.example.data.local.LocalMusicCatalog.get(this@MusicService)
+                            val state = when (error.errorCode) {
+                                PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED -> com.example.data.local.LocalFileState.CORRUPT
+                                PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED -> com.example.data.local.LocalFileState.UNSUPPORTED
+                                else -> com.example.data.local.LocalFileState.INACCESSIBLE
+                            }
+                            catalog.reportReadFailure(failedItem.mediaId, failedUri.toString(), state)
+                            catalog.resolve(failedItem.localRecordingTrack(), rejectedUri = failedUri.toString())
+                        } else null
+                        if (exoPlayer !== player || generation != queueGeneration ||
+                            player.currentMediaItemIndex != failedIndex || player.playerError !== error) return@launch
+                        if (replacement != null) {
+                            installingLocalRecovery = true
+                            try {
+                                player.replaceMediaItem(failedIndex, withLocalRecording(failedItem, replacement))
+                                player.seekTo(failedIndex, position)
+                                player.prepare()
+                                player.playWhenReady = resume
+                            } finally { installingLocalRecovery = false }
+                        } else {
+                            val repeat = if (player.repeatMode == Player.REPEAT_MODE_ALL) Player.REPEAT_MODE_ALL else Player.REPEAT_MODE_OFF
+                            val next = failedLocalFiles.next(failedIndex,
+                                player.currentTimeline.getNextWindowIndex(failedIndex, repeat, player.shuffleModeEnabled)) ?: return@launch
                             player.seekToDefaultPosition(next)
                             player.prepare()
                             player.playWhenReady = resume
@@ -1931,6 +1965,8 @@ class MusicService : MediaLibraryService() {
         }
 
         private fun com.example.data.model.MusicTrack.toMediaItem(): MediaItem {
+            val local = com.example.data.model.isLocalRecording(id)
+            val uri = if (local) localRecordingReference(id) else Uri.parse(YouTubeAudioStreamService.playbackUri(id, audioUrl))
             val extras = Bundle().apply {
                 putInt("androidx.media.contentstyle.CONTENT_STYLE_PLAYABLE_HINT", 2)
                 putString("media_source", source)
@@ -1946,17 +1982,16 @@ class MusicService : MediaLibraryService() {
             }
             return MediaItem.Builder()
                 .setMediaId(id)
-                .setUri(YouTubeAudioStreamService.playbackUri(id, audioUrl))
-                .setMimeType(com.example.data.remote.StreamingAddons.mime(audioUrl))
-                .setRequestMetadata(MediaItem.RequestMetadata.Builder().setMediaUri(
-                    Uri.parse(YouTubeAudioStreamService.playbackUri(id, audioUrl))).build())
+                .setUri(uri)
+                .setMimeType(if (local) null else com.example.data.remote.StreamingAddons.mime(audioUrl))
+                .setRequestMetadata(MediaItem.RequestMetadata.Builder().setMediaUri(uri).build())
                 .setMediaMetadata(
                     MediaMetadata.Builder()
                         .setTitle(title)
                         .setArtist(artist)
                         .setAlbumTitle(album)
                         .setGenre(genre)
-                        .setArtworkUri(Uri.parse(coverUrl))
+                        .setArtworkUri(if (local) null else Uri.parse(coverUrl))
                         .setIsBrowsable(false)
                         .setIsPlayable(true)
                         .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
@@ -2099,7 +2134,8 @@ class MusicService : MediaLibraryService() {
                                 val item = selection.item
                                 if (fromApp && acceptsPreparedAppItem(item, networkQuality.sourcePolicy.value)) return@async item
                                 val known = app.database.musicDao().getTrackById(item.mediaId)?.toMusicTrack()
-                                if (known != null && realTrack(known)) {
+                                if (known != null && com.example.data.model.isLocalRecording(known.id)) known.toMediaItem()
+                                else if (known != null && realTrack(known)) {
                                     resolveQueuedSource(known.copy(recommendationOnly =
                                         item.mediaMetadata.extras?.getBoolean("recommendation_only", false) == true).toMediaItem())
                                 } else if (permitsControllerSource(item, selection.fromApp, trustedController)) item

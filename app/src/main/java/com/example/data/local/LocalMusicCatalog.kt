@@ -11,12 +11,14 @@ import android.content.pm.PackageManager
 import android.database.ContentObserver
 import android.net.Uri
 import android.os.Build
+import android.os.CancellationSignal
 import android.os.Bundle
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.MediaStore.MediaColumns
 import androidx.core.content.ContextCompat
 import androidx.room.withTransaction
+import com.example.data.model.MusicTrack
 import com.example.performance.AppDispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -27,8 +29,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.Locale
@@ -43,6 +49,10 @@ internal class LocalMusicCatalog internal constructor(private val context: Conte
     private val changes = MutableStateFlow(0L)
     private val working = MutableStateFlow(false)
     private val scanLock = Mutex()
+    private val probeSlots = Semaphore(4)
+    private val settings by lazy { context.getSharedPreferences("wavtape_local_library", Context.MODE_PRIVATE) }
+    private val preferenceWrites = Channel<LocalLibraryPreferences>(Channel.CONFLATED)
+    private var retryScheduled: kotlinx.coroutines.Job? = null
     private val pending = linkedSetOf<Uri>()
     private var reconcile = false
     private var force = false
@@ -55,7 +65,30 @@ internal class LocalMusicCatalog internal constructor(private val context: Conte
         else Manifest.permission.READ_EXTERNAL_STORAGE
     fun hasMediaPermission(): Boolean = ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
 
+    data class LocalLibraryPreferences(
+        val sort: String = "Auto",
+        val musicOnly: Boolean = false,
+        val minimumSeconds: Int = 0,
+        val excludedFolders: Set<String> = emptySet()
+    )
+
+    suspend fun preferences(): LocalLibraryPreferences = withContext(AppDispatchers.Io) {
+        LocalLibraryPreferences(settings.getString("sort", "Auto").orEmpty().takeIf { it in SORTS } ?: "Auto",
+            settings.getBoolean("music_only", false), settings.getInt("minimum_seconds", 0).coerceIn(0, 60),
+            settings.getStringSet("excluded_folders", emptySet()).orEmpty().toSet())
+    }
+
+    fun rememberPreferences(preferences: LocalLibraryPreferences) {
+        preferenceWrites.trySend(preferences.copy(excludedFolders = preferences.excludedFolders.toSet()))
+    }
+
     init {
+        scope.launch {
+            for (value in preferenceWrites) {
+                settings.edit().putString("sort", value.sort).putBoolean("music_only", value.musicOnly)
+                    .putInt("minimum_seconds", value.minimumSeconds).putStringSet("excluded_folders", value.excludedFolders).apply()
+            }
+        }
         scope.launch {
             for (request in requests) {
                 // MediaStore commonly signals several rows for one edit.
@@ -170,12 +203,13 @@ internal class LocalMusicCatalog internal constructor(private val context: Conte
             }
         }.getOrNull() ?: LocalAudioMetadata.Candidate(uri, "", "", 0, 0)
         val entry = LocalAudioMetadata.read(context, candidate, 0) ?: return@withContext null
-        val identity = dao.byUri(listOf(uri.toString())).firstOrNull() ?: dao.byId(listOf(entry.id)).firstOrNull()
+        val existingLocation = dao.locationByUri(listOf(uri.toString())).firstOrNull()
+        val identity = existingLocation?.trackId ?: entry.id
         // The document picker supplies read access. A persisted single-file grant
         // is indexed precisely like a previously opened DSD document.
         runCatching { resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
         rememberDocument(uri)
-        identity?.let { entry.copy(id = it.id) } ?: entry
+        entry.copy(id = identity)
     }
 
     suspend fun rememberDocument(uri: Uri) = withContext(AppDispatchers.Io) {
@@ -186,10 +220,82 @@ internal class LocalMusicCatalog internal constructor(private val context: Conte
         }
     }
 
+    /** Resolve by the saved catalogue identity before considering the explicit document URI. */
+    suspend fun resolve(track: MusicTrack, rejectedUri: String? = null): MusicTrack? = withContext(AppDispatchers.Io) {
+        val row = dao.byId(listOf(track.id)).firstOrNull()
+        val locations = dao.locations(track.id)
+        val authorized = readableScopes()
+        val now = System.currentTimeMillis()
+        val eligible = locations.filter { location ->
+            location.uri != rejectedUri && location.scope in authorized &&
+                (location.state == LocalFileState.READY.code || location.retryAfter in 1..now)
+        }.take(6)
+        val resolved = withTimeoutOrNull(3_500L) {
+            for (location in eligible) {
+                val state = probe(Uri.parse(location.uri))
+                if (state != LocalFileState.READY || location.state != state.code) {
+                    updateAccess(location, state)
+                }
+                if (state == LocalFileState.READY && row != null) return@withTimeoutOrNull row.track().copy(
+                    audioUrl = location.uri, coverUrl = row.artwork.takeUnless(LocalAudioMetadata::missingArtwork).orEmpty(),
+                    isLiked = track.isLiked, playlistEntryId = track.playlistEntryId)
+            }
+            // An explicitly opened document may have a temporary grant and no indexed row yet.
+            val supplied = Uri.parse(track.audioUrl)
+            track.takeIf {
+                locations.isEmpty() && track.audioUrl != rejectedUri && supplied.scheme == ContentResolver.SCHEME_CONTENT &&
+                    LocalAudioMetadata.identity(context, supplied, track.id.startsWith("local-dsd-")) == track.id &&
+                    probe(supplied) == LocalFileState.READY
+            }
+        }
+        resolved
+    }
+
+    suspend fun reportReadFailure(id: String, uri: String, state: LocalFileState) = withContext(AppDispatchers.Io) {
+        val location = dao.locationByUri(listOf(uri)).singleOrNull()?.takeIf { it.trackId == id }
+        if (location != null) updateAccess(location, state)
+    }
+
+    private suspend fun updateAccess(location: LocalAudioLocation, state: LocalFileState) = database.withTransaction {
+        // An access probe must not overwrite a newer scan or authoritative deletion.
+        val current = dao.locationByUri(listOf(location.uri)).singleOrNull()
+        if (current != location) return@withTransaction
+        dao.saveLocations(listOf(location.copy(state = state.code, retryAfter = retryAt(state))))
+        if (location.state == LocalFileState.READY.code && state in setOf(LocalFileState.INACCESSIBLE, LocalFileState.UNREADABLE)) scheduleRetry()
+        changes.update { it + 1 }
+    }
+
+    private fun retryAt(state: LocalFileState) = when (state) {
+        LocalFileState.INACCESSIBLE, LocalFileState.UNREADABLE -> System.currentTimeMillis() + 15_000L
+        else -> 0L
+    }
+
+    private suspend fun probe(uri: Uri): LocalFileState = withTimeoutOrNull(1_500L) {
+        suspendCancellableCoroutine { result ->
+            val cancellation = CancellationSignal()
+            result.invokeOnCancellation { cancellation.cancel() }
+            scope.launch {
+                if (!probeSlots.tryAcquire()) {
+                    result.resumeWith(Result.success(LocalFileState.UNREADABLE))
+                    return@launch
+                }
+                try {
+                    if (result.isActive) result.resumeWith(Result.success(LocalAudioMetadata.probe(context, uri, cancellation)))
+                } catch (_: Exception) {
+                    if (result.isActive) result.resumeWith(Result.success(LocalFileState.INACCESSIBLE))
+                } finally {
+                    probeSlots.release()
+                }
+            }
+        }
+    } ?: LocalFileState.INACCESSIBLE
+
     suspend fun tracks(query: String, grouping: String, group: String, sort: String, limit: Int, offset: Int,
         filter: LocalAudioFilter = LocalAudioFilter()) = withContext(AppDispatchers.Io) {
-        dao.page(readableScopes(), search(query), grouping, group, sort, filter.musicOnly, filter.minDurationMs,
+        val scopes = readableScopes()
+        val rows = dao.page(scopes, search(query), grouping, group, sort, filter.musicOnly, filter.minDurationMs,
             filter.folder, filter.excludedFolders, limit.coerceIn(1, 256), offset)
+        refreshVisibleArtwork(rows, scopes)
     }
 
     suspend fun count(query: String, grouping: String, group: String, filter: LocalAudioFilter) =
@@ -200,21 +306,39 @@ internal class LocalMusicCatalog internal constructor(private val context: Conte
 
     suspend fun groups(query: String, grouping: String, limit: Int, offset: Int,
         filter: LocalAudioFilter = LocalAudioFilter()) = withContext(AppDispatchers.Io) {
-        dao.groups(readableScopes(), search(query), grouping, filter.musicOnly, filter.minDurationMs,
-            filter.folder, filter.excludedFolders, limit.coerceIn(1, 256), offset)
+        val scopes = readableScopes()
+        var repaired = 0
+        dao.groups(scopes, search(query), grouping, filter.musicOnly, filter.minDurationMs,
+            filter.folder, filter.excludedFolders, limit.coerceIn(1, 256), offset).map { group ->
+            if (group.artwork.isNotEmpty() && !LocalAudioMetadata.missingArtwork(group.artwork)) group
+            else if (repaired >= 2) group.copy(artwork = "")
+            else {
+                val cover = dao.page(scopes, search(query), grouping, group.id, "Track order", filter.musicOnly,
+                    filter.minDurationMs, filter.folder, filter.excludedFolders, 4, 0).firstOrNull { it.embeddedArtwork }
+                if (cover == null) group.copy(artwork = "")
+                else {
+                    repaired++
+                    group.copy(artwork = refreshVisibleArtwork(listOf(cover), scopes).single().artwork)
+                }
+            }
+        }
     }
 
     suspend fun collection(query: String, grouping: String, group: String, sort: String, filter: LocalAudioFilter,
         shuffle: Boolean = false) = withContext(AppDispatchers.Io) {
-        val rows = dao.queue(readableScopes(), search(query), grouping, group, sort, filter.musicOnly,
-            filter.minDurationMs, filter.folder, filter.excludedFolders)
-        val queue = ArrayList<com.example.data.model.MusicTrack>(rows.size)
-        for (row in rows) {
-            if (queue.size % PAGE == 0) currentCoroutineContext().ensureActive()
-            queue.add(row.track())
+        val scopes = readableScopes()
+        // Keep a coherent database snapshot while loading only a bounded projection per batch.
+        database.withTransaction {
+            val queue = ArrayList<MusicTrack>()
+            do {
+                currentCoroutineContext().ensureActive()
+                val rows = dao.queue(scopes, search(query), grouping, group, sort, filter.musicOnly,
+                    filter.minDurationMs, filter.folder, filter.excludedFolders, PAGE * 2, queue.size)
+                for (row in rows) queue.add(row.track())
+            } while (rows.size == PAGE * 2)
+            if (shuffle) queue.shuffle()
+            queue
         }
-        if (shuffle) queue.shuffle()
-        queue
     }
 
     private fun search(query: String) = localSearchText(query.take(200).trim())
@@ -259,7 +383,7 @@ internal class LocalMusicCatalog internal constructor(private val context: Conte
                         } else {
                             // A broad notification may represent a deletion. Enumerate identities once,
                             // retaining unchanged metadata based on the row generation.
-                            scanVolume(volume) { index(it, scan, scopes, reset && current != null) }
+                            scanVolume(volume) { index(it, scan, scopes, reset && current != null, retryNow = full) }
                             finishScope(key, scan)
                         }
                         if (current != null) dao.checkpoint(current)
@@ -268,21 +392,25 @@ internal class LocalMusicCatalog internal constructor(private val context: Conte
                 }
                 if (full || reconcile) for (uri in authorized) {
                     val success = scanSafely {
-                        if (DocumentsContract.isTreeUri(uri)) scanFolder(uri) { index(it, scan, scopes) }
-                        else singleDocument(uri)?.let { index(listOf(it), scan, scopes) }
+                        if (DocumentsContract.isTreeUri(uri)) scanFolder(uri) { index(it, scan, scopes, retryNow = full) }
+                        else singleDocument(uri)?.let { index(listOf(it), scan, scopes, retryNow = full) }
                         finishScope(uri.toString(), scan)
                         dao.checkpoint(LocalAudioCheckpoint(uri.toString(), "", System.currentTimeMillis()))
                     }
                     complete = success && complete
                 }
-                if (full || reconcile) repairArtwork(scan, scopes)
+                retryUnavailable(scan, scopes)
+                if (full || reconcile) {
+                    clearArtwork(dao.artwork().filter(LocalAudioMetadata::missingArtwork).toSet())
+                    LocalAudioMetadata.pruneArtwork(context, dao.artwork().toSet())
+                }
             } catch (failure: Exception) {
                 if (failure is CancellationException) throw failure
                 currentCoroutineContext().ensureActive()
                 complete = false
             } finally {
                 failures.value = !complete
-                changes.value++
+                changes.update { it + 1 }
                 working.value = false
             }
         }
@@ -309,81 +437,155 @@ internal class LocalMusicCatalog internal constructor(private val context: Conte
         false
     }
 
-    private suspend fun repairArtwork(scan: Long, scopes: List<String>) {
-        val referenced = dao.artwork()
-        val missing = referenced.filter(LocalAudioMetadata::missingArtwork)
-        for (chunk in missing.chunked(PAGE)) {
-            currentCoroutineContext().ensureActive()
-            val rows = dao.byArtwork(chunk)
-            val repairing = rows.filter { it.available && it.scope in scopes }.map {
-                LocalAudioMetadata.Candidate(Uri.parse(it.uri), it.fileName, it.folder, it.size, it.modified,
-                    it.generation, it.scope, it.added)
-            }
-            for (batch in repairing.chunked(PAGE)) index(batch, scan, scopes, reparse = true)
-            for (batch in rows.chunked(PAGE)) {
-                val stale = dao.byId(batch.map { it.id }).filter { LocalAudioMetadata.missingArtwork(it.artwork) }
-                saveRows(stale.map { it.copy(artwork = "") })
+    @Synchronized
+    private fun scheduleRetry() {
+        if (retryScheduled?.isActive == true) return
+        retryScheduled = scope.launch {
+            delay(15_500L)
+            refresh(full = false, reconcile = false)
+        }
+    }
+
+    private suspend fun retryUnavailable(scan: Long, scopes: List<String>) {
+        for (location in dao.retryLocations(scopes, System.currentTimeMillis(), PAGE / 4)) {
+            val previous = dao.byId(listOf(location.trackId)).firstOrNull() ?: continue
+            scanSafely {
+                val uri = Uri.parse(location.uri)
+                if (location.scope.startsWith("media:")) {
+                    val id = uri.lastPathSegment?.toLongOrNull() ?: return@scanSafely
+                    var found = false
+                    scanVolume(location.scope.removePrefix("media:"), id) { candidates ->
+                        found = true
+                        index(candidates, scan, scopes)
+                    }
+                    if (!found) dao.missing(location.scope, location.uri)
+                } else {
+                    val candidate = singleDocument(uri)?.copy(scope = location.scope, folder = previous.folder)
+                    if (candidate != null) index(listOf(candidate), scan, scopes) else dao.missing(location.scope, location.uri)
+                }
             }
         }
-        LocalAudioMetadata.pruneArtwork(context, dao.artwork().toSet())
+    }
+
+    private suspend fun refreshVisibleArtwork(rows: List<LocalAudioEntry>, scopes: List<String>): List<LocalAudioEntry> {
+        for (row in rows) LocalAudioMetadata.touchArtwork(row.artwork)
+        val missing = rows.filter { LocalAudioMetadata.missingArtwork(it.artwork) }
+        val needsCover = rows.filter { it.embeddedArtwork && it.artwork.isEmpty() }
+        if (missing.isEmpty() && needsCover.isEmpty()) return rows
+        if (!scanLock.tryLock()) return rows.map { row ->
+            row.copy(artwork = row.artwork.takeUnless(LocalAudioMetadata::missingArtwork).orEmpty())
+        }
+        try {
+            // Prioritize this page over evicted, off-screen covers. Bound image work per query.
+            clearArtwork(missing.mapTo(mutableSetOf()) { it.artwork })
+            val regenerated = mutableMapOf<String, String>()
+            for (row in (missing + needsCover).distinctBy { it.id }.take(6)) {
+                currentCoroutineContext().ensureActive()
+                val current = dao.byId(listOf(row.id)).firstOrNull() ?: continue
+                if (current.artwork.isNotEmpty() && !LocalAudioMetadata.missingArtwork(current.artwork)) continue
+                val location = dao.locations(row.id).firstOrNull { it.state == LocalFileState.READY.code && it.scope in scopes } ?: continue
+                val artwork = LocalAudioMetadata.artwork(context, Uri.parse(location.uri))
+                if (artwork.isNotEmpty()) {
+                    saveRows(listOf(current.copy(artwork = artwork, embeddedArtwork = true)))
+                    regenerated[row.id] = artwork
+                }
+            }
+            clearArtwork(LocalAudioMetadata.takeEvictedArtwork(context))
+            return rows.map { row ->
+                val artwork = regenerated[row.id] ?: row.artwork
+                row.copy(artwork = artwork.takeUnless(LocalAudioMetadata::missingArtwork).orEmpty())
+            }
+        } finally { scanLock.unlock() }
+    }
+
+    private suspend fun clearArtwork(paths: Set<String>) {
+        for (page in paths.filter(LocalAudioMetadata::missingArtwork).chunked(PAGE)) {
+            currentCoroutineContext().ensureActive()
+            for (rows in dao.byArtwork(page).chunked(PAGE)) {
+                saveRows(rows.map { it.copy(artwork = "", embeddedArtwork = true) })
+            }
+        }
     }
 
     private suspend fun index(candidates: List<LocalAudioMetadata.Candidate>, scan: Long, scopes: List<String>,
-        reparse: Boolean = false) {
+        reparse: Boolean = false, retryNow: Boolean = false) {
         if (candidates.isEmpty()) return
-        val previous = dao.byUri(candidates.map { it.uri.toString() }).associateBy { it.uri }
-        val unchanged = mutableListOf<String>()
-        val updated = mutableListOf<LocalAudioEntry>()
+        val previous = dao.locationByUri(candidates.map { it.uri.toString() }).associateBy { it.uri }
+        val savedRows = dao.byId(previous.values.map { it.trackId }.distinct()).associateBy { it.id }
+        val updates = linkedMapOf<String, LocalAudioEntry>()
+        val locations = mutableListOf<LocalAudioLocation>()
         val reservedMoves = mutableSetOf<String>()
+        val parsed = mutableListOf<LocalAudioEntry>()
         for (candidate in candidates) {
             currentCoroutineContext().ensureActive()
-            val saved = previous[candidate.uri.toString()]
-            if (!reparse && saved != null && saved.scope == candidate.scope &&
+            val address = candidate.uri.toString()
+            val existing = previous[address]
+            val saved = savedRows[existing?.trackId]
+            val now = System.currentTimeMillis()
+            if (!reparse && saved != null && existing != null &&
                 (candidate.modified > 0 || candidate.generation > 0) && saved.modified == candidate.modified &&
                 saved.size == candidate.bytes && saved.folder == candidate.folder && saved.fileName == candidate.title &&
-                saved.generation == candidate.generation && !LocalAudioMetadata.missingArtwork(saved.artwork)) {
-                unchanged += saved.id
+                saved.generation == candidate.generation &&
+                (existing.state == LocalFileState.READY.code || !retryNow && existing.retryAfter > now) &&
+                (saved.contentDigest.isNotEmpty() || candidate.bytes !in 1..LocalAudioMetadata.FULL_DIGEST_LIMIT)) {
+                locations += existing.copy(scope = candidate.scope, seen = scan)
                 continue
             }
-            val value = LocalAudioMetadata.read(context, candidate, scan)
-            if (value == null) {
-                if (saved != null && saved.scope == candidate.scope) unchanged += saved.id
-                continue
-            }
-            val sameId = saved ?: dao.byId(listOf(value.id)).firstOrNull()
-            if (sameId != null && sameId.uri != value.uri && sameId.scope in scopes && sameId.available &&
-                (sameId.seen == scan || sameId.scope.startsWith("media:") && !value.scope.startsWith("media:")) &&
-                !missingFromProvider(sameId, scopes)) continue
 
-            val moved = if (sameId == null && value.fingerprint.isNotEmpty())
-                dao.byFingerprint(value.fingerprint, value.uri).singleOrNull()?.takeIf {
-                    it.id !in reservedMoves && missingFromProvider(it, scopes)
+            val result = LocalAudioMetadata.readResult(context, candidate, scan)
+            val value = result.entry
+            if (value == null) {
+                if (existing != null) {
+                    locations += existing.copy(scope = candidate.scope, seen = scan,
+                        state = result.state.code, retryAfter = retryAt(result.state))
+                    if (existing.state == LocalFileState.READY.code &&
+                        result.state in setOf(LocalFileState.INACCESSIBLE, LocalFileState.UNREADABLE)) scheduleRetry()
+                }
+                continue
+            }
+            parsed += value
+        }
+
+        val uniqueDigests = parsed.groupingBy { it.contentDigest }.eachCount()
+        for (value in parsed) {
+            currentCoroutineContext().ensureActive()
+            val address = value.uri
+            val saved = savedRows[previous[address]?.trackId]
+            val sameId = saved ?: updates[value.id] ?: dao.byId(listOf(value.id)).firstOrNull()
+            val moved = if (sameId == null && value.contentDigest.isNotEmpty() && uniqueDigests[value.contentDigest] == 1)
+                dao.byFingerprint(value.fingerprint, address).singleOrNull()?.takeIf {
+                    it.id !in reservedMoves && it.contentDigest == value.contentDigest && confirmedMissing(it.id, scopes)
                 }?.also { reservedMoves.add(it.id) }
             else null
             val identity = sameId ?: moved
-            updated += if (identity == null) value else value.copy(
-                id = identity.id,
-                added = identity.added.takeIf { it > 0 } ?: value.added,
-                artwork = value.artwork.ifEmpty {
-                    identity.artwork.takeIf { identity.fingerprint == value.fingerprint &&
-                        !LocalAudioMetadata.missingArtwork(it) }.orEmpty()
-                }
-            )
+            val id = identity?.id ?: value.id
+            locations += LocalAudioLocation(address, id, value.scope, scan, LocalFileState.READY.code, 0L)
+            // Preserve both authorized paths while keeping MediaStore metadata when its row remains usable.
+            val preferSaved = identity != null && identity.uri != address && identity.scope.startsWith("media:") &&
+                !value.scope.startsWith("media:") && identity.scope in scopes &&
+                dao.locations(identity.id).any { it.uri == identity.uri && it.state == LocalFileState.READY.code } &&
+                !confirmedMissing(identity.id, scopes)
+            if (preferSaved) continue
+            updates[id] = if (identity == null) value else value.copy(
+                id = id, added = identity.added.takeIf { it > 0 } ?: value.added)
         }
         database.withTransaction {
-            saveRows(updated.distinctBy { it.id })
-            if (unchanged.isNotEmpty()) dao.present(unchanged, scan)
+            saveRows(updates.values.toList())
+            dao.saveLocations(locations)
         }
+        clearArtwork(LocalAudioMetadata.takeEvictedArtwork(context))
     }
 
-    private fun missingFromProvider(row: LocalAudioEntry, scopes: List<String>): Boolean {
-        if (row.scope !in scopes) return false
-        return runCatching {
-            resolver.query(Uri.parse(row.uri), null, null, null, null)?.use { cursor ->
-                checkEnumeration(cursor)
-                !cursor.moveToFirst()
-            } == true
-        }.getOrDefault(false)
+    private suspend fun confirmedMissing(id: String, scopes: List<String>): Boolean {
+        val locations = dao.locations(id)
+        return locations.isNotEmpty() && locations.all { location ->
+            location.state == LocalFileState.DELETED.code || location.scope in scopes && runCatching {
+                resolver.query(Uri.parse(location.uri), null, null, null, null)?.use { cursor ->
+                    checkEnumeration(cursor)
+                    !cursor.moveToFirst()
+                } == true
+            }.getOrDefault(false)
+        }
     }
 
     private suspend fun saveRows(rows: List<LocalAudioEntry>) {
@@ -494,6 +696,7 @@ internal class LocalMusicCatalog internal constructor(private val context: Conte
             name.substringAfterLast('.', "").lowercase(Locale.ROOT) in LocalAudioMetadata.extensions
 
     companion object {
+        val SORTS = listOf("Auto", "Title", "Artist", "Album", "Added", "Modified", "Track order")
         private const val PAGE = 128
         private val documentColumns = arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID,
             DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE,

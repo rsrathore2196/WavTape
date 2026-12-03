@@ -36,8 +36,14 @@ internal fun PlaybackException.isUnreadableLocalFile(): Boolean = when (errorCod
 /** A repeat-all queue of unavailable files must make at most one pass. */
 internal class LocalFileSkipGuard {
     private val attempted = mutableSetOf<Int>()
+    private val repairs = mutableSetOf<Int>()
 
-    fun reset() = attempted.clear()
+    fun reset() {
+        attempted.clear()
+        repairs.clear()
+    }
+
+    fun claimRepair(index: Int): Boolean = repairs.add(index)
 
     fun next(index: Int, nextIndex: Int): Int? {
         if (!attempted.add(index)) return null

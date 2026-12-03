@@ -42,11 +42,30 @@ internal class DacLimitedTransport(
     }
 
     private var writeFailed = false
+    private var recoveryAccountingValid = true
+    private val outputFrameBytes = channelCount * BitPerfectPcm.bytesPerSample(encoding)
 
     private fun pushPending(): Int {
         if (writeFailed) return -1
         if (!pending.hasRemaining()) return 0
-        return output.write(pending).also { if (it < 0) writeFailed = true }
+        val before = pending.position()
+        val remaining = pending.remaining()
+        val written = try {
+            output.write(pending)
+        } catch (_: RuntimeException) {
+            writeFailed = true
+            recoveryAccountingValid = false
+            return -1
+        }
+        val advanced = pending.position() - before
+        if (written < 0 && advanced == 0) {
+            writeFailed = true
+        } else if (written !in 0..remaining || written % outputFrameBytes != 0 || advanced != written) {
+            // A backend that disagrees with its own byte accounting cannot establish a replay boundary.
+            writeFailed = true
+            recoveryAccountingValid = false
+        }
+        return if (writeFailed) -1 else written
     }
 
     private fun prepare(bytes: Int) {
@@ -63,10 +82,10 @@ internal class DacLimitedTransport(
 
     /** USB freezes its ring and excludes every in-flight packet from the replayable suffix. */
     fun unsubmittedInputFrames(): Long {
+        if (!recoveryAccountingValid) return -1
         val queued = (output as? UsbPcmTransport)?.unsubmittedFrames() ?: return -1
         if (queued < 0) return -1
-        val frameBytes = channelCount * BitPerfectPcm.bytesPerSample(encoding)
-        return converter.unsubmittedInputFrames(queued + pending.remaining() / frameBytes)
+        return converter.unsubmittedInputFrames(queued + pending.remaining() / outputFrameBytes)
     }
 
     override fun flush() {
@@ -75,5 +94,6 @@ internal class DacLimitedTransport(
         pending.position(pending.limit())
         tailGenerated = false
         writeFailed = false
+        recoveryAccountingValid = true
     }
 }

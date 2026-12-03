@@ -626,11 +626,9 @@ class MusicRepository private constructor(
         null
     }
 
-    private fun localRecording(track: MusicTrack): MusicTrack {
-        if (android.net.Uri.parse(track.audioUrl).scheme in setOf("file", "content") &&
-            StreamResolver.isValidStreamUrl(track.audioUrl)) return track
-        throw TrackUnavailableException(track.title, "This local file is unavailable. Check storage access or rescan your library.")
-    }
+    private suspend fun localRecording(track: MusicTrack): MusicTrack =
+        context?.let { com.example.data.local.LocalMusicCatalog.get(it).resolve(track) }
+            ?: throw TrackUnavailableException(track.title, "This local file is unavailable. Check storage access or rescan your library.")
 
     /** Apply the active quality tier consistently to every playback entry point. */
     suspend fun resolvePlayableTrack(
