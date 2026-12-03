@@ -17,8 +17,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -54,7 +56,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
 import com.example.data.local.LocalAudioEntry
+import com.example.data.local.LocalAudioFilter
 import com.example.data.local.LocalAudioGroup
 import com.example.data.local.LocalMusicCatalog
 import com.example.data.local.PlaylistEntity
@@ -64,6 +68,9 @@ import com.example.ui.components.TrackListItem
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.bouncyClickable
 import com.example.ui.theme.rememberLiquidGlassPill
+import com.example.ui.util.rememberOptimizedImageRequest
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 @Composable
@@ -83,7 +90,7 @@ internal fun LocalLibraryScreen(
     val scope = rememberCoroutineScope()
     val scanned by catalog.revision.collectAsStateWithLifecycle()
     val busy by catalog.scanning.collectAsStateWithLifecycle()
-    val count by catalog.count.collectAsStateWithLifecycle(0)
+    val incomplete by catalog.scanIncomplete.collectAsStateWithLifecycle()
     val lifecycle = LocalLifecycleOwner.current
     var allowed by remember { mutableStateOf(catalog.hasMediaPermission()) }
     val access = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
@@ -117,8 +124,19 @@ internal fun LocalLibraryScreen(
     var query by rememberSaveable { mutableStateOf("") }
     var category by rememberSaveable { mutableStateOf("Tracks") }
     var group by rememberSaveable { mutableStateOf<String?>(null) }
-    var sort by rememberSaveable { mutableStateOf("Title") }
-    var page by remember(query, category, group, sort) { mutableIntStateOf(0) }
+    var sort by rememberSaveable { mutableStateOf("Auto") }
+    var musicOnly by rememberSaveable { mutableStateOf(false) }
+    var duration by rememberSaveable { mutableIntStateOf(0) }
+    var excluded by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    val filter = LocalAudioFilter(musicOnly, duration * 1000L, excludedFolders = excluded)
+    var page by rememberSaveable(query, category, group, sort, musicOnly, duration, excluded) { mutableIntStateOf(0) }
+    val listState = rememberLazyListState()
+    var count by remember { mutableIntStateOf(0) }
+    var loadingQueue by remember { mutableStateOf<Job?>(null) }
+    var preparing by remember { mutableStateOf(false) }
+    var filterMenu by remember { mutableStateOf(false) }
+    var sortMenu by remember { mutableStateOf(false) }
+    var missingFolders by remember { mutableStateOf(emptySet<String>()) }
     var rows by remember { mutableStateOf<List<LocalAudioEntry>>(emptyList()) }
     var folders by remember { mutableStateOf<List<String>>(emptyList()) }
     var groups by remember { mutableStateOf<List<LocalAudioGroup>>(emptyList()) }
@@ -126,35 +144,47 @@ internal fun LocalLibraryScreen(
     var addSong by remember { mutableStateOf<MusicTrack?>(null) }
     val grouped = category != "Tracks" && group == null
     val grouping = category.takeIf { group != null }.orEmpty()
+    val ordering = if (sort == "Auto") { if (grouping == "Albums") "Track order" else "Title" } else sort
     BackHandler(group != null) { group = null }
 
-    LaunchedEffect(catalog, query, category, group, sort, page, scanned) {
+    LaunchedEffect(catalog, query, category, group, ordering, page, scanned, filter, allowed) {
         folders = catalog.folderUris()
+        missingFolders = catalog.unavailableFolders()
+        count = catalog.count(query, grouping, group.orEmpty(), filter)
         if (grouped) {
             rows = emptyList()
-            groups = catalog.groups(query, category, 65, page * 64)
+            groups = catalog.groups(query, category, 65, page * 64, filter)
+            if (groups.isEmpty() && page > 0) page = 0
         } else {
             groups = emptyList()
-            rows = catalog.tracks(query, grouping, group.orEmpty(), sort, 65, page * 64)
+            rows = catalog.tracks(query, grouping, group.orEmpty(), ordering, 65, page * 64, filter)
+            if (rows.isEmpty() && page > 0) page = 0
         }
     }
     val tracks = remember(rows, liked) { rows.take(64).map { row -> row.track().copy(isLiked = row.id in liked) } }
-    fun playCollection(shuffle: Boolean) {
+    fun playCollection(shuffle: Boolean, selectedId: String? = null) {
+        loadingQueue?.cancel()
         val selectedQuery = query
         val selectedGroup = group.orEmpty()
-        val selectedSort = sort
-        scope.launch {
-            val queue = buildList {
-                var offset = 0
-                while (true) {
-                    val page = catalog.tracks(selectedQuery, grouping, selectedGroup, selectedSort, 256, offset)
-                    addAll(page.map(LocalAudioEntry::track))
-                    offset += page.size
-                    if (page.size < 256) break
+        preparing = true
+        loadingQueue = scope.launch {
+            try {
+                val queue = catalog.collection(selectedQuery, grouping, selectedGroup, ordering, filter, shuffle)
+                val selected = if (selectedId == null) queue.firstOrNull() else queue.firstOrNull { it.id == selectedId }
+                if (selected == null) notice = "This local selection is unavailable. Check audio access or rescan."
+                else {
+                    notice = ""
+                    onPlay(selected.copy(isLiked = selected.id in liked), queue)
                 }
-            }.distinctBy { it.id }.let { if (shuffle) it.shuffled() else it }
-            queue.firstOrNull()?.let { onPlay(it, queue) }
+            } finally {
+                if (kotlinx.coroutines.currentCoroutineContext().isActive) preparing = false
+            }
         }
+    }
+
+    fun changePage(delta: Int) {
+        page += delta
+        scope.launch { listState.scrollToItem(0) }
     }
 
     val colors = LocalAppColors.current
@@ -197,6 +227,7 @@ internal fun LocalLibraryScreen(
         Box(Modifier.align(Alignment.CenterHorizontally).fillMaxWidth(.86f).padding(vertical = 10.dp)
             .height(1.dp).background(divider).testTag("local_action_divider"))
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = 145.dp),
             verticalArrangement = if (emptyResults) Arrangement.SpaceBetween else Arrangement.Top
@@ -206,33 +237,70 @@ internal fun LocalLibraryScreen(
                     if (!allowed) LocalLibraryActionPill("Allow audio access") { access.launch(catalog.permission) }
                     LocalLibraryActionPill("Add folder") { chooseFolder.launch(null) }
                     LocalLibraryActionPill("Open file") { chooseFile.launch(arrayOf("audio/*", "application/octet-stream")) }
-                    LocalLibraryActionPill("Rescan") { catalog.requestRefresh() }
+                    LocalLibraryActionPill("Rescan") { catalog.requestRefresh(full = true) }
                 }
+                if (incomplete || missingFolders.isNotEmpty())
+                    Text("Some locations are unavailable. Reconnect storage or add the folder again.")
+                if (!busy && count == 0) Text(if (!allowed && folders.isEmpty()) "Allow audio access or add a folder to find local music."
+                    else if (query.isNotBlank() || musicOnly || duration > 0 || excluded.isNotEmpty()) "No recordings match these filters."
+                    else "No local recordings found.")
+                if (preparing) Text("Preparing local queue…")
                 if (notice.isNotBlank()) Text(notice)
-                if (group != null) TextButton(onClick = { group = null; query = "" }) {
+                if (group != null) TextButton(onClick = { group = null }) {
                     Text(group.orEmpty().substringBefore(0x1f.toChar()).ifBlank { "Unsorted" })
                 }
-                if (!grouped && tracks.isNotEmpty()) {
-                    LocalLibraryActionRow(Modifier.padding(top = 8.dp)) {
+                LocalLibraryActionRow(Modifier.padding(top = 8.dp)) {
+                    if (!grouped && tracks.isNotEmpty()) {
                         LocalLibraryActionPill("Play all") { playCollection(false) }
                         LocalLibraryActionPill("Shuffle") { playCollection(true) }
-                        LocalLibraryActionPill("Sort by $sort") {
-                            sort = when (sort) { "Title" -> "Artist"; "Artist" -> "Recent"; else -> "Title" }
+                        Box {
+                            LocalLibraryActionPill("Sort by $ordering") { sortMenu = true }
+                            DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
+                                for (choice in listOf("Auto", "Title", "Artist", "Album", "Added", "Modified", "Track order")) {
+                                    DropdownMenuItem(text = { Text(choice) }, onClick = { sort = choice; sortMenu = false })
+                                }
+                            }
+                        }
+                    }
+                    Box {
+                        LocalLibraryActionPill("Filters") { filterMenu = true }
+                        DropdownMenu(expanded = filterMenu, onDismissRequest = { filterMenu = false }) {
+                            DropdownMenuItem(text = { Text(if (musicOnly) "Include non-music audio" else "Hide non-music audio") },
+                                onClick = { musicOnly = !musicOnly; filterMenu = false })
+                            for (seconds in listOf(0, 15, 30, 60)) {
+                                DropdownMenuItem(text = { Text(if (seconds == 0) "Any duration" else "At least ${seconds}s") },
+                                    onClick = { duration = seconds; filterMenu = false })
+                            }
+                            for (folder in excluded) {
+                                DropdownMenuItem(text = { Text("Include $folder") },
+                                    onClick = { excluded = ArrayList(excluded - folder); filterMenu = false })
+                            }
                         }
                     }
                 }
             }
             if (grouped) items(groups.take(64), key = { it.id }) { item ->
-                Column(Modifier.fillMaxWidth().clickable { group = item.id; query = "" }.padding(12.dp)) {
-                    Text(item.label.ifBlank { "Unsorted" })
-                    if (category == "Albums") item.id.substringAfter(0x1f.toChar(), "").takeIf { it.isNotBlank() }
-                        ?.let { Text(it) }
-                    Text("${item.count} tracks")
+                Row(Modifier.fillMaxWidth().clickable {
+                    group = item.id
+                    scope.launch { listState.scrollToItem(0) }
+                }.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (item.artwork.isNotEmpty()) {
+                        AsyncImage(rememberOptimizedImageRequest(item.artwork, 128), null, Modifier.size(44.dp))
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(item.label.ifBlank { "Unsorted" })
+                        if (category == "Albums") item.id.substringAfter(0x1f.toChar(), "").takeIf { it.isNotBlank() }
+                            ?.let { Text(it) }
+                        Text("${item.count} tracks")
+                    }
+                    if (category == "Folders" && item.id.isNotBlank()) TextButton(onClick = {
+                        excluded = ArrayList(excluded + item.id)
+                    }) { Text("Exclude") }
                 }
             } else items(tracks, key = { it.id }) { track ->
                 Box {
                     TrackListItem(track, track.id == playingId, showQualityBadge = true,
-                        onClick = { onPlay(track, tracks) }, onToggleFavorite = { onFavorite(track) },
+                        onClick = { playCollection(false, track.id) }, onToggleFavorite = { onFavorite(track) },
                         onMoreClick = { menu = track.id })
                     DropdownMenu(expanded = menu == track.id, onDismissRequest = { menu = null }) {
                         DropdownMenuItem(text = { Text("Play next") }, onClick = { onQueue(track, true); menu = null })
@@ -243,8 +311,8 @@ internal fun LocalLibraryScreen(
             }
             if (showPager) item {
                 Row {
-                    TextButton(onClick = { page-- }, enabled = page > 0) { Text("Previous page") }
-                    TextButton(onClick = { page++ }, enabled = (if (grouped) groups.size else rows.size) > 64) { Text("Next page") }
+                    TextButton(onClick = { changePage(-1) }, enabled = page > 0) { Text("Previous page") }
+                    TextButton(onClick = { changePage(1) }, enabled = (if (grouped) groups.size else rows.size) > 64) { Text("Next page") }
                 }
             }
             if (showFolderActions) item {

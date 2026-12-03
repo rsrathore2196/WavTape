@@ -12,7 +12,7 @@ import subprocess
 import wave
 
 
-def generate(directory, flac, alac, probe):
+def generate(directory, flac, alac, probe, ffmpeg):
     directory.mkdir(parents=True, exist_ok=True)
     for bits in (16, 24, 32):
         width = bits // 8
@@ -28,6 +28,9 @@ def generate(directory, flac, alac, probe):
                 path.unlink()
             command = [flac, "--silent", "--output-name", str(path), str(wav)] if kind == "flac" else [alac, str(wav), str(path)]
             subprocess.run(command, check=True)
+            if kind == "alac":
+                subprocess.run([ffmpeg, "-v", "error", "-y", "-i", str(path), "-map", "0:a:0",
+                                "-c:a", "copy", str(path.with_suffix(".m4a"))], check=True)
             result = json.loads(subprocess.check_output([probe, "-v", "error", "-select_streams", "a:0",
                 "-show_data", "-show_entries", "stream=extradata,bits_per_raw_sample:packet=pos,size",
                 "-of", "json", str(path)]))
@@ -51,5 +54,6 @@ if __name__ == "__main__":
     parser.add_argument("--flac", default="flac")
     parser.add_argument("--alac", default="alacconvert")
     parser.add_argument("--ffprobe", default="ffprobe")
+    parser.add_argument("--ffmpeg", default="ffmpeg")
     args = parser.parse_args()
-    generate(args.directory, args.flac, args.alac, args.ffprobe)
+    generate(args.directory, args.flac, args.alac, args.ffprobe, args.ffmpeg)

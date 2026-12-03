@@ -270,6 +270,10 @@ internal class StreamResolver(
         cachedFallback: MusicTrack? = null,
         archiveDownloadAllowed: (() -> Boolean)? = null
     ): MusicTrack = withContext(ioDispatcher) {
+        if (com.example.data.model.isLocalRecording(track.id)) {
+            if (uriScheme(track.audioUrl) in setOf("file", "content") && isValidStreamUrl(track.audioUrl)) return@withContext track
+            throw TrackUnavailableException(track.title, "This local file is unavailable. Check storage access or rescan your library.")
+        }
         // Older saved tracks may have a shortened display title alongside the full provider title.
         val track = if (track.title == track.fullTitle) track else track.copy(title = track.fullTitle)
         val ceilingBps = minOf(maxBitrateBps, if (quality == AudioQuality.HI_RES_LOSSLESS) Int.MAX_VALUE else quality.kbps * 1000)
@@ -888,6 +892,7 @@ internal class StreamResolver(
         } == true
 
         internal fun needsResolution(track: MusicTrack): Boolean {
+            if (com.example.data.model.isLocalRecording(track.id)) return false
             if (!isValidStreamUrl(track.audioUrl)) return true
             // Downloaded files must continue to work offline. Persisted optional upgrades,
             // however, must not become the initial source on a later catalog selection.

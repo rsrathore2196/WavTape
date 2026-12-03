@@ -24,6 +24,27 @@ internal fun restartAudioOutput(player: androidx.media3.common.Player) {
     player.playWhenReady = resume
 }
 
+internal fun PlaybackException.isUnreadableLocalFile(): Boolean = when (errorCode) {
+    PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND,
+    PlaybackException.ERROR_CODE_IO_NO_PERMISSION,
+    PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+    PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
+    PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED -> true
+    else -> false
+}
+
+/** A repeat-all queue of unavailable files must make at most one pass. */
+internal class LocalFileSkipGuard {
+    private val attempted = mutableSetOf<Int>()
+
+    fun reset() = attempted.clear()
+
+    fun next(index: Int, nextIndex: Int): Int? {
+        if (!attempted.add(index)) return null
+        return nextIndex.takeIf { it >= 0 && it !in attempted }
+    }
+}
+
 /** Main-thread-owned retry budget and generation for asynchronous stream recovery. */
 internal class PlaybackRecoveryGuard {
     private var trackId: String? = null

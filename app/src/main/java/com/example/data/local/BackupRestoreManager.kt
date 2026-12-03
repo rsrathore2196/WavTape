@@ -605,11 +605,15 @@ object BackupRestoreManager {
         }
 
     private fun portableArtwork(value: String): String =
-        if (value.toHttpUrlOrNull()?.let(::hasUrlCredentials) == true) "" else value
+        if (isPrivateLocalUri(value) || value.toHttpUrlOrNull()?.let(::hasUrlCredentials) == true) "" else value
+
+    private fun isPrivateLocalUri(value: String): Boolean =
+        value.startsWith('/') || android.net.Uri.parse(value).scheme?.lowercase() in
+            setOf("file", "content", "xtreme-offline")
 
     private fun portableAudio(track: TrackEntity): String {
         val value = track.audioUrl
-        if (value.startsWith("data:application/dash+xml", ignoreCase = true) || YouTubeAudioStreamService.isMediaUrl(value))
+        if (isPrivateLocalUri(value) || value.startsWith("data:application/dash+xml", ignoreCase = true) || YouTubeAudioStreamService.isMediaUrl(value))
             return ""
         val url = value.toHttpUrlOrNull() ?: return value
         if (hasUrlCredentials(url)) return ""
@@ -652,6 +656,8 @@ object BackupRestoreManager {
             normalizeText(track.artist).let { it.isNotEmpty() && it != "unknown" && it != "unknown artist" && it != "various artists" }
 
     private fun sameRecording(first: TrackEntity, second: TrackEntity): Boolean {
+        if (com.example.data.model.isLocalRecording(first.id) || com.example.data.model.isLocalRecording(second.id) ||
+            first.source.equals("LOCAL", true) || second.source.equals("LOCAL", true)) return first.id == second.id
         if (versionKey(first) != versionKey(second)) return false
         val firstIsrc = reliableIsrc(first.isrc)
         val secondIsrc = reliableIsrc(second.isrc)
@@ -667,6 +673,7 @@ object BackupRestoreManager {
     }
 
     private fun conflictingTrackId(first: TrackEntity, second: TrackEntity): Boolean {
+        if (first.id == second.id && com.example.data.model.isLocalRecording(first.id)) return false
         val firstIsrc = reliableIsrc(first.isrc)
         val secondIsrc = reliableIsrc(second.isrc)
         if (firstIsrc != null && secondIsrc != null) return firstIsrc != secondIsrc ||
@@ -751,7 +758,7 @@ object BackupRestoreManager {
                     artist = stringField(item, "artist", "Unknown Artist"),
                     album = stringField(item, "album"),
                     durationMs = longField(item, "durationMs"),
-                    coverUrl = stringField(item, "coverUrl"),
+                    coverUrl = portableArtwork(stringField(item, "coverUrl")),
                     audioUrl = stringField(item, "audioUrl"),
                     bitrateKbps = bitrate.toInt(),
                     qualityBadge = stringField(item, "qualityBadge", "HD • 320 kbps"),

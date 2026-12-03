@@ -114,3 +114,9 @@ data class MusicTrack(
 
 /** Distinct occurrences of one recording may coexist in an explicit playlist. */
 val MusicTrack.queueIdentity: String get() = if (playlistEntryId > 0L) "entry:$playlistEntryId" else id
+
+
+// Local file identities are independent of online catalogue matches, even after a
+// backup restore or removal leaves only a playlist reference.
+internal fun isLocalRecording(id: String): Boolean =
+    id.startsWith("local-audio-") || id.startsWith("local-dsd-")

@@ -56,7 +56,7 @@ class BackupRestoreSafetyTest {
         assertEquals("Song", db.musicDao().getTrackById("wavtape-track")?.title)
     }
 
-    @Test fun legacyRestoreDropsAnUnmarkedPrivateRelayButKeepsNativeArtworkAndPublicSources() = runBlocking {
+    @Test fun legacyRestoreRedactsDevicePathsAndPrivateRelaysButRetainsPublicSources() = runBlocking {
         val publicCover = "https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg"
         val privateTrack = song("yt_abcdefghijk", "Private track").put("source", "Extended Stream")
             .put("audioUrl", "https://relay.example/fixture-private-path/song.flac").put("coverUrl", publicCover)
@@ -71,8 +71,26 @@ class BackupRestoreSafetyTest {
         assertEquals("", dao.getTrackById("yt_abcdefghijk")?.audioUrl)
         assertEquals(publicCover, dao.getTrackById("yt_abcdefghijk")?.coverUrl)
         assertEquals("https://aac.saavncdn.com/song_320.mp4", dao.getTrackById("yt_bcdefghijkl")?.audioUrl)
-        assertEquals("content://audio/tracks/12", dao.getTrackById("local-track")?.audioUrl)
+        assertEquals("", dao.getTrackById("local-track")?.audioUrl)
         assertEquals("", dao.getAllPlaylistsSync().single().coverUrl)
+    }
+
+    @Test fun restoringLocalReferencesDoesNotMergeThemWithTheOnlineCatalogue() = runBlocking {
+        val existing = song("local-audio-existing").put("source", "LOCAL")
+            .put("audioUrl", "content://private/track").put("coverUrl", "file:///private/cover")
+        val online = song("yt_match").put("source", "YouTube Music")
+        val otherLocal = song("local-audio-separate").put("source", "LOCAL")
+            .put("audioUrl", "content://other/track").put("coverUrl", "file:///other/cover")
+        val result = BackupRestoreManager.restoreBackup(context, db,
+            rawJson = backup(listOf(existing, online, otherLocal)).toString())
+        val dao = db.musicDao()
+        assertTrue(result.success)
+        assertEquals(3, dao.getTracksByIds(listOf("local-audio-existing", "local-audio-separate", "yt_match")).size)
+        for (id in listOf("local-audio-existing", "local-audio-separate")) {
+            val local = requireNotNull(dao.getTrackById(id))
+            assertEquals("", local.audioUrl)
+            assertEquals("", local.coverUrl)
+        }
     }
 
     @Test fun remappedPlaylistIdsCannotConsumeAnotherImportedId() = runBlocking {

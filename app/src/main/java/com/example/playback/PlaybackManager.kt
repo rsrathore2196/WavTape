@@ -1377,6 +1377,10 @@ class PlaybackManager(
             showPlaybackFailure("Audio output failed. Please try playing again.")
             return
         }
+        if (com.example.data.model.isLocalRecording(current.id)) {
+            showPlaybackFailure("This local file could not be read. Check storage access or rescan your library.")
+            return
+        }
         if (failedItem?.playbackUri()?.scheme == com.example.downloads.OfflineDownloads.SCHEME) {
             showPlaybackFailure("Saved audio could not be played. Try downloading it again.")
             return
@@ -2021,6 +2025,10 @@ class PlaybackManager(
 
     private suspend fun playTrackInternal(track: MusicTrack, queue: List<MusicTrack>, isExplicitPlaylist: Boolean = false,
         preserveQueue: Boolean = false, playbackMode: PlaybackMode = PlaybackMode.BEST_QUALITY) {
+        if (com.example.data.model.isLocalRecording(track.id) && Uri.parse(track.audioUrl).scheme !in setOf("file", "content")) {
+            showPlaybackFailure("This local file is unavailable. Check storage access or rescan your library.")
+            return
+        }
         if (track.audioUrl.isBlank() || (Uri.parse(track.audioUrl).scheme !in setOf("http", "https", "file", "content", "xtreme-offline", "xtreme-youtube", "xtreme-sabr", com.example.service.MusicCache.OFFLINE_SCHEME) &&
             com.example.data.remote.StreamingAddons.mime(track.audioUrl) != androidx.media3.common.MimeTypes.APPLICATION_MPD)) {
             showPlaybackFailure("No playable stream is available for '${track.title}'.")

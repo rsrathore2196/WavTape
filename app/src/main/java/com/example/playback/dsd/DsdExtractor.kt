@@ -33,7 +33,8 @@ internal class DsdExtractorsFactory(
             allowIndexSeek = uri.scheme == "file" || uri.scheme == "content" || responseHeaders.any { (name, values) ->
                 name.equals("Accept-Ranges", true) && values.any { it.equals("bytes", true) }
             }),
-            AiffPcmExtractor(), *delegate.createExtractors(uri, responseHeaders))
+            AiffPcmExtractor(readTrailingTags = uri.scheme == "file" || uri.scheme == "content"),
+            *delegate.createExtractors(uri, responseHeaders))
 }
 
 @UnstableApi

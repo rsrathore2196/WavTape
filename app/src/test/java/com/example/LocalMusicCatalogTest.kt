@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Application
 import android.content.ContentProvider
 import android.content.ContentValues
+import android.content.Intent
 import android.content.pm.ProviderInfo
 import android.content.res.AssetFileDescriptor
 import android.database.MatrixCursor
@@ -13,6 +14,7 @@ import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.example.data.local.LocalAudioFilter
 import com.example.data.local.LocalMusicCatalog
 import com.example.data.local.MusicDatabase
 import com.example.data.local.PlaylistEntity
@@ -39,32 +41,60 @@ class LocalMusicCatalogTest {
         shadowOf(app).grantPermissions(Manifest.permission.READ_MEDIA_AUDIO)
         val wave = File(app.cacheDir, "example.wav").apply { writeBytes(pcmWave()) }
         val aiff = File(app.cacheDir, "reference.aiff").apply { writeBytes(pcmAiff()) }
+        val moving = File(app.cacheDir, "moving.wav").apply {
+            writeBytes(pcmWave().also { it[100] = 7 })
+        }
         val fake = File(app.cacheDir, "malformed.wav").apply { writeText("This is not PCM.") }
         val contents = (1L..131L).associateWith { if (it == 131L) "Invalid.wav" else "Song %03d.wav".format(it) }.toMutableMap()
         contents[130L] = "Reference.aiff"
+        var scanFailure = false
+        var generation = 1L
+        val rowGenerations = mutableMapOf<Long, Long>()
+        val selections = mutableListOf<String>()
         val provider = object : ContentProvider() {
             override fun onCreate() = true
             override fun getType(uri: Uri) = "application/octet-stream"
+            override fun call(method: String, arg: String?, extras: Bundle?): Bundle = Bundle().apply {
+                when (method) {
+                    "get_version" -> putString(Intent.EXTRA_TEXT, "fixture-version")
+                    "get_generation" -> putLong(Intent.EXTRA_INDEX, generation)
+                }
+            }
             override fun query(uri: Uri, projection: Array<out String>?, selection: String?, selectionArgs: Array<out String>?,
-                sortOrder: String?) = MatrixCursor(projection ?: emptyArray()).apply {
+                sortOrder: String?): MatrixCursor? {
+                if (selection != null) selections.add(selection)
+                if (scanFailure && (selectionArgs?.firstOrNull()?.toLongOrNull() ?: 0L) >= 128) return null
+                return MatrixCursor(projection ?: emptyArray()).apply {
                 val after = selectionArgs?.firstOrNull()?.toLongOrNull() ?: 0L
                 for ((id, name) in contents.toSortedMap()) {
-                    if (id <= after) continue
+                    if (selection?.contains("_id = ?") == true && id != after) continue
+                    if (selection?.contains("_id > ?") == true && id <= after) continue
+                    if (uri.pathSegments.size == 3 && uri.lastPathSegment?.toLongOrNull() != id) continue
+                    val rowGeneration = rowGenerations[id] ?: 1L
+                    if (selection?.contains("generation_modified > ?") == true && selectionArgs != null &&
+                        rowGeneration !in (selectionArgs[selectionArgs.size - 2].toLong() + 1)..selectionArgs.last().toLong()) continue
                     addRow(projection.orEmpty().map<String, Any?> { column ->
                         when (column) {
                             MediaStore.MediaColumns._ID -> id
                             MediaStore.MediaColumns.DISPLAY_NAME -> name
-                            MediaStore.MediaColumns.SIZE -> wave.length()
+                            MediaStore.MediaColumns.SIZE -> if (id == 130L) aiff.length() else wave.length()
+                            MediaStore.MediaColumns.DATE_ADDED -> id
                             MediaStore.MediaColumns.DATE_MODIFIED,
-                            MediaStore.MediaColumns.GENERATION_MODIFIED -> 1
+                            MediaStore.MediaColumns.GENERATION_MODIFIED -> rowGeneration
                             MediaStore.MediaColumns.RELATIVE_PATH -> "Music/Collection/"
                             else -> null
                         }
                     }.toTypedArray())
                 }
             }
+            }
             override fun openTypedAssetFile(uri: Uri, mimeTypeFilter: String, opts: Bundle?): AssetFileDescriptor {
-                val file = when (uri.lastPathSegment?.toLongOrNull()) { 130L -> aiff; 131L -> fake; else -> wave }
+                val file = when (uri.lastPathSegment?.toLongOrNull()) {
+                    129L, 132L, 133L -> moving
+                    130L -> aiff
+                    131L -> fake
+                    else -> wave
+                }
                 return AssetFileDescriptor(ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY), 0, file.length())
             }
             override fun insert(uri: Uri, values: ContentValues?) = null
@@ -77,32 +107,84 @@ class LocalMusicCatalogTest {
         try {
             val catalog = LocalMusicCatalog(app, database)
             catalog.refresh()
+            val accessible = catalog.tracks("", "", "", "Title", 1, 0).single()
+            database.localAudioDao().save((1..20).map { id ->
+                accessible.copy(id = "unavailable-$id", uri = "content://ungranted/audio/$id",
+                    scope = "content://ungranted/tree/music", title = "000 $id")
+            })
             val first = catalog.tracks("", "", "", "Title", 128, 0)
+            assertEquals(128, first.size)
             val rest = catalog.tracks("", "", "", "Title", 128, 128)
             assertEquals(130, (first + rest).map { it.id }.toSet().size)
             assertEquals(2, rest.size)
             val testAiff = catalog.tracks("Reference", "", "", "Title", 10, 0).single()
             assertEquals("AIFF", testAiff.codec)
+            assertEquals("Tag Artist", testAiff.artist)
+            assertEquals("Tag Album", testAiff.album)
             assertEquals(24, testAiff.bitDepth)
             assertEquals(44_100, testAiff.sampleRate)
+            val cover = File(requireNotNull(Uri.parse(testAiff.artwork).path))
+            assertTrue(cover.isFile)
+            assertTrue(cover.delete())
+            catalog.refresh()
+            assertEquals(testAiff.artwork, catalog.tracks("Reference", "", "", "Title", 10, 0).single().artwork)
+            assertTrue(cover.isFile)
             val original = catalog.tracks("Song 001", "", "", "Title", 10, 0).single()
             assertFalse(StreamResolver.needsResolution(original.track()))
+            assertFalse(StreamResolver.needsResolution(original.track().copy(audioUrl = "")))
+            val filter = LocalAudioFilter()
+            val collection = catalog.collection("", "Folders", "Music/Collection", "Added", filter)
+            assertEquals(130, collection.size)
+            assertEquals(testAiff.id, collection.first().id)
+            assertEquals(original.id, collection.last().id)
+            assertEquals(130, catalog.count("", "", "", filter))
+            assertEquals(130, catalog.groups("", "Folders", 64, 0).single().count)
+            assertEquals(collection.map { it.id }.toSet(),
+                catalog.collection("", "", "", "Title", filter, shuffle = true).map { it.id }.toSet())
+            assertEquals(0, catalog.count("", "", "", filter.copy(excludedFolders = listOf("Music/Collection"))))
+            assertEquals(1, catalog.count("tag album", "", "", filter))
+            assertEquals(0, catalog.count("", "", "", filter.copy(minDurationMs = 1000)))
+            generation = 2L
+            rowGenerations[130L] = generation
+            selections.clear()
+            catalog.refresh(full = false, reconcile = false, changedRows = listOf(Uri.parse(testAiff.uri)))
+            assertTrue(selections.any { it.contains("generation_modified > ?") })
+            assertTrue(selections.any { it.contains("_id = ?") })
+            assertTrue(selections.none { it.startsWith("_id > ?") && !it.contains("generation_modified > ?") })
+            assertEquals(2L, catalog.tracks("Reference", "", "", "Title", 10, 0).single().generation)
+            scanFailure = true
+            catalog.refresh()
+            assertEquals(130, catalog.count("", "", "", filter))
+            assertTrue(catalog.scanIncomplete.value)
+            scanFailure = false
             val remoteMatch = original.track().copy(id = "yt_123", source = "YOUTUBE", audioUrl = "https://example.com/track")
             assertEquals(2, AudioRoutingService.mergeTracks(listOf(original.track(), remoteMatch)).size)
             database.musicDao().mergeTrackMetadata(TrackEntity.fromMusicTrack(original.track()).copy(isLiked = true))
             val playlist = database.musicDao().insertPlaylist(PlaylistEntity(title = "Local tracks"))
             database.musicDao().appendPlaylistTrack(playlist, TrackEntity.fromMusicTrack(original.track()))
 
+            val movingOriginal = catalog.tracks("Song 129", "", "", "Title", 10, 0).single()
+            database.musicDao().mergeTrackMetadata(TrackEntity.fromMusicTrack(movingOriginal.track()).copy(isLiked = true))
             contents[1L] = "Renamed.wav"
+            contents.remove(129L)
+            contents[132L] = "Moved.wav"
             contents.remove(2L)
             catalog.refresh()
             val renamed = catalog.tracks("Renamed", "", "", "Title", 10, 0).single()
             assertEquals(original.id, renamed.id)
             assertTrue(catalog.tracks("Song 002", "", "", "Title", 10, 0).isEmpty())
+            assertEquals(movingOriginal.id, catalog.tracks("Moved", "", "", "Title", 10, 0).single().id)
+            assertTrue(database.musicDao().getTrackById(movingOriginal.id)!!.isLiked)
+            contents[133L] = "Independent copy.wav"
+            catalog.refresh()
+            assertNotEquals(movingOriginal.id, catalog.tracks("Independent copy", "", "", "Title", 10, 0).single().id)
             assertTrue(database.musicDao().getTrackById(original.id)!!.isLiked)
             assertEquals(original.id, database.musicDao().playlistTracks(playlist).single().id)
             shadowOf(app).denyPermissions(Manifest.permission.READ_MEDIA_AUDIO)
             assertTrue(catalog.tracks("", "", "", "Title", 128, 0).isEmpty())
+            assertEquals(0, catalog.count("", "", "", filter))
+            assertTrue(catalog.groups("", "Folders", 64, 0).isEmpty())
+            assertTrue(catalog.collection("", "", "", "Title", filter).isEmpty())
             catalog.refresh()
             assertEquals(original.id, database.musicDao().playlistTracks(playlist).single().id)
             assertTrue(wave.isFile)
@@ -115,9 +197,29 @@ class LocalMusicCatalogTest {
         put("data".toByteArray()).putInt(400)
     }.array()
 
-    private fun pcmAiff() = ByteBuffer.allocate(654).apply {
-        put("FORM".toByteArray()).putInt(646).put("AIFFCOMM".toByteArray()).putInt(18)
-        putShort(2).putInt(100).putShort(24).putShort(0x400e).putLong(44_100L shl 48)
-        put("SSND".toByteArray()).putInt(608).putInt(0).putInt(0)
-    }.array()
+    private fun pcmAiff(): ByteArray {
+        val tags = java.io.ByteArrayOutputStream().apply {
+            fun frame(id: String, value: ByteArray) {
+                write(id.toByteArray())
+                write(ByteBuffer.allocate(6).putInt(value.size).array())
+                write(value)
+            }
+            for ((id, text) in listOf("TIT2" to "Reference", "TPE1" to "Tag Artist", "TALB" to "Tag Album")) {
+                frame(id, byteArrayOf(0) + text.toByteArray())
+            }
+            val png = java.util.Base64.getDecoder().decode(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGPYoBEAAAK0ASl262lYAAAAAElFTkSuQmCC")
+            frame("APIC", byteArrayOf(0) + "image/png".toByteArray() + byteArrayOf(0, 3, 0) + png)
+        }.toByteArray()
+        val id3 = "ID3".toByteArray() + byteArrayOf(3, 0, 0, 0, 0, (tags.size shr 7).toByte(),
+            (tags.size and 127).toByte()) + tags
+        val size = 654 + 8 + id3.size + (id3.size and 1)
+        return ByteBuffer.allocate(size).apply {
+            put("FORM".toByteArray()).putInt(size - 8).put("AIFFCOMM".toByteArray()).putInt(18)
+            putShort(2).putInt(100).putShort(24).putShort(0x400e).putLong(44_100L shl 48)
+            put("SSND".toByteArray()).putInt(608).putInt(0).putInt(0)
+            position(654)
+            put("ID3 ".toByteArray()).putInt(id3.size).put(id3)
+        }.array()
+    }
 }

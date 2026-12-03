@@ -41,6 +41,15 @@ internal class DacLimitedPcm(
     var outputFrames: Long = 0
         private set
 
+    /** Source frames that did not contribute to any submitted output, including in-flight transfers. */
+    fun unsubmittedInputFrames(unsubmittedOutputFrames: Long): Long {
+        if (unsubmittedOutputFrames !in 0..outputFrames) return -1
+        val submitted = outputFrames - unsubmittedOutputFrames
+        if (submitted == 0L) return inputFrames
+        val lastUsed = filter?.lastInputUsedByOutput(submitted - 1) ?: (submitted - 1)
+        return (inputFrames - 1 - lastUsed).coerceAtLeast(0)
+    }
+
     /** Upper bound for the supplied input and any buffered output, including the filter tail. */
     fun destinationCapacityFor(inputBytes: Int): Int {
         require(inputBytes >= 0 && inputBytes % inputFrameBytes == 0)
@@ -141,6 +150,9 @@ internal class DacLimitedPcm(
         private val history = DoubleArray((taps + 1) * channels)
         private var center = 0L
         private var remainder = 0
+
+        fun lastInputUsedByOutput(outputIndex: Long): Long =
+            outputIndex / outputRate * inputRate + outputIndex % outputRate * inputRate / outputRate + radius
 
         fun ready(inputFrames: Long): Boolean = center + radius < inputFrames
 

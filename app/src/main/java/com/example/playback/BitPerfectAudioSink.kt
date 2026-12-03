@@ -776,6 +776,11 @@ class BitPerfectAudioSink private constructor(
         .let { if (it == AudioSink.CURRENT_POSITION_NOT_SET) previousPositionUs else it }
         else if (startUs == C.TIME_UNSET) previousPositionUs
         else startUs + minOf(playedFrames(), writtenFrames()) * 1_000_000L / format.sampleRate
+    override fun getAudioTrackBufferSizeUs(): Long = when (val lease = native) {
+        null -> shared.audioTrackBufferSizeUs
+        is DirectLease -> lease.track.bufferSizeInFrames.toLong() * 1_000_000L / lease.sampleRate
+        else -> C.TIME_UNSET
+    }
     private fun writtenFrames() = bytesWritten / Util.getPcmFrameSize(native?.inputEncoding ?: format.pcmEncoding, format.channelCount)
     override fun hasPendingData() = if (native == null) shared.hasPendingData() else playedFrames() < writtenFrames()
     override fun isEnded() = if (native == null) shared.isEnded() else draining && !hasPendingData()

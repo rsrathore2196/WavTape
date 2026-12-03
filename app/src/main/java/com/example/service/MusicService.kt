@@ -1,6 +1,8 @@
 package com.example.service
 
 import com.example.playback.isAudioPipelineFailure
+import com.example.playback.isUnreadableLocalFile
+import com.example.playback.LocalFileSkipGuard
 import com.example.playback.canRetryAudioOutput
 import com.example.playback.restartAudioOutput
 import com.example.playback.PlaybackRecoveryGuard
@@ -1349,10 +1351,12 @@ class MusicService : MediaLibraryService() {
                     player.isPlaying && (!JioSaavnPlaybackFallback.handles(item) || jioFallback?.audioStarted == true))
             }
         }
+        val failedLocalFiles = LocalFileSkipGuard()
         player.addListener(object : Player.Listener {
             override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
                 if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) {
                     queueGeneration++
+                    failedLocalFiles.reset()
                     scheduleUpcomingCeilings()
                 }
             }
@@ -1411,7 +1415,10 @@ class MusicService : MediaLibraryService() {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 // Buffering during a natural transition is not a user stop. The
                 // lazy MediaSource retains ownership of the required next item.
-                if (isPlaying) scheduleUpcomingCeilings()
+                if (isPlaying) {
+                    failedLocalFiles.reset()
+                    scheduleUpcomingCeilings()
+                }
                 checkpointJob?.cancel()
                 checkpoint(sampleListeningTime = false)
                 if (isPlaying) checkpointJob = serviceScope.launch {
@@ -1532,6 +1539,25 @@ class MusicService : MediaLibraryService() {
                     if (recoverAudioOutput(player, error)) return
                     recoveringAudioTrackId = null
                     android.util.Log.w("MusicService", "Audio pipeline recovery unavailable; keeping the selected source: ${error.errorCodeName}")
+                    return
+                }
+                if (failedItem != null && com.example.data.model.isLocalRecording(failedItem.mediaId)) {
+                    if (!error.isUnreadableLocalFile() || failedUri?.scheme !in setOf("content", "file")) return
+                    val failedIndex = player.currentMediaItemIndex
+                    val repeat = if (player.repeatMode == Player.REPEAT_MODE_ALL) Player.REPEAT_MODE_ALL else Player.REPEAT_MODE_OFF
+                    val next = failedLocalFiles.next(failedIndex,
+                        player.currentTimeline.getNextWindowIndex(failedIndex, repeat, player.shuffleModeEnabled)) ?: return
+                    val generation = queueGeneration
+                    val resume = player.playWhenReady
+                    // Wait until all error listeners have observed the failed occurrence.
+                    android.os.Handler(player.applicationLooper).post {
+                        if (exoPlayer === player && generation == queueGeneration &&
+                            player.currentMediaItemIndex == failedIndex && player.playerError === error) {
+                            player.seekToDefaultPosition(next)
+                            player.prepare()
+                            player.playWhenReady = resume
+                        }
+                    }
                     return
                 }
                 if (jioFallback?.onError() == true) return

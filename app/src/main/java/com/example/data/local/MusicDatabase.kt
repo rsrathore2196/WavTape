@@ -10,8 +10,8 @@ import com.example.performance.AppDispatchers
 import kotlinx.coroutines.asExecutor
 
 @Database(
-    entities = [TrackEntity::class, PlaylistEntity::class, PlaylistTrackCrossRef::class, ListeningEventEntity::class, ListeningTotal::class, ListeningCheckpoint::class, ListeningIdentityMigration::class, HomeInputRevision::class, ConnectedCollectionEntity::class, LocalAudioEntry::class, LocalAudioSource::class],
-    version = 17,
+    entities = [TrackEntity::class, PlaylistEntity::class, PlaylistTrackCrossRef::class, ListeningEventEntity::class, ListeningTotal::class, ListeningCheckpoint::class, ListeningIdentityMigration::class, HomeInputRevision::class, ConnectedCollectionEntity::class, LocalAudioEntry::class, LocalAudioSource::class, LocalAudioCheckpoint::class],
+    version = 18,
     exportSchema = true
 )
 abstract class MusicDatabase : RoomDatabase() {
@@ -249,6 +249,26 @@ abstract class MusicDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_17_18 = object : Migration(17, 18) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE local_audio ADD COLUMN scope TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE local_audio ADD COLUMN fingerprint TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE local_audio ADD COLUMN searchText TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE local_audio ADD COLUMN added INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE local_audio ADD COLUMN nonMusic INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("""
+                    UPDATE local_audio SET
+                      scope = CASE WHEN uri LIKE 'content://media/%/file/%'
+                        THEN 'media:' || substr(substr(uri, 17), 1, instr(substr(uri, 17), '/') - 1) ELSE '' END,
+                      searchText = lower(title || char(31) || artist || char(31) || album || char(31) ||
+                        albumArtist || char(31) || genre || char(31) || folder)
+                """.trimIndent())
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_local_audio_scope_available ON local_audio(scope, available)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_local_audio_fingerprint ON local_audio(fingerprint)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS local_audio_checkpoints (scope TEXT NOT NULL PRIMARY KEY, version TEXT NOT NULL, generation INTEGER NOT NULL)")
+            }
+        }
+
         val ALL_MIGRATIONS = arrayOf(
             MIGRATION_1_2,
             MIGRATION_2_3,
@@ -261,7 +281,7 @@ abstract class MusicDatabase : RoomDatabase() {
             MIGRATION_8_9,
             MIGRATION_9_10,
             MIGRATION_10_11,
-            MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17
+            MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18
         )
 
         fun getDatabase(context: Context): MusicDatabase {

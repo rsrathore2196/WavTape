@@ -5,6 +5,17 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PlaybackRecoveryGuardTest {
+    @Test fun missingLocalFilesCanTraverseRepeatAllOnceAndResumeAfterSuccessfulPlayback() {
+        val guard = com.example.playback.LocalFileSkipGuard()
+        assertEquals(0, guard.next(2, 0))
+        assertEquals(1, guard.next(0, 1))
+        assertNull(guard.next(1, 2))
+        assertNull(guard.next(0, 1))
+        guard.reset()
+        assertEquals(1, guard.next(0, 1))
+        assertNull(guard.next(1, -1))
+    }
+
     @Test fun onlyTwoRecoveryStagesPerSelection() {
         val guard = PlaybackRecoveryGuard()
         guard.select("a")

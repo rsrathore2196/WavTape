@@ -526,6 +526,9 @@ class MusicRepository private constructor(
     internal suspend fun resolvePlaybackStart(track: MusicTrack, preferredSourceId: String? = null,
         jioDeadlineMs: Long = 0L, onAddonLookupFinished: (suspend (Long) -> Unit)? = null): PlaybackStart =
         withContext(AppDispatchers.Io) {
+            if (com.example.data.model.isLocalRecording(track.id)) {
+                return@withContext PlaybackStart(localRecording(track), PlaybackMode.BEST_QUALITY)
+            }
             val mode = context?.let(com.example.data.local.AudioQualityPreferences::playbackMode) ?: PlaybackMode.BEST_QUALITY
             val online = context?.let { com.example.playback.NetworkQualityMonitor.getInstance(it).snapshot() }
                 ?.connectionType != com.example.playback.NetworkConnectionType.OFFLINE
@@ -623,6 +626,12 @@ class MusicRepository private constructor(
         null
     }
 
+    private fun localRecording(track: MusicTrack): MusicTrack {
+        if (android.net.Uri.parse(track.audioUrl).scheme in setOf("file", "content") &&
+            StreamResolver.isValidStreamUrl(track.audioUrl)) return track
+        throw TrackUnavailableException(track.title, "This local file is unavailable. Check storage access or rescan your library.")
+    }
+
     /** Apply the active quality tier consistently to every playback entry point. */
     suspend fun resolvePlayableTrack(
         track: MusicTrack,
@@ -639,6 +648,7 @@ class MusicRepository private constructor(
         bestQualityFirst: Boolean = false,
         audibleFallback: MusicTrack? = null
     ): MusicTrack = withContext(AppDispatchers.Io) {
+        if (com.example.data.model.isLocalRecording(track.id)) return@withContext localRecording(track)
         if (android.net.Uri.parse(track.audioUrl).scheme == com.example.downloads.OfflineDownloads.SCHEME) return@withContext track
         context?.let { ctx ->
             try { com.example.downloads.OfflineDownloads.get(ctx).localTrack(track) }

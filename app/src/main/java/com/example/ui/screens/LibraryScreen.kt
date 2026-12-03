@@ -174,6 +174,7 @@ internal fun LibraryScreen(
     onQueueLocal: (MusicTrack, Boolean) -> Unit = { _, _ -> },
     onAddLocalToPlaylist: (Long, MusicTrack) -> Unit = { _, _ -> }
 ) {
+    val localLibraryState = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     var selectedTab by androidx.compose.runtime.saveable.rememberSaveable { mutableIntStateOf(0) }
     val tabs = listOf("Playlists", "Listening Stats", "Local files")
     var likedOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
@@ -333,8 +334,10 @@ internal fun LibraryScreen(
                     .padding(top = headerInsets.calculateTopPadding()).testTag("library_screen")
             ) {
                 libraryHeader()
-                LocalLibraryScreen(Modifier.weight(1f), currentPlayingId, localLikes, playlists, onPlayLocal,
-                    onQueueLocal, onToggleFavorite, onAddLocalToPlaylist, onCreatePlaylistClick)
+                localLibraryState.SaveableStateProvider("local_library") {
+                    LocalLibraryScreen(Modifier.weight(1f), currentPlayingId, localLikes, playlists, onPlayLocal,
+                        onQueueLocal, onToggleFavorite, onAddLocalToPlaylist, onCreatePlaylistClick)
+                }
             }
         } else if (selectedTab == 1) {
             Column(

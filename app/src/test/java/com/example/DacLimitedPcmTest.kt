@@ -16,6 +16,18 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DacLimitedPcmTest {
+    @Test fun recoversOnlyInputOutsideTheLastSubmittedSincWindow() {
+        val converter = DacLimitedPcm(C.ENCODING_PCM_16BIT, 2, 96_000, 48_000, C.ENCODING_PCM_16BIT)
+        val decoded = ByteBuffer.allocate(4000)
+        val output = ByteBuffer.allocate(converter.destinationCapacityFor(decoded.remaining()))
+        converter.process(decoded, output)
+        assertEquals(1000L, converter.unsubmittedInputFrames(converter.outputFrames))
+        assertEquals(551L, converter.unsubmittedInputFrames(converter.outputFrames - 201))
+        // Even when no complete transport frames are queued the filter still holds new input.
+        assertTrue(converter.unsubmittedInputFrames(0) in 0..1)
+        assertEquals(-1L, converter.unsubmittedInputFrames(converter.outputFrames + 1))
+    }
+
     @Test fun explicitFloatScalesReconstructSigned24BitSamples() {
         val samples = listOf(-8_388_608, -6_183_043, -1, 0, 1, 4_217_331, 8_388_607)
         for (scaling in BitPerfectPcm.FloatScaling.entries) {
