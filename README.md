@@ -26,6 +26,8 @@
     <a href="https://developer.android.com/about/versions/nougat">
   <img src="https://img.shields.io/badge/Android-7.0%2B-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android 7.0+">
     </a>
+    <a href="LICENSE/GPL%203.0"><img src="https://img.shields.io/badge/License-GPL--3.0-blue?style=flat-square" alt="GNU General Public License v3.0"></a>
+    <a href="LICENSE/APACHE%202.0"><img src="https://img.shields.io/badge/License-Apache--2.0-blue?style=flat-square" alt="Apache License 2.0"></a>
   </p>
 
   <p>
