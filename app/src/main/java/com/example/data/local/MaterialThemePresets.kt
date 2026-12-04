@@ -14,8 +14,8 @@ import java.util.Locale
  * The selectable Material 3 themes. A theme has one identity and two tonal schemes;
  * changing the appearance mode never selects a different named preset.
  *
- * Exact gradient stops are shared between modes. Derived Material tones supply
- * readable controls and surface roles.
+ * Exact gradient stops are shared between modes and preserved for saved presets.
+ * Display stops soften chroma at the same hue and tone.
  */
 object MaterialThemePresets {
     const val DEFAULT_ID = "material_tideglass"
@@ -44,8 +44,19 @@ object MaterialThemePresets {
         // immutable colours; lazy's synchronized publication also handles startup races.
         val light: Resolved by lazy { resolve(recipe, dark = false) }
         val dark: Resolved by lazy { resolve(recipe, dark = true) }
+        val displayGradient: PresetAccentGradient? by lazy {
+            recipe.gradient?.let { gradient ->
+                if (recipe.amoled) gradient
+                else PresetAccentGradient(gradient.start.softened(), gradient.end.softened())
+            }
+        }
 
         fun resolve(dark: Boolean): Resolved = if (dark) this.dark else light
+    }
+
+    private fun Color.softened(): Color {
+        val hct = Hct.fromInt(toArgb())
+        return Color(Hct.from(hct.hue, hct.chroma * .72, hct.tone).toInt())
     }
 
     // Recognize built-in snapshots from either prior palette while preserving edits.
@@ -140,6 +151,7 @@ object MaterialThemePresets {
     // Keep the published IDs so saved selections and backups resolve to the corresponding preset.
     private val themes = listOf(
         paired(DEFAULT_ID, "Electric Ocean", "Electric blue and ocean teal", Color(0xFF0072FF), Color(0xFF00C9A7)),
+        paired(AMOLED_ID, "Obsidian Silver", "Pure black and silver grey", Color.Black, Color(0xFF5C5C5C)),
         paired("material_lilac_loom", "Cosmic Wave", "Royal blue and cosmic violet", Color(0xFF4169E1), Color(0xFF9B51E0)),
         paired("material_mosslight", "Arctic Mint", "Glacial cyan and fresh mint", Color(0xFF00B4DB), Color(0xFF2DD4A0)),
         paired("material_saffron_haze", "Golden Ember", "Ember red and warm gold", Color(0xFFE53935), Color(0xFFFFB347)),
@@ -147,8 +159,7 @@ object MaterialThemePresets {
         paired("material_petal_drift", "Neon Bloom", "Vivid violet and neon pink", Color(0xFF8B5CF6), Color(0xFFEC4899)),
         paired("material_olive_muse", "Tropical Jade", "Deep jade and tropical lime", Color(0xFF00897B), Color(0xFFA8E063)),
         paired("material_lagoon_mist", "Glacier Blue", "Glacier blue and ice cyan", Color(0xFF2563EB), Color(0xFF22D3EE)),
-        paired("material_mulberry_silk", "Mystic Aurora", "Mystic purple and aurora teal", Color(0xFF7C3AED), Color(0xFF2DD4BF)),
-        paired(AMOLED_ID, "Obsidian Silver", "Pure black and silver grey", Color.Black, Color(0xFF5C5C5C))
+        paired("material_mulberry_silk", "Mystic Aurora", "Mystic purple and aurora teal", Color(0xFF7C3AED), Color(0xFF2DD4BF))
     )
     private val byId = themes.associateBy { it.recipe.id }
     private val lightPresets: List<AppThemePreset> by lazy { themes.map { it.light.preset } }
@@ -164,6 +175,8 @@ object MaterialThemePresets {
     fun roles(id: String, dark: Boolean): TonalThemeColors? = byId[id]?.resolve(dark)?.roles
 
     internal fun gradient(id: String): PresetAccentGradient? = byId[id]?.recipe?.gradient
+
+    internal fun displayGradient(id: String): PresetAccentGradient? = byId[id]?.displayGradient
 
     internal val presetIds: Set<String> get() = byId.keys
 

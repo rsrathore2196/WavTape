@@ -55,6 +55,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -70,6 +71,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -93,6 +95,9 @@ import com.example.data.local.CustomThemeState
 import com.example.data.local.ThemePreferences
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.LiquidGlass
+import com.example.ui.theme.activePresetGradient
+import com.example.ui.theme.brandGradient
+import com.example.ui.theme.clearGlassSurfaces
 import com.example.ui.theme.liquidGlassCard
 import com.example.ui.theme.liquidGlassPill
 import com.example.ui.theme.bouncyClickable
@@ -599,16 +604,21 @@ fun ThemeCustomizationSection(
 
                 Spacer(modifier = Modifier.width(10.dp))
 
+                val labelFill = accentColor.copy(alpha = .15f)
+                val labelBrush = if (appColors.activePresetGradient != null) remember(appColors, labelFill) {
+                    appColors.brandGradient(appColors.clearGlassSurfaces().map { labelFill.compositeOver(it) }).brush()
+                } else null
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = accentColor.copy(alpha = 0.15f),
+                    color = labelFill,
                     border = BorderStroke(1.dp, accentColor.copy(alpha = 0.4f))
                 ) {
                     Text(
                         text = customState.currentThemeName,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = LiquidGlass.lightContentColor(appColors, accentColor),
+                        style = if (labelBrush == null) LocalTextStyle.current else LocalTextStyle.current.copy(brush = labelBrush),
+                        color = if (labelBrush == null) LiquidGlass.lightContentColor(appColors, accentColor) else Color.Unspecified,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                     )
                 }

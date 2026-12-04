@@ -66,7 +66,7 @@ class CollectionCardPlaybackUiTest {
                 val circle = compose.onNodeWithTag("${tag}_circle", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
                 val title = if (target == albumTarget) album.title else playlist.title
                 val art = compose.onNodeWithContentDescription(title, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
-                assertEquals(32f, circle.width, .5f)
+                assertEquals(38.4f, circle.width, .5f)
                 assertEquals(circle.width, circle.height, .5f)
                 assertTrue(circle.left > art.center.x && circle.top > art.center.y && circle.right <= art.right && circle.bottom <= art.bottom)
                 compose.onNodeWithTag(tag).assertIsEnabled().performClick()

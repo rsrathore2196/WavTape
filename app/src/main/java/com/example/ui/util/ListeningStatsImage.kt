@@ -68,7 +68,7 @@ internal object ListeningStatsImage {
         themeColors: AppThemeColors? = null
     ): ListeningStatsImageRequest {
         val accents = themeColors?.let { it.presetGradient ?: PresetAccentGradient(it.primaryAccent, it.secondaryAccent) }
-            ?: checkNotNull(MaterialThemePresets.gradient(MaterialThemePresets.DEFAULT_ID))
+            ?: checkNotNull(MaterialThemePresets.displayGradient(MaterialThemePresets.DEFAULT_ID))
         return ListeningStatsImageRequest(summary, period, statsPosterPalette(isDark, accents))
     }
 

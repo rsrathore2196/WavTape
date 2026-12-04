@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.ViewCarousel
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -65,6 +66,10 @@ import com.example.ui.theme.liquidGlassCard
 import com.example.ui.theme.liquidGlassSwitchColors
 import com.example.ui.theme.bouncyClickable
 import com.example.ui.theme.contrastingContentColor
+import com.example.ui.theme.accentBrush
+import com.example.ui.theme.activePresetGradient
+import com.example.ui.theme.brandGradient
+import com.example.ui.theme.onAccentIconGradient
 import com.example.ui.theme.onAccentGradient
 
 private enum class ThemeSettingsPage { OVERVIEW, PRESETS, CUSTOM }
@@ -651,6 +656,7 @@ private fun ThemeModeOptionCard(
     val appColors = LocalAppColors.current
     val cardShape = remember { RoundedCornerShape(16.dp) }
     val isAmoled = appColors.isAmoled
+    val themedSelection = isSelected && appColors.activePresetGradient != null
     val readableAccent = remember(appColors, accentColor) { LiquidGlass.lightContentColor(appColors, accentColor) }
 
     // Clear Water 3D Liquid Glass body: strictly 10% visibility (90% blur translucency)
@@ -665,6 +671,11 @@ private fun ThemeModeOptionCard(
         listOf(glassBackground.compositeOver(appColors.cardBackground), appColors.cardBackground),
         if (isSelected) 3f else 1.5f)
     val borderBrush = remember(outline) { Brush.linearGradient(listOf(outline, outline)) }
+    val labelBrush = if (themedSelection) remember(appColors, glassBackground) {
+        appColors.brandGradient(glassBackground.compositeOver(appColors.cardBackground)).brush()
+    } else null
+    val labelStyle = LocalTextStyle.current.let { style -> labelBrush?.let { style.copy(brush = it) } ?: style }
+    val selectedLabelColor = if (appColors.isDark) accentColor else readableAccent
 
     Box(
         modifier = modifier
@@ -714,7 +725,9 @@ private fun ThemeModeOptionCard(
             } else {
                 if (isDarkMode) Color.White.copy(alpha = 0.18f) else Color.Black.copy(alpha = 0.10f)
             }
-            val iconTint = if (!appColors.isDark) {
+            val iconTint = if (themedSelection) {
+                appColors.onAccentIconGradient
+            } else if (!appColors.isDark) {
                 if (isSelected) accentColor else LiquidGlass.contrastColor(inactiveIcon, listOf(circleBg), 3f)
             } else if (isSelected) {
                 if (isAmoled && accentColor == Color.White) Color(0xFF0A0A0A) else accentColor
@@ -726,7 +739,8 @@ private fun ThemeModeOptionCard(
                 modifier = Modifier
                     .size(SettingsOptionIconSize)
                     .clip(CircleShape)
-                    .background(circleBg)
+                    .then(if (themedSelection) Modifier.background(appColors.accentBrush(iconOnly = true))
+                        else Modifier.background(circleBg))
                     .border(BorderStroke(if (isSelected) 1.2.dp else 1.dp, circleBorder), CircleShape),
                 contentAlignment = Alignment.Center
             ) {
@@ -744,8 +758,12 @@ private fun ThemeModeOptionCard(
                 text = title,
                 fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
                 fontSize = 13.5.sp,
-                color = if (isSelected) (if (!appColors.isDark) readableAccent
-                    else if (isAmoled && accentColor == Color.White) Color.White else accentColor) else appColors.textPrimary,
+                style = labelStyle,
+                color = when {
+                    themedSelection -> Color.Unspecified
+                    isSelected -> selectedLabelColor
+                    else -> appColors.textPrimary
+                },
                 maxLines = 1
             )
 
@@ -754,8 +772,13 @@ private fun ThemeModeOptionCard(
             Text(
                 text = subtitle,
                 fontSize = 10.5.sp,
-                color = if (isSelected) (if (!appColors.isDark) readableAccent
-                    else if (isAmoled && accentColor == Color.White) Color.White.copy(alpha = 0.85f) else accentColor.copy(alpha = 0.85f)) else appColors.textMuted,
+                style = labelStyle,
+                color = when {
+                    themedSelection -> Color.Unspecified
+                    isSelected && appColors.isDark -> selectedLabelColor.copy(alpha = .85f)
+                    isSelected -> selectedLabelColor
+                    else -> appColors.textMuted
+                },
                 maxLines = 1
             )
 
@@ -766,7 +789,8 @@ private fun ThemeModeOptionCard(
                     modifier = Modifier
                         .padding(top = 2.dp)
                         .clip(RoundedCornerShape(6.dp))
-                        .background(accentColor)
+                        .then(if (themedSelection) Modifier.background(appColors.accentBrush())
+                            else Modifier.background(accentColor))
                         .border(BorderStroke(1.dp, accentColor), RoundedCornerShape(6.dp))
                 ) {
                     Text(
@@ -774,7 +798,7 @@ private fun ThemeModeOptionCard(
                         fontSize = 8.5.sp,
                         fontWeight = FontWeight.ExtraBold,
                         letterSpacing = 0.5.sp,
-                        color = onAccentColor,
+                        color = if (themedSelection) appColors.onAccentGradient else onAccentColor,
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                     )
                 }

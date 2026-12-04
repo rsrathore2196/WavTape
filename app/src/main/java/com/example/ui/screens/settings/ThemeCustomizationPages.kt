@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -56,6 +57,8 @@ import com.example.data.local.CustomThemeState
 import com.example.data.local.ThemePresets
 import com.example.ui.theme.AppThemeColors
 import com.example.ui.theme.accentBrush
+import com.example.ui.theme.brandGradient
+import com.example.ui.theme.clearGlassSurfaces
 import com.example.ui.theme.onAccentGradient
 import com.example.ui.theme.onAccentIconGradient
 import com.example.ui.theme.LocalAppColors
@@ -128,7 +131,13 @@ fun ThemePresetsPage(state: CustomThemeState, onApplyPreset: (AppThemePreset) ->
                             tint = colors.onAccentIconGradient, modifier = Modifier.align(Alignment.TopEnd).padding(6.dp)
                                 .size(22.dp).clip(CircleShape).background(colors.accentBrush(iconOnly = true)).padding(3.dp))
                     }
-                    Text(preset.name, color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold,
+                    val labelStyle = LocalTextStyle.current
+                    val selectedBrush = if (selected) remember(preview, colors) {
+                        preview.brandGradient(colors.clearGlassSurfaces()).brush()
+                    } else null
+                    Text(preset.name, color = if (selected) Color.Unspecified else colors.textPrimary,
+                        style = if (selectedBrush == null) labelStyle else labelStyle.copy(brush = selectedBrush),
+                        fontSize = 14.sp, fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(top = 12.dp), maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(preset.subtitle, color = colors.textMuted, fontSize = 11.sp, lineHeight = 15.sp,
                         minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))

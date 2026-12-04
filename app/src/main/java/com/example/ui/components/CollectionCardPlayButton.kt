@@ -33,10 +33,10 @@ internal fun CollectionCardPlayButton(
         modifier = modifier.size(if (small) 32.dp else 48.dp).testTag(tag).semantics {
             contentDescription = if (loading) "Preparing $title" else "Play $title"
         }) {
-        Box(Modifier.size(if (small) 20.dp else 32.dp).headerActionGlass(colors)
+        Box(Modifier.size(if (small) 20.dp else 38.4.dp).headerActionGlass(colors)
             .testTag("${tag}_circle"), contentAlignment = Alignment.Center) {
-            if (loading) VisibleCircularProgressIndicator(Modifier.size(if (small) 12.dp else 16.dp), foreground, 2.dp)
-            else Icon(Icons.Default.PlayArrow, null, Modifier.size(if (small) 14.dp else 20.dp), tint = foreground)
+            if (loading) VisibleCircularProgressIndicator(Modifier.size(if (small) 12.dp else 19.2.dp), foreground, 2.dp)
+            else Icon(Icons.Default.PlayArrow, null, Modifier.size(if (small) 14.dp else 24.dp), tint = foreground)
         }
     }
 }

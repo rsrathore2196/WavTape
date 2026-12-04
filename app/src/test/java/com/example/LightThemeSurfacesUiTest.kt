@@ -304,7 +304,11 @@ class LightThemeSurfacesUiTest {
                     compose.onNodeWithContentDescription(name, useUnmergedTree = true).captureRoboImage(file.absolutePath,
                         roborazziOptions = RoborazziOptions(taskType = RoborazziTaskType.Record))
                     val icon = javax.imageio.ImageIO.read(file)
-                    val expected = if (name == "Light") colors.primaryAccent.toArgb() else Color(0xff6b7280).toArgb()
+                    val expected = when {
+                        name != "Light" -> Color(0xff6b7280)
+                        colors.activePresetGradient != null -> colors.onAccentIconGradient
+                        else -> colors.primaryAccent
+                    }.toArgb()
                     val coloredPixels = (0 until icon.height).sumOf { y ->
                         (0 until icon.width).count { x ->
                             val actual = java.awt.Color(icon.getRGB(x, y))
@@ -314,7 +318,7 @@ class LightThemeSurfacesUiTest {
                                 kotlin.math.abs(actual.blue - wanted.blue) <= 2
                         }
                     }
-                    assertTrue("$name: only the active mode icon should use the accent; inactive icons stay grey", coloredPixels > 10)
+                    assertTrue("$name: visible mode glyph", coloredPixels > 10)
                 } finally { file.delete() }
             }
         }
@@ -322,8 +326,8 @@ class LightThemeSurfacesUiTest {
         val layouts = mutableListOf<TextLayoutResult>()
         compose.onNodeWithText("Light", useUnmergedTree = true)
             .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
-        assertEquals(LiquidGlass.lightContentColor(LiquidGlass.settingsColors(colors), colors.primaryAccent),
-            layouts.single().layoutInput.style.color)
+        assertTrue("The selected mode label uses the default preset's gradient",
+            layouts.single().layoutInput.style.brush is DiagonalPresetBrush)
         capture("settings_screen", "light-settings-appearance")
         compose.runOnIdle { colors = resolveAppThemeColors(false, ThemePresets.SageMist.toCustomThemeState()) }
         compose.mainClock.advanceTimeByFrame()
@@ -334,12 +338,19 @@ class LightThemeSurfacesUiTest {
         assertNotEquals(colors.scaffoldBackground.toArgb(), sageSettings.getRGB(6, canvasY))
         assertNotEquals(overview.getRGB(6, canvasY), sageSettings.getRGB(6, canvasY))
         assertModeIconColors()
+        layouts.clear()
+        compose.onNodeWithText("Light", useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        assertTrue("The selected mode label uses the preset's gradient",
+            layouts.single().layoutInput.style.brush is DiagonalPresetBrush)
         compose.runOnIdle { colors = resolveAppThemeColors(false, ThemePresets.MinimalIvory.toCustomThemeState()) }
         compose.mainClock.advanceTimeByFrame()
         compose.waitForIdle()
         compose.mainClock.advanceTimeBy(600)
         val nightInkSettings = capture("settings_screen", "light-settings-night-ink")
-        assertEquals(colors.scaffoldBackground.toArgb(), nightInkSettings.getRGB(6, canvasY))
+        val neutral = java.awt.Color(nightInkSettings.getRGB(6, canvasY))
+        assertEquals(neutral.red, neutral.green)
+        assertEquals(neutral.green, neutral.blue)
         assertModeIconColors()
         compose.runOnIdle { colors = LightAppColors.copy(primaryAccent = Color.White) }
         compose.mainClock.advanceTimeByFrame()

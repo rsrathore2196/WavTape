@@ -55,7 +55,7 @@ fun resolveAppThemeColors(darkTheme: Boolean, custom: CustomThemeState, highCont
 
     val neutralSurfaces = ThemePresets.isBuiltIn(effectiveCustom)
     val tones = ThemePresets.tonalPalette(effectiveCustom)
-    val gradient = if (tones != null) MaterialThemePresets.gradient(effectiveCustom.presetId) else null
+    val gradient = if (tones != null) MaterialThemePresets.displayGradient(effectiveCustom.presetId) else null
     val rawPrimaryAccent = tones?.primary ?: parseColorSafe(
         effectiveCustom.accentColorHex,
         if (isDark) Color(0xFF38BDF8) else Color(0xFF0284C7)

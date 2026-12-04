@@ -9,12 +9,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 
-internal fun AppThemeColors.brandGradient(surface: Color): PresetAccentGradient {
+internal fun AppThemeColors.brandGradient(surface: Color): PresetAccentGradient = brandGradient(listOf(surface))
+
+internal fun AppThemeColors.brandGradient(surfaces: List<Color>): PresetAccentGradient {
     val selected = presetGradient ?: PresetAccentGradient(primaryAccent, secondaryAccent)
-    val surfaces = listOf(surface)
+    val contrast = if (highContrastTypography) 7f else 4.5f
     return PresetAccentGradient(
-        LiquidGlass.contrastColor(selected.start, surfaces, 4.5f),
-        LiquidGlass.contrastColor(selected.end, surfaces, 4.5f)
+        LiquidGlass.contrastColor(selected.start, surfaces, contrast),
+        LiquidGlass.contrastColor(selected.end, surfaces, contrast)
     )
 }
 

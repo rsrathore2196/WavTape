@@ -70,7 +70,11 @@ import com.example.data.local.ListeningPeriod
 import com.example.data.model.MusicTrack
 import com.example.data.repository.ListeningSummary
 import com.example.ui.theme.LocalAppColors
+import com.example.ui.theme.PresetAccentGradient
+import com.example.ui.theme.accentBrush
+import com.example.ui.theme.brandGradient
 import com.example.ui.theme.clearGlassFrame
+import com.example.ui.theme.clearGlassSurfaces
 import com.example.ui.theme.brandGradientMask
 import com.example.ui.theme.rememberBrandGradient
 import com.example.ui.theme.LiquidGlass
@@ -86,20 +90,36 @@ import kotlin.math.sin
 internal fun AiPulseEntryCard(onClick: () -> Unit) {
     val colors = LocalAppColors.current
     val shape = RoundedCornerShape(24.dp)
+    val washAlpha = if (colors.isDark) .16f else .09f
+    val fill = remember(colors, washAlpha) { colors.accentBrush(alpha = washAlpha) }
+    val surfaces = remember(colors, washAlpha) {
+        val gradient = colors.presetGradient ?: PresetAccentGradient(colors.primaryAccent, colors.secondaryAccent)
+        colors.clearGlassSurfaces().flatMap { surface ->
+            listOf(gradient.start, gradient.end).map { it.copy(alpha = washAlpha).compositeOver(surface) }
+        }
+    }
+    val accent = remember(colors, surfaces) { colors.brandGradient(surfaces) }
+    val contrast = if (colors.highContrastTypography) 7f else 4.5f
+    val textColor = remember(colors.textPrimary, surfaces, contrast) {
+        LiquidGlass.contrastColor(colors.textPrimary, surfaces, contrast)
+    }
+    val detailColor = remember(colors.textSecondary, surfaces, contrast) {
+        LiquidGlass.contrastColor(colors.textSecondary, surfaces, contrast)
+    }
     Row(Modifier.fillMaxWidth()
-        .liquidGlassCard(colors, shape = shape, tintAccent = colors.hasCustomPulseColors, highlightAlpha = .25f)
-        .pulseGlow()
+        .clearGlassFrame(colors, shape)
+        .background(fill)
         .bouncyClickable(targetScaleOnPress = .98f, indication = ripple(), onClick = onClick)
         .testTag("ai_pulse_entry").padding(16.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        PulseMark(44)
+        PulseMark(44, accent)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(stringResource(R.string.pulse_title), style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold, color = colors.textPrimary)
-            Text(stringResource(R.string.pulse_subtitle), style = MaterialTheme.typography.bodyMedium, color = colors.textPrimary)
-            Text(stringResource(R.string.pulse_explore), style = MaterialTheme.typography.labelLarge, color = readablePulseAccent())
+                fontWeight = FontWeight.Bold, color = textColor)
+            Text(stringResource(R.string.pulse_subtitle), style = MaterialTheme.typography.bodyMedium, color = detailColor)
+            Text(stringResource(R.string.pulse_explore), style = MaterialTheme.typography.labelLarge.copy(brush = accent.brush()))
         }
-        Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null, tint = readablePulseAccent(),
+        Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null, tint = accent.end,
             modifier = Modifier.size(18.dp))
     }
 }
@@ -548,14 +568,16 @@ private fun PulseSection(title: String, icon: ImageVector) {
 }
 
 @Composable
-private fun PulseMark(size: Int) {
-    val palette = currentPulsePalette(applyCustomTheme = true)
-    val accent = readablePulseAccent()
-    Box(Modifier.size(size.dp).clip(CircleShape).background(palette.accentGradient(.25f))
+private fun PulseMark(size: Int, entryGradient: PresetAccentGradient? = null) {
+    val fill = if (entryGradient == null) currentPulsePalette(applyCustomTheme = true).accentGradient(.25f)
+        else entryGradient.brush(alpha = .12f)
+    val accent = entryGradient?.start ?: readablePulseAccent()
+    val mark = entryGradient ?: rememberBrandGradient()
+    Box(Modifier.size(size.dp).clip(CircleShape).background(fill)
         .border(1.dp, accent.copy(alpha = .29f), CircleShape),
         contentAlignment = Alignment.Center) {
         Icon(if (size > 40) Icons.Rounded.AutoAwesome else Icons.Rounded.GraphicEq, null,
-            Modifier.size((size * .55f).dp).brandGradientMask(rememberBrandGradient()), tint = Color.White)
+            Modifier.size((size * .55f).dp).brandGradientMask(mark), tint = Color.White)
     }
 }
 

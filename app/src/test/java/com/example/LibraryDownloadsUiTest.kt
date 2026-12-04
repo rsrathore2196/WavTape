@@ -340,7 +340,7 @@ class LibraryDownloadsUiTest {
             val circle = compose.onNodeWithTag("${button}_circle", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
             val art = compose.onNodeWithTag("${card}_artwork", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
             val density = context.resources.displayMetrics.density
-            assertEquals(32f * density, circle.width, .5f)
+            assertEquals(38.4f * density, circle.width, .5f)
             assertEquals(circle.width, circle.height, .5f)
             assertTrue(circle.left >= art.left && circle.top >= art.top && circle.right <= art.right && circle.bottom <= art.bottom)
             assertTrue(circle.center.x > art.center.x && circle.center.y > art.center.y)

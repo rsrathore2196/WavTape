@@ -3,6 +3,8 @@ package com.example
 import android.app.Application
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -21,6 +23,7 @@ import androidx.core.graphics.ColorUtils
 import com.example.data.local.MaterialThemePresets
 import com.example.data.local.ThemePresets
 import com.example.ui.components.TabHeaderScaffold
+import com.example.ui.screens.AiPulseEntryCard
 import com.example.ui.screens.settings.*
 import com.example.ui.theme.*
 import com.example.ui.theme.colorutilities.hct.Hct
@@ -47,6 +50,53 @@ class ThemePresetUiTest {
         compose.onNodeWithTag(tag, useUnmergedTree = true).captureRoboImage(file.absolutePath,
             roborazziOptions = RoborazziOptions(taskType = RoborazziTaskType.Record))
         return ImageIO.read(file)
+    }
+
+    @Test
+    @Config(sdk = [34])
+    fun recapPulseAndSettingsOptionIconsFollowTheSelectedPalette() {
+        val ocean = MaterialThemePresets.default(true)
+        val silver = ThemePresets.AmoledPureBlack
+        val cosmic = ThemePresets.CyberpunkNeon
+        var preset by mutableStateOf(ocean)
+        var dark by mutableStateOf(true)
+        var opened = 0
+        compose.setContent {
+            val colors = resolveAppThemeColors(dark, ThemePresets.forMode(preset, dark).toCustomThemeState())
+            MaterialTheme(colorScheme = resolveColorScheme(dark, colors)) {
+                CompositionLocalProvider(LocalAppColors provides colors) {
+                    Column(Modifier.fillMaxWidth().background(colors.scaffoldBackground)) {
+                        AiPulseEntryCard { opened++ }
+                        SettingsOptionIcon(Icons.Default.Palette, modifier = Modifier.testTag("preset_option_icon"))
+                    }
+                }
+            }
+        }
+        fun surfaces(name: String): Pair<Int, Int> {
+            val card = capture("ai_pulse_entry", "recap-pulse-$name")
+            val icon = capture("preset_option_icon", "settings-option-$name")
+            val left = card.getRGB(card.width / 5, 8)
+            val right = card.getRGB(card.width * 4 / 5, 8)
+            assertNotEquals("Visible pigment varies across the Pulse card", left, right)
+            return left to icon.getRGB(icon.width / 4, icon.height / 4)
+        }
+        for (darkMode in listOf(true, false)) {
+            compose.runOnIdle { dark = darkMode; preset = ocean }
+            val (oceanCard, oceanIcon) = surfaces("ocean-$darkMode")
+            compose.runOnIdle { preset = cosmic }
+            val (cosmicCard, cosmicIcon) = surfaces("cosmic-$darkMode")
+            assertNotEquals(oceanCard, cosmicCard)
+            assertNotEquals(oceanIcon, cosmicIcon)
+            compose.runOnIdle { preset = silver }
+            val (silverCard, silverIcon) = surfaces("silver-$darkMode")
+            for (sample in listOf(silverCard, silverIcon)) {
+                val pixel = java.awt.Color(sample)
+                assertEquals(pixel.red, pixel.green)
+                assertEquals(pixel.green, pixel.blue)
+            }
+            compose.onNodeWithTag("ai_pulse_entry").performClick()
+        }
+        assertEquals(2, opened)
     }
 
     @Test fun presetSelectionUpdatesTheRenderedPreviewWithoutChangingTheGridNavigation() {
@@ -119,7 +169,7 @@ class ThemePresetUiTest {
                 val prefix = "${(index + 1).toString().padStart(2, '0')}-$mode"
                 capture("theme_tile_${choice.id}", "$prefix-tile")
                 val gradient = capture("theme_gradient_${choice.id}", "$prefix-gradient")
-                val expected = checkNotNull(MaterialThemePresets.gradient(choice.id))
+                val expected = checkNotNull(MaterialThemePresets.displayGradient(choice.id))
                 fun assertPixel(x: Int, y: Int, target: Int, tolerance: Int) {
                     val actual = gradient.getRGB(x, y)
                     for (shift in listOf(0, 8, 16)) {

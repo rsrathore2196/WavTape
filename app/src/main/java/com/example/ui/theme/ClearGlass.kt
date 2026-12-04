@@ -31,6 +31,11 @@ private fun clearGlassStops(dark: Boolean, selected: Boolean): List<Color> = whe
     else -> listOf(Color.White.copy(alpha = .58f), Color.White.copy(alpha = .24f))
 }
 
+internal fun AppThemeColors.clearGlassSurfaces(): List<Color> {
+    val stops = clearGlassStops(isDark, selected = false)
+    return (if (dynamicGlassEnabled) stops else stops.take(1)).map { it.compositeOver(scaffoldBackground) }
+}
+
 internal fun clearGlassRim(colors: AppThemeColors, selected: Boolean = false): Brush {
     val edge = if (colors.isDark) Color.White else Color.Black
     return Brush.linearGradient(listOf(
@@ -70,11 +75,10 @@ internal fun CanvasDialogSurface(
     Surface(modifier, shape, color, tonalElevation = 0.dp, border = border, content = content)
 }
 
-/** Use the least favorable glass tone for the accent text's contrast calculation. */
+/** Keep accent labels readable across the glass fill. */
 @Composable
 internal fun clearGlassLabelBrush(colors: AppThemeColors): Brush = remember(colors) {
-    val background = clearGlassStops(colors.isDark, selected = false).first().compositeOver(colors.scaffoldBackground)
-    colors.brandGradient(background).brush()
+    colors.brandGradient(colors.clearGlassSurfaces()).brush()
 }
 
 /** Preserve the period controls' existing color transition with the neutral fills. */

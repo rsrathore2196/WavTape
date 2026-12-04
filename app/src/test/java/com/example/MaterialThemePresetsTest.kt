@@ -16,7 +16,7 @@ class MaterialThemePresetsTest {
 
         assertEquals(10, light.size)
         assertEquals(MaterialThemePresets.DEFAULT_ID, light.first().id)
-        assertEquals(MaterialThemePresets.AMOLED_ID, light.last().id)
+        assertEquals(MaterialThemePresets.AMOLED_ID, light[1].id)
         assertEquals(light.map { it.id }, dark.map { it.id })
         assertEquals(light.map { it.name }, dark.map { it.name })
         assertEquals(10, light.map { it.name }.toSet().size)
@@ -34,6 +34,7 @@ class MaterialThemePresetsTest {
     @Test fun everyGradientKeepsItsNameOrderAndExactEndpointsInBothModes() {
         val expected = listOf(
             Triple("Electric Ocean", "#0072FF", "#00C9A7"),
+            Triple("Obsidian Silver", "#000000", "#5C5C5C"),
             Triple("Cosmic Wave", "#4169E1", "#9B51E0"),
             Triple("Arctic Mint", "#00B4DB", "#2DD4A0"),
             Triple("Golden Ember", "#E53935", "#FFB347"),
@@ -41,8 +42,7 @@ class MaterialThemePresetsTest {
             Triple("Neon Bloom", "#8B5CF6", "#EC4899"),
             Triple("Tropical Jade", "#00897B", "#A8E063"),
             Triple("Glacier Blue", "#2563EB", "#22D3EE"),
-            Triple("Mystic Aurora", "#7C3AED", "#2DD4BF"),
-            Triple("Obsidian Silver", "#000000", "#5C5C5C")
+            Triple("Mystic Aurora", "#7C3AED", "#2DD4BF")
         )
         for (dark in listOf(false, true)) {
             assertEquals(expected, MaterialThemePresets.all(dark).map { preset ->
@@ -51,6 +51,25 @@ class MaterialThemePresetsTest {
                 assertEquals(Color(0xFF000000 or preset.secondaryAccentHex.drop(1).toLong(16)), gradient.end)
                 Triple(preset.name, preset.accentColorHex, preset.secondaryAccentHex)
             })
+        }
+    }
+
+    @Test fun renderedStopsReduceChromaWhileKeepingTheSameHueAndLightness() {
+        for (preset in MaterialThemePresets.all(dark = true)) {
+            val original = checkNotNull(MaterialThemePresets.gradient(preset.id))
+            val display = checkNotNull(MaterialThemePresets.displayGradient(preset.id))
+            if (preset.id == MaterialThemePresets.AMOLED_ID) {
+                assertSame(original, display)
+                continue
+            }
+            for ((before, after) in listOf(original.start to display.start, original.end to display.end)) {
+                val base = Hct.fromInt(before.toArgb())
+                val softened = Hct.fromInt(after.toArgb())
+                val hueDifference = kotlin.math.abs(base.hue - softened.hue)
+                assertTrue(preset.name, minOf(hueDifference, 360.0 - hueDifference) < 3.0)
+                assertEquals(preset.name, base.tone, softened.tone, .5)
+                assertTrue(preset.name, softened.chroma in (base.chroma * .65)..(base.chroma * .80))
+            }
         }
     }
 
