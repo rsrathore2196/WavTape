@@ -12,7 +12,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.semantics
@@ -25,18 +24,6 @@ import com.example.ui.theme.brandGradientMask
 import com.example.ui.theme.rememberBrandGradient
 
 internal const val WAVTAPE_WORDMARK_ASPECT_RATIO = 1231f / 270f
-
-// Deepens bright cyan highlights on light surfaces while preserving the cyan-to-blue gradient.
-private val LightSurfaceBrandColorFilter = ColorFilter.colorMatrix(
-    ColorMatrix(
-        floatArrayOf(
-            0.12f, 0f, 0f, 0f, 0f,
-            0f, 0.56f, 0f, 0f, 0f,
-            0f, 0f, 0.78f, 0f, 0f,
-            0f, 0f, 0f, 1f, 0f
-        )
-    )
-)
 
 private val LightSurfaceShadowColorFilter = ColorFilter.tint(
     Color(0xFF041430).copy(alpha = 0.18f),
@@ -57,9 +44,7 @@ fun AppDynamicLogo(
     showLightSurfaceShadow: Boolean = true,
     gradient: PresetAccentGradient? = null
 ) {
-    val artworkGradient = gradient ?: if (LocalAppColors.current.albumArtAccentApplied) {
-        rememberBrandGradient(cutoutColor)
-    } else null
+    val artworkGradient = gradient ?: rememberBrandGradient(cutoutColor)
     BoxWithConstraints(modifier.semantics { contentDescription = contentDescriptionText }) {
         // Small chrome avoids decoding the large onboarding/about asset.
         val asset = if (maxWidth <= 80.dp && maxHeight <= 80.dp) R.drawable.wavtape_logo_small else R.drawable.wavtape_logo
@@ -77,8 +62,7 @@ fun AppDynamicLogo(
             painter = painter,
             contentDescription = null,
             modifier = Modifier.fillMaxSize().brandGradientMask(artworkGradient),
-            contentScale = ContentScale.Fit,
-            colorFilter = if (adaptForLightSurface && artworkGradient == null) LightSurfaceBrandColorFilter else null
+            contentScale = ContentScale.Fit
         )
     }
 }
@@ -91,7 +75,7 @@ fun AppBrandWordmark(
     adaptForLightSurface: Boolean = false,
     gradient: PresetAccentGradient? = null
 ) {
-    val artworkGradient = gradient ?: if (LocalAppColors.current.albumArtAccentApplied) rememberBrandGradient() else null
+    val artworkGradient = gradient ?: rememberBrandGradient()
     val painter = painterResource(R.drawable.wavtape_wordmark)
     val sizedModifier = modifier.aspectRatio(WAVTAPE_WORDMARK_ASPECT_RATIO)
     if (!adaptForLightSurface) {
@@ -114,8 +98,7 @@ fun AppBrandWordmark(
                 painter = painter,
                 contentDescription = null,
                 modifier = Modifier.fillMaxSize().brandGradientMask(artworkGradient),
-                contentScale = ContentScale.Fit,
-                colorFilter = if (artworkGradient == null) LightSurfaceBrandColorFilter else null
+                contentScale = ContentScale.Fit
             )
         }
     }

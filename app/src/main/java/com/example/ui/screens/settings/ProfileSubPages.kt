@@ -1,5 +1,6 @@
 package com.example.ui.screens.settings
 
+import com.example.ui.theme.accentTextStyle
 import com.example.ui.theme.LiquidGlass
 
 import androidx.compose.foundation.BorderStroke
@@ -109,7 +110,7 @@ fun EditProfileNameSubPage(
                     fontSize = 11.sp,
                     fontWeight = FontWeight.ExtraBold,
                     letterSpacing = 1.sp,
-                    color = accentColor
+                    style = accentTextStyle(cardBg)
                 )
                 Spacer(modifier = Modifier.height(12.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -513,7 +514,7 @@ fun EditRecommendationLanguagesSubPage(
                     text = "${selectedLanguages.size} Selected",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
-                    color = LiquidGlass.lightContentColor(appColors, accentColor),
+                    style = accentTextStyle(),
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                 )
             }
@@ -523,7 +524,7 @@ fun EditRecommendationLanguagesSubPage(
                     text = "Select All",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = LiquidGlass.lightContentColor(appColors, accentColor),
+                    style = accentTextStyle(),
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
                         .clickable { selectedLanguages = availableLanguages.toSet() }

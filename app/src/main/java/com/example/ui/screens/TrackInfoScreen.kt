@@ -74,6 +74,7 @@ import com.example.data.repository.TrackMetadataResolver
 import com.example.ui.components.ArtistPortrait
 import com.example.ui.components.bouncyOverscroll
 import com.example.ui.components.headerArtworkEdgeBlend
+import com.example.ui.theme.accentTextStyle
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.util.ImageConfig
 import com.example.ui.util.buildOptimizedImageRequest
@@ -825,7 +826,7 @@ private fun LandscapeTrackInfoLayout(
                                         modifier = Modifier.testTag("track_info_title")
                                     )
                                     if (summaryLine.isNotBlank()) {
-                                        Text(summaryLine, color = colors.primaryAccent, style = MaterialTheme.typography.labelMedium,
+                                        Text(summaryLine, style = accentTextStyle(colors.cardBackground, MaterialTheme.typography.labelMedium),
                                             fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 4.dp))
                                     }
                                     if (resolveRemoteMetadata && !metadata.isEnriched) {

@@ -29,6 +29,7 @@ import com.example.assistant.GeminiAssistant
 import com.example.connections.AssistantConnection
 import com.example.connections.ConnectionStore
 import com.example.recommendation.PersonalRecommendations
+import com.example.ui.theme.accentIconTint
 import com.example.ui.theme.LocalAppColors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -149,7 +150,7 @@ internal fun AssistantLegalLinks() {
     val agreement = stringResource(R.string.assistant_user_agreement)
     val privacy = stringResource(R.string.assistant_privacy_policy)
     val notice = stringResource(R.string.assistant_legal_notice, agreement, privacy)
-    val linkStyle = TextLinkStyles(style = SpanStyle(color = colors.primaryAccent, textDecoration = TextDecoration.Underline))
+    val linkStyle = TextLinkStyles(style = SpanStyle(color = accentIconTint(), textDecoration = TextDecoration.Underline))
     val text = remember(notice, agreement, privacy, linkStyle) {
         buildAnnotatedString {
             append(notice)

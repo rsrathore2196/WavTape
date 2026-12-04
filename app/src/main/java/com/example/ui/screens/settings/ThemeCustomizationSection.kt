@@ -93,6 +93,7 @@ import com.example.ui.components.AppSlider
 import com.example.data.local.AppThemePreset
 import com.example.data.local.CustomThemeState
 import com.example.data.local.ThemePreferences
+import com.example.ui.theme.accentTextStyle
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.LiquidGlass
 import com.example.ui.theme.activePresetGradient
@@ -745,7 +746,7 @@ private fun ThemeExportSuccessDialog(
                         Text(
                             text = "Path: $filePath",
                             fontSize = 10.sp,
-                            color = LiquidGlass.lightContentColor(appColors, accentColor),
+                            style = accentTextStyle(),
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )

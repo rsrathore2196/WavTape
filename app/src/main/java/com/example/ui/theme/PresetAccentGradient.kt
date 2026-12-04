@@ -11,6 +11,7 @@ import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.inset
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 
 @Immutable
@@ -27,11 +28,32 @@ data class PresetAccentGradient(val start: Color, val end: Color) {
     }
     internal val foreground: Color? = foregroundWithContrast(4.5f)
     internal val iconForeground: Color? = foreground ?: foregroundWithContrast(3f)
+    internal val textFill: PresetAccentGradient by lazy {
+        if (foreground != null) this else readableFill(4.5f)
+    }
+    internal val iconFill: PresetAccentGradient by lazy {
+        if (iconForeground != null) this else readableFill(3f)
+    }
 
     private fun foregroundWithContrast(contrast: Float): Color? = when {
         (luminances.first + .05f) / .05f >= contrast -> Color.Black
         1.05f / (luminances.second + .05f) >= contrast -> Color.White
         else -> null
+    }
+
+    private fun readableFill(contrast: Float): PresetAccentGradient {
+        val ink = if (lerp(start, end, .5f).luminance() >= .179f) Color.Black else Color.White
+        val against = listOf(ink)
+        val first = LiquidGlass.contrastColor(start, against, contrast + .1f)
+        val last = LiquidGlass.contrastColor(end, against, contrast + .1f)
+        val neutral = if (ink == Color.Black) Color.White else Color.Black
+        // An intermediate color may be darker than either endpoint.
+        for (step in 0..20) {
+            val amount = step / 20f
+            val fill = PresetAccentGradient(lerp(first, neutral, amount), lerp(last, neutral, amount))
+            if (fill.foregroundWithContrast(contrast) == ink) return fill
+        }
+        return PresetAccentGradient(neutral, neutral)
     }
 
     internal fun brush(alpha: Float = 1f, over: Color? = null): ShaderBrush = DiagonalPresetBrush(

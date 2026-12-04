@@ -52,6 +52,8 @@ import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -670,7 +672,9 @@ fun UpdateNotificationBar(
                                         text = "WavTape",
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = appColors.textMuted
+                                        style = LocalTextStyle.current.copy(
+                                            brush = com.example.ui.theme.rememberBrandGradient(appColors.cardBackground).brush()
+                                        )
                                     )
                                 }
 
@@ -897,7 +901,7 @@ fun UpdateNotificationBar(
                                 is UpdateStatus.Downloading -> {
                                     CircularProgressIndicator(
                                         progress = { animatedProgress },
-                                        color = appColors.onPrimaryAccent,
+                                        color = LocalContentColor.current,
                                         strokeWidth = 2.4.dp,
                                         modifier = Modifier.size(18.dp)
                                     )
@@ -908,7 +912,7 @@ fun UpdateNotificationBar(
                                     Icon(
                                         imageVector = Icons.Default.SystemUpdate,
                                         contentDescription = "Install update",
-                                        tint = appColors.onPrimaryAccent,
+                                        tint = LocalContentColor.current,
                                         modifier = Modifier.size(20.dp)
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
@@ -918,7 +922,7 @@ fun UpdateNotificationBar(
                                     Icon(
                                         imageVector = Icons.Default.Refresh,
                                         contentDescription = "Retry update",
-                                        tint = appColors.onPrimaryAccent,
+                                        tint = LocalContentColor.current,
                                         modifier = Modifier.size(19.dp)
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
@@ -928,7 +932,7 @@ fun UpdateNotificationBar(
                                     Icon(
                                         imageVector = Icons.Default.Download,
                                         contentDescription = "Download update",
-                                        tint = appColors.onPrimaryAccent,
+                                        tint = LocalContentColor.current,
                                         modifier = Modifier.size(20.dp)
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))

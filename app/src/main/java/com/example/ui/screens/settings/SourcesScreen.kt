@@ -42,6 +42,7 @@ import com.example.data.local.PlaybackSourcesPreferences
 import com.example.data.remote.StreamingAddons
 import com.example.playback.AudioQualityCeiling
 import com.example.playback.NetworkQualityMonitor
+import com.example.ui.theme.accentTextStyle
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.liquidGlassCard
 import com.example.ui.theme.liquidGlassSwitchColors
@@ -297,11 +298,9 @@ fun SourcesScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "Add an addon",
-                                style = MaterialTheme.typography.bodyLarge.copy(
-                                    fontWeight = FontWeight.Bold,
-                                    color = colors.primaryAccent,
-                                    fontSize = 15.sp
-                                )
+                                style = accentTextStyle(style = MaterialTheme.typography.bodyLarge),
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp
                             )
                             Text(
                                 text = "Connect another compatible high-quality server",
@@ -444,11 +443,9 @@ private fun SourceItemRow(
             ) {
                 Text(
                     text = "Always On",
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontWeight = FontWeight.Bold,
-                        color = appColors.primaryAccent,
-                        fontSize = 12.sp
-                    ),
+                    style = accentTextStyle(style = MaterialTheme.typography.labelMedium),
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                 )
             }
@@ -596,7 +593,7 @@ private fun AddAddonDialog(
                     }
                 }
                 TextButton(onClick = onDismiss, enabled = !busy) {
-                    Text("Cancel")
+                    Text("Cancel", style = if (busy) androidx.compose.material3.LocalTextStyle.current else accentTextStyle())
                 }
             }
         },

@@ -12,7 +12,7 @@ import com.example.data.repository.ArtistPhotoRepository
 import com.example.performance.AppDispatchers
 import com.example.ui.theme.AppThemeColors
 import com.example.ui.theme.PresetAccentGradient
-import com.example.ui.theme.brandGradient
+import com.example.ui.theme.brandArtworkGradient
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -45,8 +45,7 @@ internal object PulseReplayShareImage {
         var file: File? = null
         try {
             withContext(AppDispatchers.CpuBounded) {
-                val gradient = colors.takeIf { it.albumArtAccentApplied }
-                    ?.brandGradient(androidx.compose.ui.graphics.Color(0xFF243968))
+                val gradient = colors.brandArtworkGradient(androidx.compose.ui.graphics.Color(0xFF243968))
                 bitmap = renderSummary(context, snapshot, artistBitmap, gradient)
             }
             val dir = File(context.cacheDir, "listening-stats").apply { check(isDirectory || mkdirs()) }

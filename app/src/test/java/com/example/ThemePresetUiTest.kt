@@ -54,6 +54,45 @@ class ThemePresetUiTest {
 
     @Test
     @Config(sdk = [34])
+    fun backupActionsAndFolderLabelRenderTheCurrentTheme() {
+        val ocean = MaterialThemePresets.default(true)
+        val aurora = checkNotNull(MaterialThemePresets.findById("material_mulberry_silk", dark = true))
+        var preset by mutableStateOf(ocean)
+        var dark by mutableStateOf(true)
+        compose.setContent {
+            val colors = resolveAppThemeColors(dark, ThemePresets.forMode(preset, dark).toCustomThemeState())
+            MaterialTheme(colorScheme = resolveColorScheme(dark, colors)) {
+                CompositionLocalProvider(LocalAppColors provides LiquidGlass.settingsColors(colors)) {
+                    Box(Modifier.fillMaxSize().background(colors.scaffoldBackground)) { BackupRestorePage(dark) }
+                }
+            }
+        }
+        for ((choice, darkMode) in listOf(ocean to true, aurora to false)) {
+            compose.runOnIdle { preset = choice; dark = darkMode }
+            val colors = resolveAppThemeColors(darkMode, choice.toCustomThemeState())
+            val brush = colors.accentBrush() as DiagonalPresetBrush
+            for (tag in listOf("button_create_backup", "button_restore_file_picker")) {
+                compose.onNodeWithTag(tag).performScrollTo().assertIsEnabled()
+                val image = capture(tag, "${choice.id}-$tag")
+                for (x in listOf(image.width / 10, image.width * 9 / 10)) {
+                    val y = image.height / 3
+                    val fraction = (x + y + 1f) / (image.width + image.height)
+                    val expected = java.awt.Color(ColorUtils.blendARGB(brush.colors[0].toArgb(), brush.colors[1].toArgb(), fraction))
+                    val actual = java.awt.Color(image.getRGB(x, y))
+                    assertTrue("$tag: $expected, rendered $actual", listOf(
+                        actual.red - expected.red, actual.green - expected.green, actual.blue - expected.blue
+                    ).all { kotlin.math.abs(it) <= 4 })
+                }
+            }
+            val layouts = mutableListOf<TextLayoutResult>()
+            compose.onNodeWithText("CHANGE", useUnmergedTree = true).performScrollTo()
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            assertTrue(layouts.single().layoutInput.style.brush is DiagonalPresetBrush)
+        }
+    }
+
+    @Test
+    @Config(sdk = [34])
     fun recapPulseAndSettingsOptionIconsFollowTheSelectedPalette() {
         val ocean = MaterialThemePresets.default(true)
         val silver = ThemePresets.AmoledPureBlack

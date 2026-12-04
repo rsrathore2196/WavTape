@@ -27,7 +27,7 @@ import com.example.performance.AppDispatchers
 import com.example.ui.screens.listeningTime
 import com.example.ui.theme.AppThemeColors
 import com.example.ui.theme.PresetAccentGradient
-import com.example.ui.theme.brandAccent
+import com.example.ui.theme.brandingStops
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -70,7 +70,8 @@ internal object ListeningStatsImage {
     ): ListeningStatsImageRequest {
         val accents = themeColors?.let { it.presetGradient ?: PresetAccentGradient(it.primaryAccent, it.secondaryAccent) }
             ?: checkNotNull(MaterialThemePresets.displayGradient(MaterialThemePresets.DEFAULT_ID))
-        val brandAccents = themeColors?.brandAccent ?: accents
+        val brandAccents = themeColors?.brandingStops()
+            ?: checkNotNull(MaterialThemePresets.gradient(MaterialThemePresets.DEFAULT_ID))
         return ListeningStatsImageRequest(summary, period, statsPosterPalette(isDark, accents, brandAccents))
     }
 

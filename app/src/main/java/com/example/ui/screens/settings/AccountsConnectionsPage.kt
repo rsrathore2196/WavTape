@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.connections.*
 import com.example.R
+import com.example.ui.theme.accentTextStyle
 import com.example.ui.theme.LocalAppColors
 import kotlinx.coroutines.*
 
@@ -265,7 +266,7 @@ internal fun RecommendationProviderDialog(selected: RecommendationProvider, spot
                     }
                 }
             }
-        }, confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.recommendation_provider_done)) } })
+        }, confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.recommendation_provider_done), style = accentTextStyle()) } })
 }
 
 @Composable

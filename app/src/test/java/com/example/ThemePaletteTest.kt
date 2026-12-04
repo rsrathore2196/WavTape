@@ -146,22 +146,28 @@ class ThemePaletteTest {
         variants().forEach { preset ->
             val colors = resolveAppThemeColors(preset.isDark, preset.toCustomThemeState())
             val gradient = checkNotNull(colors.presetGradient)
-            val fill = colors.accentBrush()
-            if (fill is SolidColor) {
-                assertTrue(preset.name in setOf("Glacier Blue", "Mystic Aurora"))
-                assertTrue(contrast(colors.onAccentGradient, fill.value) >= 4.5f)
-            } else {
-                for (step in 0..100) {
-                    val sample = Color(ColorUtils.blendARGB(gradient.start.toArgb(), gradient.end.toArgb(), step / 100f))
-                    assertTrue("${preset.name} at step $step", contrast(colors.onAccentGradient, sample) >= 4.5f)
-                }
-            }
-            assertTrue(colors.accentBrush(iconOnly = true) is DiagonalPresetBrush)
+            val fill = colors.accentBrush() as DiagonalPresetBrush
+            val iconFill = colors.accentBrush(iconOnly = true) as DiagonalPresetBrush
+            assertNotEquals(fill.colors.first(), fill.colors.last())
+            if (gradient.foreground != null) assertEquals(listOf(gradient.start, gradient.end), fill.colors)
             for (step in 0..100) {
-                val sample = Color(ColorUtils.blendARGB(gradient.start.toArgb(), gradient.end.toArgb(), step / 100f))
-                assertTrue(contrast(colors.onAccentIconGradient, sample) >= 3f)
+                val fillSample = Color(ColorUtils.blendARGB(fill.colors[0].toArgb(), fill.colors[1].toArgb(), step / 100f))
+                val iconSample = Color(ColorUtils.blendARGB(iconFill.colors[0].toArgb(), iconFill.colors[1].toArgb(), step / 100f))
+                assertTrue("${preset.name} at step $step", contrast(colors.onAccentGradient, fillSample) >= 4.5f)
+                assertTrue(contrast(colors.onAccentIconGradient, iconSample) >= 3f)
             }
             assertEquals(gradient, resolveAppThemeColors(!preset.isDark, preset.toCustomThemeState()).presetGradient)
+        }
+    }
+
+    @Test fun onlyBrandingUsesTheOriginalBrighterPresetStops() {
+        variants().forEach { preset ->
+            val colors = resolveAppThemeColors(preset.isDark, preset.toCustomThemeState())
+            val original = checkNotNull(MaterialThemePresets.gradient(preset.id))
+            assertEquals(original, colors.brandingStops())
+            assertEquals(MaterialThemePresets.displayGradient(preset.id), colors.presetGradient)
+            if (preset.id == MaterialThemePresets.AMOLED_ID) assertEquals(original, colors.presetGradient)
+            else assertNotEquals(original, colors.presetGradient)
         }
     }
 

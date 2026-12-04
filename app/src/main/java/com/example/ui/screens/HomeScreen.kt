@@ -3,7 +3,7 @@ package com.example.ui.screens
 import androidx.compose.material3.LocalTextStyle
 import com.example.ui.theme.accentBrush
 import com.example.ui.theme.brandGradientMask
-import com.example.ui.theme.rememberBrandGradient
+import com.example.ui.theme.rememberAccentLabel
 import com.example.recommendation.MoodRadio
 
 import com.example.R
@@ -1008,7 +1008,7 @@ internal fun HomeShelfTrackRow(
     quickPick: Boolean = false,
     onClick: () -> Unit
 ) {
-    val playingAccent = if (isPlaying) rememberBrandGradient() else null
+    val playingAccent = if (isPlaying) rememberAccentLabel() else null
     val scrollTitle = !quickPick && LocalVisualEffectsActive.current
 
     Row(
@@ -1148,7 +1148,7 @@ internal fun ShelfContentCard(title: String, subtitle: String, artwork: coil.req
     landscapeCard: Boolean = false, modifier: Modifier = Modifier,
     playTarget: CollectionPlaybackTarget? = null, onClick: () -> Unit) {
     val appColors = LocalAppColors.current
-    val playingAccent = if (isPlaying) rememberBrandGradient() else null
+    val playingAccent = if (isPlaying) rememberAccentLabel() else null
     val artworkWidth = if (landscapeCard) 224.dp else HomeSquareCardSize
     val artworkHeight = if (landscapeCard) 126.dp else HomeSquareCardSize
     val displayTitle = localizedCatalogText(title)

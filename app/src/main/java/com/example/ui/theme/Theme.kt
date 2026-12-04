@@ -212,6 +212,7 @@ fun resolveAppThemeColors(darkTheme: Boolean, custom: CustomThemeState, highCont
         glassPalette = tones?.takeUnless { effectiveCustom.presetId == MaterialThemePresets.AMOLED_ID }
             ?.let { PresetGlassPalette(it.primary, it.secondary) },
         presetGradient = gradient,
+        brandingGradient = if (tones != null) MaterialThemePresets.gradient(effectiveCustom.presetId) else null,
         usesDefaultInsetGlass = gradient != null && effectiveCustom.presetId == MaterialThemePresets.DEFAULT_ID
     )
 }

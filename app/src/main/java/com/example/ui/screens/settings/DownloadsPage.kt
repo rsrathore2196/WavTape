@@ -16,6 +16,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.downloads.*
+import com.example.ui.theme.accentTextStyle
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.SettingsGlassInset
 import kotlinx.coroutines.launch
@@ -46,7 +47,7 @@ fun DownloadsPage(modifier: Modifier = Modifier, store: OfflineDownloads = Offli
         title = { Text("Remove all downloads?") },
         text = { Text("This removes saved audio from this device. Your playlists stay in your library.") },
         confirmButton = { TextButton(onClick = { clear = false; action { store.clear() } }) { Text("Remove") } },
-        dismissButton = { TextButton(onClick = { clear = false }) { Text("Cancel") } })
+        dismissButton = { TextButton(onClick = { clear = false }) { Text("Cancel", style = accentTextStyle()) } })
     LazyColumn(modifier.fillMaxSize().testTag("downloads_page"), contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 160.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {

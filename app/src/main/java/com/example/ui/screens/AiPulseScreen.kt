@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import com.example.ui.theme.accentTextStyle
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
@@ -75,7 +77,6 @@ import com.example.ui.theme.AccentButton
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.PresetAccentGradient
 import com.example.ui.theme.accentBrush
-import com.example.ui.theme.brandAccent
 import com.example.ui.theme.brandGradient
 import com.example.ui.theme.clearGlassFrame
 import com.example.ui.theme.clearGlassSurfaces
@@ -98,7 +99,7 @@ internal fun AiPulseEntryCard(onClick: () -> Unit) {
     val washAlpha = if (colors.isDark) .16f else .09f
     val fill = remember(colors, washAlpha) { colors.accentBrush(alpha = washAlpha) }
     val surfaces = remember(colors, washAlpha) {
-        val gradient = colors.brandAccent
+        val gradient = colors.accentStops
         colors.clearGlassSurfaces().flatMap { surface ->
             listOf(gradient.start, gradient.end).map { it.copy(alpha = washAlpha).compositeOver(surface) }
         }
@@ -213,13 +214,13 @@ internal fun AiPulseScreen(
                                                     colors = ButtonDefaults.outlinedButtonColors(contentColor = accent),
                                                     border = BorderStroke(1.dp, palette.accent.brush(alpha = .55f)),
                                                     modifier = Modifier.testTag("pulse_shuffle")) {
-                                                    Text(stringResource(R.string.pulse_shuffle))
+                                                    Text(stringResource(R.string.pulse_shuffle), style = accentTextStyle(colors.cardBackground))
                                                 }
                                                 OutlinedButton(onClick = { onSave(queue) }, enabled = !saving,
                                                     colors = ButtonDefaults.outlinedButtonColors(contentColor = accent),
                                                     border = BorderStroke(1.dp, palette.accent.brush(alpha = if (saving) .20f else .55f)),
                                                     modifier = Modifier.testTag("pulse_save")) {
-                                                    Text(stringResource(R.string.pulse_save))
+                                                    Text(stringResource(R.string.pulse_save), style = if (saving) LocalTextStyle.current else accentTextStyle(colors.cardBackground))
                                                 }
                                             }
                                         }

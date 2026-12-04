@@ -54,6 +54,7 @@ import com.example.playback.AudioQualityCeiling
 import com.example.playback.NetworkConnectionType
 import com.example.playback.NetworkQualityMonitor
 import com.example.playback.PlaybackMode
+import com.example.ui.theme.accentTextStyle
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.SettingsGlassInset
 import com.example.ui.theme.liquidGlassCard
@@ -153,7 +154,7 @@ internal fun NetworkStreamingQualitySection() {
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { editingWifi = null }) { Text("Close", color = colors.primaryAccent) } }
+            confirmButton = { TextButton(onClick = { editingWifi = null }) { Text("Close", style = accentTextStyle()) } }
         )
     }
 }
@@ -198,7 +199,7 @@ internal fun PlaybackModeSetting() {
                 }
             }
         },
-        confirmButton = { TextButton(onClick = { open = false }) { Text("Done", color = colors.primaryAccent) } }
+        confirmButton = { TextButton(onClick = { open = false }) { Text("Done", style = accentTextStyle()) } }
     )
 }
 

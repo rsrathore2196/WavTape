@@ -8,7 +8,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -83,7 +83,7 @@ class AboutCommunityThemeTest {
     }
 
     @Test fun everyCommunityButtonUsesTheCurrentThemeWithReadableTextAndUnchangedLinks() {
-        var colors by mutableStateOf(DarkAppColors.copy(primaryAccent = Color(0xFF9E199B), secondaryAccent = Color(0xFF164A9E)))
+        var colors by mutableStateOf(DarkAppColors.copy(primaryAccent = Color(0xFFB416CA)))
         compose.setContent { MaterialTheme {
             CompositionLocalProvider(LocalAppColors provides colors) {
                 Box(Modifier.width(390.dp)) { AboutSocialCommunityButtonsRow() }
@@ -91,7 +91,8 @@ class AboutCommunityThemeTest {
         } }
         val buttons = listOf("about_github_button", "about_telegram_channel_button", "about_telegram_discussion_button")
         fun checkTheme() {
-            val samples = buttons.flatMap { tag ->
+            val fill = colors.accentStops.textFill
+            buttons.forEach { tag ->
                 // Robolectric's native renderer has no device PixelCopy callback.
                 // Capture the actual composed node with its supported draw path.
                 val file = java.io.File.createTempFile("community-theme-", ".png")
@@ -99,19 +100,18 @@ class AboutCommunityThemeTest {
                     compose.onNodeWithTag(tag).captureRoboImage(file.absolutePath,
                         roborazziOptions = RoborazziOptions(taskType = RoborazziTaskType.Record))
                     val pixels = javax.imageio.ImageIO.read(file)
-                    // Sample the fill below the centered icon/text, not the glyphs
-                    // (the longest label starts close to the capsule's left edge).
-                    listOf(.27f, .73f).map { fraction ->
-                        val pixel = Color(pixels.getRGB((pixels.width * fraction).toInt(), (pixels.height * .84f).toInt()))
-                        pixel to fraction
+                    val y = (pixels.height * .80f).toInt()
+                    for (x in listOf(pixels.width / 5, pixels.width * 4 / 5)) {
+                        val fraction = (x + .5f) / pixels.width
+                        val expected = Color(androidx.core.graphics.ColorUtils.blendARGB(
+                            fill.start.toArgb(), fill.end.toArgb(), fraction
+                        ))
+                        val sample = Color(pixels.getRGB(x, y))
+                        assertEquals(expected.red, sample.red, .035f)
+                        assertEquals(expected.green, sample.green, .035f)
+                        assertEquals(expected.blue, sample.blue, .035f)
                     }
                 } finally { file.delete() }
-            }
-            samples.forEach { (sample, fraction) ->
-                val expected = lerp(colors.primaryAccent, colors.secondaryAccent, fraction)
-                assertEquals(expected.red, sample.red, .10f)
-                assertEquals(expected.green, sample.green, .10f)
-                assertEquals(expected.blue, sample.blue, .10f)
             }
             listOf("GitHub", "Channel", "Discussion").forEach { label ->
                 val layouts = mutableListOf<TextLayoutResult>()
@@ -123,7 +123,7 @@ class AboutCommunityThemeTest {
             }
         }
         checkTheme()
-        compose.runOnIdle { colors = LightAppColors.copy(primaryAccent = Color(0xFFA7C8FC), secondaryAccent = Color(0xFF9AF2A5)) }
+        compose.runOnIdle { colors = LightAppColors.copy(primaryAccent = Color(0xFFADEEF2)) }
         checkTheme()
         val urls = listOf("https://github.com/rsrathore2196/Xtreme-Player",
             "https://t.me/WavTapeOfficial", "https://t.me/WavTapeDiscussion")

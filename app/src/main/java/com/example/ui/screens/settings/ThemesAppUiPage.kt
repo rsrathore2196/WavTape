@@ -69,7 +69,7 @@ import com.example.ui.theme.contrastingContentColor
 import com.example.ui.theme.accentBrush
 import com.example.ui.theme.activePresetGradient
 import com.example.ui.theme.brandGradient
-import com.example.ui.theme.rememberBrandGradient
+import com.example.ui.theme.rememberAccentLabel
 import com.example.ui.theme.onAccentIconGradient
 import com.example.ui.theme.onAccentGradient
 
@@ -378,7 +378,7 @@ private fun ThemesAppUiOverview(
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                         style = LocalTextStyle.current.copy(
-                            brush = rememberBrandGradient(appColors.cardBackground).brush()
+                            brush = rememberAccentLabel(appColors.cardBackground).brush()
                         ),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -608,7 +608,7 @@ private fun ThemesAppUiOverview(
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
                                 color = if (isSelected) Color.Unspecified else appColors.textPrimary,
                                 style = if (isSelected) LocalTextStyle.current.copy(
-                                    brush = rememberBrandGradient(appColors.cardBackground).brush()
+                                    brush = rememberAccentLabel(appColors.cardBackground).brush()
                                 ) else LocalTextStyle.current
                             )
                         }

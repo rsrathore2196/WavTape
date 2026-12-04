@@ -57,6 +57,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import com.example.ui.theme.accentTextStyle
 import com.example.ui.theme.LiquidGlass
 import com.example.ui.theme.rememberLiquidGlassPill
 import com.example.ui.theme.bouncyClickable
@@ -1453,7 +1454,7 @@ fun SearchScreen(
                         ) {
                             Text(
                                 text = "Recommendation Engine",
-                                color = appColors.primaryAccent,
+                                style = accentTextStyle(),
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)

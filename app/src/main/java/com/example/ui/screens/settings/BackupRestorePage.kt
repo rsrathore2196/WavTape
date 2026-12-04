@@ -1,5 +1,7 @@
 package com.example.ui.screens.settings
 
+import com.example.ui.theme.accentTextStyle
+
 import com.example.ui.theme.clearGlassSurfaces
 import androidx.compose.material3.LocalTextStyle
 import com.example.ui.theme.AccentButton
@@ -330,7 +332,7 @@ fun BackupRestorePage(
                                     text = info.sizeFormatted,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = accentColor
+                                    style = accentTextStyle()
                                 )
                             }
                             Spacer(modifier = Modifier.height(4.dp))
@@ -623,7 +625,7 @@ fun BackupRestorePage(
                                         text = "RESTORE",
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.ExtraBold,
-                                        color = LiquidGlass.lightContentColor(appColors, accentColor),
+                                        style = accentTextStyle(),
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                     )
                                 }

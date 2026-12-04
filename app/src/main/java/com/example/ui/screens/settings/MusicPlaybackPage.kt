@@ -61,6 +61,7 @@ import androidx.compose.ui.unit.sp
 import com.example.playback.AudioEffectsState
 import com.example.playback.DsdOutputMode
 import com.example.playback.PlayerUiState
+import com.example.ui.theme.accentTextStyle
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.LiquidGlass
 import com.example.ui.theme.liquidGlassCard
@@ -236,7 +237,7 @@ fun MusicPlaybackPage(
                         text = "Open 15-Band Hardware Equalizer",
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
-                        color = accentColor
+                        style = accentTextStyle()
                     )
                 }
 
@@ -444,7 +445,7 @@ private fun DsdOutputModeSetting(selected: DsdOutputMode, onSelect: (DsdOutputMo
                 }
             }
         },
-        confirmButton = { TextButton(onClick = { open = false }) { Text("Done", color = colors.primaryAccent) } }
+        confirmButton = { TextButton(onClick = { open = false }) { Text("Done", style = accentTextStyle()) } }
     )
 }
 
@@ -491,13 +492,13 @@ private fun FixedVolumeUsbSetting(enabled: Boolean, onChange: (Boolean) -> Boole
                 "Connect an external volume control and turn it down before enabling this option.",
                 color = colors.textSecondary)
         },
-        dismissButton = { TextButton(onClick = { confirming = false }) { Text("Cancel", color = colors.primaryAccent) } },
+        dismissButton = { TextButton(onClick = { confirming = false }) { Text("Cancel", style = accentTextStyle()) } },
         confirmButton = {
             TextButton(onClick = {
                 confirming = false
                 missingDac = !onChange(true)
             }, modifier = Modifier.testTag("confirm_fixed_volume_usb")) {
-                Text("I have external volume control", color = colors.primaryAccent)
+                Text("I have external volume control", style = accentTextStyle())
             }
         }
     )

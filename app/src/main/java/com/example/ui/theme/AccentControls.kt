@@ -16,33 +16,53 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.compositeOver
-import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 
 internal val AppThemeColors.activePresetGradient: PresetAccentGradient?
-    get() = presetGradient?.takeIf { accentRoles != null }
+    get() = presetGradient?.takeIf { accentRoles != null && !albumArtAccentApplied }
 
 /** Controls keep their existing shape and use both theme stops when the fill supports legible content. */
 fun AppThemeColors.accentBrush(alpha: Float = 1f, over: Color? = null, iconOnly: Boolean = false): Brush {
     fun fill(color: Color): Color = color.copy(alpha = alpha).let { if (over == null) it else it.compositeOver(over) }
-    val preset = activePresetGradient
-    return when {
-        preset == null -> Brush.horizontalGradient(listOf(fill(primaryAccent), fill(secondaryAccent)))
-        alpha != 1f || (if (iconOnly) preset.iconForeground else preset.foreground) != null -> preset.brush(alpha, over)
-        // Some hue pairs cross both readable ranges. Use the Material action role on those controls.
-        else -> SolidColor(fill(primaryAccent))
+    val stops = when {
+        alpha != 1f -> accentStops
+        iconOnly -> accentStops.iconFill
+        else -> accentStops.textFill
     }
+    return if (activePresetGradient != null) stops.brush(alpha, over)
+    else Brush.horizontalGradient(listOf(fill(stops.start), fill(stops.end)))
 }
 
 val AppThemeColors.onAccentGradient: Color
-    get() = activePresetGradient?.let { it.foreground ?: onPrimaryAccent }
-        ?: LiquidGlass.contrastColor(onPrimaryAccent,
-            (0..4).map { lerp(primaryAccent, secondaryAccent, it / 4f) }, 4.5f)
+    get() = accentStops.textFill.foreground ?: onPrimaryAccent
 
 internal val AppThemeColors.onAccentIconGradient: Color
-    get() = activePresetGradient?.iconForeground ?: onAccentGradient
+    get() = accentStops.iconFill.iconForeground ?: onAccentGradient
+
+/** An accent label stays legible over the actual canvas or glass that supports it. */
+@Composable
+internal fun accentTextStyle(surface: Color? = null, style: TextStyle = LocalTextStyle.current): TextStyle {
+    val gradient = rememberAccentLabel(surface)
+    return remember(gradient, style) { style.copy(brush = gradient.brush()) }
+}
+
+@Composable
+internal fun accentIconTint(surface: Color? = null): Color = rememberAccentLabel(surface).start
+
+@Composable
+internal fun rememberAccentLabel(surface: Color? = null): PresetAccentGradient {
+    val colors = LocalAppColors.current
+    return remember(colors, surface) {
+        val surfaces = when {
+            surface != null -> listOf(surface)
+            colors.settingsSurface -> colors.clearGlassSurfaces() + colors.scaffoldBackground
+            else -> listOf(colors.scaffoldBackground)
+        }
+        colors.brandGradient(surfaces)
+    }
+}
 
 /** Retain the native radio interaction and apply the readable accent to its selected mark. */
 @Composable

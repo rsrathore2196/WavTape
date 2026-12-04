@@ -1,9 +1,11 @@
 package com.example.ui.screens.settings
 
+import com.example.ui.theme.accentTextStyle
+import com.example.ui.theme.accentIconTint
+
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.ui.graphics.compositeOver
 import com.example.ui.theme.accentBrush
-import com.example.ui.theme.brandAccent
 import com.example.ui.theme.brandGradient
 import com.example.ui.theme.onAccentGradient
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -99,12 +101,11 @@ fun AboutPage(
     val dividerColor = appColors.dividerColor
     val versionOpacity = if (appColors.isDark) .24f else .15f
     val versionLabel = remember(appColors, versionOpacity) {
-        val stops = appColors.brandAccent
+        val stops = appColors.accentStops
         appColors.brandGradient(listOf(stops.start, stops.end).map {
             it.copy(alpha = versionOpacity).compositeOver(cardBg)
         }).brush()
     }
-    val accentLabel = brandGradient.brush()
 
     Column(
         modifier = modifier
@@ -214,7 +215,7 @@ fun AboutPage(
                             text = APP_VERSION_DISPLAY,
                             fontSize = 13.5.sp,
                             fontWeight = FontWeight.Bold,
-                            style = LocalTextStyle.current.copy(brush = accentLabel),
+                            style = accentTextStyle(),
                             textAlign = TextAlign.End
                         )
                     }
@@ -272,11 +273,12 @@ fun AboutPage(
                         }
                     },
                     shape = updateButtonShape,
-                    color = if (updateReady) accentColor else Color.Transparent,
+                    color = Color.Transparent,
                     border = if (updateReady) BorderStroke(1.dp, accentColor) else null,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .then(if (updateReady) Modifier else Modifier.clearGlassFrame(appColors, updateButtonShape))
+                        .then(if (updateReady) Modifier.background(appColors.accentBrush(), updateButtonShape)
+                            else Modifier.clearGlassFrame(appColors, updateButtonShape))
                         .testTag("check_for_update_button")
                 ) {
                     Box(
@@ -324,7 +326,7 @@ fun AboutPage(
                                         text = "$downloadProgress%",
                                         fontSize = 12.5.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = LiquidGlass.lightContentColor(appColors, accentColor)
+                                        style = accentTextStyle()
                                     )
                                 }
                                 Spacer(modifier = Modifier.height(6.dp))
@@ -343,7 +345,7 @@ fun AboutPage(
                                 Icon(
                                     imageVector = Icons.Default.SystemUpdateAlt,
                                     contentDescription = null,
-                                    tint = appColors.onPrimaryAccent,
+                                    tint = appColors.onAccentGradient,
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
@@ -351,7 +353,7 @@ fun AboutPage(
                                     text = "Install Update",
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = appColors.onPrimaryAccent
+                                    color = appColors.onAccentGradient
                                 )
                             }
                         } else if (isAvailable && availableInfo != null) {
@@ -359,7 +361,7 @@ fun AboutPage(
                                 Icon(
                                     imageVector = Icons.Default.Download,
                                     contentDescription = null,
-                                    tint = appColors.onPrimaryAccent,
+                                    tint = appColors.onAccentGradient,
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
@@ -367,7 +369,7 @@ fun AboutPage(
                                     text = "Update Available v${availableInfo.versionName}",
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = appColors.onPrimaryAccent
+                                    color = appColors.onAccentGradient
                                 )
                             }
                         } else {
@@ -375,7 +377,7 @@ fun AboutPage(
                                 Icon(
                                     imageVector = Icons.Default.Refresh,
                                     contentDescription = null,
-                                    tint = LiquidGlass.lightContentColor(appColors, accentColor),
+                                    tint = accentIconTint(),
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
@@ -423,7 +425,7 @@ fun AboutPage(
                         text = "RS Rathore",
                         fontSize = 13.5.sp,
                         fontWeight = FontWeight.Bold,
-                        style = LocalTextStyle.current.copy(brush = accentLabel),
+                        style = accentTextStyle(),
                         textAlign = TextAlign.End
                     )
                 }
@@ -666,7 +668,7 @@ fun SupportDonationCard(
                         },
                         label = { Text("Enter Custom Amount (INR)", fontSize = 11.5.sp) },
                         placeholder = { Text("e.g. 500", fontSize = 12.sp) },
-                        prefix = { Text("₹ ", fontWeight = FontWeight.Bold, color = accentColor) },
+                        prefix = { Text("₹ ", fontWeight = FontWeight.Bold, style = accentTextStyle()) },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         colors = OutlinedTextFieldDefaults.colors(
@@ -696,7 +698,7 @@ fun SupportDonationCard(
                     Brush.verticalGradient(
                         listOf(
                             Color.White.copy(alpha = 0.40f),
-                            appColors.brandAccent.end.copy(alpha = 0.50f)
+                            appColors.accentStops.end.copy(alpha = 0.50f)
                         )
                     )
                 )

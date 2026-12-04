@@ -86,6 +86,7 @@ import com.example.data.local.PlaylistWithTracks
 import com.example.data.model.MusicTrack
 import com.example.data.model.queueIdentity
 import com.example.playback.PlayerUiState
+import com.example.ui.theme.accentTextStyle
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
@@ -590,7 +591,7 @@ fun PlaylistDetailScreen(
                                         }
                                         if (description.isNotBlank()) Text(description, color = appColors.textSecondary,
                                             maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text(trackSummary, color = appColors.primaryAccent, fontSize = 12.sp)
+                                        Text(trackSummary, style = accentTextStyle(), fontSize = 12.sp)
                                     }
                                 }
                             }

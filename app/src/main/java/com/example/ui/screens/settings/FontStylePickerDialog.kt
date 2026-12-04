@@ -61,11 +61,10 @@ import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.DiagonalPresetBrush
 import com.example.ui.theme.accentBrush
 import com.example.ui.theme.bouncyClickable
-import com.example.ui.theme.brandAccent
 import com.example.ui.theme.brandGradientMask
 import com.example.ui.theme.onAccentGradient
 import com.example.ui.theme.onAccentIconGradient
-import com.example.ui.theme.rememberBrandGradient
+import com.example.ui.theme.rememberAccentLabel
 
 /**
  * Compact, modern, theme-adaptive dialog for selecting the application's [AppFontStyle].
@@ -90,12 +89,12 @@ fun FontStylePickerDialog(
 
     val dialogSurface = appColors.scaffoldBackground
     val previewSurface = if (appColors.isAmoled) Color(0xFF121212) else appColors.cardBackgroundElevated
-    val accent = rememberBrandGradient(dialogSurface)
+    val accent = rememberAccentLabel(dialogSurface)
     val accentForeground = appColors.onAccentGradient
     val iconForeground = appColors.onAccentIconGradient
     val accentFill = appColors.accentBrush()
     val iconFill = appColors.accentBrush(iconOnly = true)
-    val accentStops = appColors.brandAccent
+    val accentStops = appColors.accentStops
     val centeredLineStyle = remember {
         LineHeightStyle(
             alignment = LineHeightStyle.Alignment.Center,

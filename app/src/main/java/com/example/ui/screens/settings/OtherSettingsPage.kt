@@ -1,11 +1,14 @@
 package com.example.ui.screens.settings
 
+import com.example.ui.theme.accentTextStyle
+import androidx.compose.material3.LocalContentColor
+import com.example.ui.theme.AccentButton
+
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import com.example.ui.theme.PresetAccentGradient
 import com.example.ui.theme.brandGradient
 import com.example.ui.theme.brandGradientMask
-import com.example.ui.theme.brandAccent
 import com.example.ui.theme.accentBrush
 import com.example.ui.theme.clearGlassSurfaces
 import com.example.R
@@ -430,7 +433,7 @@ fun OtherSettingsPage(
                                 androidx.compose.material3.LinearProgressIndicator(
                                     progress = { usagePercent },
                                     modifier = Modifier.matchParentSize().clearAndSetSemantics { }
-                                        .brandGradientMask(appColors.brandAccent),
+                                        .brandGradientMask(appColors.accentStops),
                                     color = Color.White, trackColor = Color.Transparent
                                 )
                             }
@@ -706,10 +709,10 @@ fun OtherSettingsPage(
                 TextButton(onClick = {
                     showHighPerformanceConfirmation = false
                     OtherSettingsPreferences.setHighPerformanceEnabled(context, true)
-                }) { Text("Enable") }
+                }) { Text("Enable", style = accentTextStyle()) }
             },
             dismissButton = {
-                TextButton(onClick = { showHighPerformanceConfirmation = false }) { Text(stringResource(R.string.action_cancel)) }
+                TextButton(onClick = { showHighPerformanceConfirmation = false }) { Text(stringResource(R.string.action_cancel), style = accentTextStyle()) }
             }
         )
     }
@@ -976,29 +979,22 @@ private fun ProxySettingsCard(
                 Spacer(modifier = Modifier.height(14.dp))
 
                 // Save Proxy Button
-                val isProxyBtnLight = accentColor == Color.White || (appColors.isAmoled && accentColor == Color.White) || ((0.299 * accentColor.red + 0.587 * accentColor.green + 0.114 * accentColor.blue) > 0.65f)
-                val proxyBtnBg = if (isProxyBtnLight) Color.White else accentColor
-                val proxyBtnTextColor = contrastingContentColor(proxyBtnBg)
-                Button(
+                AccentButton(
                     onClick = onSaveProxy,
                     enabled = optionsEnabled,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = proxyBtnBg,
-                        contentColor = proxyBtnTextColor
-                    ),
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(44.dp)
                         .testTag("btn_save_proxy")
                 ) {
-                    SettingsOptionIcon(Icons.Default.Save, size = 26.dp, accent = proxyBtnTextColor, tint = proxyBtnTextColor)
+                    val foreground = LocalContentColor.current
+                    SettingsOptionIcon(Icons.Default.Save, size = 26.dp, accent = foreground, tint = foreground)
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = "Save Proxy Configuration",
                         fontWeight = FontWeight.Bold,
-                        fontSize = 13.sp,
-                        color = proxyBtnTextColor
+                        fontSize = 13.sp
                     )
                 }
 

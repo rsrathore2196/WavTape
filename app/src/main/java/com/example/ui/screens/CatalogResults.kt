@@ -28,6 +28,7 @@ import com.example.ui.components.CollectionTargetPlayButton
 import com.example.data.repository.*
 import com.example.ui.components.ArtistPortrait
 import com.example.ui.components.TrackListItem
+import com.example.ui.theme.accentTextStyle
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.XtremeLightBlue
 import com.example.ui.viewmodel.CatalogSearchState
@@ -120,7 +121,7 @@ internal fun LazyListScope.catalogSearchResults(
         Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) { VisibleCircularProgressIndicator(Modifier.size(24.dp), color = LocalAppColors.current.primaryAccent) }
     }
     else if (result.nextPage != null && !state.archiveOwnsContinuation) item("more") {
-        Text("See More", color = LocalAppColors.current.primaryAccent, modifier = Modifier.fillMaxWidth().clickable(onClick = onMore).padding(20.dp))
+        Text("See More", style = accentTextStyle(), modifier = Modifier.fillMaxWidth().clickable(onClick = onMore).padding(20.dp))
     }
     if (state.archiveLoading) item("archive_loading") {
         Text("Searching Internet Archive…", color = LocalAppColors.current.textMuted, modifier = Modifier.padding(20.dp))

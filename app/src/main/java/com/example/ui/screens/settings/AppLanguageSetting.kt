@@ -1,5 +1,7 @@
 package com.example.ui.screens.settings
 
+import com.example.ui.theme.accentTextStyle
+
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -64,7 +66,7 @@ import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.accentBrush
 import com.example.ui.theme.bouncyClickable
 import com.example.ui.theme.brandGradientMask
-import com.example.ui.theme.rememberBrandGradient
+import com.example.ui.theme.rememberAccentLabel
 import com.example.ui.theme.liquidGlassCard
 import java.util.Locale
 import kotlinx.coroutines.withContext
@@ -146,7 +148,7 @@ internal fun AppLanguageSetting() {
                             }
                         }
                         TextButton(onClick = { open = false }, modifier = Modifier.align(Alignment.End)) {
-                            Text(stringResource(R.string.app_language_close))
+                            Text(stringResource(R.string.app_language_close), style = accentTextStyle())
                         }
                     }
                 }
@@ -174,7 +176,7 @@ private fun LanguageRow(tag: String, label: String, subtitle: String?, selected:
             if (subtitle != null) Text(subtitle, color = colors.textSecondary, style = MaterialTheme.typography.bodySmall)
         }
         if (selected) Icon(Icons.Default.Check, null, tint = Color.White,
-            modifier = Modifier.size(20.dp).brandGradientMask(rememberBrandGradient()))
+            modifier = Modifier.size(20.dp).brandGradientMask(rememberAccentLabel()))
     }
 }
 

@@ -9,24 +9,29 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 
+internal fun AppThemeColors.brandingStops(): PresetAccentGradient =
+    if (albumArtAccentApplied) accentStops else brandingGradient ?: accentStops
+
 internal fun AppThemeColors.brandGradient(surface: Color): PresetAccentGradient = brandGradient(listOf(surface))
 
-internal val AppThemeColors.brandAccent: PresetAccentGradient
-    get() = activePresetGradient?.takeUnless { albumArtAccentApplied } ?: PresetAccentGradient(primaryAccent, secondaryAccent)
+internal fun AppThemeColors.brandGradient(surfaces: List<Color>): PresetAccentGradient =
+    readableGradient(accentStops, surfaces)
 
-internal fun AppThemeColors.brandGradient(surfaces: List<Color>): PresetAccentGradient {
-    val selected = brandAccent
+internal fun AppThemeColors.brandArtworkGradient(surface: Color): PresetAccentGradient =
+    readableGradient(brandingStops(), listOf(surface))
+
+private fun AppThemeColors.readableGradient(stops: PresetAccentGradient, surfaces: List<Color>): PresetAccentGradient {
     val contrast = if (highContrastTypography) 7f else 4.5f
     return PresetAccentGradient(
-        LiquidGlass.contrastColor(selected.start, surfaces, contrast),
-        LiquidGlass.contrastColor(selected.end, surfaces, contrast)
+        LiquidGlass.contrastColor(stops.start, surfaces, contrast),
+        LiquidGlass.contrastColor(stops.end, surfaces, contrast)
     )
 }
 
 @Composable
 internal fun rememberBrandGradient(surface: Color = LocalAppColors.current.scaffoldBackground): PresetAccentGradient {
     val colors = LocalAppColors.current
-    return remember(colors, surface) { colors.brandGradient(surface) }
+    return remember(colors, surface) { colors.brandArtworkGradient(surface) }
 }
 
 /** Tint the existing artwork using its alpha channel, including its transparent cutouts. */

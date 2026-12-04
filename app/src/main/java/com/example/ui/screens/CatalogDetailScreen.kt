@@ -70,6 +70,7 @@ import com.example.ui.components.CollectionActionSurfaceSize
 import com.example.ui.components.CollectionTitleRow
 import com.example.ui.components.rememberCollectionDownloadAction
 import com.example.ui.util.CollectionPageMetadata
+import com.example.ui.theme.accentTextStyle
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.accentBrush
 import com.example.ui.theme.liquidGlassButton
@@ -163,7 +164,7 @@ fun CatalogDetailScreen(state: CatalogDetailState, player: PlayerUiState, onBack
                     CircularProgressIndicator(Modifier.size(24.dp), color = colors.primaryAccent)
                 }
                 else if (state.error != null || state.nextPage != null || state.pending.isNotEmpty()) {
-                    Text(state.error ?: "See More", color = colors.primaryAccent,
+                    Text(state.error ?: "See More", style = accentTextStyle(),
                         modifier = Modifier.fillMaxWidth().clickable(onClick = onMore).padding(20.dp))
                 }
             })
@@ -300,7 +301,7 @@ fun CatalogDetailScreen(state: CatalogDetailState, player: PlayerUiState, onBack
                     Spacer(Modifier.height(8.dp))
                     Text(profile.description, color = colors.textSecondary, maxLines = if (expanded) Int.MAX_VALUE else 5,
                         overflow = TextOverflow.Ellipsis)
-                    Text(if (expanded) "Show less" else "Read more", color = colors.primaryAccent,
+                    Text(if (expanded) "Show less" else "Read more", style = accentTextStyle(),
                         modifier = Modifier.clickable { expanded = !expanded }.padding(vertical = 8.dp))
                 }
             }
@@ -368,7 +369,7 @@ fun CatalogDetailScreen(state: CatalogDetailState, player: PlayerUiState, onBack
         else {
             if (state.tracks.isEmpty()) item("empty") { Text("No songs available", color = colors.textMuted, modifier = Modifier.padding(20.dp)) }
             if (state.nextPage != null || state.pending.isNotEmpty()) item("more") {
-                Text("See More", color = colors.primaryAccent, modifier = Modifier.fillMaxWidth().clickable(onClick = onMore).padding(20.dp))
+                Text("See More", style = accentTextStyle(), modifier = Modifier.fillMaxWidth().clickable(onClick = onMore).padding(20.dp))
             }
         }
         state.warning?.let { warning -> item("warning") { Text(warning, color = colors.textMuted, modifier = Modifier.padding(20.dp)) } }
@@ -621,7 +622,7 @@ private fun AlbumProfileHeader(album: CatalogAlbum,
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            Text(summary, color = colors.primaryAccent, style = MaterialTheme.typography.bodySmall,
+            Text(summary, style = accentTextStyle(style = MaterialTheme.typography.bodySmall),
                 fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 4.dp))
         }
     }
@@ -832,7 +833,7 @@ private fun LandscapeAlbumDetailLayout(
                                 Text("No songs available", color = colors.textMuted, modifier = Modifier.padding(20.dp))
                             }
                             if (state.nextPage != null || state.pending.isNotEmpty()) item("more") {
-                                Text("See More", color = colors.primaryAccent,
+                                Text("See More", style = accentTextStyle(),
                                     modifier = Modifier.fillMaxWidth().clickable(onClick = onMore).padding(20.dp))
                             }
                         }
@@ -888,7 +889,7 @@ private fun LandscapeAlbumDetailLayout(
                             Text("No songs available", color = colors.textMuted, modifier = Modifier.padding(20.dp))
                         }
                         if (state.nextPage != null || state.pending.isNotEmpty()) item("more") {
-                            Text("See More", color = colors.primaryAccent,
+                            Text("See More", style = accentTextStyle(),
                                 modifier = Modifier.fillMaxWidth().clickable(onClick = onMore).padding(20.dp))
                         }
                     }
@@ -1123,8 +1124,7 @@ private fun LandscapeArtistDetailLayout(
                                     )
                                     Text(
                                         text = if (expanded) "Show less" else "Read more",
-                                        color = colors.primaryAccent,
-                                        style = MaterialTheme.typography.labelLarge,
+                                        style = accentTextStyle(style = MaterialTheme.typography.labelLarge),
                                         fontWeight = FontWeight.SemiBold,
                                         modifier = Modifier
                                             .clickable { expanded = !expanded }
@@ -1170,7 +1170,7 @@ private fun LandscapeArtistDetailLayout(
                                 )
                                 Text(
                                     text = if (expanded) "Show less" else "Read more",
-                                    color = colors.primaryAccent,
+                                    style = accentTextStyle(),
                                     fontWeight = FontWeight.SemiBold,
                                     modifier = Modifier.clickable { expanded = !expanded }.padding(top = 8.dp)
                                 )
