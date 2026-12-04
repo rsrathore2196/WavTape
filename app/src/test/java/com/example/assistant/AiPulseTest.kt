@@ -7,6 +7,8 @@ import com.example.connections.ConnectionStore
 import com.example.data.local.*
 import com.example.data.model.MusicTrack
 import com.example.data.repository.*
+import com.example.ui.screens.PulseReplaySlide
+import com.example.ui.screens.soundtrackFor
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.first
@@ -152,6 +154,27 @@ class AiPulseTest {
         } finally {
             repository.close(); db.close(); file.delete()
         }
+    }
+
+    @Test fun replayUsesTheTopArtistsMostListenedTrackUntilTheSongOfTheMonthReveal() {
+        val opener = music("yt_cdefghijklm", "Deep Cut", "Guest, Known Artist")
+        val songRows = listOf(row(other, 8, 720_000), row(song, 3, 220_000), row(opener, 2, 280_000))
+        val artistRows = listOf(artist(song).copy(listenedMs = 900_000), artist(other).copy(listenedMs = 720_000))
+        val raw = PulseReplayRaw(songRows, artistRows, emptyList(), emptyList(), emptyMap())
+        val snapshot = PulseReplayStore.buildSnapshot(raw, today)
+
+        assertEquals(song.artist, snapshot.topArtists.first().name)
+        assertEquals(song.id, snapshot.topArtists.first().artworkTrackId)
+        assertEquals(opener.id, snapshot.topArtistSoundtrack?.id)
+        assertEquals(other.id, snapshot.topSongs.first().trackId)
+        assertEquals(other.id, snapshot.monthSongSoundtrack?.id)
+        val openingSlides = listOf(PulseReplaySlide.COVER, PulseReplaySlide.MINUTES, PulseReplaySlide.BIGGEST_DAY,
+            PulseReplaySlide.PEAK_HOUR, PulseReplaySlide.TOP_GENRES, PulseReplaySlide.TOP_ARTIST_REVEAL, PulseReplaySlide.TOP_ARTISTS)
+        val closingSlides = listOf(PulseReplaySlide.TOP_SONG_REVEAL, PulseReplaySlide.REST_OF_TOP_SONGS,
+            PulseReplaySlide.TOP_ALBUMS, PulseReplaySlide.EXPLORED, PulseReplaySlide.SUMMARY)
+        assertTrue(openingSlides.all { snapshot.soundtrackFor(it)?.id == opener.id })
+        assertTrue(closingSlides.all { snapshot.soundtrackFor(it)?.id == other.id })
+        assertNull(snapshot.soundtrackFor(null))
     }
 
     @Test fun eachModeUsesItsOwnEligibilityAndRediscoverRequiresRealOlderFavorites() {

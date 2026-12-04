@@ -1,11 +1,13 @@
 package com.example.assistant
 
 import com.example.data.local.ListeningTotal
+import com.example.data.model.MusicTrack
 import com.example.data.repository.ArtistPhotoRepository
 import com.example.data.repository.CatalogNames
 import com.example.data.repository.ListeningStatsRepository
 import com.example.data.repository.ListeningSummary
 import com.example.data.repository.PulseReplayRaw
+import com.example.data.repository.RecordingIdentity
 import com.example.performance.AppDispatchers
 import kotlinx.coroutines.withContext
 import java.time.Instant
@@ -78,7 +80,9 @@ internal data class PulseReplaySnapshot(
     val topGenres: List<String>,
     val topArtists: List<PulseReplayArtist>,
     val topSongs: List<PulseReplayTrack>,
-    val topAlbums: List<PulseReplayAlbum>
+    val topAlbums: List<PulseReplayAlbum>,
+    val topArtistSoundtrack: MusicTrack? = null,
+    val monthSongSoundtrack: MusicTrack? = null
 ) {
     val hasData: Boolean
         get() = totalMillis > 0L || totalPlays > 0L || topSongs.isNotEmpty() || topArtists.isNotEmpty()
@@ -142,6 +146,21 @@ internal object PulseReplayStore {
             )
 
         val topSongRows = if (summary.songs.isNotEmpty()) summary.songs else mergedSongRows.take(5)
+        fun soundtrackTrack(row: ListeningTotal): MusicTrack =
+            raw.tracksById[row.trackId]?.toMusicTrack() ?: row.track()
+        val monthSongSoundtrack = topSongRows.firstOrNull()?.takeIf { it.trackId.isNotBlank() }?.let(::soundtrackTrack)
+        val topArtistSoundtrack = summary.artists.firstOrNull()?.let { artist ->
+            val name = CatalogNames.normalize(artist.artist)
+            // Artist totals retain a representative track ID. Rank the artist's tracks
+            // separately so a recent play can't replace their most listened recording.
+            mergedSongRows.asSequence().filter { song ->
+                song.trackId.isNotBlank() && (song.trackId == artist.trackId ||
+                    artist.artistId.isNotBlank() && song.artistId == artist.artistId ||
+                    CatalogNames.normalize(song.artist) == name ||
+                    name in RecordingIdentity.artistNames(song.track()))
+            }.maxWithOrNull(compareBy<ListeningTotal> { it.listenedMs }.thenBy { it.plays })?.let(::soundtrackTrack)
+                ?: artist.takeIf { it.trackId.isNotBlank() }?.let(::soundtrackTrack)
+        }
         val topSongs = topSongRows.take(5).map { row ->
             val saved = raw.tracksById[row.trackId]
             val resolvedCover = row.coverUrl.ifBlank { saved?.coverUrl.orEmpty() }
@@ -345,7 +364,9 @@ internal object PulseReplayStore {
             topGenres = topGenres,
             topArtists = topArtists,
             topSongs = topSongs,
-            topAlbums = topAlbums
+            topAlbums = topAlbums,
+            topArtistSoundtrack = topArtistSoundtrack,
+            monthSongSoundtrack = monthSongSoundtrack
         )
     }
 

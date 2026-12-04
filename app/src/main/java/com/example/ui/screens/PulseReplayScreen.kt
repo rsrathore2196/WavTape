@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.content.Context
 import android.content.Intent
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -59,20 +60,48 @@ import com.example.ui.util.LocalArtworkRequestsActive
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.example.R
 import com.example.assistant.PulseReplaySnapshot
 import com.example.assistant.PulseReplayStore
+import com.example.data.local.LocalMusicCatalog
+import com.example.data.model.MusicTrack
+import com.example.data.model.isLocalRecording
 import com.example.data.remote.YouTubeAudioStreamService
+import com.example.data.remote.YouTubeMusicApiService
 import com.example.data.repository.ListeningStatsRepository
 import com.example.playback.AudioQuality
+import com.example.service.YouTubeMediaDataSource
 import com.example.ui.util.ListeningStatsImage
 import com.example.ui.util.PulseReplayShareImage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+
+internal fun PulseReplaySnapshot.soundtrackFor(slide: PulseReplaySlide?): MusicTrack? = when {
+    slide == null -> null
+    slide < PulseReplaySlide.TOP_SONG_REVEAL -> topArtistSoundtrack ?: monthSongSoundtrack
+    else -> monthSongSoundtrack ?: topArtistSoundtrack
+}
+
+private suspend fun resolveReplayMediaItem(context: Context, track: MusicTrack): MediaItem? {
+    val item = MediaItem.Builder().setMediaId(track.id)
+    if (isLocalRecording(track.id)) {
+        val local = LocalMusicCatalog.get(context).resolve(track) ?: return null
+        return item.setUri(local.audioUrl).build()
+    }
+    val videoId = YouTubeMusicApiService.resolveSeedVideoId(track) ?: return null
+    val stream = YouTubeAudioStreamService.resolve(videoId, AudioQuality.MEDIUM_96)
+    return item.setUri(stream.url).setMimeType(MimeTypes.APPLICATION_M3U8.takeIf { stream.isHls }).build()
+}
 
 /**
  * Full-screen interactive Pulse Replay story player powered by local Listening Stats.
@@ -81,6 +110,7 @@ import kotlinx.coroutines.launch
  * and one-tap Replay poster sharing.
  */
 @Composable
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal fun PulseReplayDialog(
     onDismiss: () -> Unit
 ) {
@@ -138,10 +168,15 @@ internal fun PulseReplayDialog(
     }
 
     val currentSlide = slides.getOrNull(activeIndex)
+    val soundtrack = snapshot?.soundtrackFor(currentSlide)
 
     // Dedicated lightweight preview player so Replay soundtrack never overwrites the user's main queue.
     val previewPlayer = remember(app) {
+        val http = DefaultHttpDataSource.Factory()
+        val upstream = DefaultDataSource.Factory(app, http)
+        val sources = DataSource.Factory { YouTubeMediaDataSource(app, upstream, http) }
         ExoPlayer.Builder(app)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(sources))
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
@@ -164,46 +199,27 @@ internal fun PulseReplayDialog(
         }
     }
 
-    // Apply mute and hold-to-pause states immediately to preview audio.
-    LaunchedEffect(isMuted, isPaused) {
+    LaunchedEffect(soundtrack?.id, isMuted, isPaused) {
         previewPlayer.volume = if (isMuted) 0f else 0.85f
-        if (isPaused) {
-            if (previewPlayer.isPlaying) previewPlayer.pause()
-        } else if (!isMuted && previewPlayer.mediaItemCount > 0) {
-            previewPlayer.play()
-        }
+        previewPlayer.playWhenReady = !isMuted && !isPaused && soundtrack != null &&
+            previewPlayer.currentMediaItem?.mediaId == soundtrack.id
     }
 
-    // Switch preview soundtrack snippet smoothly per slide when unmuted.
-    var activeTrackId by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(currentSlide, snapshot, isMuted) {
-        val data = snapshot ?: return@LaunchedEffect
-        val slide = currentSlide ?: return@LaunchedEffect
-        if (isMuted || slide == PulseReplaySlide.COVER || slide == PulseReplaySlide.MINUTES) {
-            if (isMuted && previewPlayer.isPlaying) previewPlayer.pause()
-            return@LaunchedEffect
+    // The effect survives slide changes within each soundtrack segment.
+    LaunchedEffect(soundtrack, isMuted) {
+        if (previewPlayer.currentMediaItem?.mediaId != soundtrack?.id) {
+            previewPlayer.pause()
+            previewPlayer.clearMediaItems()
         }
-        val desiredTrackId = when (slide) {
-            PulseReplaySlide.BIGGEST_DAY -> data.peakDay?.topTrackId?.takeIf { it.isNotBlank() }
-                ?: data.topSongs.firstOrNull()?.trackId
-            PulseReplaySlide.TOP_SONG_REVEAL, PulseReplaySlide.SUMMARY -> data.topSongs.firstOrNull()?.trackId
-            PulseReplaySlide.REST_OF_TOP_SONGS -> data.topSongs.getOrNull(1)?.trackId ?: data.topSongs.firstOrNull()?.trackId
-            PulseReplaySlide.TOP_ARTIST_REVEAL -> data.topSongs.firstOrNull()?.trackId
-            PulseReplaySlide.TOP_ARTISTS -> data.topSongs.getOrNull(2)?.trackId ?: data.topSongs.firstOrNull()?.trackId
-            PulseReplaySlide.TOP_ALBUMS -> data.topSongs.getOrNull(3)?.trackId ?: data.topSongs.firstOrNull()?.trackId
-            else -> data.topSongs.getOrNull(activeIndex % data.topSongs.size.coerceAtLeast(1))?.trackId
-        }
-        if (desiredTrackId.isNullOrBlank() || desiredTrackId == activeTrackId) return@LaunchedEffect
-        val videoId = YouTubeAudioStreamService.videoIdFromReference(desiredTrackId, "") ?: return@LaunchedEffect
+        if (isMuted || soundtrack == null || previewPlayer.currentMediaItem != null) return@LaunchedEffect
         try {
-            val stream = YouTubeAudioStreamService.resolve(videoId, AudioQuality.MEDIUM_96)
-            if (!isActive || isMuted) return@LaunchedEffect
-            activeTrackId = desiredTrackId
-            previewPlayer.setMediaItem(MediaItem.fromUri(stream.url))
+            val item = resolveReplayMediaItem(app, soundtrack) ?: return@LaunchedEffect
+            ensureActive()
+            if (isMuted || snapshot?.soundtrackFor(slides.getOrNull(activeIndex))?.id != soundtrack.id) return@LaunchedEffect
+            val startMs = if (soundtrack.durationMs in 1L..35_000L) 0L else 35_000L
+            previewPlayer.setMediaItem(item, startMs)
+            previewPlayer.playWhenReady = !isPaused
             previewPlayer.prepare()
-            previewPlayer.seekTo(35_000L)
-            previewPlayer.volume = 0.85f
-            if (!isPaused) previewPlayer.play()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -237,8 +253,7 @@ internal fun PulseReplayDialog(
         }
     }
 
-    val palette = currentPulsePalette()
-    val targetGradient = pulseReplayGradientFor(if (loading) null else currentSlide, palette)
+    val targetGradient = pulseReplayGradientFor(if (loading) null else currentSlide)
     val bgTop by animateColorAsState(targetGradient[0], tween(650), label = "replay_bg_top")
     val bgMid by animateColorAsState(targetGradient[1], tween(650), label = "replay_bg_mid")
     val bgBot by animateColorAsState(targetGradient[2], tween(650), label = "replay_bg_bot")
@@ -389,7 +404,7 @@ internal fun PulseReplayStory(
 
 @Composable
 private fun ReplayShareControl(sharing: Boolean, onShare: () -> Unit) {
-    val palette = currentPulsePalette()
+    val palette = TideglassPulsePalette
     val shareBrush = remember(palette) { palette.accentGradient(.28f) }
     Box(Modifier.size(44.dp).clip(CircleShape).background(shareBrush)
         .border(1.dp, palette.primaryHighlight.copy(alpha = .48f), CircleShape)
@@ -405,7 +420,7 @@ private fun ReplayShareControl(sharing: Boolean, onShare: () -> Unit) {
 
 @Composable
 private fun ReplayProgress(slideCount: Int, loading: Boolean, activeIndex: Int, progress: () -> Float) {
-    val palette = currentPulsePalette()
+    val palette = TideglassPulsePalette
     val progressBrush = remember(palette) { palette.accentGradient() }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         repeat(slideCount.coerceAtLeast(10)) { index ->
@@ -425,7 +440,7 @@ private fun ReplayProgress(slideCount: Int, loading: Boolean, activeIndex: Int, 
 
 @Composable
 private fun ReplayHeaderControls(muted: Boolean, onMute: () -> Unit, onClose: () -> Unit) {
-    val palette = currentPulsePalette()
+    val palette = TideglassPulsePalette
     IconButton(onClick = onMute, modifier = Modifier.size(44.dp).testTag("pulse_replay_mute")) {
         Icon(if (muted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
             if (muted) "Unmute replay audio" else "Mute replay audio", tint = palette.primaryHighlight, modifier = Modifier.size(22.dp))
@@ -484,7 +499,7 @@ private fun ReplaySlide(slide: PulseReplaySlide?, snapshot: PulseReplaySnapshot,
 
 @Composable
 private fun PulseReplayEmptyState(loadFailed: Boolean) {
-    val palette = currentPulsePalette()
+    val palette = TideglassPulsePalette
     Column(
         modifier = Modifier
             .fillMaxSize()

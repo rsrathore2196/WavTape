@@ -135,7 +135,7 @@ class ThemePaletteTest {
         }
     }
 
-    @Test fun everyPresetSuppliesItsPulseAccentsAndReadableReplayColors() {
+    @Test fun everyPresetSuppliesItsPulsePageAccents() {
         variants().forEach { preset ->
             val colors = resolveAppThemeColors(preset.isDark, preset.toCustomThemeState())
             val palette = resolvePulsePalette(colors)
@@ -149,16 +149,20 @@ class ThemePaletteTest {
                 assertEquals(colors.secondaryAccent, palette.accents.secondary)
                 assertEquals(colors.glassPalette, palette.pageGlow)
             }
-            PulseReplaySlide.entries.forEach { slide ->
-                pulseReplayGradientFor(slide, palette).forEach { background ->
-                    listOf(Color.White, palette.primaryHighlight, palette.secondaryHighlight).forEach { text ->
-                        assertTrue("$message: Replay foreground on $slide", contrast(text, background) >= 4.5f)
-                    }
+        }
+    }
+
+    @Test fun tideglassReplayColorsKeepEverySlideReadable() {
+        val palette = TideglassPulsePalette
+        PulseReplaySlide.entries.forEach { slide ->
+            pulseReplayGradientFor(slide).forEach { background ->
+                listOf(Color.White, palette.primaryHighlight, palette.secondaryHighlight).forEach { text ->
+                    assertTrue("Replay foreground on $slide", contrast(text, background) >= 4.5f)
                 }
             }
-            listOf(palette.primaryHighlight, palette.secondaryHighlight).forEach { background ->
-                assertTrue("$message: Replay pill foreground", contrast(palette.replayInk, background) >= 4.5f)
-            }
+        }
+        listOf(palette.primaryHighlight, palette.secondaryHighlight).forEach { background ->
+            assertTrue(contrast(palette.replayInk, background) >= 4.5f)
         }
     }
 

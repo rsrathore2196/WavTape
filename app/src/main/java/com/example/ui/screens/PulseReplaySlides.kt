@@ -79,8 +79,8 @@ internal enum class PulseReplaySlide {
 
 private val ReplayVisualAlignment = BiasAlignment(horizontalBias = 0f, verticalBias = -.24f)
 
-internal fun pulseReplayGradientFor(slide: PulseReplaySlide?, palette: PulsePalette = TideglassPulsePalette): List<Color> =
-    palette.replayColors(
+internal fun pulseReplayGradientFor(slide: PulseReplaySlide?): List<Color> =
+    TideglassPulsePalette.replayColors(
         when (slide) {
             null, PulseReplaySlide.COVER -> .14f
             PulseReplaySlide.MINUTES, PulseReplaySlide.TOP_GENRES -> .74f
@@ -354,7 +354,7 @@ internal fun MinutesReplaySlide(
     paused: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val palette = currentPulsePalette()
+    val palette = TideglassPulsePalette
     val target = snapshot.totalMinutes
     val countAnim = remember { Animatable(0f) }
     var burst by remember { mutableStateOf(false) }
@@ -463,7 +463,7 @@ internal fun BiggestDayReplaySlide(
     extraHeight: Dp,
     modifier: Modifier = Modifier
 ) {
-    val palette = currentPulsePalette()
+    val palette = TideglassPulsePalette
     val dateAnim = remember { Animatable(0f) }
     val gridAnim = remember { Animatable(0f) }
     val footerAnim = remember { Animatable(0f) }
@@ -623,7 +623,7 @@ internal fun PeakHourReplaySlide(
     isCompactHeight: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val palette = currentPulsePalette()
+    val palette = TideglassPulsePalette
     val sweep = remember { Animatable(0f) }
     val labelAlpha = remember { Animatable(0f) }
 
@@ -746,7 +746,7 @@ internal fun TopGenresReplaySlide(
     extraRowSpacing: Dp,
     modifier: Modifier = Modifier
 ) {
-    val palette = currentPulsePalette()
+    val palette = TideglassPulsePalette
     val mint = palette.secondaryHighlight
     Column(
         modifier = modifier
@@ -820,7 +820,7 @@ internal fun TopArtistRevealSlide(
     paused: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val palette = currentPulsePalette()
+    val palette = TideglassPulsePalette
     val winner = artists.firstOrNull() ?: return
     val countdownList = remember(artists) {
         artists.drop(1).reversed().mapIndexed { i, artist ->
@@ -948,7 +948,7 @@ internal fun TopArtistsListSlide(
     extraRowSpacing: Dp,
     modifier: Modifier = Modifier
 ) {
-    val palette = currentPulsePalette()
+    val palette = TideglassPulsePalette
     val rankAccent = palette.primaryHighlight
     Column(
         modifier = modifier
@@ -1030,7 +1030,7 @@ internal fun TopSongRevealSlide(
     paused: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val palette = currentPulsePalette()
+    val palette = TideglassPulsePalette
     var revealed by remember { mutableStateOf(false) }
     val wobble = remember { Animatable(0f) }
     val flip = remember { Animatable(0f) }
@@ -1165,7 +1165,7 @@ internal fun RestOfTopSongsSlide(
     extraRowSpacing: Dp,
     modifier: Modifier = Modifier
 ) {
-    val palette = currentPulsePalette()
+    val palette = TideglassPulsePalette
     val rest = songs.drop(1).take(4)
     Column(
         modifier = modifier
@@ -1255,7 +1255,7 @@ internal fun TopAlbumsSlide(
     extraRowSpacing: Dp,
     modifier: Modifier = Modifier
 ) {
-    val palette = currentPulsePalette()
+    val palette = TideglassPulsePalette
     val mint = palette.secondaryHighlight
     Column(
         modifier = modifier
@@ -1343,7 +1343,7 @@ internal fun ExploredCountsSlide(
     extraRowSpacing: Dp,
     modifier: Modifier = Modifier
 ) {
-    val palette = currentPulsePalette()
+    val palette = TideglassPulsePalette
     val songsAnim = remember { Animatable(0f) }
     val artistsAnim = remember { Animatable(0f) }
     val albumsAnim = remember { Animatable(0f) }
@@ -1448,7 +1448,7 @@ internal fun SummaryReplaySlide(
     extraHeight: Dp,
     modifier: Modifier = Modifier
 ) {
-    val palette = currentPulsePalette()
+    val palette = TideglassPulsePalette
     val headerAnim = remember { Animatable(0f) }
     val listsAnim = remember { Animatable(0f) }
     val footerAnim = remember { Animatable(0f) }
@@ -1511,7 +1511,7 @@ internal fun SummaryReplaySlide(
 @Composable
 private fun ReplaySummaryHero(month: String, artwork: String, artist: PulseReplayArtist?, song: PulseReplayTrack?,
     compact: Boolean, artworkSize: Dp, modifier: Modifier) {
-    val palette = currentPulsePalette()
+    val palette = TideglassPulsePalette
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 18.dp)) {
         ReplayArtworkThumb(artwork, artworkSize, circular = true,
@@ -1528,7 +1528,7 @@ private fun ReplaySummaryHero(month: String, artwork: String, artist: PulseRepla
 
 @Composable
 private fun ReplaySummaryRankings(title: String, names: List<String>, compact: Boolean, spacing: Dp, modifier: Modifier) {
-    val palette = currentPulsePalette()
+    val palette = TideglassPulsePalette
     Column(modifier, verticalArrangement = Arrangement.spacedBy(spacing)) {
         Text(title, color = Color.White.copy(alpha = .70f), fontSize = 13.sp, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
