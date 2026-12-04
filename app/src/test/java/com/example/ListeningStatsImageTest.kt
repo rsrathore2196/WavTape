@@ -206,6 +206,32 @@ class ListeningStatsImageTest {
         }
     }
 
+    @Test fun theSelectedThemeChangesOnlyTheExportedLogoAndWordmarkInBothModes() {
+        val summary = ListeningSummary(900_000, 10, emptyList(), emptyList())
+        val preset = com.example.data.local.ThemePresets.allPresets.first { it.name == "Golden Ember" }
+        val mark = checkNotNull(context.getDrawable(R.drawable.wavtape_lockup))
+        val bounds = ListeningStatsImage.brandLockupPixelBounds(mark.intrinsicWidth, mark.intrinsicHeight)
+        for (dark in listOf(false, true)) {
+            val colors = com.example.ui.theme.resolveAppThemeColors(dark, preset.toCustomThemeState())
+            val baseline = ListeningStatsImage.requestForMode(summary, ListeningPeriod.WEEKLY, dark)
+            val themed = ListeningStatsImage.requestForMode(summary, ListeningPeriod.WEEKLY, dark, colors)
+            assertNotNull(themed.brandGradient)
+            val before = ListeningStatsImage.render(context, baseline, "Maya")
+            val after = ListeningStatsImage.render(context, themed, "Maya")
+            try {
+                val changed = (bounds.top until bounds.bottom).sumOf { y ->
+                    (bounds.left until bounds.right).count { x -> before.getPixel(x, y) != after.getPixel(x, y) }
+                }
+                assertTrue("The theme must recolor the actual lockup in dark=$dark", changed > 1200)
+                for (y in listOf(20, bounds.bottom + 16, 500, before.height - 20)) {
+                    for (x in listOf(20, bounds.centerX(), before.width - 20)) {
+                        assertEquals(before.getPixel(x, y), after.getPixel(x, y))
+                    }
+                }
+            } finally { before.recycle(); after.recycle() }
+        }
+    }
+
     @Test fun creationProducesRealPngShareGrantsReadAccessAndSaveCopiesTheSameImage() = runBlocking {
         val request = ListeningStatsImageRequest(ListeningSummary(0, 0, emptyList(), emptyList()), ListeningPeriod.LIFETIME, Color.CYAN)
         val file = ListeningStatsImage.create(context, request, "Maya")

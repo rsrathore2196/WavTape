@@ -41,6 +41,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -78,6 +79,8 @@ import com.example.data.remote.YouTubeMusicApiService
 import com.example.data.repository.ListeningStatsRepository
 import com.example.playback.AudioQuality
 import com.example.service.YouTubeMediaDataSource
+import com.example.ui.theme.brandGradientMask
+import com.example.ui.theme.rememberBrandGradient
 import com.example.ui.util.ListeningStatsImage
 import com.example.ui.util.PulseReplayShareImage
 import kotlinx.coroutines.CancellationException
@@ -253,7 +256,7 @@ internal fun PulseReplayDialog(
         }
     }
 
-    val targetGradient = pulseReplayGradientFor(if (loading) null else currentSlide)
+    val targetGradient = pulseReplayGradientFor(if (loading) null else currentSlide, currentReplayPalette())
     val bgTop by animateColorAsState(targetGradient[0], tween(650), label = "replay_bg_top")
     val bgMid by animateColorAsState(targetGradient[1], tween(650), label = "replay_bg_mid")
     val bgBot by animateColorAsState(targetGradient[2], tween(650), label = "replay_bg_bot")
@@ -345,6 +348,11 @@ internal fun PulseReplayStory(
     onShare: (() -> Unit)?,
     modifier: Modifier = Modifier
 ) {
+    val palette = currentReplayPalette()
+    val logoSurface = remember(palette) {
+        (palette.replayColors(0f) + palette.replayColors(1f)).maxBy { it.luminance() }
+    }
+    val logoGradient = rememberBrandGradient(logoSurface)
     BoxWithConstraints(
         modifier.fillMaxSize().background(background).safeDrawingPadding().testTag("pulse_replay_dialog"),
         contentAlignment = Alignment.TopCenter
@@ -370,7 +378,7 @@ internal fun PulseReplayStory(
                         color = Color.White.copy(alpha = .92f), fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
                         maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                     Image(painterResource(R.drawable.wavtape_lockup), "WavTape", contentScale = ContentScale.Fit,
-                        modifier = Modifier.widthIn(max = 135.dp).height(20.dp))
+                        modifier = Modifier.widthIn(max = 135.dp).height(20.dp).brandGradientMask(logoGradient))
                     if (inlineControls) ReplayHeaderControls(muted, onMute, onClose)
                 }
                 if (inlineControls) ReplayProgress(slides.size, loading, activeIndex, progress)
@@ -404,7 +412,7 @@ internal fun PulseReplayStory(
 
 @Composable
 private fun ReplayShareControl(sharing: Boolean, onShare: () -> Unit) {
-    val palette = TideglassPulsePalette
+    val palette = currentReplayPalette()
     val shareBrush = remember(palette) { palette.accentGradient(.28f) }
     Box(Modifier.size(44.dp).clip(CircleShape).background(shareBrush)
         .border(1.dp, palette.primaryHighlight.copy(alpha = .48f), CircleShape)
@@ -420,7 +428,7 @@ private fun ReplayShareControl(sharing: Boolean, onShare: () -> Unit) {
 
 @Composable
 private fun ReplayProgress(slideCount: Int, loading: Boolean, activeIndex: Int, progress: () -> Float) {
-    val palette = TideglassPulsePalette
+    val palette = currentReplayPalette()
     val progressBrush = remember(palette) { palette.accentGradient() }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         repeat(slideCount.coerceAtLeast(10)) { index ->
@@ -440,7 +448,7 @@ private fun ReplayProgress(slideCount: Int, loading: Boolean, activeIndex: Int, 
 
 @Composable
 private fun ReplayHeaderControls(muted: Boolean, onMute: () -> Unit, onClose: () -> Unit) {
-    val palette = TideglassPulsePalette
+    val palette = currentReplayPalette()
     IconButton(onClick = onMute, modifier = Modifier.size(44.dp).testTag("pulse_replay_mute")) {
         Icon(if (muted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
             if (muted) "Unmute replay audio" else "Mute replay audio", tint = palette.primaryHighlight, modifier = Modifier.size(22.dp))
@@ -499,7 +507,7 @@ private fun ReplaySlide(slide: PulseReplaySlide?, snapshot: PulseReplaySnapshot,
 
 @Composable
 private fun PulseReplayEmptyState(loadFailed: Boolean) {
-    val palette = TideglassPulsePalette
+    val palette = currentReplayPalette()
     Column(
         modifier = Modifier
             .fillMaxSize()

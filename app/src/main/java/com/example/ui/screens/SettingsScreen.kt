@@ -90,6 +90,7 @@ import com.example.ui.screens.settings.SettingsCategory
 import com.example.ui.screens.settings.SettingsCategoryCardGroup
 import com.example.ui.screens.settings.ThemesAppUiPage
 import com.example.ui.theme.LocalAppColors
+import com.example.ui.theme.PresetGlassPalette
 import com.example.ui.theme.XtremeLightBlue
 import com.example.ui.theme.presetGlassGlow
 import com.example.util.AppHaptics
@@ -130,8 +131,9 @@ internal fun SettingsScreen(
     val themeColors = LocalAppColors.current
     val settingsColors = remember(themeColors) { LiquidGlass.settingsColors(themeColors) }
     val accentColor = settingsColors.primaryAccent
-    val glassPalette = settingsColors.glassPalette
-    val pageSurface = if (glassPalette != null) Color.Transparent else settingsColors.scaffoldBackground
+    val pageGlow = settingsColors.presetGradient?.let { PresetGlassPalette(it.start, it.end) }
+        ?: settingsColors.glassPalette
+    val pageSurface = if (pageGlow != null) Color.Transparent else settingsColors.scaffoldBackground
     val pageState = rememberSaveableStateHolder()
 
     var showEditProfileSheet by remember { mutableStateOf(false) }
@@ -182,7 +184,7 @@ internal fun SettingsScreen(
         modifier = modifier
             .fillMaxSize()
             .background(settingsColors.scaffoldBackground)
-            .then(glassPalette?.let { Modifier.presetGlassGlow(settingsColors.isDark, it) } ?: Modifier)
+            .then(pageGlow?.let { Modifier.presetGlassGlow(settingsColors.isDark, it) } ?: Modifier)
             .landscapeContentBounds(LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE, maxWidthDp = null)
             .statusBarsPadding()
             .testTag("settings_screen")

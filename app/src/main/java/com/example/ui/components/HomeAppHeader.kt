@@ -41,6 +41,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.theme.LocalAppColors
+import com.example.ui.theme.rememberBrandGradient
 import com.example.ui.util.landscapeSafeHorizontalPadding
 
 internal val TabHeaderBaseColor = Color(0xFF101013)
@@ -112,6 +113,7 @@ private fun GlassHeaderSurface(modifier: Modifier = Modifier, headerTag: String,
 @Composable
 private fun HomeHeaderContent(onOpenSettings: (() -> Unit)?, onOpenEcho: (() -> Unit)?) {
     val colors = LocalAppColors.current
+    val gradient = rememberBrandGradient(if (colors.isDark) TabHeaderBaseColor else TabHeaderLightBaseColor)
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     Row(
         Modifier
@@ -129,17 +131,15 @@ private fun HomeHeaderContent(onOpenSettings: (() -> Unit)?, onOpenEcho: (() -> 
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         AppDynamicLogo(Modifier.size(48.dp).testTag("home_header_logo"),
-            primaryAccent = tabHeaderAccentColor(colors.primaryAccent, colors.isDark),
-            secondaryAccent = tabHeaderAccentColor(colors.secondaryAccent, colors.isDark),
-            cutoutColor = if (colors.isDark) TabHeaderBaseColor else TabHeaderLightBaseColor, showGlow = false,
-            adaptForLightSurface = !colors.isDark)
+            showGlow = false, adaptForLightSurface = !colors.isDark, gradient = gradient)
         BoxWithConstraints(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
             val wordmarkWidth = minOf(100.dp, maxWidth)
             AppBrandWordmark(
                 modifier = Modifier
                     .width(wordmarkWidth)
                     .testTag("home_header_wordmark"),
-                adaptForLightSurface = !colors.isDark
+                adaptForLightSurface = !colors.isDark,
+                gradient = gradient
             )
         }
         if (onOpenEcho != null) {

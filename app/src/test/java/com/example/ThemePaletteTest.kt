@@ -18,6 +18,7 @@ import com.example.ui.screens.TideglassPulsePalette
 import com.example.ui.screens.pulseReplayGradientFor
 import com.example.ui.screens.pulseInsetColors
 import com.example.ui.screens.resolvePulsePalette
+import com.example.ui.screens.resolveReplayPalette
 import com.example.ui.util.playerAppearanceColors
 import org.junit.Assert.*
 import org.junit.Test
@@ -47,7 +48,9 @@ class ThemePaletteTest {
             assertEquals(tones, ThemePresets.tonalPalette(state))
             val colors = resolveAppThemeColors(preset.isDark, state)
             assertTrue(colors.neutralSurfaces)
-            assertEquals(tones.background, colors.scaffoldBackground)
+            val expectedCanvas = if (preset.isDark) Color.Black else tones.background
+            assertEquals(expectedCanvas, colors.scaffoldBackground)
+            if (preset.isDark) assertEquals(SolidColor(Color.Black), colors.screenBackground)
             assertEquals(tones.surfaceContainerHigh, colors.cardBackground)
             assertEquals(tones.surfaceContainerHighest, colors.cardBackgroundElevated)
             assertEquals(tones.surfaceContainerHighest, colors.inputBackground)
@@ -68,7 +71,7 @@ class ThemePaletteTest {
                 Triple("onTertiary", tones.onTertiary, scheme.onTertiary),
                 Triple("tertiaryContainer", tones.tertiaryContainer, scheme.tertiaryContainer),
                 Triple("onTertiaryContainer", tones.onTertiaryContainer, scheme.onTertiaryContainer),
-                Triple("background", tones.background, scheme.background),
+                Triple("background", expectedCanvas, scheme.background),
                 Triple("onBackground", tones.onBackground, scheme.onBackground),
                 Triple("surface", tones.surface, scheme.surface),
                 Triple("onSurface", tones.onSurface, scheme.onSurface),
@@ -174,21 +177,27 @@ class ThemePaletteTest {
         }
     }
 
-    @Test fun tideglassReplayColorsKeepEverySlideReadable() {
-        val palette = TideglassPulsePalette
-        PulseReplaySlide.entries.forEach { slide ->
-            pulseReplayGradientFor(slide).forEach { background ->
-                listOf(Color.White, palette.primaryHighlight, palette.secondaryHighlight).forEach { text ->
-                    assertTrue("Replay foreground on $slide", contrast(text, background) >= 4.5f)
+    @Test fun everyPresetUsesItsTwoToneGradientOnReadableReplaySlides() {
+        variants().forEach { preset ->
+            val colors = resolveAppThemeColors(preset.isDark, preset.toCustomThemeState())
+            val stops = checkNotNull(colors.presetGradient)
+            val palette = resolveReplayPalette(colors)
+            assertEquals(stops.start, palette.accents.primary)
+            assertEquals(stops.end, palette.accents.secondary)
+            PulseReplaySlide.entries.forEach { slide ->
+                pulseReplayGradientFor(slide, palette).forEach { background ->
+                    listOf(Color.White, palette.primaryHighlight, palette.secondaryHighlight).forEach { text ->
+                        assertTrue("${preset.name}: Replay foreground on $slide", contrast(text, background) >= 4.5f)
+                    }
                 }
             }
-        }
-        listOf(palette.primaryHighlight, palette.secondaryHighlight).forEach { background ->
-            assertTrue(contrast(palette.replayInk, background) >= 4.5f)
+            listOf(palette.primaryHighlight, palette.secondaryHighlight).forEach { background ->
+                assertTrue(contrast(palette.replayInk, background) >= 4.5f)
+            }
         }
     }
 
-    @Test fun customPulseUsesTheSelectedColorsAndDoesNotOverrideReplayStories() {
+    @Test fun customPulseAndReplayUseTheSelectedColors() {
         for (dark in listOf(false, true)) {
             val custom = ThemePresets.default(dark).toCustomThemeState().copy(
                 presetId = "", currentThemeName = "Custom",
@@ -203,6 +212,11 @@ class ThemePaletteTest {
             assertEquals(palette.accents, palette.pageGlow)
             assertEquals(2, colors.pulseInsetColors().distinct().size)
             assertEquals(TideglassPulsePalette, resolvePulsePalette(colors))
+            val replay = resolveReplayPalette(colors)
+            assertEquals(palette.accents, replay.accents)
+            val defaultReplay = resolveReplayPalette(resolveAppThemeColors(dark, ThemePresets.default(dark).toCustomThemeState()))
+            assertNotEquals(pulseReplayGradientFor(PulseReplaySlide.COVER, defaultReplay),
+                pulseReplayGradientFor(PulseReplaySlide.COVER, replay))
             for (highlight in listOf(palette.primaryHighlight, palette.secondaryHighlight)) {
                 assertTrue(contrast(highlight, palette.replayInk) >= 4.5f)
                 assertTrue(palette.replayColors(.12f).all { contrast(highlight, it) >= 4.5f })

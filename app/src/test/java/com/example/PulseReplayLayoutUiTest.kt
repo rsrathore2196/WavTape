@@ -27,6 +27,7 @@ import com.example.assistant.PulseReplaySnapshot
 import com.example.assistant.PulseReplayTrack
 import com.example.ui.screens.PulseReplaySlide
 import com.example.ui.screens.PulseReplayStory
+import com.example.ui.screens.currentReplayPalette
 import com.example.ui.screens.pulseReplayGradientFor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -228,7 +229,7 @@ class PulseReplayLayoutUiTest {
                 Box(Modifier.width(width.dp).height(height.dp)) {
                     PulseReplayStory(snapshot, listOf(slide), 0, { .6f }, loading = false,
                         paused = true, muted = true, sharing = false,
-                        background = Brush.verticalGradient(pulseReplayGradientFor(slide)),
+                        background = Brush.verticalGradient(pulseReplayGradientFor(slide, currentReplayPalette())),
                         onMute = {}, onClose = {}, onShare = onShare)
                 }
             }

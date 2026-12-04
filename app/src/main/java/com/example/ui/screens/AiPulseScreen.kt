@@ -71,10 +71,11 @@ import com.example.data.local.ListeningPeriod
 import com.example.data.model.MusicTrack
 import com.example.data.repository.ListeningSummary
 import com.example.ui.theme.LocalAppColors
+import com.example.ui.theme.brandGradientMask
+import com.example.ui.theme.rememberBrandGradient
 import com.example.ui.theme.LiquidGlass
 import com.example.ui.theme.bouncyClickable
 import com.example.ui.theme.liquidGlassCard
-import com.example.ui.theme.presetGlassGlow
 import com.example.ui.theme.tideglassInsetBrush
 import com.example.ui.util.rememberOptimizedImageRequest
 import java.time.LocalDate
@@ -119,12 +120,10 @@ internal fun AiPulseScreen(
     val colors = LocalAppColors.current
     val entrance = remember { MutableTransitionState(false).apply { targetState = true } }
     val accent = readablePulseAccent()
-    val glow = currentPulsePalette(applyCustomTheme = true).pageGlow
-    val pageGlow = if (glow != null) Modifier.presetGlassGlow(colors.isDark, glow) else Modifier
     Surface(Modifier.fillMaxSize().testTag("ai_pulse_page"), color = colors.scaffoldBackground) {
         AnimatedVisibility(visibleState = entrance,
             enter = fadeIn(tween(200)) + slideInVertically(tween(240)) { it / 34 }) {
-            BoxWithConstraints(Modifier.fillMaxSize().then(pageGlow).statusBarsPadding().navigationBarsPadding(),
+            BoxWithConstraints(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding(),
                 contentAlignment = Alignment.TopCenter) {
                 val dockHeight = with(LocalDensity.current) { (dockHeightPx?.value ?: 0).toDp() }
                 val bottomClearance = dockHeight.coerceIn(0.dp, maxHeight)
@@ -562,7 +561,7 @@ private fun PulseMark(size: Int) {
         .border(1.dp, accent.copy(alpha = .29f), CircleShape),
         contentAlignment = Alignment.Center) {
         Icon(if (size > 40) Icons.Rounded.AutoAwesome else Icons.Rounded.GraphicEq, null,
-            Modifier.size((size * .55f).dp), tint = accent)
+            Modifier.size((size * .55f).dp).brandGradientMask(rememberBrandGradient()), tint = Color.White)
     }
 }
 

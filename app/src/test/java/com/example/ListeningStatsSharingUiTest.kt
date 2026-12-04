@@ -113,10 +113,10 @@ class ListeningStatsSharingUiTest {
 
     @Test fun presetCardsAdaptSurfaceBrightnessAndAccentHueAcrossDarkAndLightThemes() {
         val cases = listOf(
-            "tideglass-light" to resolveAppThemeColors(false, com.example.data.local.ThemePresets.default(false).toCustomThemeState()),
-            "tideglass-dark" to resolveAppThemeColors(true, com.example.data.local.ThemePresets.default(true).toCustomThemeState()),
-            "petal-light" to resolveAppThemeColors(false, com.example.data.local.ThemePresets.CherryBlossom.toCustomThemeState()),
-            "night-ink-light" to resolveAppThemeColors(false, com.example.data.local.ThemePresets.MinimalIvory.toCustomThemeState())
+            "electric-ocean-light" to resolveAppThemeColors(false, com.example.data.local.ThemePresets.default(false).toCustomThemeState()),
+            "electric-ocean-dark" to resolveAppThemeColors(true, com.example.data.local.ThemePresets.default(true).toCustomThemeState()),
+            "neon-bloom-light" to resolveAppThemeColors(false, com.example.data.local.ThemePresets.CherryBlossom.toCustomThemeState()),
+            "obsidian-silver-light" to resolveAppThemeColors(false, com.example.data.local.ThemePresets.MinimalIvory.toCustomThemeState())
         )
         var palette by mutableStateOf(cases.first().second)
         compose.setContent { MaterialTheme {
@@ -135,17 +135,18 @@ class ListeningStatsSharingUiTest {
             val luminance = ColorUtils.calculateLuminance(base.toArgb())
             if (colors.isDark) assertTrue("$name should remain a rich dark card", luminance < 0.12)
             else assertTrue("$name should adapt to a luminous light card", luminance >= 0.55)
-            if (name == "tideglass-dark") {
+            if (name == "electric-ocean-dark") {
                 val page = ImageIO.read(file)
+                assertEquals(Color.Black.toArgb(), page.getRGB(2, page.height / 2))
                 for (label in listOf("Minutes Played", "Top Song", "Top Artist", "Songs Played")) {
                     val card = compose.onNodeWithTag("stats_card_$label").fetchSemanticsNode().boundsInRoot
                     val pixel = java.awt.Color(page.getRGB(
                         (card.left + card.width * .80f).toInt(), (card.top + card.height * .42f).toInt()))
-                    assertTrue("$label should have a blue-slate interior that complements the dark page",
-                        pixel.green - pixel.red >= 22 && pixel.blue - pixel.green >= 18)
+                    assertTrue("$label should retain its ocean tint on the black canvas",
+                        pixel.green > pixel.red && pixel.blue > pixel.red)
                 }
             }
-            if (name == "night-ink-light") {
+            if (name == "obsidian-silver-light") {
                 val rgb = base.toArgb()
                 val spread = maxOf(android.graphics.Color.red(rgb), android.graphics.Color.green(rgb), android.graphics.Color.blue(rgb)) -
                     minOf(android.graphics.Color.red(rgb), android.graphics.Color.green(rgb), android.graphics.Color.blue(rgb))

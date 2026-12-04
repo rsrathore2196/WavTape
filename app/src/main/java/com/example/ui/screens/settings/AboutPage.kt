@@ -74,6 +74,7 @@ import com.example.R
 import com.example.ui.components.AppBrandWordmark
 import com.example.ui.components.AppDynamicLogo
 import com.example.ui.theme.LocalAppColors
+import com.example.ui.theme.rememberBrandGradient
 import com.example.ui.theme.tideglassInsetBrush
 import com.example.ui.theme.LiquidGlass
 import com.example.ui.theme.liquidGlassCard
@@ -86,6 +87,7 @@ fun AboutPage(
     modifier: Modifier = Modifier
 ) {
     val appColors = LocalAppColors.current
+    val brandGradient = rememberBrandGradient(appColors.cardBackground)
     val cardBg = appColors.cardBackground
     val cardBorder = appColors.cardBorder
     val accentColor = appColors.primaryAccent
@@ -114,12 +116,10 @@ fun AboutPage(
                     modifier = Modifier
                         .size(88.dp)
                         .testTag("about_app_dynamic_logo"),
-                    primaryAccent = accentColor,
-                    secondaryAccent = appColors.secondaryAccent,
-                    cutoutColor = appColors.cardBackground,
                     contentDescriptionText = "WavTape Logo",
                     showGlow = false,
-                    adaptForLightSurface = !appColors.isDark
+                    adaptForLightSurface = !appColors.isDark,
+                    gradient = brandGradient
                 )
 
                 Spacer(modifier = Modifier.height(14.dp))
@@ -128,7 +128,8 @@ fun AboutPage(
                     modifier = Modifier
                         .height(34.dp)
                         .testTag("about_app_wordmark"),
-                    adaptForLightSurface = !appColors.isDark
+                    adaptForLightSurface = !appColors.isDark,
+                    gradient = brandGradient
                 )
 
                 Spacer(modifier = Modifier.height(8.dp))

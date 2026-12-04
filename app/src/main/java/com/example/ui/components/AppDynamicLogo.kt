@@ -20,6 +20,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.ui.theme.LocalAppColors
+import com.example.ui.theme.PresetAccentGradient
+import com.example.ui.theme.brandGradientMask
 
 internal const val WAVTAPE_WORDMARK_ASPECT_RATIO = 1231f / 270f
 
@@ -40,9 +42,9 @@ private val LightSurfaceShadowColorFilter = ColorFilter.tint(
     BlendMode.SrcIn
 )
 
-/** The supplied WavTape mark, with its original colors and transparent negative space. */
+/** The supplied WavTape mark with transparent negative space. */
 @Composable
-@Suppress("UNUSED_PARAMETER") // Retain the existing call-site API; brand artwork is never recolored.
+@Suppress("UNUSED_PARAMETER") // Retain the existing call-site API.
 fun AppDynamicLogo(
     modifier: Modifier = Modifier.size(42.dp),
     primaryAccent: Color = LocalAppColors.current.primaryAccent,
@@ -51,7 +53,8 @@ fun AppDynamicLogo(
     contentDescriptionText: String = "WavTape Logo",
     showGlow: Boolean = true,
     adaptForLightSurface: Boolean = false,
-    showLightSurfaceShadow: Boolean = true
+    showLightSurfaceShadow: Boolean = true,
+    gradient: PresetAccentGradient? = null
 ) {
     BoxWithConstraints(modifier.semantics { contentDescription = contentDescriptionText }) {
         // Small chrome avoids decoding the large onboarding/about asset.
@@ -69,19 +72,20 @@ fun AppDynamicLogo(
         Image(
             painter = painter,
             contentDescription = null,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().brandGradientMask(gradient),
             contentScale = ContentScale.Fit,
-            colorFilter = if (adaptForLightSurface) LightSurfaceBrandColorFilter else null
+            colorFilter = if (adaptForLightSurface && gradient == null) LightSurfaceBrandColorFilter else null
         )
     }
 }
 
-/** The supplied WavTape wordmark, with its original gradient colors and transparent background. */
+/** The supplied WavTape wordmark with transparent negative space. */
 @Composable
 fun AppBrandWordmark(
     modifier: Modifier = Modifier,
     contentDescriptionText: String = "WavTape",
-    adaptForLightSurface: Boolean = false
+    adaptForLightSurface: Boolean = false,
+    gradient: PresetAccentGradient? = null
 ) {
     val painter = painterResource(R.drawable.wavtape_wordmark)
     val sizedModifier = modifier.aspectRatio(WAVTAPE_WORDMARK_ASPECT_RATIO)
@@ -89,7 +93,7 @@ fun AppBrandWordmark(
         Image(
             painter = painter,
             contentDescription = contentDescriptionText,
-            modifier = sizedModifier,
+            modifier = sizedModifier.brandGradientMask(gradient),
             contentScale = ContentScale.Fit
         )
     } else {
@@ -104,9 +108,9 @@ fun AppBrandWordmark(
             Image(
                 painter = painter,
                 contentDescription = null,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().brandGradientMask(gradient),
                 contentScale = ContentScale.Fit,
-                colorFilter = LightSurfaceBrandColorFilter
+                colorFilter = if (gradient == null) LightSurfaceBrandColorFilter else null
             )
         }
     }

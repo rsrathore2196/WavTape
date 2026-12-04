@@ -52,6 +52,7 @@ import com.example.ui.theme.onAccentGradient
 import com.example.ui.theme.accentControlStops
 import com.example.ui.theme.animatedAccentBrush
 import com.example.ui.theme.LocalAppColors
+import com.example.ui.theme.rememberBrandGradient
 import com.example.ui.theme.LiquidGlass
 import com.example.ui.util.landscapeSafeHorizontalPadding
 import com.example.ui.util.rememberOptimizedImageRequest
@@ -107,7 +108,7 @@ fun ListeningStatsScreen(period: ListeningPeriod, onPeriod: (ListeningPeriod) ->
         }
     }, onArtist, listState, failure, { reloadRevision++ }, embedded, modifier,
         onShare = { snapshot, selectedPeriod ->
-            sharing = ListeningStatsImage.requestForMode(snapshot, selectedPeriod, isDark = colors.isDark)
+            sharing = ListeningStatsImage.requestForMode(snapshot, selectedPeriod, isDark = colors.isDark, themeColors = colors)
         }, onOpenPulse = onOpenPulse.takeIf { aiRevision != null })
     sharing?.let { request -> ListeningStatsShareDialog(request, onDismiss = { sharing = null }) }
 }
@@ -569,7 +570,8 @@ private fun StatCard(
                         maxLines = if (isLandscapeCard) 1 else 2, overflow = TextOverflow.Ellipsis)
                     Box(Modifier.size(if (compact) 22.dp else 28.dp).padding(3.dp)) {
                         AppDynamicLogo(Modifier.fillMaxSize().testTag("stats_logo_$label"),
-                            showGlow = false, adaptForLightSurface = lightCard, showLightSurfaceShadow = false)
+                            showGlow = false, adaptForLightSurface = lightCard, showLightSurfaceShadow = false,
+                            gradient = rememberBrandGradient(cardColor))
                     }
                 }
                 if (media) {

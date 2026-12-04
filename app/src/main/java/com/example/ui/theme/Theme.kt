@@ -70,8 +70,9 @@ fun resolveAppThemeColors(darkTheme: Boolean, custom: CustomThemeState, highCont
         effectiveCustom.canvasColorHex == "#000000" && effectiveCustom.cardColorHex == "#000000"
     } else (effectiveCustom.isAmoled || effectiveCustom.canvasColorHex == "#000000")
 
-    val scaffoldBg = if (isAmoled) {
-        Color(0xFF000000)
+    val blackCanvas = isDark && (isAmoled || neutralSurfaces)
+    val scaffoldBg = if (blackCanvas) {
+        Color.Black
     } else {
         parseColorSafe(effectiveCustom.canvasColorHex, if (isDark) Color(0xFF101014) else Color(0xFFFAFAFC))
     }
@@ -136,10 +137,10 @@ fun resolveAppThemeColors(darkTheme: Boolean, custom: CustomThemeState, highCont
         Color(0xFF64748B)
     ), minimumTextContrast)
 
-    val bgGradientColors = if (isAmoled) {
-        listOf(Color(0xFF000000), Color(0xFF000000))
+    val screenBackground = if (blackCanvas) {
+        androidx.compose.ui.graphics.SolidColor(Color.Black)
     } else {
-        effectiveCustom.bgGradientColorsHex.mapNotNull { hex ->
+        val gradientColors = effectiveCustom.bgGradientColorsHex.mapNotNull { hex ->
             try {
                 Color(android.graphics.Color.parseColor(hex.trim()))
             } catch (_: Exception) {
@@ -149,6 +150,7 @@ fun resolveAppThemeColors(darkTheme: Boolean, custom: CustomThemeState, highCont
             if (isDark) listOf(Color(0xFF121218), Color(0xFF0A0A0E), Color(0xFF050508))
             else listOf(Color(0xFFFFFFFF), Color(0xFFF8FAFC), Color(0xFFF1F5F9))
         }
+        Brush.verticalGradient(gradientColors)
     }
 
     val cardElevated = if (tones != null) tones.surfaceContainerHighest else if (neutralSurfaces) {
@@ -179,7 +181,7 @@ fun resolveAppThemeColors(darkTheme: Boolean, custom: CustomThemeState, highCont
     return AppThemeColors(
         isDark = isDark,
         isAmoled = isAmoled,
-        screenBackground = Brush.verticalGradient(bgGradientColors),
+        screenBackground = screenBackground,
         scaffoldBackground = scaffoldBg,
         cardBackground = cardBg,
         cardBackgroundElevated = cardElevated,

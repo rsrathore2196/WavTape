@@ -24,6 +24,9 @@ import com.example.data.repository.ArtistPhotoRepository
 import com.example.data.repository.ListeningSummary
 import com.example.performance.AppDispatchers
 import com.example.ui.screens.listeningTime
+import com.example.ui.theme.AppThemeColors
+import com.example.ui.theme.PresetAccentGradient
+import com.example.ui.theme.brandGradient
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -37,7 +40,8 @@ internal data class ListeningStatsImageRequest(
     val summary: ListeningSummary,
     val period: ListeningPeriod,
     val accent: Int,
-    val surface: Int = ListeningStatsImage.DARK_POSTER_SURFACE
+    val surface: Int = ListeningStatsImage.DARK_POSTER_SURFACE,
+    val brandGradient: PresetAccentGradient? = null
 )
 
 internal data class ListeningStatsPosterText(val subtitle: String, val value: String, val unit: String, val totals: String)
@@ -61,7 +65,7 @@ internal object ListeningStatsImage {
     private const val LIGHT_PRIMARY_TEXT = 0xFF0F172A.toInt()
     private const val LIGHT_SECONDARY_TEXT = 0xFF233149.toInt()
 
-    /** Exported listening stats always use Tideglass colors, adapting only between dark and light mode. */
+    /** Tideglass canvas and typography accents for the two poster appearances. */
     internal fun tideglassPalette(isDark: Boolean): Pair<Int, Int> {
         val tideglass = com.example.data.local.MaterialThemePresets.fixedTideglassRoles(isDark)
         val surface = if (isDark) DARK_POSTER_SURFACE
@@ -72,10 +76,12 @@ internal object ListeningStatsImage {
     internal fun requestForMode(
         summary: ListeningSummary,
         period: ListeningPeriod,
-        isDark: Boolean
+        isDark: Boolean,
+        themeColors: AppThemeColors? = null
     ): ListeningStatsImageRequest {
         val (accent, surface) = tideglassPalette(isDark)
-        return ListeningStatsImageRequest(summary, period, accent, surface)
+        val brandGradient = themeColors?.brandGradient(androidx.compose.ui.graphics.Color(statsPosterContrastSurface(isDark)))
+        return ListeningStatsImageRequest(summary, period, accent, surface, brandGradient)
     }
 
     suspend fun create(context: Context, request: ListeningStatsImageRequest, name: String): File = withContext(AppDispatchers.Io) {
@@ -217,7 +223,7 @@ internal object ListeningStatsImage {
             canvas.label("Listening Stats", 46f, 132f, 36f, 370f, primaryText, bold = true)
             canvas.label(text.subtitle, 47f, 167f, 20f, 380f, secondaryText)
             canvas.label(request.period.label.uppercase(Locale.getDefault()), 47f, 202f, 13f, 380f, accent, tracking = .15f)
-            drawBrandLockup(canvas, context, lightPoster)
+            drawBrandLockup(canvas, context, lightPoster, request.brandGradient)
             val number = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
                 textSize = 104f; typeface = bold
                 shader = LinearGradient(
@@ -280,9 +286,7 @@ internal object ListeningStatsImage {
         return Rect(dstLeftPx, dstTopPx, dstLeftPx + bmpW, dstTopPx + bmpH)
     }
 
-    private fun drawBrandLockup(canvas: Canvas, context: Context, lightPoster: Boolean) {
-        // Draw the supplied transparent WavTape logo+wordmark lockup at top-right,
-        // adapting contrast for light surfaces while preserving its cyan/blue identity.
+    private fun drawBrandLockup(canvas: Canvas, context: Context, lightPoster: Boolean, gradient: PresetAccentGradient?) {
         val lockup = context.getDrawable(R.drawable.wavtape_lockup) ?: return
         val px = brandLockupPixelBounds(lockup.intrinsicWidth, lockup.intrinsicHeight)
         val dst = RectF(px.left / 1.5f, px.top / 1.5f, px.right / 1.5f, px.bottom / 1.5f)
@@ -302,9 +306,20 @@ internal object ListeningStatsImage {
             canvas.drawBitmap(rendered, null, RectF(dst.left, dst.top + 1.5f, dst.right, dst.bottom + 1.5f), shadowPaint)
 
             val brandPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-                if (lightPoster) colorFilter = lightLockupColorFilter
+                if (lightPoster && gradient == null) colorFilter = lightLockupColorFilter
             }
-            canvas.drawBitmap(rendered, null, dst, brandPaint)
+            if (gradient == null) {
+                canvas.drawBitmap(rendered, null, dst, brandPaint)
+            } else {
+                val layer = canvas.saveLayer(dst, null)
+                canvas.drawBitmap(rendered, null, dst, brandPaint)
+                val extent = (dst.width() + dst.height()) / 2f
+                brandPaint.shader = LinearGradient(dst.left, dst.top, dst.left + extent, dst.top + extent,
+                    gradient.start.toArgb(), gradient.end.toArgb(), Shader.TileMode.CLAMP)
+                brandPaint.xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
+                canvas.drawRect(dst, brandPaint)
+                canvas.restoreToCount(layer)
+            }
         } finally {
             rendered.recycle()
         }

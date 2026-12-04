@@ -74,6 +74,32 @@ internal fun currentPulsePalette(applyCustomTheme: Boolean = false): PulsePalett
     return remember(colors, applyCustomTheme) { resolvePulsePalette(colors, applyCustomTheme) }
 }
 
+internal fun resolveReplayPalette(colors: AppThemeColors): PulsePalette {
+    val accents = colors.presetGradient?.let { PresetGlassPalette(it.start, it.end) }
+        ?: resolvePulsePalette(colors, applyCustomTheme = true).accents
+    val blend = if (colors.isDark) .16f else .60f
+    val palette = PulsePalette(
+        accents = accents,
+        primaryHighlight = lerp(accents.primary, Color.White, blend),
+        secondaryHighlight = lerp(accents.secondary, Color.White, blend),
+        replayInk = lerp(Color.Black, accents.primary, .08f),
+        pageGlow = null
+    )
+    // Every slide mixes between these two ends of the dark story gradient.
+    val backgrounds = palette.replayColors(0f) + palette.replayColors(1f) + palette.replayInk
+    val minimum = if (colors.highContrastTypography) 7f else 4.5f
+    return palette.copy(
+        primaryHighlight = LiquidGlass.contrastColor(palette.primaryHighlight, backgrounds, minimum),
+        secondaryHighlight = LiquidGlass.contrastColor(palette.secondaryHighlight, backgrounds, minimum)
+    )
+}
+
+@Composable
+internal fun currentReplayPalette(): PulsePalette {
+    val colors = LocalAppColors.current
+    return remember(colors) { resolveReplayPalette(colors) }
+}
+
 internal fun AppThemeColors.pulseInset(): Color = when {
     glassPalette != null -> lerp(cardBackgroundElevated, glassPalette.primary, if (isDark) .11f else .08f)
     else -> cardBackgroundElevated
