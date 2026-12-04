@@ -41,10 +41,10 @@ internal class AiLyricsTranslation(private val store: ConnectionStore) {
     val available get() = store.state.value.assistant.available
 
     suspend fun translate(lines: List<String>, languageTag: String, sourceTag: String?): List<String>? =
-        store.withAiTool(65_000L) { connection ->
+        store.withAiTool(2 * GeminiTask.LYRICS.deadlineMs + 2_000L) { connection ->
             translateAiLyrics(lines, languageTag, sourceTag) { input, schema ->
                 GeminiAssistant.structured(connection, TRANSLATION_INSTRUCTION, input, schema,
-                    tokens = 8_192, lyricsTranslation = true)
+                    task = GeminiTask.LYRICS)
             }
         }
 }

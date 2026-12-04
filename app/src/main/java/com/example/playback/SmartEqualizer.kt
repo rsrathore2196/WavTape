@@ -6,6 +6,7 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.SystemClock
 import com.example.assistant.GeminiAssistant
+import com.example.assistant.GeminiTask
 import com.example.assistant.aiToolAvailability
 import com.example.assistant.assistantSearchTerm
 import com.example.assistant.jsonObject
@@ -337,7 +338,7 @@ internal class SmartEqualizer(context: Context, scope: CoroutineScope, playback:
         if (attempts.get(key)?.let { now - it < 5 * 60_000L } == true) return null
         attempts.put(key, now)
         return withContext(AppDispatchers.Io) {
-            store.withAiTool(14_000L) { connection ->
+            store.withAiTool(GeminiTask.ADAPTIVE_SOUND.deadlineMs + 1_000L) { connection ->
                 if (connection.revision != revision) return@withAiTool null
                 val input = hints.json().put("signal_summary", analysis?.strategyHints() ?: JSONObject.NULL)
                 val schema = SmartEqProfile.schema()
@@ -351,7 +352,7 @@ internal class SmartEqualizer(context: Context, scope: CoroutineScope, playback:
                         "(full scale adds 30 percent) and must be zero for mono or surround. Preserve headroom and vocal " +
                         "intelligibility, and keep settings neutral when uncertain. Provide one sentence under 180 " +
                         "characters explaining the proposed tonal adjustment without claiming to have heard a recording.",
-                    input, schema, 1_536)
+                    input, schema, GeminiTask.ADAPTIVE_SOUND)
                 AdaptiveStrategy.decode(output)
             }
         }

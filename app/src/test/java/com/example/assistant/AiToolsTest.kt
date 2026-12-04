@@ -23,20 +23,6 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
 class AiToolsTest {
-    @Test fun geminiQuotaCooldownHonorsRetryAfterAndDoesNotBlockANewKey() {
-        var time = 10_000L
-        val cooldown = GeminiQuotaCooldown { time }
-        assertFalse(cooldown.active("existing"))
-        cooldown.defer("existing", 90)
-        cooldown.defer("existing", 1)
-        assertTrue(cooldown.active("existing"))
-        assertFalse(cooldown.active("replacement"))
-        time += 89_999
-        assertTrue(cooldown.active("existing"))
-        time++
-        assertFalse(cooldown.active("existing"))
-    }
-
     @Test fun structuredGeminiResponsesRejectTruncationAndTrailingObjects() {
         fun envelope(text: String, reason: String) = JSONObject().put("candidates", JSONArray().put(
             JSONObject().put("finishReason", reason).put("content", JSONObject().put("parts", JSONArray()

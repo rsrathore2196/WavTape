@@ -107,7 +107,7 @@ internal object AiPulse {
             insightSlot.withLock {
                 if (store.state.value.assistant.let { !it.available || it.revision != identity }) return@withLock PulseResult.Unavailable
                 if (!refresh) insights.get(key)?.let { return@withLock PulseResult.Ready(it) }
-                val value = store.withAiTool(15_000L) { connection ->
+                val value = store.withAiTool(GeminiTask.PULSE.deadlineMs + 1_000L) { connection ->
                     if (connection.revision != identity) return@withAiTool null
                     val answer = GeminiAssistant.structured(connection,
                         "Write concise music listening insights in response_language. Use only supplied listening facts. " +
@@ -119,7 +119,7 @@ internal object AiPulse {
                             "Use brief, plain text without markdown. Limit headline to 90 characters, summary to 250, " +
                             "identity and evolution to 180 each. Use empty text for an unsupported section.",
                         input, jsonObject("headline" to jsonString(), "summary" to jsonString(),
-                            "identity" to jsonString(), "evolution" to jsonString()), 1_536)
+                            "identity" to jsonString(), "evolution" to jsonString()), GeminiTask.PULSE)
                     decodePulseInsight(answer, facts.evolution != null, facts.identity != PulseIdentity.DEVELOPING)
                 }
                 ensureActive()
@@ -152,7 +152,7 @@ internal object AiPulse {
             if (initial.size >= target) return@withLock PulseResult.Ready(initial.take(target))
             val avoid = if (refresh) previouslyShown.map(PulseSuggestion::track) + avoided else avoided
             val new = fillPulseDiscovery(initial, avoid, target, ::eligible) { excluded, checked ->
-                store.withAiTool(30_000L) { connection ->
+                store.withAiTool(GeminiTask.PULSE.deadlineMs + 17_000L) { connection ->
                     if (connection.revision != identity) return@withAiTool null
                     val input = taste.input(mode, preferences, language, excluded)
                         .put("avoid_already_checked", JSONArray(checked.map(CatalogueQuery::json)))
@@ -166,7 +166,7 @@ internal object AiPulse {
                             "160 characters. Do not guess personal attributes or claim chart position, popularity or listening activity. " +
                             "Leave the list empty if there are no valid suggestions.",
                         input, jsonObject("recordings" to jsonArray(jsonObject("song_name" to jsonString(),
-                            "artist_name" to jsonString(), "why" to jsonString()), 12)), 3_072)
+                            "artist_name" to jsonString(), "why" to jsonString()), 12)), GeminiTask.PULSE)
                     val candidates = decodePulseCandidates(response).filterNot { it.query in checked }
                     val matches = AssistantCatalogue.pulseRecommendations(candidates.map { it.query }, preferences.region,
                         preferences.catalogueLanguage, searchBudgetMs = 16_000L)

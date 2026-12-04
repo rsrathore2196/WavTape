@@ -313,7 +313,8 @@ class MusicRepository private constructor(
                 ids.mapNotNull { indexed[it]?.toMusicTrack() }
             }
             if (recent.isEmpty() && personal.identity() == "|") return@withTimeoutOrNull emptyList()
-            personal.home(profile, base, recent, emptyList()) { familiar = it.quickPicks }.quickPicks
+            // The media browser can use verified AI picks already cached by Home.
+            personal.home(profile, base, recent, emptyList(), fetchAi = false) { familiar = it.quickPicks }.quickPicks
         }.orEmpty()
         return result.ifEmpty { familiar }.ifEmpty { base }.take(limit)
     }

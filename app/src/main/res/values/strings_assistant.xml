@@ -8,6 +8,7 @@
     <string name="assistant_replace">Replace key</string>
     <string name="assistant_remove">Remove key</string>
     <string name="assistant_connected">Connected</string>
+    <string name="assistant_connected_model">Connected · %1$s</string>
     <string name="assistant_not_connected">Not Connected</string>
     <string name="assistant_adult">I am 18 or older and can use Gemini API in my region.</string>
     <string name="assistant_user_agreement">User Agreement</string>

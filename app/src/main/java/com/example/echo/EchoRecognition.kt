@@ -2,6 +2,7 @@ package com.example.echo
 
 import com.example.assistant.CatalogueQuery
 import com.example.assistant.GeminiAssistant
+import com.example.assistant.GeminiTask
 import com.example.assistant.assistantSearchTerm
 import com.example.assistant.decodeCatalogueQuery
 import com.example.assistant.jsonArray
@@ -104,7 +105,7 @@ internal object EchoRecognition {
                 or language if unknown. Return at most four plausible public recordings.
             """.trimIndent(), JSONObject().put("likely_melody", clip.likelyMelody).put("noisy", clip.noisy)
                 .put("sustained_pitch_changes", clip.melodyChanges).putOpt("rough_pulse_bpm", clip.pulseBpm), schema,
-                tokens = 850, minimalThinking = true, wav = clip.wav)
+                task = GeminiTask.ECHO, wav = clip.wav)
             decodeEchoCandidates(response)
         }
 

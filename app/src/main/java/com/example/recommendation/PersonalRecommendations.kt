@@ -74,7 +74,7 @@ internal class PersonalRecommendations private constructor(context: Context) {
         homeCache.get(homeKey(identity(), profile))?.takeIf { it.current() }?.value?.quickPicks.orEmpty()
 
     suspend fun home(profile: UserProfile, native: List<MusicTrack>, recent: List<MusicTrack>, favorites: List<MusicTrack>,
-        force: Boolean = false, liveTrack: MusicTrack? = null,
+        force: Boolean = false, liveTrack: MusicTrack? = null, fetchAi: Boolean = true,
         onFamiliar: (PersonalHomePicks) -> Unit = {}): PersonalHomePicks = withContext(AppDispatchers.Io) {
         val key = identity()
         val region = HomeCacheIdentity.region(profile)
@@ -88,7 +88,7 @@ internal class PersonalRecommendations private constructor(context: Context) {
                     .filterNot { it.id in skips }, native.mapTo(hashSetOf(), MusicTrack::id))
             val familiar = assemblePersonalHome(rankedNative, emptyList(), rankedNative).copy(aiBackfill = rankedNative)
             onFamiliar(familiar)
-            val shelves = ai.home(preferences, seed)
+            val shelves = ai.home(preferences, seed, fetchMissing = fetchAi)
             if (identity() != key || AppLanguage.catalogTag != language) return@withContext PersonalHomePicks(emptyList(), emptyList())
             val ranked = HomeRecommendationPolicy.originals(shelves.flatMap(AiShelf::tracks))
             if (ranked.isEmpty()) return@withContext familiar

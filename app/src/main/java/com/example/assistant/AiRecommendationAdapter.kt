@@ -235,7 +235,7 @@ internal class AiRecommendationAdapter(context: Context, private val store: Conn
                 taste.putHints(this)
             }
 
-    suspend fun home(preferences: AssistantMusicPreferences, seed: MusicTrack?): List<AiShelf> {
+    suspend fun home(preferences: AssistantMusicPreferences, seed: MusicTrack?, fetchMissing: Boolean): List<AiShelf> {
         val connection = store.state.value.assistant
         if (!isCurrent(connection)) return emptyList()
         return recover(connection) {
@@ -247,11 +247,11 @@ internal class AiRecommendationAdapter(context: Context, private val store: Conn
             }
             val cached = withoutSkips(homeCache.read(key))
             if (cached.isNotEmpty() && cached.all { it.tracks.size >= AI_HOME_SHELF_SIZE } && isCurrent(connection)) return@recover cached
-            if (GeminiAssistant.isCoolingDown(connection) || !homeSlot.tryLock()) return@recover cached
+            if (!fetchMissing || GeminiAssistant.isCoolingDown(connection) || !homeSlot.tryLock()) return@recover cached
             try {
                 val now = SystemClock.elapsedRealtime()
                 if (lastHomeAttempt?.let { it.first == key && now - it.second < 60_000 } == true) return@recover cached
-                val timeout = 25_000L
+                val timeout = GeminiTask.RECOMMENDATION.deadlineMs + 19_000L
                 val fresh = currentRequest(connection, timeout) {
                     val result = GeminiAssistant.structured(connection,
                         "Design two distinct themed music shelves. Give each a short title and $AI_HOME_QUERY_COUNT exact " +
@@ -259,7 +259,7 @@ internal class AiRecommendationAdapter(context: Context, private val store: Conn
                             "including their catalogue titles. Reflect the preferred music languages when provided.",
                         recommendationInput(taste, seed, preferences),
                         jsonObject("shelves" to jsonArray(jsonObject("title" to jsonString(),
-                            "tracks" to jsonArray(catalogueQuerySchema(), AI_HOME_QUERY_COUNT)), 2)), 3_072)
+                            "tracks" to jsonArray(catalogueQuerySchema(), AI_HOME_QUERY_COUNT)), 2)))
                     val plans = decodeAiShelfPlans(result.optJSONArray("shelves"))
                     val budget = (now + timeout - SystemClock.elapsedRealtime() - 7_000L).coerceIn(0L, 12_000L)
                     val matches = AssistantCatalogue.homeRecommendations(plans.map(AiShelfPlan::queries),
@@ -290,6 +290,9 @@ internal class AiRecommendationAdapter(context: Context, private val store: Conn
                 }.orEmpty()
                 lastHomeAttempt = key to SystemClock.elapsedRealtime()
                 fresh.ifEmpty { cached }
+            } catch (failure: AssistantApiException) {
+                lastHomeAttempt = key to SystemClock.elapsedRealtime()
+                throw failure
             } finally { homeSlot.unlock() }
         }
     }
@@ -311,14 +314,14 @@ internal class AiRecommendationAdapter(context: Context, private val store: Conn
             try {
                 radioCache.put(key, AiRadioResult(now, previous?.tracks.orEmpty()))
                 val fresh = recover(connection) {
-                    val timeout = 8_500L
+                    val timeout = GeminiTask.QUICK_RECOMMENDATION.deadlineMs + 7_500L
                     currentRequest(connection, timeout) {
                         val count = (limit + 3).coerceIn(4, 12)
                         val response = GeminiAssistant.structured(connection,
                             "Recommend up to $count distinct real public tracks in next-play order. Return exact titles " +
                                 "and their performing artists. Reflect the preferred music languages when provided and omit the reference recording.",
                             recommendationInput(taste, seed, preferences),
-                            jsonObject("tracks" to jsonArray(catalogueQuerySchema(), count)), 2_048)
+                            jsonObject("tracks" to jsonArray(catalogueQuerySchema(), count)), GeminiTask.QUICK_RECOMMENDATION)
                         AssistantCatalogue.recommendations(decodeCatalogueQueries(response.optJSONArray("tracks"), count),
                             preferences.region, preferences.catalogueLanguage,
                             searchBudgetMs = aiCatalogueBudget(now + timeout - SystemClock.elapsedRealtime()))
@@ -347,13 +350,13 @@ internal class AiRecommendationAdapter(context: Context, private val store: Conn
             val ready = newMoodRadioRecordings(warm + recent, emptyList(), skips).take(8)
             if (!isCurrent(connection)) return@recover emptyList()
             if (ready.isNotEmpty() || GeminiAssistant.isCoolingDown(connection)) return@recover ready
-            val track = currentRequest(connection, 12_000L) {
+            val track = currentRequest(connection, GeminiTask.QUICK_RECOMMENDATION.deadlineMs + 8_000L) {
                 val input = moodRadioInput(taste = taste?.second ?: AiListeningTaste(emptyList(), emptyList(), emptySet()),
                     mood = mood, preferences = preferences, queued = emptyList())
                 val result = GeminiAssistant.structured(connection,
                     "Pick three well-known original songs that clearly fit this exact mood and preferred languages. " +
                         "Give exact recording titles and performing artists that can be found in the music catalogue.",
-                    input, jsonObject("tracks" to jsonArray(catalogueQuerySchema(), 3)), 1_024)
+                    input, jsonObject("tracks" to jsonArray(catalogueQuerySchema(), 3)), GeminiTask.QUICK_RECOMMENDATION)
                 DiscoveryRequestCoordinator.withPriority(MutableStateFlow(true), awaitFrameQuiet = false) {
                     AssistantCatalogue.firstRecommendation(decodeCatalogueQueries(result.optJSONArray("tracks"), 3),
                         preferences.region, preferences.catalogueLanguage, eligible = { it.id !in skips })
@@ -440,16 +443,14 @@ internal class AiRecommendationAdapter(context: Context, private val store: Conn
                             .take(3).map(::publicRecording)))
                 })).also(preferences::putHints)
                 val answer = DiscoveryRequestCoordinator.network(timeoutMillis = null) {
-                    withTimeoutOrNull(15_000L) {
-                        GeminiAssistant.structured(connection,
-                            "Choose five widely available original songs per mood, each from a different release with an album cover. " +
-                                "Match the mood closely, avoid the existing picks and their albums, use the preferred music languages where suitable, " +
-                                "and return the exact mood ID with recording titles and performing artists.",
-                            input, jsonObject("starters" to jsonArray(jsonObject("mood_id" to jsonString(),
-                                "tracks" to jsonArray(catalogueQuerySchema(), 5)), moods.size)), 4_096, minimalThinking = true)
-                    }
+                    GeminiAssistant.structured(connection,
+                        "Choose five widely available original songs per mood, each from a different release with an album cover. " +
+                            "Match the mood closely, avoid the existing picks and their albums, use the preferred music languages where suitable, " +
+                            "and return the exact mood ID with recording titles and performing artists.",
+                        input, jsonObject("starters" to jsonArray(jsonObject("mood_id" to jsonString(),
+                            "tracks" to jsonArray(catalogueQuerySchema(), 5)), moods.size)))
                 }
-                val rows = answer?.optJSONArray("starters") ?: return@untilDisconnected emptyList()
+                val rows = answer.optJSONArray("starters") ?: return@untilDisconnected emptyList()
                 (0 until minOf(rows.length(), moods.size)).mapNotNull { index ->
                     val row = rows.optJSONObject(index) ?: return@mapNotNull null
                     val mood = MoodRadio.fromId(row.optString("mood_id"))?.takeIf(moods::contains) ?: return@mapNotNull null
@@ -477,7 +478,7 @@ internal class AiRecommendationAdapter(context: Context, private val store: Conn
                 }
 
                 val fresh = recover(connection) {
-                    val timeout = 19_000L
+                    val timeout = GeminiTask.RECOMMENDATION.deadlineMs + 7_500L
                     currentRequest(connection, timeout) {
                         val count = (limit - available.size + 5).coerceIn(6, 12)
                         val response = GeminiAssistant.structured(connection,
@@ -486,7 +487,7 @@ internal class AiRecommendationAdapter(context: Context, private val store: Conn
                                 "Prefer the requested music languages when suitable. Exclude recordings already in the station. " +
                                 "Choose standalone original recordings. Return exact recording titles and performing artists in playback order.",
                             moodRadioInput(mood, preferences, taste, queued + available),
-                            jsonObject("tracks" to jsonArray(catalogueQuerySchema(), count)), 2_048)
+                            jsonObject("tracks" to jsonArray(catalogueQuerySchema(), count)))
                         AssistantCatalogue.recommendations(decodeCatalogueQueries(response.optJSONArray("tracks"), count),
                             preferences.region, preferences.catalogueLanguage,
                             searchBudgetMs = aiCatalogueBudget(now + timeout - SystemClock.elapsedRealtime()))

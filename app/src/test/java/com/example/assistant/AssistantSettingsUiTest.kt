@@ -38,6 +38,17 @@ class AssistantSettingsUiTest {
         assertEquals(mapOf("User Agreement" to "${base}user-agreement.md", "Privacy Policy" to "${base}privacy-policy.md"), documents)
     }
 
+    @Test fun connectionShowsTheServingModelOnlyForItsOwnRevision() {
+        val store = ConnectionStore.get(ApplicationProvider.getApplicationContext<Application>())
+        val connection = AssistantConnection("key", "serving-model-test", enabled = true, verified = true)
+        compose.setContent { MaterialTheme { WavTapeAiSettings(store, connection, ready = true) } }
+        GeminiAssistant.recordModel("other-revision", "gemini-3.8-flash-001")
+        compose.onNodeWithTag("assistant_connection_status", useUnmergedTree = true).assertTextEquals("Connected")
+        GeminiAssistant.recordModel(connection.revision, "gemini-4-hydrogen-001")
+        compose.onNodeWithTag("assistant_connection_status", useUnmergedTree = true)
+            .assertTextEquals("Connected · gemini-4-hydrogen-001")
+    }
+
     @Test fun recommendationSetupKeepsConnectionStatusAndEnableSwitch() {
         val context = ApplicationProvider.getApplicationContext<Application>()
         val store = ConnectionStore.get(context)

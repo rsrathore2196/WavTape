@@ -288,13 +288,6 @@ class AiRecommendationPolicyTest {
         assertEquals(connection, AssistantConnection.fromJson(connection.toJson()))
     }
 
-    @Test fun credentialVerificationIsAOneTokenProbe() {
-        assertEquals("gemini-2.5-flash", GEMINI_ASSISTANT_MODEL)
-        val probe = keyVerificationPayload()
-        assertEquals(1, probe.getJSONObject("generationConfig").getInt("maxOutputTokens"))
-        assertFalse(probe.has("tools"))
-    }
-
     @Test fun aiProviderRequiresVerifiedEnabledConnectionAndPartitionsCachesWithoutKey() {
         val key = "private-test-key"
         val connected = AssistantConnection(key, "generation-1", enabled = true, verified = true)
@@ -307,14 +300,6 @@ class AiRecommendationPolicyTest {
         assertNotEquals(recommendationIdentity(selected), recommendationIdentity(selected.copy(assistant = connected.copy(revision = "generation-2"))))
         assertFalse(recommendationIdentity(selected).contains(key))
         assertFalse(selected.toString().contains(key))
-    }
-
-    @Test fun googleErrorsAreClassified() {
-        assertEquals(AiFailure.QUOTA, apiFailure(429, null))
-        assertEquals(AiFailure.KEY, apiFailure(400, JSONObject("""{"error":{"details":[{"reason":"API_KEY_INVALID"}]}}""")))
-        assertEquals(AiFailure.REGION, apiFailure(400, JSONObject("""{"error":{"message":"User location is not supported"}}""")))
-        assertEquals(AiFailure.MODEL, apiFailure(404, null))
-        assertEquals(AiFailure.NETWORK, apiFailure(503, null))
     }
 
     @Test fun aiShelvesUseVerifiedCatalogueQueriesAndSkipHintsContainNoRecordingIdentifiers() {

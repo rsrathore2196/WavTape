@@ -119,7 +119,7 @@
 
 ### 🤖 WavTape AI
 
-Connect your own Google AI Studio API key under **Accounts & Connections → Configure WavTape Ai** to enable Gemini-powered features.
+Connect your own Google AI Studio API key under **Accounts & Connections → Configure WavTape Ai** to enable Gemini 4 Hydrogen with Gemini 3.8 Flash and Gemini 3.5 Flash-Lite as fallbacks. [WavTape AI guide](docs/wavtape-ai.md)
 
 - **AI Recommendations.** Choose WavTape AI as your recommendation provider to personalize Home shelves, radio, and autoplay. Suggestions are checked against the music catalogue.
 - **Mood Radio.** Pick a mood on Home to start a station that keeps queuing tracks for that mood. This shelf appears when WavTape AI is your selected recommendation provider.

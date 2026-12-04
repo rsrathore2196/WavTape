@@ -44,6 +44,8 @@ internal fun WavTapeAiSettings(store: ConnectionStore, state: AssistantConnectio
     val colors = LocalAppColors.current
     val service = ConnectionService.WavTapeAi
     val scope = rememberCoroutineScope()
+    val servingModels by GeminiAssistant.servingModels.collectAsState()
+    val servingModel = servingModels[state.revision].takeIf { state.connected }
     var open by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var failure by remember { mutableStateOf<AiFailure?>(null) }
@@ -67,8 +69,11 @@ internal fun WavTapeAiSettings(store: ConnectionStore, state: AssistantConnectio
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Box(Modifier.weight(1f)) {
                 Surface(shape = RoundedCornerShape(50), color = Color(0xFF142033)) {
-                    Text(stringResource(if (state.connected) R.string.assistant_connected else R.string.assistant_not_connected),
-                        color = if (state.connected) Color(0xFF22C55E) else Color.White,
+                    Text(when {
+                        servingModel != null -> stringResource(R.string.assistant_connected_model, servingModel)
+                        state.connected -> stringResource(R.string.assistant_connected)
+                        else -> stringResource(R.string.assistant_not_connected)
+                    }, color = if (state.connected) Color(0xFF22C55E) else Color.White,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp).testTag("assistant_connection_status"),
                         style = MaterialTheme.typography.labelMedium)
                 }
@@ -119,11 +124,13 @@ internal fun WavTapeAiSettings(store: ConnectionStore, state: AssistantConnectio
                         onClick = {
                             val provided = key.trim()
                             update {
-                                GeminiAssistant.validate(provided)
+                                val model = GeminiAssistant.validate(provided)
+                                val revision = UUID.randomUUID().toString()
                                 store.change { current ->
-                                    current.copy(assistant = current.assistant.copy(key = provided, revision = UUID.randomUUID().toString(),
+                                    current.copy(assistant = current.assistant.copy(key = provided, revision = revision,
                                         verified = true, enabled = if (current.assistant.connected) current.assistant.enabled else true))
                                 }
+                                GeminiAssistant.recordModel(revision, model)
                                 PersonalRecommendations.get(context).clearAssistantRecommendations()
                                 key = ""
                                 open = false

@@ -225,15 +225,11 @@ internal class EchoSession(
             mutable.update { it.copy(phase = EchoPhase.Identifying, notice = R.string.echo_identifying) }
             try {
                 val candidates = try {
-                    withTimeoutOrNull(30_000L) { EchoRecognition.candidates(connection, clip) }
+                    EchoRecognition.candidates(connection, clip)
                 } finally {
                     clip.wav.fill(0)
                 }
                 if (!isCurrent()) return@launch
-                if (candidates == null) {
-                    retry(R.string.echo_network)
-                    return@launch
-                }
                 val matches = withTimeoutOrNull(18_000L) { EchoRecognition.resolve(candidates) }.orEmpty()
                 if (!isCurrent()) return@launch
                 if (matches.isEmpty()) retry(if (clip.noisy) R.string.echo_noise else R.string.echo_no_match)
