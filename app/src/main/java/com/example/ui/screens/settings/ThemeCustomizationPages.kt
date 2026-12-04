@@ -1,5 +1,6 @@
 package com.example.ui.screens.settings
 
+import androidx.compose.ui.graphics.SolidColor
 import android.graphics.Color as AndroidColor
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -104,7 +105,7 @@ fun ThemePresetsPage(state: CustomThemeState, onApplyPreset: (AppThemePreset) ->
                 val card = preview.cardBackground
                 val foreground = preview.textPrimary
                 Column(Modifier.fillMaxWidth().liquidGlassCard(colors, shape = RoundedCornerShape(20.dp))
-                    .border(if (selected) 2.dp else 1.dp, if (selected) colors.primaryAccent else colors.cardBorder,
+                    .border(if (selected) 2.dp else 1.dp, if (selected) colors.accentBrush(alpha = 0.95f) else SolidColor(colors.cardBorder),
                         RoundedCornerShape(20.dp)).clickable { onApplyPreset(preset) }.padding(12.dp)
                     .testTag("theme_tile_${preset.id}")) {
                     Box(Modifier.fillMaxWidth().height(138.dp).clip(RoundedCornerShape(14.dp)).background(canvas)
@@ -357,8 +358,8 @@ private fun PaletteOptions(icon: androidx.compose.ui.graphics.vector.ImageVector
                 val value = remember(option.hex) { color(option.hex) }
                 val selected = selectedHex.equals(option.hex, true)
                 Column(Modifier.width(62.dp).clip(RoundedCornerShape(14.dp))
-                    .background(if (selected) colors.primaryAccent.copy(alpha = 0.10f) else Color.Transparent)
-                    .border(1.dp, if (selected) colors.primaryAccent else colors.cardBorder, RoundedCornerShape(14.dp))
+                    .background(if (selected) colors.accentBrush(alpha = 0.10f) else SolidColor(Color.Transparent))
+                    .border(1.dp, if (selected) colors.accentBrush(alpha = 0.95f) else SolidColor(colors.cardBorder), RoundedCornerShape(14.dp))
                     .semantics { contentDescription = option.name + if (selected) ", selected" else "" }
                     .clickable { onSelect(option) }.padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Box(Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).background(value)

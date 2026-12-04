@@ -45,6 +45,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -59,7 +61,10 @@ import com.example.R
 import com.example.data.local.AppLanguage
 import com.example.performance.AppDispatchers
 import com.example.ui.theme.LocalAppColors
+import com.example.ui.theme.accentBrush
 import com.example.ui.theme.bouncyClickable
+import com.example.ui.theme.brandGradientMask
+import com.example.ui.theme.rememberBrandGradient
 import com.example.ui.theme.liquidGlassCard
 import java.util.Locale
 import kotlinx.coroutines.withContext
@@ -154,7 +159,7 @@ internal fun AppLanguageSetting() {
 private fun LanguageRow(tag: String, label: String, subtitle: String?, selected: Boolean, onSelect: (String) -> Unit) {
     val colors = LocalAppColors.current
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-        .background(if (selected) colors.primaryAccent.copy(alpha = .14f) else colors.cardBackgroundElevated)
+        .background(if (selected) colors.accentBrush(alpha = .14f) else SolidColor(colors.cardBackgroundElevated))
         .selectable(selected = selected, role = Role.RadioButton, onClick = { onSelect(tag) })
         .padding(14.dp).testTag("app_language_${tag.ifEmpty { "system" }}"),
         verticalAlignment = Alignment.CenterVertically) {
@@ -168,7 +173,8 @@ private fun LanguageRow(tag: String, label: String, subtitle: String?, selected:
             Text(label, color = colors.textPrimary, fontWeight = FontWeight.SemiBold)
             if (subtitle != null) Text(subtitle, color = colors.textSecondary, style = MaterialTheme.typography.bodySmall)
         }
-        if (selected) Icon(Icons.Default.Check, null, tint = colors.primaryAccent, modifier = Modifier.size(20.dp))
+        if (selected) Icon(Icons.Default.Check, null, tint = Color.White,
+            modifier = Modifier.size(20.dp).brandGradientMask(rememberBrandGradient()))
     }
 }
 

@@ -1,5 +1,10 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.background
+import com.example.ui.theme.AccentButton
+import com.example.ui.theme.AccentRadioButton
+import com.example.ui.theme.accentBrush
+import com.example.ui.theme.brandGradient
 import android.content.res.Configuration
 import android.graphics.drawable.ColorDrawable
 import android.view.WindowManager
@@ -52,6 +57,8 @@ internal fun LyricsTranslationLanguagePopup(
     LaunchedEffect(locale) {
         options = withContext(AppDispatchers.CpuBounded) { LyricsTranslationLanguages.options(locale) }
     }
+    val panelColor = appColors.scaffoldBackground
+    val accent = remember(appColors, panelColor) { appColors.brandGradient(panelColor) }
     val filtered = remember(options, query) { options.filter { it.matches(query) } }
     Dialog(onDismissRequest = onDismissRequest,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
@@ -71,19 +78,22 @@ internal fun LyricsTranslationLanguagePopup(
 
             @Composable
             fun LanguageOptionRow(option: LyricsTranslationLanguages.Option, rowModifier: Modifier = Modifier) {
-                Surface(onClick = { selected = option.tag }, shape = RoundedCornerShape(16.dp),
-                    color = if (selected == option.tag) appColors.primaryAccent.copy(alpha = 0.12f) else Color.Transparent,
+                val checked = selected == option.tag
+                val shape = RoundedCornerShape(16.dp)
+                Surface(onClick = { selected = option.tag }, shape = shape,
+                    color = Color.Transparent,
                     modifier = rowModifier.padding(vertical = if (wideLandscape) 2.dp else 3.dp)
+                        .then(if (checked) Modifier.background(appColors.accentBrush(alpha = 0.12f), shape) else Modifier)
                         .testTag("lyrics_language_option_${option.tag}")) {
                     Row(Modifier.padding(horizontal = if (wideLandscape) 10.dp else 12.dp, vertical = if (wideLandscape) 8.dp else 10.dp),
                         verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(selected == option.tag, onClick = null, colors = RadioButtonDefaults.colors(
-                            selectedColor = appColors.primaryAccent, unselectedColor = appColors.textMuted))
+                        AccentRadioButton(checked, onClick = null, colors = appColors, surface = panelColor)
                         Spacer(Modifier.width(if (wideLandscape) 8.dp else 12.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(option.name, fontSize = if (wideLandscape) 13.5.sp else 14.sp, color = if (selected == option.tag)
-                                appColors.primaryAccent else appColors.textPrimary,
-                                fontWeight = if (selected == option.tag) FontWeight.Bold else FontWeight.Medium,
+                            Text(option.name, fontSize = if (wideLandscape) 13.5.sp else 14.sp,
+                                color = if (checked) Color.Unspecified else appColors.textPrimary,
+                                style = if (checked) LocalTextStyle.current.copy(brush = accent.brush()) else LocalTextStyle.current,
+                                fontWeight = if (checked) FontWeight.Bold else FontWeight.Medium,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
                             if (option.nativeName != option.name) Text(option.nativeName, fontSize = 11.sp, color = appColors.textMuted,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -98,8 +108,9 @@ internal fun LyricsTranslationLanguagePopup(
                     .padding(inset).heightIn(max = (maxHeight - inset * 2).coerceAtLeast(0.dp))
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
                 shape = RoundedCornerShape(26.dp),
-                color = if (appColors.isAmoled) Color(0xFF141414) else appColors.cardBackground,
-                border = BorderStroke(1.2.dp, appColors.cardBorder.copy(alpha = if (appColors.isDark) 0.5f else 0.7f)),
+                color = panelColor,
+                tonalElevation = 0.dp,
+                border = BorderStroke(1.2.dp, appColors.accentBrush(alpha = 0.44f)),
                 shadowElevation = 20.dp
             ) {
                 Column(Modifier.padding(if (landscape) 14.dp else inset)) {
@@ -116,12 +127,11 @@ internal fun LyricsTranslationLanguagePopup(
                                 placeholder = { Text("Search language") }, leadingIcon = { Icon(Icons.Default.Search, null) },
                                 shape = RoundedCornerShape(14.dp), colors = OutlinedTextFieldDefaults.colors(
                                     focusedTextColor = appColors.textPrimary, unfocusedTextColor = appColors.textPrimary,
-                                    focusedBorderColor = appColors.primaryAccent, unfocusedBorderColor = appColors.cardBorder,
-                                    cursorColor = appColors.primaryAccent),
+                                    focusedBorderColor = accent.start, unfocusedBorderColor = appColors.cardBorder,
+                                    cursorColor = accent.start),
                                 modifier = Modifier.weight(1f).testTag("lyrics_language_search"))
-                            com.example.ui.theme.AccentButton(onClick = { onSelectLanguage(selected); onDismissRequest() },
+                            AccentButton(onClick = { onSelectLanguage(selected); onDismissRequest() },
                                 shape = RoundedCornerShape(14.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = appColors.primaryAccent, contentColor = appColors.onPrimaryAccent),
                                 modifier = Modifier.heightIn(min = 48.dp).testTag("lyrics_language_submit")) {
                                 Text("Submit", fontWeight = FontWeight.SemiBold)
                             }
@@ -151,8 +161,8 @@ internal fun LyricsTranslationLanguagePopup(
                             placeholder = { Text("Search language") }, leadingIcon = { Icon(Icons.Default.Search, null) },
                             shape = RoundedCornerShape(16.dp), colors = OutlinedTextFieldDefaults.colors(
                                 focusedTextColor = appColors.textPrimary, unfocusedTextColor = appColors.textPrimary,
-                                focusedBorderColor = appColors.primaryAccent, unfocusedBorderColor = appColors.cardBorder,
-                                cursorColor = appColors.primaryAccent),
+                                focusedBorderColor = accent.start, unfocusedBorderColor = appColors.cardBorder,
+                                cursorColor = accent.start),
                             modifier = Modifier.fillMaxWidth().testTag("lyrics_language_search"))
                         Spacer(Modifier.height(8.dp))
                         LazyColumn(Modifier.fillMaxWidth().heightIn(max = 320.dp).weight(1f, fill = false)
@@ -165,9 +175,8 @@ internal fun LyricsTranslationLanguagePopup(
                             }
                         }
                         HorizontalDivider(Modifier.padding(vertical = if (compact) 8.dp else 12.dp), color = appColors.dividerColor)
-                        com.example.ui.theme.AccentButton(onClick = { onSelectLanguage(selected); onDismissRequest() },
+                        AccentButton(onClick = { onSelectLanguage(selected); onDismissRequest() },
                             shape = RoundedCornerShape(16.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = appColors.primaryAccent, contentColor = appColors.onPrimaryAccent),
                             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("lyrics_language_submit")) {
                             Text("Submit", fontWeight = FontWeight.SemiBold)
                         }

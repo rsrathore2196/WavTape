@@ -12,8 +12,10 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import com.example.data.model.*
 import com.example.ui.components.LocalDynamicGlassEnabled
@@ -22,6 +24,7 @@ import com.example.ui.screens.SectionCardLayout
 import com.example.ui.screens.HomeShelfTrackRow
 import com.example.ui.theme.DarkAppColors
 import com.example.ui.theme.LocalAppColors
+import com.example.ui.theme.brandGradient
 import com.example.ui.util.LocalArtworkRequestsActive
 import com.example.ui.viewmodel.SectionState
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
@@ -71,6 +74,19 @@ class NativeHomeRowsUiTest {
         }
         compose.onNodeWithText(fullTitle).assertIsDisplayed()
         compose.onNodeWithText(tracks[1].title).assertIsDisplayed()
+    }
+
+    @Test fun playingTrackTitleUsesTheThemeGradient() {
+        content(NativeShelfKind.STANDARD)
+        fun layout(title: String): TextLayoutResult {
+            val results = mutableListOf<TextLayoutResult>()
+            compose.onNodeWithText(title, useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
+            return results.single()
+        }
+        assertEquals(DarkAppColors.brandGradient(DarkAppColors.scaffoldBackground).brush(),
+            layout(tracks[1].title).layoutInput.style.brush)
+        assertNull(layout(fullTitle).layoutInput.style.brush)
     }
 
     @OptIn(ExperimentalRoborazziApi::class)

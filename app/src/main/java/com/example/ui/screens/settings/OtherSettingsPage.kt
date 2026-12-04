@@ -1,5 +1,13 @@
 package com.example.ui.screens.settings
 
+import androidx.compose.material3.LocalTextStyle
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import com.example.ui.theme.PresetAccentGradient
+import com.example.ui.theme.brandGradient
+import com.example.ui.theme.brandGradientMask
+import com.example.ui.theme.brandAccent
+import com.example.ui.theme.accentBrush
+import com.example.ui.theme.clearGlassSurfaces
 import com.example.R
 import com.example.ui.components.AppSlider
 
@@ -143,6 +151,8 @@ fun OtherSettingsPage(
     val cardBg = appColors.cardBackground
     val cardBorder = appColors.cardBorder
     val accentColor = appColors.primaryAccent
+    val labelAccent = remember(appColors) { appColors.brandGradient(appColors.clearGlassSurfaces()) }
+    val labelStyle = LocalTextStyle.current.copy(brush = labelAccent.brush())
     val dividerColor = appColors.dividerColor
     val isAccentWhite = accentColor == Color.White || (appColors.isAmoled && accentColor == Color.White) || ((0.299 * accentColor.red + 0.587 * accentColor.green + 0.114 * accentColor.blue) > 0.70f)
     val pillActiveTextColor = contrastingContentColor(if (isAccentWhite) Color.White else accentColor)
@@ -297,6 +307,8 @@ fun OtherSettingsPage(
                                     .selectable(selected = selected, role = Role.RadioButton, onClick = {
                                         OtherSettingsPreferences.setPerformanceRefreshRate(context, rate)
                                     })
+                                    .then(if (selected) Modifier.border(1.2.dp, appColors.accentBrush(alpha = .85f), chipShape)
+                                        else Modifier)
                                     .testTag("refresh_rate_$rate"),
                                 shape = chipShape,
                                 selected = selected
@@ -310,7 +322,8 @@ fun OtherSettingsPage(
                                         text = "$rate Hz",
                                         fontSize = 12.5.sp,
                                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (selected) accentColor else appColors.textPrimary,
+                                        color = if (selected) Color.Unspecified else appColors.textPrimary,
+                                        style = if (selected) labelStyle else LocalTextStyle.current,
                                         maxLines = 1,
                                         softWrap = false
                                     )
@@ -384,7 +397,7 @@ fun OtherSettingsPage(
                                 text = cacheStats.formattedTotal,
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.ExtraBold,
-                                color = accentColor
+                                style = labelStyle
                             )
                         }
 
@@ -406,16 +419,22 @@ fun OtherSettingsPage(
                         // Usage quota bar
                         val usagePercent = cacheStats.usagePercentage
                         val quotaBarTrackColor = if (appColors.isAmoled) Color(0xFF3E4048) else if (appColors.isDark) Color(0xFF34363E) else appColors.cardBorder
-                        androidx.compose.material3.LinearProgressIndicator(
-                            progress = { usagePercent },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(6.dp)
-                                .clip(RoundedCornerShape(3.dp)),
-                            color = if (usagePercent >= SmartCacheManager.SMART_OPTIMIZE_PERCENT / 100f)
-                                Color(0xFFEF4444) else accentColor,
-                            trackColor = quotaBarTrackColor
-                        )
+                        val aboveLimit = usagePercent >= SmartCacheManager.SMART_OPTIMIZE_PERCENT / 100f
+                        Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp))) {
+                            androidx.compose.material3.LinearProgressIndicator(
+                                progress = { usagePercent }, modifier = Modifier.matchParentSize(),
+                                color = if (aboveLimit) Color(0xFFEF4444) else Color.Transparent,
+                                trackColor = quotaBarTrackColor
+                            )
+                            if (!aboveLimit) {
+                                androidx.compose.material3.LinearProgressIndicator(
+                                    progress = { usagePercent },
+                                    modifier = Modifier.matchParentSize().clearAndSetSemantics { }
+                                        .brandGradientMask(appColors.brandAccent),
+                                    color = Color.White, trackColor = Color.Transparent
+                                )
+                            }
+                        }
 
                         Spacer(modifier = Modifier.height(6.dp))
 
@@ -562,7 +581,7 @@ fun OtherSettingsPage(
                         enabled = lyricsSettings.textSizeSp > 18) {
                         Icon(Icons.Default.Remove, contentDescription = "Decrease lyrics text size", tint = appColors.textPrimary)
                     }
-                    Text("${lyricsSettings.textSizeSp} sp", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = accentColor)
+                    Text("${lyricsSettings.textSizeSp} sp", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, style = labelStyle)
                     IconButton(onClick = { OtherSettingsPreferences.setLyricsTextSize(context, lyricsSettings.textSizeSp + 2) },
                         enabled = lyricsSettings.textSizeSp < 44) {
                         Icon(Icons.Default.Add, contentDescription = "Increase lyrics text size", tint = appColors.textPrimary)
@@ -1008,6 +1027,8 @@ private fun CacheActionButtons(
 ) {
     val optimizeLabel = "Smart Optimize"
     val optimizingLabel = "Optimizing..."
+    val colors = LocalAppColors.current
+    val gradient = remember(colors) { colors.brandGradient(colors.clearGlassSurfaces()) }
     val clearLabel = stringResource(R.string.settings_clear_cache)
     val labelStyle = MaterialTheme.typography.labelLarge.copy(fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
     val textMeasurer = rememberTextMeasurer()
@@ -1035,6 +1056,7 @@ private fun CacheActionButtons(
             icon = Icons.Default.AutoAwesome,
             color = accentColor,
             isBusy = isOptimizing,
+            gradient = gradient,
             onClick = onOptimize,
             modifier = buttonModifier.testTag("button_smart_optimize"),
             labelStyle = labelStyle
@@ -1058,24 +1080,26 @@ private fun CacheActionButton(
     onClick: () -> Unit,
     modifier: Modifier,
     labelStyle: TextStyle,
-    isBusy: Boolean = false
+    isBusy: Boolean = false,
+    gradient: PresetAccentGradient? = null
 ) {
     OutlinedButton(
         onClick = onClick,
         enabled = !isBusy,
         shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(1.dp, color.copy(alpha = 0.6f)),
+        border = gradient?.let { BorderStroke(1.dp, it.brush(alpha = .65f)) } ?: BorderStroke(1.dp, color.copy(alpha = .6f)),
         colors = ButtonDefaults.outlinedButtonColors(contentColor = color),
         contentPadding = PaddingValues(horizontal = CacheActionHorizontalPadding, vertical = CacheActionVerticalPadding),
         modifier = modifier
     ) {
         if (isBusy) {
-            CircularProgressIndicator(Modifier.size(CacheActionIconSize), strokeWidth = 2.dp, color = color)
+            CircularProgressIndicator(Modifier.size(CacheActionIconSize), strokeWidth = 2.dp, color = gradient?.start ?: color)
         } else {
-            Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(CacheActionIconSize))
+            Icon(icon, contentDescription = null, tint = if (gradient == null) color else Color.White,
+                modifier = Modifier.size(CacheActionIconSize).brandGradientMask(gradient))
         }
         Spacer(Modifier.width(CacheActionIconSpacing))
-        Text(label, style = labelStyle, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+        Text(label, style = gradient?.let { labelStyle.copy(brush = it.brush()) } ?: labelStyle, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -1083,6 +1107,7 @@ private fun CacheActionButton(
 @Composable
 internal fun CacheQuotaSlider(quotaBytes: Long, onQuotaSelected: (Long) -> Unit) {
     val colors = LocalAppColors.current
+    val accent = remember(colors) { colors.brandGradient(colors.clearGlassSurfaces()) }
     val megabyte = 1024L * 1024L
     var selection by remember(quotaBytes) {
         androidx.compose.runtime.mutableFloatStateOf((SmartCacheManager.normalizeQuota(quotaBytes) / megabyte).toFloat())
@@ -1094,7 +1119,7 @@ internal fun CacheQuotaSlider(quotaBytes: Long, onQuotaSelected: (Long) -> Unit)
                 Text("Recently played audio & artwork", fontSize = 11.sp, color = colors.textMuted,
                     modifier = Modifier.weight(1f).padding(end = 8.dp))
                 Text(SmartCacheManager.formatBytes(selection.toLong() * megabyte),
-                    color = colors.primaryAccent, fontWeight = FontWeight.Bold, fontSize = 15.sp,
+                    style = LocalTextStyle.current.copy(brush = accent.brush()), fontWeight = FontWeight.Bold, fontSize = 15.sp,
                     modifier = Modifier.testTag("cache_limit_value"))
             }
             AppSlider(
@@ -1102,7 +1127,7 @@ internal fun CacheQuotaSlider(quotaBytes: Long, onQuotaSelected: (Long) -> Unit)
                 onValueChange = { selection = it },
                 onValueChangeFinished = { onQuotaSelected(SmartCacheManager.normalizeQuota(selection.toLong() * megabyte)) },
                 valueRange = 512f..8192f,
-                accent = colors.primaryAccent,
+                gradient = accent,
                 modifier = Modifier.fillMaxWidth().testTag("slider_cache_quota"))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text("512 MB", color = colors.textMuted, fontSize = 10.sp)

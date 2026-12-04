@@ -45,8 +45,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -69,6 +69,7 @@ import com.example.ui.theme.contrastingContentColor
 import com.example.ui.theme.accentBrush
 import com.example.ui.theme.activePresetGradient
 import com.example.ui.theme.brandGradient
+import com.example.ui.theme.rememberBrandGradient
 import com.example.ui.theme.onAccentIconGradient
 import com.example.ui.theme.onAccentGradient
 
@@ -348,13 +349,13 @@ private fun ThemesAppUiOverview(
                     .padding(horizontal = 16.dp, vertical = 14.dp)
                     .testTag("appearance_font_style_button")
             ) {
-                SettingsIconFrame {
+                SettingsIconFrame(fillBrush = appColors.accentBrush(iconOnly = true)) {
                     Text(
                         text = "Aa",
                         fontFamily = appFontStyle.fontFamily,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
-                        color = accentColor,
+                        color = appColors.onAccentIconGradient,
                         maxLines = 1
                     )
                 }
@@ -376,7 +377,9 @@ private fun ThemesAppUiOverview(
                         fontFamily = appFontStyle.fontFamily,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = accentColor,
+                        style = LocalTextStyle.current.copy(
+                            brush = rememberBrandGradient(appColors.cardBackground).brush()
+                        ),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.testTag("appearance_font_style_current")
@@ -587,12 +590,12 @@ private fun ThemesAppUiOverview(
                                 .weight(1f)
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(
-                                    if (isSelected) appColors.primaryAccent.copy(alpha = if (appColors.isDark) 0.30f else 0.18f)
-                                    else appColors.cardBackgroundElevated
+                                    if (isSelected) appColors.accentBrush(alpha = if (appColors.isDark) 0.30f else 0.18f)
+                                    else SolidColor(appColors.cardBackgroundElevated)
                                 )
                                 .border(
                                     1.dp,
-                                    if (isSelected) appColors.primaryAccent else appColors.cardBorder,
+                                    if (isSelected) appColors.accentBrush() else SolidColor(appColors.cardBorder),
                                     RoundedCornerShape(10.dp)
                                 )
                                 .bouncyClickable(onClick = { onSelectLiquidGlassProfile(setting) })
@@ -603,7 +606,10 @@ private fun ThemesAppUiOverview(
                                 text = label,
                                 fontSize = 11.sp,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                color = if (isSelected) appColors.primaryAccent else appColors.textPrimary
+                                color = if (isSelected) Color.Unspecified else appColors.textPrimary,
+                                style = if (isSelected) LocalTextStyle.current.copy(
+                                    brush = rememberBrandGradient(appColors.cardBackground).brush()
+                                ) else LocalTextStyle.current
                             )
                         }
                     }
@@ -670,7 +676,12 @@ private fun ThemeModeOptionCard(
     val outline = LiquidGlass.contrastColor(if (isSelected) accentColor else appColors.cardBorder,
         listOf(glassBackground.compositeOver(appColors.cardBackground), appColors.cardBackground),
         if (isSelected) 3f else 1.5f)
-    val borderBrush = remember(outline) { Brush.linearGradient(listOf(outline, outline)) }
+    val borderBrush = if (isSelected) {
+        remember(appColors, glassBackground) {
+            appColors.brandGradient(listOf(glassBackground.compositeOver(appColors.cardBackground), appColors.cardBackground))
+                .brush()
+        }
+    } else SolidColor(outline)
     val labelBrush = if (themedSelection) remember(appColors, glassBackground) {
         appColors.brandGradient(glassBackground.compositeOver(appColors.cardBackground)).brush()
     } else null
@@ -741,7 +752,8 @@ private fun ThemeModeOptionCard(
                     .clip(CircleShape)
                     .then(if (themedSelection) Modifier.background(appColors.accentBrush(iconOnly = true))
                         else Modifier.background(circleBg))
-                    .border(BorderStroke(if (isSelected) 1.2.dp else 1.dp, circleBorder), CircleShape),
+                    .border(BorderStroke(if (isSelected) 1.2.dp else 1.dp,
+                        if (isSelected) appColors.accentBrush() else SolidColor(circleBorder)), CircleShape),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -791,7 +803,7 @@ private fun ThemeModeOptionCard(
                         .clip(RoundedCornerShape(6.dp))
                         .then(if (themedSelection) Modifier.background(appColors.accentBrush())
                             else Modifier.background(accentColor))
-                        .border(BorderStroke(1.dp, accentColor), RoundedCornerShape(6.dp))
+                        .border(BorderStroke(1.dp, appColors.accentBrush()), RoundedCornerShape(6.dp))
                 ) {
                     Text(
                         text = "ACTIVE",

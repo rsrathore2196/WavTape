@@ -1,5 +1,11 @@
 package com.example.ui.screens.settings
 
+import androidx.compose.material3.LocalTextStyle
+import androidx.compose.ui.graphics.compositeOver
+import com.example.ui.theme.accentBrush
+import com.example.ui.theme.brandAccent
+import com.example.ui.theme.brandGradient
+import com.example.ui.theme.onAccentGradient
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 import android.content.Intent
@@ -91,6 +97,14 @@ fun AboutPage(
     val cardBorder = appColors.cardBorder
     val accentColor = appColors.primaryAccent
     val dividerColor = appColors.dividerColor
+    val versionOpacity = if (appColors.isDark) .24f else .15f
+    val versionLabel = remember(appColors, versionOpacity) {
+        val stops = appColors.brandAccent
+        appColors.brandGradient(listOf(stops.start, stops.end).map {
+            it.copy(alpha = versionOpacity).compositeOver(cardBg)
+        }).brush()
+    }
+    val accentLabel = brandGradient.brush()
 
     Column(
         modifier = modifier
@@ -136,27 +150,16 @@ fun AboutPage(
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(20.dp))
-                        .background(
-                            if (appColors.isDark) {
-                                accentColor.copy(alpha = 0.24f)
-                            } else {
-                                accentColor.copy(alpha = 0.15f)
-                            }
-                        )
-                        .border(
-                            BorderStroke(
-                                1.dp,
-                                accentColor.copy(alpha = if (appColors.isDark) 0.50f else 0.40f)
-                            ),
-                            RoundedCornerShape(20.dp)
-                        )
+                        .background(appColors.accentBrush(alpha = versionOpacity))
+                        .border(1.dp, appColors.accentBrush(alpha = if (appColors.isDark) .50f else .40f),
+                            RoundedCornerShape(20.dp))
                 ) {
                     Text(
                         text = "VERSION $APP_VERSION",
                         fontSize = 10.sp,
                         fontWeight = FontWeight.ExtraBold,
                         letterSpacing = 1.sp,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        style = LocalTextStyle.current.copy(brush = versionLabel),
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                     )
                 }
@@ -211,7 +214,7 @@ fun AboutPage(
                             text = APP_VERSION_DISPLAY,
                             fontSize = 13.5.sp,
                             fontWeight = FontWeight.Bold,
-                            color = LiquidGlass.lightContentColor(appColors, accentColor),
+                            style = LocalTextStyle.current.copy(brush = accentLabel),
                             textAlign = TextAlign.End
                         )
                     }
@@ -420,7 +423,7 @@ fun AboutPage(
                         text = "RS Rathore",
                         fontSize = 13.5.sp,
                         fontWeight = FontWeight.Bold,
-                        color = LiquidGlass.lightContentColor(appColors, accentColor),
+                        style = LocalTextStyle.current.copy(brush = accentLabel),
                         textAlign = TextAlign.End
                     )
                 }
@@ -593,12 +596,7 @@ fun SupportDonationCard(
                         val label = if (preset == "Custom") "Custom" else "₹$preset"
 
                         val chipBg = if (isSelected) {
-                            Brush.linearGradient(
-                                listOf(
-                                    accentColor,
-                                    appColors.secondaryAccent
-                                )
-                            )
+                            appColors.accentBrush()
                         } else {
                             if (appColors.isDark) {
                                 Brush.verticalGradient(
@@ -618,13 +616,13 @@ fun SupportDonationCard(
                         }
 
                         val chipBorder = if (isSelected) {
-                            BorderStroke(1.dp, Color.White.copy(alpha = if (appColors.isDark) 0.45f else 0.65f))
+                            BorderStroke(1.dp, appColors.accentBrush(alpha = 0.72f))
                         } else {
                             BorderStroke(1.dp, cardBorder)
                         }
 
                         val chipTextColor = if (isSelected) {
-                            MaterialTheme.colorScheme.onPrimary
+                            appColors.onAccentGradient
                         } else {
                             appColors.textPrimary
                         }
@@ -691,21 +689,14 @@ fun SupportDonationCard(
 
                 // Primary CTA Button: Donate via UPI with 3D Liquid Glass styling adapting the theme accent
                 val donateShape = RoundedCornerShape(14.dp)
-                val donateBrush = remember(accentColor, appColors.cardBackground) {
-                    Brush.verticalGradient(
-                        listOf(
-                            accentColor,
-                            androidx.compose.ui.graphics.lerp(accentColor, appColors.cardBackground, 0.12f)
-                        )
-                    )
-                }
-                val donateTextColor = contrastingContentColor(accentColor)
+                val donateBrush = remember(appColors) { appColors.accentBrush() }
+                val donateTextColor = appColors.onAccentGradient
                 val donateBorder = BorderStroke(
                     1.2.dp,
                     Brush.verticalGradient(
                         listOf(
                             Color.White.copy(alpha = 0.40f),
-                            accentColor.copy(alpha = 0.50f)
+                            appColors.brandAccent.end.copy(alpha = 0.50f)
                         )
                     )
                 )
@@ -727,7 +718,7 @@ fun SupportDonationCard(
                             // Top specular highlight sheen drawn behind text
                             val sheen = Brush.verticalGradient(
                                 listOf(
-                                    Color.White.copy(alpha = 0.25f),
+                                    Color.White.copy(alpha = if (donateTextColor == Color.White) .06f else .25f),
                                     Color.Transparent
                                 ),
                                 startY = 0f,
@@ -787,14 +778,9 @@ fun AboutSocialCommunityButtonsRow(
     val context = LocalContext.current
     val appColors = LocalAppColors.current
     val accentColor = appColors.primaryAccent
-    val buttonContent = contrastingContentColor(accentColor)
-    val buttonFill = remember(accentColor, appColors.cardBackground) {
-        Brush.verticalGradient(listOf(accentColor,
-            androidx.compose.ui.graphics.lerp(accentColor, appColors.cardBackground, 0.10f)))
-    }
-    val buttonBorder = remember(accentColor, appColors.cardBorder) {
-        Brush.verticalGradient(listOf(accentColor, appColors.cardBorder))
-    }
+    val buttonContent = appColors.onAccentGradient
+    val buttonFill = remember(appColors) { appColors.accentBrush() }
+    val buttonBorder = remember(appColors) { appColors.accentBrush(alpha = .64f) }
     val pillStyle = Modifier
         .height(40.dp)
         .shadow(3.dp, CircleShape, spotColor = accentColor.copy(alpha = 0.35f),

@@ -1,5 +1,9 @@
 package com.example.ui.screens
 
+import androidx.compose.material3.LocalTextStyle
+import com.example.ui.theme.accentBrush
+import com.example.ui.theme.brandGradientMask
+import com.example.ui.theme.rememberBrandGradient
 import com.example.recommendation.MoodRadio
 
 import com.example.R
@@ -1004,7 +1008,7 @@ internal fun HomeShelfTrackRow(
     quickPick: Boolean = false,
     onClick: () -> Unit
 ) {
-    val appColors = LocalAppColors.current
+    val playingAccent = if (isPlaying) rememberBrandGradient() else null
     val scrollTitle = !quickPick && LocalVisualEffectsActive.current
 
     Row(
@@ -1040,8 +1044,8 @@ internal fun HomeShelfTrackRow(
                     Icon(
                         imageVector = Icons.Default.Equalizer,
                         contentDescription = "Playing",
-                        tint = appColors.primaryAccent,
-                        modifier = Modifier.size(18.dp)
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp).brandGradientMask(playingAccent)
                     )
                 }
             }
@@ -1058,7 +1062,8 @@ internal fun HomeShelfTrackRow(
                 modifier = if (scrollTitle) Modifier.basicMarquee(iterations = Int.MAX_VALUE) else Modifier,
                 fontWeight = if (quickPick) FontWeight.SemiBold else FontWeight.Bold,
                 fontSize = if (quickPick) 16.sp else 13.sp,
-                color = if (isPlaying) appColors.primaryAccent else textPrimaryColor,
+                color = if (playingAccent == null) textPrimaryColor else Color.Unspecified,
+                style = if (playingAccent == null) LocalTextStyle.current else LocalTextStyle.current.copy(brush = playingAccent.brush()),
                 maxLines = 1,
                 softWrap = false,
                 overflow = if (scrollTitle) TextOverflow.Clip else TextOverflow.Ellipsis
@@ -1143,6 +1148,7 @@ internal fun ShelfContentCard(title: String, subtitle: String, artwork: coil.req
     landscapeCard: Boolean = false, modifier: Modifier = Modifier,
     playTarget: CollectionPlaybackTarget? = null, onClick: () -> Unit) {
     val appColors = LocalAppColors.current
+    val playingAccent = if (isPlaying) rememberBrandGradient() else null
     val artworkWidth = if (landscapeCard) 224.dp else HomeSquareCardSize
     val artworkHeight = if (landscapeCard) 126.dp else HomeSquareCardSize
     val displayTitle = localizedCatalogText(title)
@@ -1160,10 +1166,8 @@ internal fun ShelfContentCard(title: String, subtitle: String, artwork: coil.req
                 .clip(RoundedCornerShape(14.dp))
                 .background(cardBg)
                 .border(
-                    BorderStroke(
-                        1.dp,
-                        if (isPlaying) appColors.primaryAccent else cardBorderColor
-                    ),
+                    if (isPlaying) BorderStroke(1.dp, appColors.accentBrush(alpha = .94f))
+                    else BorderStroke(1.dp, cardBorderColor),
                     RoundedCornerShape(14.dp)
                 )
         ) {
@@ -1184,8 +1188,8 @@ internal fun ShelfContentCard(title: String, subtitle: String, artwork: coil.req
                     Icon(
                         imageVector = Icons.Default.Equalizer,
                         contentDescription = "Playing",
-                        tint = appColors.primaryAccent,
-                        modifier = Modifier.size(24.dp)
+                        tint = Color.White,
+                        modifier = Modifier.size(24.dp).brandGradientMask(playingAccent)
                     )
                 }
             }
@@ -1198,7 +1202,8 @@ internal fun ShelfContentCard(title: String, subtitle: String, artwork: coil.req
             text = displayTitle,
             fontSize = 13.sp,
             fontWeight = FontWeight.Bold,
-            color = if (isPlaying) appColors.primaryAccent else textPrimaryColor,
+            color = if (playingAccent == null) textPrimaryColor else Color.Unspecified,
+            style = if (playingAccent == null) LocalTextStyle.current else LocalTextStyle.current.copy(brush = playingAccent.brush()),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.clickable(

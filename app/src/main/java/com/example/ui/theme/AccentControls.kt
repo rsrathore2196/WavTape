@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
@@ -42,6 +43,20 @@ val AppThemeColors.onAccentGradient: Color
 
 internal val AppThemeColors.onAccentIconGradient: Color
     get() = activePresetGradient?.iconForeground ?: onAccentGradient
+
+/** Retain the native radio interaction and apply the readable accent to its selected mark. */
+@Composable
+internal fun AccentRadioButton(
+    selected: Boolean, onClick: (() -> Unit)?, modifier: Modifier = Modifier,
+    colors: AppThemeColors = LocalAppColors.current, surface: Color = colors.scaffoldBackground
+) {
+    val gradient = if (selected) remember(colors, surface) { colors.brandGradient(surface) } else null
+    RadioButton(
+        selected = selected, onClick = onClick,
+        modifier = modifier.brandGradientMask(gradient),
+        colors = RadioButtonDefaults.colors(selectedColor = Color.White, unselectedColor = colors.textMuted)
+    )
+}
 
 /** Retains Material interaction, shape, disabled appearance and accessibility semantics. */
 @Composable

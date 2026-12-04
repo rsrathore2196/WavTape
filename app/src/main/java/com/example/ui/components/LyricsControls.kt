@@ -1,5 +1,8 @@
 package com.example.ui.components
 
+import com.example.ui.theme.AccentRadioButton
+import com.example.ui.theme.accentBrush
+import com.example.ui.theme.brandGradient
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -294,20 +297,19 @@ fun LyricsProviderSelectionPopup(
     onSelectCustomLyrics: () -> Unit = {},
     origin: Rect? = null
 ) {
-    // The shared Settings selector keeps its existing presentation.
     val config = LocalConfiguration.current
     val landscape = config.orientation == Configuration.ORIENTATION_LANDSCAPE
     val useLandscapeGrid = landscape && config.screenWidthDp >= 520
     val usePlayerTheme = LocalPlayerPopupColors.current != null || allowImport
     @Suppress("NAME_SHADOWING") val appColors = if (usePlayerTheme) PlayerGlassPopupColors else appColors
     fun textColor(themeColor: Color) = if (usePlayerTheme) Color.White else themeColor
-    val selectedFill = if (usePlayerTheme) playerPopupHighlight(0.12f) else appColors.primaryAccent.copy(alpha = 0.12f)
+    val selectedFill = if (usePlayerTheme) playerPopupHighlight(0.12f) else Color.Transparent
     val maxDialogHeight = if (landscape) (config.screenHeightDp - 24).coerceAtLeast(180).dp else 540.dp
     PlayerPopupTheme(appColors) {
         AnchoredPlayerPopupDialog(origin, onDismissRequest) { motion, dismiss ->
             val shape = RoundedCornerShape(26.dp)
-            val panelColor = if (usePlayerTheme) playerPopupSurfaceColor()
-                else if (appColors.isAmoled) Color(0xFF141414) else appColors.cardBackground
+            val panelColor = if (usePlayerTheme) playerPopupSurfaceColor() else appColors.scaffoldBackground
+            val selectedLabelBrush = remember(appColors, panelColor) { appColors.brandGradient(panelColor).brush() }
 
             @Composable
             fun ProviderOptionCard(
@@ -317,11 +319,15 @@ fun LyricsProviderSelectionPopup(
                 onClick: () -> Unit,
                 cardModifier: Modifier = Modifier
             ) {
+                val optionShape = RoundedCornerShape(16.dp)
                 Surface(
                     onClick = onClick,
-                    shape = RoundedCornerShape(16.dp),
+                    shape = optionShape,
                     color = if (selected) selectedFill else Color.Transparent,
                     modifier = cardModifier.padding(vertical = if (useLandscapeGrid) 2.dp else 3.dp)
+                        .then(if (selected && !usePlayerTheme) {
+                            Modifier.background(appColors.accentBrush(alpha = 0.12f), optionShape)
+                        } else Modifier)
                 ) {
                     Row(
                         modifier = Modifier
@@ -332,24 +338,30 @@ fun LyricsProviderSelectionPopup(
                             ),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        RadioButton(
-                            selected = selected,
-                            onClick = null,
-                            modifier = if (usePlayerTheme) Modifier.playerPopupControlContrast() else Modifier,
-                            colors = RadioButtonDefaults.colors(
-                                selectedColor = appColors.primaryAccent,
-                                unselectedColor = appColors.textMuted
+                        if (usePlayerTheme) {
+                            RadioButton(
+                                selected = selected,
+                                onClick = null,
+                                modifier = Modifier.playerPopupControlContrast(),
+                                colors = RadioButtonDefaults.colors(
+                                    selectedColor = appColors.primaryAccent,
+                                    unselectedColor = appColors.textMuted
+                                )
                             )
-                        )
+                        } else {
+                            AccentRadioButton(selected, onClick = null, colors = appColors, surface = panelColor)
+                        }
                         Spacer(Modifier.width(if (useLandscapeGrid) 8.dp else 12.dp))
                         Column(Modifier.weight(1f)) {
+                            val titleStyle = MaterialTheme.typography.bodyMedium.copy(
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = textColor(appColors.textPrimary),
+                                fontSize = if (useLandscapeGrid) 13.5.sp else 14.sp
+                            )
                             Text(
                                 text = title,
-                                style = MaterialTheme.typography.bodyMedium.copy(
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                    color = textColor(if (selected) appColors.primaryAccent else appColors.textPrimary),
-                                    fontSize = if (useLandscapeGrid) 13.5.sp else 14.sp
-                                ),
+                                style = if (selected && !usePlayerTheme) titleStyle.copy(brush = selectedLabelBrush)
+                                    else titleStyle,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -383,7 +395,8 @@ fun LyricsProviderSelectionPopup(
                     .then(if (usePlayerTheme) Modifier.playerPopupGlass(shape) else Modifier),
                 shape = shape,
                 color = panelColor,
-                border = if (usePlayerTheme) null else BorderStroke(1.2.dp, appColors.cardBorder.copy(alpha = if (appColors.isDark) 0.5f else 0.7f)),
+                tonalElevation = 0.dp,
+                border = if (usePlayerTheme) null else BorderStroke(1.2.dp, appColors.accentBrush(alpha = 0.44f)),
                 shadowElevation = if (panelColor == Color.Transparent) 0.dp else 20.dp
             ) {
                 Column(

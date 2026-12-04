@@ -1,5 +1,8 @@
 package com.example.ui.screens.settings
 
+import androidx.compose.ui.graphics.SolidColor
+import com.example.ui.theme.AccentRadioButton
+import com.example.ui.theme.accentBrush
 import androidx.compose.ui.draw.alpha
 
 import androidx.compose.foundation.BorderStroke
@@ -38,8 +41,6 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -426,7 +427,7 @@ private fun DsdOutputModeSetting(selected: DsdOutputMode, onSelect: (DsdOutputMo
                     val checked = mode == selected
                     Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
-                            .background(if (checked) colors.primaryAccent.copy(alpha = 0.12f) else colors.cardBackground)
+                            .background(if (checked) colors.accentBrush(alpha = 0.12f) else SolidColor(colors.cardBackground))
                             .selectable(selected = checked, role = Role.RadioButton, onClick = {
                                 onSelect(mode)
                                 open = false
@@ -434,8 +435,7 @@ private fun DsdOutputModeSetting(selected: DsdOutputMode, onSelect: (DsdOutputMo
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        RadioButton(selected = checked, onClick = null, colors = RadioButtonDefaults.colors(
-                            selectedColor = colors.primaryAccent, unselectedColor = colors.textMuted))
+                        AccentRadioButton(checked, onClick = null, colors = colors)
                         Column {
                             Text(mode.displayName, fontSize = 13.sp, color = colors.textPrimary, fontWeight = FontWeight.SemiBold)
                             Text(mode.description, fontSize = 11.sp, color = colors.textMuted)

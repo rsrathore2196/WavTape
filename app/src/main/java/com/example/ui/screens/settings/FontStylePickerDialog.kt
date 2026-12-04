@@ -1,6 +1,6 @@
 package com.example.ui.screens.settings
 
-import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -41,10 +42,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextOverflow
@@ -55,7 +58,14 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.ui.theme.AppFontStyle
 import com.example.ui.theme.LiquidGlass
 import com.example.ui.theme.LocalAppColors
+import com.example.ui.theme.DiagonalPresetBrush
+import com.example.ui.theme.accentBrush
 import com.example.ui.theme.bouncyClickable
+import com.example.ui.theme.brandAccent
+import com.example.ui.theme.brandGradientMask
+import com.example.ui.theme.onAccentGradient
+import com.example.ui.theme.onAccentIconGradient
+import com.example.ui.theme.rememberBrandGradient
 
 /**
  * Compact, modern, theme-adaptive dialog for selecting the application's [AppFontStyle].
@@ -80,7 +90,12 @@ fun FontStylePickerDialog(
 
     val dialogSurface = appColors.scaffoldBackground
     val previewSurface = if (appColors.isAmoled) Color(0xFF121212) else appColors.cardBackgroundElevated
-    val accentColor = appColors.primaryAccent
+    val accent = rememberBrandGradient(dialogSurface)
+    val accentForeground = appColors.onAccentGradient
+    val iconForeground = appColors.onAccentIconGradient
+    val accentFill = appColors.accentBrush()
+    val iconFill = appColors.accentBrush(iconOnly = true)
+    val accentStops = appColors.brandAccent
     val centeredLineStyle = remember {
         LineHeightStyle(
             alignment = LineHeightStyle.Alignment.Center,
@@ -122,10 +137,10 @@ fun FontStylePickerDialog(
                         modifier = Modifier
                             .size(38.dp)
                             .clip(RoundedCornerShape(12.dp))
-                            .background(accentColor.copy(alpha = if (appColors.isDark) 0.20f else 0.12f))
+                            .background(appColors.accentBrush(alpha = if (appColors.isDark) 0.20f else 0.12f))
                             .border(
                                 1.dp,
-                                accentColor.copy(alpha = 0.32f),
+                                appColors.accentBrush(alpha = 0.32f),
                                 RoundedCornerShape(12.dp)
                             ),
                         contentAlignment = Alignment.Center
@@ -135,7 +150,7 @@ fun FontStylePickerDialog(
                             fontFamily = selectedFont.fontFamily,
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Bold,
-                            color = accentColor,
+                            style = LocalTextStyle.current.copy(brush = accent.brush()),
                             maxLines = 1
                         )
                     }
@@ -154,7 +169,7 @@ fun FontStylePickerDialog(
                         Text(
                             text = "${fonts.size} styles • ${selectedFont.displayName}",
                             fontSize = 11.5.sp,
-                            color = appColors.textMuted,
+                            style = LocalTextStyle.current.copy(brush = accent.brush()),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -169,8 +184,8 @@ fun FontStylePickerDialog(
                         Icon(
                             imageVector = Icons.Rounded.Close,
                             contentDescription = "Close font style picker",
-                            tint = appColors.textSecondary,
-                            modifier = Modifier.size(20.dp)
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp).brandGradientMask(accent)
                         )
                     }
                 }
@@ -181,7 +196,7 @@ fun FontStylePickerDialog(
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = previewSurface,
-                    border = BorderStroke(1.dp, accentColor.copy(alpha = if (appColors.isDark) 0.28f else 0.20f)),
+                    border = BorderStroke(1.dp, appColors.accentBrush(alpha = if (appColors.isDark) 0.28f else 0.20f)),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp)
@@ -242,30 +257,27 @@ fun FontStylePickerDialog(
                         // Normalize preview size relative to the currently active theme opticalScale
                         // so each font item previews its true balanced size in the list.
                         val relativeOptical = (option.opticalScale / selectedFont.opticalScale).coerceIn(0.84f, 1.16f)
-                        val rowBg by animateColorAsState(
-                            targetValue = if (isSelected) {
-                                accentColor.copy(alpha = if (appColors.isDark) 0.18f else 0.12f)
-                            } else {
-                                Color.Transparent
-                            },
+                        val selection by animateFloatAsState(
+                            targetValue = if (isSelected) 1f else 0f,
                             animationSpec = tween(160),
-                            label = "font_row_bg"
+                            label = "font_row_selection"
                         )
-                        val rowBorderColor by animateColorAsState(
-                            targetValue = if (isSelected) accentColor.copy(alpha = 0.75f) else appColors.cardBorder.copy(alpha = 0.45f),
-                            animationSpec = tween(160),
-                            label = "font_row_border"
-                        )
+                        val rowTint = selection * if (appColors.isDark) 0.18f else 0.12f
+                        val neutralBorder = appColors.cardBorder.copy(alpha = 0.45f)
+                        val rowBorder = DiagonalPresetBrush(listOf(
+                            lerp(neutralBorder, accentStops.start.copy(alpha = 0.75f), selection),
+                            lerp(neutralBorder, accentStops.end.copy(alpha = 0.75f), selection)
+                        ))
 
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = 50.dp)
                                 .clip(RoundedCornerShape(13.dp))
-                                .background(rowBg)
+                                .background(appColors.accentBrush(alpha = rowTint))
                                 .border(
                                     width = if (isSelected) 1.25.dp else 0.75.dp,
-                                    color = rowBorderColor,
+                                    brush = rowBorder,
                                     shape = RoundedCornerShape(13.dp)
                                 )
                                 .selectable(selected = isSelected, role = Role.RadioButton) {
@@ -276,14 +288,14 @@ fun FontStylePickerDialog(
                                 .testTag("font_option_${option.id}"),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            SettingsIconFrame(size = SettingsPickerIconSize,
-                                fill = if (isSelected) accentColor else previewSurface) {
+                            SettingsIconFrame(size = SettingsPickerIconSize, fill = previewSurface,
+                                fillBrush = if (isSelected) iconFill else null) {
                                 Text(
                                     text = "Aa",
                                     fontFamily = option.fontFamily,
                                     fontSize = (12f * relativeOptical).sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (isSelected) appColors.onPrimaryAccent else appColors.textPrimary,
+                                    color = if (isSelected) iconForeground else appColors.textPrimary,
                                     maxLines = 1
                                 )
                             }
@@ -297,10 +309,12 @@ fun FontStylePickerDialog(
                                     fontSize = (14f * relativeOptical).sp,
                                     lineHeight = (18.5f * relativeOptical * option.lineHeightScale).sp,
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
-                                    color = if (isSelected) accentColor else appColors.textPrimary,
+                                    color = if (isSelected) Color.Unspecified else appColors.textPrimary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
-                                    style = androidx.compose.ui.text.TextStyle(lineHeightStyle = centeredLineStyle)
+                                    style = TextStyle(lineHeightStyle = centeredLineStyle).let {
+                                        if (isSelected) it.copy(brush = accent.brush()) else it
+                                    }
                                 )
                                 Text(
                                     text = option.subtitle,
@@ -318,13 +332,13 @@ fun FontStylePickerDialog(
                                     modifier = Modifier
                                         .size(24.dp)
                                         .clip(CircleShape)
-                                        .background(accentColor),
+                                        .background(iconFill),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Check,
                                         contentDescription = "${option.displayName} selected",
-                                        tint = appColors.onPrimaryAccent,
+                                        tint = iconForeground,
                                         modifier = Modifier.size(15.dp)
                                     )
                                 }
@@ -372,14 +386,14 @@ fun FontStylePickerDialog(
                             Icon(
                                 imageVector = Icons.Rounded.RestartAlt,
                                 contentDescription = "Reset to System Font",
-                                tint = appColors.textSecondary,
-                                modifier = Modifier.size(16.dp)
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp).brandGradientMask(accent)
                             )
                             Text(
                                 text = "System Font",
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = appColors.textSecondary,
+                                style = LocalTextStyle.current.copy(brush = accent.brush()),
                                 maxLines = 1
                             )
                         }
@@ -391,7 +405,7 @@ fun FontStylePickerDialog(
                         modifier = Modifier
                             .heightIn(min = 40.dp)
                             .clip(RoundedCornerShape(12.dp))
-                            .background(accentColor)
+                            .background(accentFill)
                             .bouncyClickable {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onDismiss()
@@ -404,7 +418,7 @@ fun FontStylePickerDialog(
                             text = "Done",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
-                            color = appColors.onPrimaryAccent,
+                            color = accentForeground,
                             maxLines = 1
                         )
                     }

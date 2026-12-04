@@ -1,5 +1,12 @@
 package com.example.ui.screens.settings
 
+import com.example.ui.theme.clearGlassSurfaces
+import androidx.compose.material3.LocalTextStyle
+import com.example.ui.theme.AccentButton
+import com.example.ui.theme.AccentRadioButton
+import com.example.ui.theme.onAccentGradient
+import com.example.ui.theme.brandGradient
+import com.example.ui.theme.brandGradientMask
 import android.net.Uri
 import android.provider.DocumentsContract
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -45,7 +52,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.SwitchDefaults
@@ -62,7 +68,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import com.example.ui.theme.contrastingContentColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -98,7 +103,8 @@ fun BackupRestorePage(
     val accentColor = appColors.primaryAccent
     val isAccentWhite = accentColor == Color.White || (appColors.isAmoled && accentColor == Color.White) || ((0.299 * accentColor.red + 0.587 * accentColor.green + 0.114 * accentColor.blue) > 0.82f)
     val btnContainerColor = if (isAccentWhite) Color.White else accentColor
-    val btnContentColor = contrastingContentColor(btnContainerColor)
+    val btnContentColor = appColors.onAccentGradient
+    val folderLabel = remember(appColors) { appColors.brandGradient(appColors.clearGlassSurfaces()) }
 
     // Auto backup switch: DEFAULT IS FALSE (off)
     var autoBackupEnabled by remember {
@@ -239,7 +245,7 @@ fun BackupRestorePage(
 
                 Spacer(modifier = Modifier.height(14.dp))
 
-                Button(
+                AccentButton(
                     onClick = {
                         executeWithStoragePermission {
                             isCreatingBackup = true
@@ -456,15 +462,15 @@ fun BackupRestorePage(
                             Icon(
                                 imageVector = Icons.Default.DriveFileMove,
                                 contentDescription = null,
-                                tint = accentColor,
-                                modifier = Modifier.size(16.dp)
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp).brandGradientMask(folderLabel)
                             )
                             Spacer(Modifier.width(6.dp))
                             Text(
                                 text = "CHANGE",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = accentColor
+                                style = LocalTextStyle.current.copy(brush = folderLabel.brush())
                             )
                         }
                     }
@@ -502,7 +508,7 @@ fun BackupRestorePage(
                 Spacer(modifier = Modifier.height(14.dp))
 
                 // Primary restore option: Pick ANY backup file from phone storage
-                Button(
+                AccentButton(
                     onClick = {
                         executeWithStoragePermission {
                             openDocumentLauncher.launch(
@@ -699,7 +705,7 @@ fun BackupRestorePage(
                 )
             },
             confirmButton = {
-                Button(
+                AccentButton(
                     onClick = {
                         showPermissionRationaleDialog = false
                         BackupRestoreManager.setAskedStoragePermission(context, true)
@@ -765,7 +771,7 @@ fun BackupRestorePage(
                             .clickable { selectedRestoreMode = BackupRestoreManager.RestoreMode.MERGE },
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        RadioButton(
+                        AccentRadioButton(
                             selected = selectedRestoreMode == BackupRestoreManager.RestoreMode.MERGE,
                             onClick = { selectedRestoreMode = BackupRestoreManager.RestoreMode.MERGE }
                         )
@@ -782,7 +788,7 @@ fun BackupRestorePage(
                             .clickable { selectedRestoreMode = BackupRestoreManager.RestoreMode.REPLACE },
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        RadioButton(
+                        AccentRadioButton(
                             selected = selectedRestoreMode == BackupRestoreManager.RestoreMode.REPLACE,
                             onClick = { selectedRestoreMode = BackupRestoreManager.RestoreMode.REPLACE }
                         )
@@ -795,7 +801,7 @@ fun BackupRestorePage(
                 }
             },
             confirmButton = {
-                Button(
+                AccentButton(
                     onClick = {
                         val fileToRestore = File(backup.filePath)
                         val uriStr = backup.contentUri

@@ -1,5 +1,8 @@
 package com.example.ui.screens.settings
 
+import androidx.compose.ui.graphics.SolidColor
+import com.example.ui.theme.AccentRadioButton
+import com.example.ui.theme.accentBrush
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -29,8 +32,6 @@ import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -41,7 +42,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
@@ -137,18 +137,14 @@ internal fun NetworkStreamingQualitySection() {
                         val checked = ceiling == selected
                         val shape = RoundedCornerShape(18.dp)
                         Row(Modifier.fillMaxWidth().clip(shape)
-                            .background(Brush.verticalGradient(listOf(
-                                if (checked) colors.primaryAccent.copy(alpha = 0.14f) else colors.cardBackground,
-                                if (checked) colors.primaryAccent.copy(alpha = 0.06f) else colors.cardBackground)))
-                            .border(1.dp, if (checked) colors.primaryAccent.copy(alpha = 0.7f) else colors.cardBorder, shape)
+                            .background(if (checked) colors.accentBrush(alpha = 0.14f) else SolidColor(colors.cardBackground))
+                            .border(1.dp, if (checked) colors.accentBrush(alpha = 0.7f) else SolidColor(colors.cardBorder), shape)
                             .selectable(selected = checked, role = Role.RadioButton, onClick = {
                                 if (wifi) monitor.setWifiCeiling(ceiling) else monitor.setCellularCeiling(ceiling)
                                 editingWifi = null
                             }).padding(horizontal = 10.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            RadioButton(selected = checked, onClick = null,
-                                colors = RadioButtonDefaults.colors(selectedColor = colors.primaryAccent,
-                                    unselectedColor = colors.textMuted))
+                            AccentRadioButton(checked, onClick = null, colors = colors)
                             Column(Modifier.weight(1f)) {
                                 Text(ceiling.label, color = colors.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                                 Text(ceiling.description, color = colors.textMuted, fontSize = 11.5.sp, lineHeight = 16.sp)
@@ -184,16 +180,14 @@ internal fun PlaybackModeSetting() {
                     val checked = selected == mode
                     val shape = RoundedCornerShape(16.dp)
                     Row(Modifier.fillMaxWidth().clip(shape)
-                        .background(if (checked) colors.primaryAccent.copy(alpha = 0.12f) else colors.cardBackground)
+                        .background(if (checked) colors.accentBrush(alpha = 0.12f) else SolidColor(colors.cardBackground))
                         .selectable(selected = checked, role = Role.RadioButton, onClick = {
                             AudioQualityPreferences.setPlaybackMode(context, mode)
                             open = false
                         }).padding(horizontal = 10.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        RadioButton(selected = checked, onClick = null,
-                            colors = RadioButtonDefaults.colors(selectedColor = colors.primaryAccent,
-                                unselectedColor = colors.textMuted))
+                        AccentRadioButton(checked, onClick = null, colors = colors)
                         SettingsOptionIcon(if (mode == PlaybackMode.FAST_START) Icons.Default.Bolt else Icons.Default.WorkspacePremium,
                             size = SettingsPickerIconSize)
                         Column(Modifier.weight(1f)) {
