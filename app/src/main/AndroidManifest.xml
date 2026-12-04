@@ -99,11 +99,6 @@
             android:resizeableActivity="true"
             android:theme="@style/Theme.MyApplication">
             <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-            <intent-filter>
                 <action android:name="android.media.action.MEDIA_PLAY_FROM_SEARCH" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
@@ -121,6 +116,127 @@
                 <data android:mimeType="audio/x-dst" />
             </intent-filter>
         </activity>
+
+        <!-- A single theme alias supplies the app drawer icon; MainActivity remains the target. -->
+        <activity-alias
+            android:name=".launcher.material_tideglass"
+            android:enabled="true"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_tideglass"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".launcher.material_lilac_loom"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_lilac_loom"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".launcher.material_mosslight"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_mosslight"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".launcher.material_saffron_haze"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_saffron_haze"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".launcher.material_apricot_veil"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_apricot_veil"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".launcher.material_petal_drift"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_petal_drift"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".launcher.material_olive_muse"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_olive_muse"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".launcher.material_lagoon_mist"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_lagoon_mist"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".launcher.material_mulberry_silk"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_mulberry_silk"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".launcher.material_night_ink"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_night_ink"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
 
         <service android:name="androidx.work.impl.foreground.SystemForegroundService"
             android:foregroundServiceType="dataSync" tools:node="merge" />

@@ -10,11 +10,14 @@ import android.graphics.drawable.BitmapDrawable
 import android.net.Uri
 import androidx.compose.ui.graphics.toArgb
 import androidx.test.core.app.ApplicationProvider
+import androidx.core.graphics.ColorUtils
 import com.example.data.local.ListeningPeriod
 import com.example.data.local.ListeningTotal
 import com.example.data.local.MusicDatabase
 import com.example.data.local.TrackEntity
+import com.example.data.local.ThemePresets
 import com.example.data.repository.ListeningSummary
+import com.example.ui.theme.resolveAppThemeColors
 import com.example.ui.util.*
 import coil.Coil
 import coil.ImageLoader
@@ -63,8 +66,8 @@ class ListeningStatsImageTest {
     }
 
     @Test fun posterUsesSelectedPeriodActualTotalsAndProfileNameIncludingEmptyAndHours() {
-        val request = ListeningStatsImageRequest(ListeningSummary(900_000, 12, emptyList(), emptyList(), 22, 16),
-            ListeningPeriod.MONTHLY, Color.CYAN)
+        val request = ListeningStatsImage.requestForMode(ListeningSummary(900_000, 12, emptyList(), emptyList(), 22, 16),
+            ListeningPeriod.MONTHLY, isDark = true)
         val text = listeningStatsPosterText(request, "  Maya  ")
         assertEquals("Maya's Listening History", text.subtitle)
         assertEquals("15", text.value)
@@ -77,7 +80,7 @@ class ListeningStatsImageTest {
     @Test fun highResolutionPosterContainsActualArtworkAndNeverRecyclesSharedCachedBitmaps() {
         val rows = (1..5).map { song(it) }
         val summary = ListeningSummary(900_000, 10, rows, rows.map { it.copy(kind = "artist") }, 22, 16)
-        val request = ListeningStatsImageRequest(summary, ListeningPeriod.WEEKLY, Color.rgb(0, 174, 255))
+        val request = ListeningStatsImage.requestForMode(summary, ListeningPeriod.WEEKLY, isDark = true)
         val songArt = Bitmap.createBitmap(100, 100, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.MAGENTA) }
         val artistArt = Bitmap.createBitmap(100, 100, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.YELLOW) }
         val images = rows.flatMap { listOf("song:" + it.identity to songArt, "artist:" + it.identity to artistArt) }.toMap()
@@ -105,8 +108,8 @@ class ListeningStatsImageTest {
             for (line in 0 until layout.lineCount) assertEquals(0, layout.getEllipsisCount(line))
         }
         val row = song(1).copy(title = title, artist = artist)
-        val request = ListeningStatsImageRequest(ListeningSummary(60_000, 2, listOf(row), listOf(row.copy(kind = "artist"))),
-            ListeningPeriod.WEEKLY, Color.MAGENTA)
+        val request = ListeningStatsImage.requestForMode(ListeningSummary(60_000, 2, listOf(row), listOf(row.copy(kind = "artist"))),
+            ListeningPeriod.WEEKLY, isDark = true)
         val poster = ListeningStatsImage.render(context, request, "Maya")
         try {
             val expectedName = ListeningStatsImage.wrappedFeatureName(title)
@@ -116,124 +119,70 @@ class ListeningStatsImageTest {
         } finally { poster.recycle() }
     }
 
-    @Test fun sharedLogoRetainsTheSuppliedWavTapeColorsAndFitsThePosterBrand() {
-        val lockup = context.getDrawable(R.drawable.wavtape_lockup)!!
-        val px = ListeningStatsImage.brandLockupPixelBounds(lockup.intrinsicWidth, lockup.intrinsicHeight)
-        val expected = Bitmap.createBitmap(px.width(), px.height(), Bitmap.Config.ARGB_8888)
+    @Test fun themedLockupPreservesTheSuppliedSilhouetteAtExportResolution() {
+        val lockup = checkNotNull(context.getDrawable(R.drawable.wavtape_lockup))
+        val bounds = ListeningStatsImage.brandLockupPixelBounds(lockup.intrinsicWidth, lockup.intrinsicHeight)
+        val mask = Bitmap.createBitmap(bounds.width(), bounds.height(), Bitmap.Config.ARGB_8888)
+        val summary = ListeningSummary(0, 0, emptyList(), emptyList())
+        val preset = ThemePresets.allPresets.first { it.name == "Golden Ember" }
         try {
-            lockup.setBounds(0, 0, px.width(), px.height())
-            lockup.draw(android.graphics.Canvas(expected))
-            for (accent in listOf(Color.MAGENTA, Color.rgb(18, 24, 38), Color.WHITE)) {
-                val request = ListeningStatsImageRequest(ListeningSummary(0, 0, emptyList(), emptyList()), ListeningPeriod.WEEKLY, accent)
+            lockup.setBounds(0, 0, bounds.width(), bounds.height())
+            lockup.draw(android.graphics.Canvas(mask))
+            for (dark in listOf(false, true)) {
+                val theme = resolveAppThemeColors(dark, preset.toCustomThemeState())
+                val request = ListeningStatsImage.requestForMode(summary, ListeningPeriod.WEEKLY, dark, theme)
                 val poster = ListeningStatsImage.render(context, request, "Maya")
                 try {
+                    val gradient = request.palette.brandGradient
                     var compared = 0
-                    var magentaTextPixels = 0
-                    for (y in 1 until px.height() - 1) for (x in 1 until px.width() - 1) {
-                        val color = expected.getPixel(x, y)
-                        val actual = poster.getPixel(px.left + x, px.top + y)
-                        if (accent == Color.MAGENTA && actual == Color.MAGENTA) magentaTextPixels++
-                        if (Color.alpha(color) >= 252 && Color.alpha(expected.getPixel(x - 1, y)) >= 252 &&
-                            Color.alpha(expected.getPixel(x + 1, y)) >= 252 &&
-                            Color.alpha(expected.getPixel(x, y - 1)) >= 252 &&
-                            Color.alpha(expected.getPixel(x, y + 1)) >= 252) {
-                            assertTrue("The supplied lockup retains its original blue/cyan shading without accent tinting",
-                                kotlin.math.abs(Color.red(color) - Color.red(actual)) <= 5 &&
-                                    kotlin.math.abs(Color.green(color) - Color.green(actual)) <= 5 &&
-                                    kotlin.math.abs(Color.blue(color) - Color.blue(actual)) <= 5)
-                            compared++
-                        }
+                    for (y in 1 until bounds.height() - 1) for (x in 1 until bounds.width() - 1) {
+                        if (Color.alpha(mask.getPixel(x, y)) < 252) continue
+                        val ratio = (x + y + 1f) / (bounds.width() + bounds.height())
+                        val expected = ColorUtils.blendARGB(gradient.start.toArgb(), gradient.end.toArgb(), ratio)
+                        val actual = poster.getPixel(bounds.left + x, bounds.top + y)
+                        assertTrue("Opaque artwork uses the theme gradient",
+                            kotlin.math.abs(Color.red(expected) - Color.red(actual)) <= 4 &&
+                                kotlin.math.abs(Color.green(expected) - Color.green(actual)) <= 4 &&
+                                kotlin.math.abs(Color.blue(expected) - Color.blue(actual)) <= 4)
+                        compared++
                     }
-                    assertTrue("The combined logo and wordmark remain crisp at export resolution", compared > 1200)
-                    assertEquals("Old accent-tinted brand text is removed", 0, magentaTextPixels)
-                    if (accent == Color.MAGENTA) {
-                        File("/tmp/listening-stats-updated-brand.png").outputStream().use { poster.compress(Bitmap.CompressFormat.PNG, 100, it) }
-                    } else if (accent == Color.WHITE) {
-                        File("/tmp/listening-stats-light-accent-brand.png").outputStream().use { poster.compress(Bitmap.CompressFormat.PNG, 100, it) }
-                    }
+                    assertTrue("The logo and wordmark stay crisp", compared > 1200)
                 } finally { poster.recycle() }
             }
-        } finally { expected.recycle() }
+        } finally { mask.recycle() }
     }
 
-    @Test fun posterStaysPermanentlyTideglassAndAdaptsOnlyBetweenDarkAndLightModes() {
-        val rows = (1..5).map { song(it) }
-        val summary = ListeningSummary(900_000, 10, rows, rows.map { it.copy(kind = "artist") }, 22, 16)
-        val lightBaseline = ListeningStatsImage.render(context,
-            ListeningStatsImage.requestForMode(summary, ListeningPeriod.WEEKLY, isDark = false), "Maya")
-        val darkBaseline = ListeningStatsImage.render(context,
-            ListeningStatsImage.requestForMode(summary, ListeningPeriod.WEEKLY, isDark = true), "Maya")
-        try {
-            val lightBg = lightBaseline.getPixel(480, 500)
-            val darkBg = darkBaseline.getPixel(480, 500)
-            val lightLum = androidx.core.graphics.ColorUtils.calculateLuminance(lightBg)
-            val darkLum = androidx.core.graphics.ColorUtils.calculateLuminance(darkBg)
-            assertTrue("Light Tideglass poster must have a muted blue midtone (lum=$lightLum)", lightLum in 0.43..0.54)
-            assertTrue("Dark Tideglass poster must have visible blue depth (lum=$darkLum)", darkLum in 0.078..0.15)
-            assertNotEquals("Dark and light Tideglass posters must differ", lightBg, darkBg)
-            for (poster in listOf(lightBaseline, darkBaseline)) {
-                val upperOcean = poster.getPixel(20, 160)
-                val lowerTeal = poster.getPixel(poster.width - 21, (poster.height * .94f).toInt())
-                assertTrue("The gradient begins with ocean blue", Color.blue(upperOcean) - Color.green(upperOcean) >= 12)
-                assertTrue("The gradient ends with sea-green teal", Color.green(lowerTeal) - Color.blue(lowerTeal) >= 6)
-            }
-
-            // Non-Tideglass themes/accents must still render the exact Tideglass light or dark poster.
-            val otherLight = listOf(
-                com.example.ui.theme.resolveAppThemeColors(false, com.example.data.local.ThemePresets.CherryBlossom.toCustomThemeState()),
-                com.example.ui.theme.resolveAppThemeColors(false, com.example.data.local.ThemePresets.MinimalIvory.toCustomThemeState())
-            )
-            for (colors in otherLight) {
-                val saved = if (colors.neutralSurfaces) colors.cardBackgroundElevated else colors.cardBackground
-                val otherSurface = statsCardBase(colors.primaryAccent, saved).toArgb()
-                val rendered = ListeningStatsImage.render(context,
-                    ListeningStatsImageRequest(summary, ListeningPeriod.WEEKLY, colors.primaryAccent.toArgb(), otherSurface), "Maya")
-                try {
-                    assertTrue("Light poster must remain permanently Tideglass", rendered.sameAs(lightBaseline))
-                } finally { rendered.recycle() }
-            }
-            val otherDark = listOf(Color.MAGENTA, Color.YELLOW, Color.GREEN, Color.WHITE)
-            for (accent in otherDark) {
-                val rendered = ListeningStatsImage.render(context,
-                    ListeningStatsImageRequest(summary, ListeningPeriod.WEEKLY, accent, ListeningStatsImage.DARK_POSTER_SURFACE), "Maya")
-                try {
-                    assertTrue("Dark poster must remain permanently Tideglass", rendered.sameAs(darkBaseline))
-                } finally { rendered.recycle() }
-            }
-        } finally {
-            lightBaseline.recycle()
-            darkBaseline.recycle()
-        }
-    }
-
-    @Test fun theSelectedThemeChangesOnlyTheExportedLogoAndWordmarkInBothModes() {
+    @Test fun everyPresetRendersItsOwnSoftBackgroundWithReadableTextInBothModes() {
         val summary = ListeningSummary(900_000, 10, emptyList(), emptyList())
-        val preset = com.example.data.local.ThemePresets.allPresets.first { it.name == "Golden Ember" }
-        val mark = checkNotNull(context.getDrawable(R.drawable.wavtape_lockup))
-        val bounds = ListeningStatsImage.brandLockupPixelBounds(mark.intrinsicWidth, mark.intrinsicHeight)
         for (dark in listOf(false, true)) {
-            val colors = com.example.ui.theme.resolveAppThemeColors(dark, preset.toCustomThemeState())
-            val baseline = ListeningStatsImage.requestForMode(summary, ListeningPeriod.WEEKLY, dark)
-            val themed = ListeningStatsImage.requestForMode(summary, ListeningPeriod.WEEKLY, dark, colors)
-            assertNotNull(themed.brandGradient)
-            val before = ListeningStatsImage.render(context, baseline, "Maya")
-            val after = ListeningStatsImage.render(context, themed, "Maya")
-            try {
-                val changed = (bounds.top until bounds.bottom).sumOf { y ->
-                    (bounds.left until bounds.right).count { x -> before.getPixel(x, y) != after.getPixel(x, y) }
-                }
-                assertTrue("The theme must recolor the actual lockup in dark=$dark", changed > 1200)
-                for (y in listOf(20, bounds.bottom + 16, 500, before.height - 20)) {
-                    for (x in listOf(20, bounds.centerX(), before.width - 20)) {
-                        assertEquals(before.getPixel(x, y), after.getPixel(x, y))
+            val gradients = ThemePresets.allPresets.map { preset ->
+                val theme = resolveAppThemeColors(dark, preset.toCustomThemeState())
+                val request = ListeningStatsImage.requestForMode(summary, ListeningPeriod.WEEKLY, dark, theme)
+                val poster = ListeningStatsImage.render(context, request, "Maya")
+                try {
+                    val upper = poster.getPixel(20, 160)
+                    val lower = poster.getPixel(poster.width - 21, (poster.height * .94f).toInt())
+                    assertNotEquals("${preset.name} retains both gradient stops", upper, lower)
+                    val primaryText = if (dark) Color.WHITE else 0xFF0F172A.toInt()
+                    for (surface in request.palette.background.map { it.toArgb() } + listOf(upper, lower)) {
+                        assertTrue("${preset.name} title contrast", ColorUtils.calculateContrast(primaryText, surface) >= 4.5)
+                        val accent = request.palette.readableAccent
+                        assertTrue("${preset.name} ranking contrast", ColorUtils.calculateContrast(accent.start.toArgb(), surface) >= 4.5)
+                        assertTrue("${preset.name} totals contrast", ColorUtils.calculateContrast(accent.end.toArgb(), surface) >= 4.5)
                     }
-                }
-            } finally { before.recycle(); after.recycle() }
+                    val brand = request.palette.brandGradient
+                    val brandBackground = poster.getPixel(poster.width - 67, 147)
+                    assertTrue("${preset.name} wordmark start contrast", ColorUtils.calculateContrast(brand.start.toArgb(), brandBackground) >= 4.5)
+                    assertTrue("${preset.name} wordmark end contrast", ColorUtils.calculateContrast(brand.end.toArgb(), brandBackground) >= 4.5)
+                    upper to lower
+                } finally { poster.recycle() }
+            }
+            assertEquals("Each preset has its own export gradient", ThemePresets.allPresets.size, gradients.toSet().size)
         }
     }
 
     @Test fun creationProducesRealPngShareGrantsReadAccessAndSaveCopiesTheSameImage() = runBlocking {
-        val request = ListeningStatsImageRequest(ListeningSummary(0, 0, emptyList(), emptyList()), ListeningPeriod.LIFETIME, Color.CYAN)
+        val request = ListeningStatsImage.requestForMode(ListeningSummary(0, 0, emptyList(), emptyList()), ListeningPeriod.LIFETIME, isDark = true)
         val file = ListeningStatsImage.create(context, request, "Maya")
         try {
             val bitmap = BitmapFactory.decodeFile(file.absolutePath)
@@ -285,11 +234,12 @@ class ListeningStatsImageTest {
             try {
                 fun pixel(x: Int, y: Int) = poster.getPixel((x * 1.5).toInt(), (y * 1.5).toInt())
                 val upper = pixel(119, 906)
-                val lower = pixel(312, 1070)
+                val lower = pixel(330, 1081)
                 assertEquals("Both boxes begin with the same tone", upper, pixel(459, 906))
-                assertEquals("Both boxes end with the same tone", lower, pixel(652, 1070))
-                assertTrue("The upper tone is ocean blue", Color.blue(upper) - Color.green(upper) >= 12)
-                assertTrue("The lower tone is sea-green teal", Color.green(lower) - Color.blue(lower) >= 4)
+                assertEquals("Both boxes end with the same tone", lower, pixel(670, 1081))
+                val upperBlue = Color.blue(upper) - Color.green(upper)
+                val lowerBlue = Color.blue(lower) - Color.green(lower)
+                assertTrue("Both boxes fade from ocean blue towards teal in dark=$dark", upperBlue > 0 && upperBlue > lowerBlue + 12)
                 val top = androidx.core.graphics.ColorUtils.calculateLuminance(pixel(285, 906))
                 val center = androidx.core.graphics.ColorUtils.calculateLuminance(pixel(285, 979))
                 assertTrue("A glass highlight should be visible near the top", top > center + .008)
@@ -319,8 +269,8 @@ class ListeningStatsImageTest {
             MusicDatabase.getDatabase(context).musicDao().insertOrUpdateTrack(
                 TrackEntity.fromMusicTrack(row.track().copy(coverUrl = "https://art.test/the-actual-cover.png")))
         }
-        val request = ListeningStatsImageRequest(ListeningSummary(60_000, 2, listOf(row), emptyList()),
-            ListeningPeriod.WEEKLY, Color.CYAN)
+        val request = ListeningStatsImage.requestForMode(ListeningSummary(60_000, 2, listOf(row), emptyList()),
+            ListeningPeriod.WEEKLY, isDark = true)
         fun generate(): File {
             // Keep the simulated Android looper available for Coil's lifecycle callbacks.
             val pending = java.util.concurrent.CompletableFuture.supplyAsync {

@@ -80,7 +80,7 @@ internal enum class PulseReplaySlide {
 private val ReplayVisualAlignment = BiasAlignment(horizontalBias = 0f, verticalBias = -.24f)
 
 internal fun pulseReplayGradientFor(slide: PulseReplaySlide?, palette: PulsePalette): List<Color> =
-    palette.replayColors(
+    palette.storyColors(
         when (slide) {
             null, PulseReplaySlide.COVER -> .14f
             PulseReplaySlide.MINUTES, PulseReplaySlide.TOP_GENRES -> .74f

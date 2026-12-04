@@ -193,8 +193,8 @@ class ListeningStatsSharingUiTest {
 
     @Test fun popupSharesThePngAndSaveWritesDirectlyToGalleryWithoutAStoragePicker() {
         UserProfilePreferences.saveUserProfile(compose.activity, UserProfile(name = "Maya"))
-        val request = ListeningStatsImageRequest(summary.copy(songs = emptyList(), artists = emptyList()),
-            ListeningPeriod.MONTHLY, Color.Cyan.toArgb())
+        val request = ListeningStatsImage.requestForMode(summary.copy(songs = emptyList(), artists = emptyList()),
+            ListeningPeriod.MONTHLY, isDark = true)
         compose.setContent { MaterialTheme { ListeningStatsShareDialog(request, {}) } }
         compose.waitUntil(10_000) {
             shadowOf(android.os.Looper.getMainLooper()).idle()

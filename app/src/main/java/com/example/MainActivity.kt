@@ -37,6 +37,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import com.example.data.local.OtherSettingsPreferences
 import com.example.data.local.PerformanceSettings
+import com.example.data.local.ThemeLauncherIcon
 import com.example.performance.AppDispatchers
 import com.example.playback.dsd.DsdOpenRequest
 import com.example.ui.components.MainNavigationScaffold
@@ -236,9 +237,17 @@ class MainActivity : ComponentActivity() {
                 com.example.data.local.AppThemeMode.DARK -> true
                 com.example.data.local.AppThemeMode.LIGHT -> false
             }
+            val effectivePalette = androidx.compose.runtime.remember(themeSelection, effectiveDark) {
+                themeSelection.palette.takeIf { it.isPresetDark == effectiveDark }
+                    ?: com.example.data.local.ThemePreferences.getThemeForDarkMode(this@MainActivity, effectiveDark)
+            }
 
             androidx.compose.runtime.LaunchedEffect(effectiveDark) {
                 playerViewModel.setResolvedDarkMode(effectiveDark)
+            }
+            val launcherPreset = ThemeLauncherIcon.presetId(effectivePalette.presetId)
+            androidx.compose.runtime.LaunchedEffect(launcherPreset) {
+                ThemeLauncherIcon.update(applicationContext, launcherPreset)
             }
 
             val adaptAlbumArtAccent by androidx.compose.runtime.remember(this@MainActivity) {
@@ -264,10 +273,7 @@ class MainActivity : ComponentActivity() {
 
             MyApplicationTheme(
                 darkTheme = effectiveDark,
-                customThemeState = androidx.compose.runtime.remember(themeSelection, effectiveDark) {
-                    themeSelection.palette.takeIf { it.isPresetDark == effectiveDark }
-                        ?: com.example.data.local.ThemePreferences.getThemeForDarkMode(this@MainActivity, effectiveDark)
-                },
+                customThemeState = effectivePalette,
                 textScale = textScale,
                 uiScale = uiScale,
                 appFontStyle = appFontStyle,

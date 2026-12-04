@@ -27,7 +27,6 @@ internal data class PulsePalette(
         listOf(accents.primary.copy(alpha = alpha), accents.secondary.copy(alpha = alpha))
     )
 
-    // Replay keeps white text over a dark story canvas in either appearance mode.
     fun replayColors(mix: Float): List<Color> {
         val primary = lerp(replayInk, accents.primary, .39f)
         val secondary = lerp(replayInk, accents.secondary, .31f)
@@ -37,6 +36,19 @@ internal data class PulsePalette(
             lerp(replayInk, secondary, .23f)
         )
     }
+
+    // Keep the story readable in either app appearance mode. Blend both hues
+    // through the canvas so successive slides never switch between hard tints.
+    fun storyColors(mix: Float): List<Color> {
+        val opening = lerp(accents.primary, accents.secondary, .12f + mix * .48f)
+        return listOf(
+            lerp(replayInk, opening, .40f),
+            lerp(replayInk, lerp(opening, accents.secondary, .42f), .30f),
+            lerp(replayInk, accents.secondary, .21f)
+        )
+    }
+
+    fun storyContrastSurfaces(): List<Color> = storyColors(0f) + storyColors(1f) + replayInk
 }
 
 internal val TideglassPulsePalette = PulsePalette(
@@ -82,12 +94,12 @@ internal fun resolveReplayPalette(colors: AppThemeColors): PulsePalette {
         accents = accents,
         primaryHighlight = lerp(accents.primary, Color.White, blend),
         secondaryHighlight = lerp(accents.secondary, Color.White, blend),
-        replayInk = lerp(Color.Black, accents.primary, .08f),
+        replayInk = lerp(Color(0xFF161A24), lerp(accents.primary, accents.secondary, .48f), .10f),
         pageGlow = null
     )
     // Every slide mixes between these two ends of the dark story gradient.
-    val backgrounds = palette.replayColors(0f) + palette.replayColors(1f) + palette.replayInk
-    val minimum = if (colors.highContrastTypography) 7f else 4.5f
+    val backgrounds = palette.storyContrastSurfaces()
+    val minimum = if (colors.highContrastTypography) 7.1f else 4.65f
     return palette.copy(
         primaryHighlight = LiquidGlass.contrastColor(palette.primaryHighlight, backgrounds, minimum),
         secondaryHighlight = LiquidGlass.contrastColor(palette.secondaryHighlight, backgrounds, minimum)

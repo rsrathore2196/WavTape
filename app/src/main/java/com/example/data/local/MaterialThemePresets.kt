@@ -113,9 +113,6 @@ object MaterialThemePresets {
     internal fun previousTideglass(dark: Boolean): List<AppThemePreset> =
         retiredTideglass.map { it.resolve(dark).preset } + previousById.getValue(DEFAULT_ID).resolve(dark).preset
 
-    internal fun fixedTideglassRoles(dark: Boolean): TonalThemeColors =
-        previousById.getValue(DEFAULT_ID).resolve(dark).roles
-
     internal fun previousPreset(id: String, name: String, dark: Boolean): AppThemePreset? =
         (previousById[id] ?: previousThemes.find { it.recipe.name.equals(name, ignoreCase = true) })
             ?.resolve(dark)?.preset
@@ -167,6 +164,8 @@ object MaterialThemePresets {
     fun roles(id: String, dark: Boolean): TonalThemeColors? = byId[id]?.resolve(dark)?.roles
 
     internal fun gradient(id: String): PresetAccentGradient? = byId[id]?.recipe?.gradient
+
+    internal val presetIds: Set<String> get() = byId.keys
 
     private fun resolve(recipe: Recipe, dark: Boolean): Resolved {
         val primary = TonalPalette.fromHueAndChroma(recipe.primaryHue, recipe.primaryChroma)

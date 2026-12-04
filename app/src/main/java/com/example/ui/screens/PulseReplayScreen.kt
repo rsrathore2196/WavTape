@@ -297,7 +297,7 @@ internal fun PulseReplayDialog(
             paused = isPaused,
             muted = isMuted,
             sharing = isSharing,
-            background = Brush.verticalGradient(listOf(bgTop, bgMid, bgBot)),
+            background = Brush.linearGradient(listOf(bgTop, bgMid, bgBot)),
             onMute = { isMuted = !isMuted },
             onClose = onDismiss,
             onShare = share,
@@ -350,7 +350,7 @@ internal fun PulseReplayStory(
 ) {
     val palette = currentReplayPalette()
     val logoSurface = remember(palette) {
-        (palette.replayColors(0f) + palette.replayColors(1f)).maxBy { it.luminance() }
+        palette.storyContrastSurfaces().maxBy { it.luminance() }
     }
     val logoGradient = rememberBrandGradient(logoSurface)
     BoxWithConstraints(

@@ -133,7 +133,7 @@ internal fun ListeningStatsShareDialog(request: ListeningStatsImageRequest, onDi
                             .height(landscapePreviewHeight)
                             .aspectRatio(9f / 16f)
                             .clip(RoundedCornerShape(14.dp))
-                            .background(Color(request.surface)),
+                            .background(request.palette.background.first()),
                         contentAlignment = Alignment.Center
                     ) {
                         if (previewRequest != null) AsyncImage(
@@ -200,7 +200,7 @@ internal fun ListeningStatsShareDialog(request: ListeningStatsImageRequest, onDi
                         }
                     }
                     Box(Modifier.height(previewHeight).aspectRatio(9f / 16f)
-                        .clip(RoundedCornerShape(12.dp)).background(Color(request.surface)),
+                        .clip(RoundedCornerShape(12.dp)).background(request.palette.background.first()),
                         contentAlignment = Alignment.Center) {
                         if (previewRequest != null) AsyncImage(previewRequest, "Listening stats image preview",
                             contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())

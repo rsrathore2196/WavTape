@@ -229,7 +229,7 @@ class PulseReplayLayoutUiTest {
                 Box(Modifier.width(width.dp).height(height.dp)) {
                     PulseReplayStory(snapshot, listOf(slide), 0, { .6f }, loading = false,
                         paused = true, muted = true, sharing = false,
-                        background = Brush.verticalGradient(pulseReplayGradientFor(slide, currentReplayPalette())),
+                        background = Brush.linearGradient(pulseReplayGradientFor(slide, currentReplayPalette())),
                         onMute = {}, onClose = {}, onShare = onShare)
                 }
             }

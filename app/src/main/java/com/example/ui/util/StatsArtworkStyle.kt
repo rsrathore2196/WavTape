@@ -8,9 +8,13 @@ import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.graphics.ColorUtils
 import com.example.ui.screens.listeningTime
+import com.example.ui.theme.LiquidGlass
+import com.example.ui.theme.PresetAccentGradient
 
 internal fun statsShortTime(millis: Long): String = listeningTime(millis).let {
     it.first + if (millis >= 3_600_000L) " hr" else " min"
@@ -200,37 +204,65 @@ internal fun drawStatsCardFrame(
 
 private const val STATS_ARTWORK_WIDTH = 720f
 
-/** Conservative reference tones for text and ranks on the exported background. */
-internal fun statsPosterContrastSurface(isDark: Boolean): Int =
-    if (isDark) 0xFF357270.toInt() else 0xFF85B6A4.toInt()
+internal data class StatsPosterPalette(
+    val isDark: Boolean,
+    val background: List<Color>,
+    val upperGlow: Color,
+    val lowerGlow: Color,
+    val featureStart: Color,
+    val featureEnd: Color,
+    val readableAccent: PresetAccentGradient,
+    val brandGradient: PresetAccentGradient
+)
 
-internal fun drawStatsPosterBackground(canvas: Canvas, light: Boolean, height: Float) {
-    val stops = if (light) {
-        intArrayOf(0xFF99BDD8.toInt(), 0xFF91BCD2.toInt(), 0xFF90BFBF.toInt(), 0xFF85B6A4.toInt())
-    } else {
-        intArrayOf(0xFF2A5689.toInt(), 0xFF285677.toInt(), 0xFF276468.toInt(), 0xFF266356.toInt())
-    }
+internal fun statsPosterPalette(isDark: Boolean, accents: PresetAccentGradient): StatsPosterPalette {
+    val base = if (isDark) Color(0xFF23262F) else Color(0xFFF7F7FA)
+    val midpoint = lerp(accents.start, accents.end, .5f)
+    val background = listOf(
+        lerp(base, accents.start, if (isDark) .48f else .29f),
+        lerp(base, midpoint, if (isDark) .35f else .20f),
+        lerp(base, accents.end, if (isDark) .43f else .30f)
+    )
+    val upperGlow = lerp(accents.start, Color.White, .68f).copy(alpha = if (isDark) .11f else .20f)
+    val lowerGlow = lerp(accents.end, Color.White, .49f).copy(alpha = if (isDark) .09f else .13f)
+    val featureBase = if (isDark) Color(0xFF2C303A) else Color(0xFFFDFDFE)
+    val featureTint = if (isDark) .42f else .34f
+    // Account for both fades when selecting legible artwork and rank colours.
+    val contrastSurfaces = background.flatMap { listOf(it, upperGlow.compositeOver(lowerGlow.compositeOver(it))) }
+    // The upper-right lockup only crosses the opening tones and the edge of the upper glow.
+    val brandSurfaces = background.take(2).map { upperGlow.copy(alpha = upperGlow.alpha / 2).compositeOver(it) }
+    fun readableGradient(surfaces: List<Color>) = PresetAccentGradient(
+        LiquidGlass.contrastColor(accents.start, surfaces, 4.6f),
+        LiquidGlass.contrastColor(accents.end, surfaces, 4.6f)
+    )
+    return StatsPosterPalette(
+        isDark, background, upperGlow, lowerGlow,
+        lerp(featureBase, accents.start, featureTint),
+        lerp(featureBase, accents.end, featureTint),
+        readableGradient(contrastSurfaces),
+        readableGradient(brandSurfaces)
+    )
+}
+
+internal fun drawStatsPosterBackground(canvas: Canvas, palette: StatsPosterPalette, height: Float) {
     val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         shader = LinearGradient(
-            0f, 0f, STATS_ARTWORK_WIDTH, height, stops,
-            floatArrayOf(0f, .34f, .70f, 1f), Shader.TileMode.CLAMP
+            0f, 0f, STATS_ARTWORK_WIDTH, height, palette.background.map(Color::toArgb).toIntArray(),
+            null, Shader.TileMode.CLAMP
         )
     }
     canvas.drawRect(0f, 0f, STATS_ARTWORK_WIDTH, height, paint)
 
-    // Match the logo's blue with a diffused wash and let it fade into sea green.
-    val blueGlow = if (light) 0xFFD7F1FE.toInt() else 0xFF65A9E9.toInt()
     paint.shader = RadialGradient(
-        92f, height * .14f, 480f,
-        intArrayOf(alpha(blueGlow, if (light) .12f else .16f), alpha(blueGlow, 0f)),
+        92f, height * .14f, 620f,
+        intArrayOf(palette.upperGlow.toArgb(), palette.upperGlow.copy(alpha = 0f).toArgb()),
         null, Shader.TileMode.CLAMP
     )
     canvas.drawRect(0f, 0f, STATS_ARTWORK_WIDTH, height, paint)
 
-    val tealGlow = if (light) 0xFFC5E7D9.toInt() else 0xFF60C3A2.toInt()
     paint.shader = RadialGradient(
-        575f, height * .89f, 550f,
-        intArrayOf(alpha(tealGlow, if (light) .16f else .13f), alpha(tealGlow, 0f)),
+        575f, height * .89f, 690f,
+        intArrayOf(palette.lowerGlow.toArgb(), palette.lowerGlow.copy(alpha = 0f).toArgb()),
         null, Shader.TileMode.CLAMP
     )
     canvas.drawRect(0f, 0f, STATS_ARTWORK_WIDTH, height, paint)
