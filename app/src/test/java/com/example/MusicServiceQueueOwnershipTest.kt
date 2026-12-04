@@ -81,6 +81,15 @@ class MusicServiceQueueOwnershipTest {
 
     private lateinit var addonStorage: AddonStorageFixture
 
+    @Test fun libraryCallbackCompletesWhenServiceScopeHasAlreadyStopped() {
+        ReflectionHelpers.getField<CoroutineScope>(service, "serviceScope").cancel()
+        val operation: suspend () -> Unit = { error("Cancelled callback must not start") }
+        val future = MusicService::class.java.getDeclaredMethod("future", Function1::class.java)
+            .apply { isAccessible = true }.invoke(service, operation) as java.util.concurrent.Future<*>
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(future.isCancelled)
+    }
+
     @Before fun setup() = runBlocking {
         addonStorage = AddonStorageFixture(app)
         StreamResolver.clearVerifiedLosslessCache()

@@ -412,9 +412,11 @@ class MusicService : MediaLibraryService() {
         val result = SettableFuture.create<T>()
         val job = serviceScope.launch {
             try { result.set(block()) }
-            catch (e: CancellationException) { result.cancel(false); throw e }
+            catch (e: CancellationException) { throw e }
             catch (e: Exception) { result.setException(e) }
         }
+        // A stopped service can cancel the coroutine before its body starts.
+        job.invokeOnCompletion { error -> if (error is CancellationException) result.cancel(false) }
         result.addListener({ if (result.isCancelled) job.cancel() }, MoreExecutors.directExecutor())
         return result
     }

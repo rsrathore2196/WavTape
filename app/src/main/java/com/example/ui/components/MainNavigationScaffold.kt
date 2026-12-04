@@ -81,6 +81,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -139,8 +140,8 @@ fun MainNavigationScaffold(
     viewModel: PlayerViewModel,
     modifier: Modifier = Modifier
 ) {
-    val playerUiState by viewModel.navigationPlayerUiState.collectAsStateWithLifecycle()
-    val currentPlayingTrackId = playerUiState.currentTrack?.id
+    val navigationPlayer = viewModel.navigationPlayerUiState.collectAsStateWithLifecycle()
+    val currentPlayingTrackId by remember(navigationPlayer) { derivedStateOf { navigationPlayer.value.currentTrack?.id } }
     val catalogDetail by viewModel.catalogBrowser.detail.collectAsStateWithLifecycle()
     val selectedPlaylistWithTracks by viewModel.selectedPlaylistTracks.collectAsStateWithLifecycle()
     val isDarkMode = LocalAppColors.current.isDark
@@ -223,16 +224,18 @@ fun MainNavigationScaffold(
             libraryVisible = selectedTabIndex == 2 && !isPlayerExpanded)
     }
     val playerVisibility = remember {
-        androidx.compose.animation.core.MutableTransitionState(isPlayerExpanded && playerUiState.currentTrack != null)
+        androidx.compose.animation.core.MutableTransitionState(isPlayerExpanded && currentPlayingTrackId != null)
     }
-    playerVisibility.targetState = isPlayerExpanded && playerUiState.currentTrack != null
+    playerVisibility.targetState = isPlayerExpanded && currentPlayingTrackId != null
     SideEffect { viewModel.setFullPlayerArtworkDemand(playerVisibility.targetState || playerVisibility.currentState) }
     DisposableEffect(viewModel) { onDispose { viewModel.setFullPlayerArtworkDemand(false) } }
     val playerMotion = remember { PlayerExpansionMotion() }
     // Keep the visible recording coherent for the short handoff; playback/queue
     // state continues live and its newly prefetched artwork is used at the endpoint.
-    val playerVisualTrack = rememberPlayerHandoff(playerUiState.currentTrack, playerVisibility)
-    SideEffect { playerMotion.trackId = playerVisualTrack?.id.orEmpty() }
+    val playerVisualTrack = rememberPlayerHandoff({ navigationPlayer.value.currentTrack }, playerVisibility)
+    val playerVisualId by remember(playerVisualTrack) { derivedStateOf { playerVisualTrack.value?.id.orEmpty() } }
+    val motionTrackId = playerVisualId
+    SideEffect { playerMotion.trackId = motionTrackId }
     var isQueueOpen by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(isPlayerExpanded) { if (!isPlayerExpanded) isQueueOpen = false }
     var isSettingsSubpageOpen by rememberSaveable { mutableStateOf(false) }
@@ -381,7 +384,7 @@ fun MainNavigationScaffold(
                       tabState.SaveableStateProvider(tabIndex) {
                         when (tabIndex) {
                             0 -> HomeFeedRoute(
-                                player = playerUiState,
+                                player = navigationPlayer.value,
                                 isVisible = homeIsVisible,
                                 listState = homeListState,
                                 onOpenArtist = onHomeOpenArtist,
@@ -417,8 +420,8 @@ fun MainNavigationScaffold(
                                     onRemoveRecentSearch = viewModel::removeRecentSearch,
                                     onClearRecentSearches = viewModel::clearRecentSearches,
                                     currentPlayingTrackId = currentPlayingTrackId,
-                                    isPlaying = playerUiState.isPlaying,
-                                    isLoading = playerUiState.isLoading,
+                                    isPlaying = navigationPlayer.value.isPlaying,
+                                    isLoading = navigationPlayer.value.isLoading,
                                     onQueryChange = { q -> viewModel.onSearchQueryChange(q) },
                                     onSelectGenre = { g -> viewModel.selectGenre(g) },
                                     onExploreVisibilityChanged = viewModel::setExploreVisible,
@@ -518,10 +521,8 @@ fun MainNavigationScaffold(
                     modifier = Modifier.graphicsLayer { clip = false }
                 ) {
                     currentPlaylist?.let { playlist ->
-                        val detailPlayer by viewModel.playbackPresentationState.collectAsStateWithLifecycle()
                         PlaylistDetailScreen(
                             playlistWithTracks = playlist,
-                            playerUiState = detailPlayer,
                             currentPlayingTrackId = currentPlayingTrackId,
                             onBackClick = { viewModel.closePlaylist() },
                             onPlayTrack = { track, queue -> viewModel.playPlaylistTrack(track, queue) },
@@ -542,7 +543,7 @@ fun MainNavigationScaffold(
                 CompositionLocalProvider(LocalVisualEffectsActive provides !playerCoversContent) {
                 catalogDetail?.let { detail ->
                     androidx.compose.runtime.key(detail.destination.key) {
-                        val detailPlayer by viewModel.playbackPresentationState.collectAsStateWithLifecycle()
+                        val detailPlayer by navigationPlayer
                         com.example.ui.screens.CatalogDetailScreen(
                             state = detail, player = detailPlayer,
                             onBack = viewModel.catalogBrowser::back,
@@ -610,7 +611,7 @@ fun MainNavigationScaffold(
                     miniPlayer = {
                     // Retain the mini surface through the handoff, then stop its
                     // hidden marquee/effects while the expanded player is idle.
-                    val isMiniPlayerVisible = playerVisualTrack != null && !isSettingsSubpageOpen && !isEqualizerOpen
+                    val isMiniPlayerVisible = playerVisualTrack.value != null && !isSettingsSubpageOpen && !isEqualizerOpen
                     val playerHandoff = isPlayerExpanded || playerVisibility.currentState || !playerVisibility.isIdle
 
                     AnimatedVisibility(
@@ -636,7 +637,7 @@ fun MainNavigationScaffold(
                             (LocalVisualEffectsActive.current && !playerCoversContent)) {
                             MiniPlayer(
                                 modifier = Modifier.playerMiniTransition(playerMotion),
-                                uiState = playerUiState.copy(currentTrack = playerVisualTrack),
+                                uiState = navigationPlayer.value.copy(currentTrack = playerVisualTrack.value),
                                 onPlayPauseClick = onMiniPlayPause,
                                 onSkipNext = onMiniSkipNext,
                                 onSkipPrevious = onMiniSkipPrevious,
@@ -705,7 +706,7 @@ fun MainNavigationScaffold(
             val expandedBufferedPositionProvider = remember(viewModel) { { viewModel.bufferedPosition.value } }
 
             ExpandedPlayerScreen(
-                uiState = expandedPlayer.copy(currentTrack = playerVisualTrack ?: expandedPlayer.currentTrack),
+                uiState = expandedPlayer.copy(currentTrack = playerVisualTrack.value ?: expandedPlayer.currentTrack),
                 onMinimize = onExpandedMinimize,
                 onPlayPause = onExpandedPlayPause,
                 onSeekTo = onExpandedSeekTo,
@@ -746,15 +747,18 @@ fun MainNavigationScaffold(
                 },
                 queueContent = {
                     if (isPlayerExpanded && isQueueOpen) {
+                        val queuePlayer by viewModel.queuePresentation.collectAsStateWithLifecycle(
+                            initialValue = remember(viewModel) { viewModel.currentQueuePresentation() }
+                        )
                         QueueBottomSheet(
-                            queue = expandedPlayer.queue,
-                            currentTrack = expandedPlayer.currentTrack,
+                            queue = queuePlayer.queue,
+                            currentTrack = queuePlayer.currentTrack,
                             onTrackClick = viewModel::playQueuedTrack,
                             onMoveTrack = { from, to -> viewModel.reorderQueue(from, to) },
                             onDismiss = { isQueueOpen = false },
-                            isAutoplayEnabled = expandedPlayer.isAutoplayEnabled,
-                            nextRecommendedTrack = expandedPlayer.nextRecommendedTrack,
-                            currentQueueIndex = expandedPlayer.currentIndex,
+                            isAutoplayEnabled = queuePlayer.isAutoplayEnabled,
+                            nextRecommendedTrack = queuePlayer.nextRecommendedTrack,
+                            currentQueueIndex = queuePlayer.currentIndex,
                             onToggleAutoplay = { viewModel.toggleAutoplay() }
                         )
                     }

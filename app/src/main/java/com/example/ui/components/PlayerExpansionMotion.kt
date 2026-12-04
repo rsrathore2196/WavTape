@@ -42,10 +42,18 @@ internal enum class PlayerMorphPart { SURFACE, ARTWORK, TITLE, ARTIST, PLAY_PAUS
 
 /** Playback stays live; both visual endpoints keep one recording until handoff. */
 @Composable
-internal fun <T> rememberPlayerHandoff(value: T, visibility: MutableTransitionState<Boolean>): T {
-    var settled by remember { mutableStateOf(value) }
-    SideEffect { if (visibility.isIdle) settled = value }
-    return if (visibility.isIdle) value else settled
+internal fun <T> rememberPlayerHandoff(value: () -> T, visibility: MutableTransitionState<Boolean>): State<T> {
+    val settled = remember { mutableStateOf(value()) }
+    ObserveSettledHandoff(value, visibility, settled)
+    return remember(value, visibility) { derivedStateOf { if (visibility.isIdle) value() else settled.value } }
+}
+
+@Composable
+private fun <T> ObserveSettledHandoff(value: () -> T, visibility: MutableTransitionState<Boolean>, settled: MutableState<T>) {
+    if (visibility.isIdle) {
+        val next = value()
+        SideEffect { settled.value = next }
+    }
 }
 
 /** A retained display list, never a screen bitmap or another artwork request. */

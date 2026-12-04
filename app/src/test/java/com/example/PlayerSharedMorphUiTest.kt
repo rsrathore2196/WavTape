@@ -59,7 +59,7 @@ class PlayerSharedMorphUiTest {
         compose.setContent {
             visibility = remember { MutableTransitionState(false) }
             motion = remember { PlayerExpansionMotion() }
-            val visual = rememberPlayerHandoff(recording to color, visibility)
+            val visual by rememberPlayerHandoff({ recording to color }, visibility)
             motion.trackId = visual.first
             CompositionLocalProvider(LocalPlayerExpansionMotion provides motion, LocalVisualEffectsActive provides false) {
                 Box(Modifier.fillMaxSize().background(Color(0xff202020)).testTag("shared_stage")) {

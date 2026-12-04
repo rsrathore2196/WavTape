@@ -320,13 +320,14 @@ class MusicRepository private constructor(
     suspend fun getCountryAndLanguageHits(profile: UserProfile?, limit: Int = 15, @Suppress("UNUSED_PARAMETER") forceRefresh: Boolean = false): List<MusicTrack> =
         getInitialCatalog(profile).take(limit)
 
-    internal suspend fun recommendationCandidates(seed: MusicTrack, excluded: Set<String>, limit: Int): List<MusicTrack> {
-        val app = context?.applicationContext as? com.example.XtremeMusicApp ?: return fetchYouTubeRadio(seed, excluded, limit)
+    internal suspend fun recommendationCandidates(seed: MusicTrack, excluded: Set<String>, limit: Int): List<MusicTrack> = withContext(AppDispatchers.Io) {
+        val app = context?.applicationContext as? com.example.XtremeMusicApp
+            ?: return@withContext fetchYouTubeRadio(seed, excluded, limit)
         val profile = homeProfile()
         val region = com.example.data.cache.HomeCacheIdentity.region(profile)
         val personal = com.example.recommendation.PersonalRecommendations.get(app)
         val ai = com.example.recommendation.isAiIdentity(personal.identity())
-        return personal.related(seed, excluded, limit, profile) {
+        personal.related(seed, excluded, limit, profile) {
             fetchYouTubeRadio(seed, excluded, if (ai) 24 else limit, region, catalogueOnly = ai)
         }
     }

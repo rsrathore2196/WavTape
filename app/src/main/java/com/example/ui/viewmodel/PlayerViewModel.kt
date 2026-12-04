@@ -124,6 +124,15 @@ internal fun navigationPlayerSnapshot(state: PlayerUiState) = PlayerUiState(
     currentTrack = state.currentTrack, isPlaying = state.isPlaying, isLoading = state.isLoading,
     isAutoplayEnabled = state.isAutoplayEnabled, isInfiniteRadio = state.isInfiniteRadio)
 
+internal fun playbackPresentationSnapshot(state: PlayerUiState) = state.copy(
+    currentPositionMs = if (state.isPlaying) 0L else state.currentPositionMs,
+    bufferedPositionMs = 0L, queue = emptyList(), currentIndex = 0,
+    nextRecommendedTrack = null, infiniteAutoplayTracks = emptyList(), sessionMemoryCount = 0)
+
+internal fun queuePlayerSnapshot(state: PlayerUiState) = PlayerUiState(
+    queue = state.queue, currentIndex = state.currentIndex, currentTrack = state.currentTrack,
+    isAutoplayEnabled = state.isAutoplayEnabled, nextRecommendedTrack = state.nextRecommendedTrack)
+
 /** Catalog annotations observe local favorites only while a foreground destination uses them. */
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 internal fun visibleCatalogFavoriteIds(
@@ -186,11 +195,18 @@ class PlayerViewModel(
     )
     // Progress has dedicated flows/providers. It must not invalidate the entire navigation tree.
     // Paused positions remain observable so external seeks still update the stationary player.
-    val playbackPresentationState = kotlinx.coroutines.flow.combine(playerUiState.map { state ->
-        state.copy(currentPositionMs = if (state.isPlaying) 0L else state.currentPositionMs, bufferedPositionMs = 0L)
-    }.distinctUntilChanged(), playerCover) { state, cover -> com.example.ui.util.playerCoverState(state, cover) }
+    val playbackPresentationState = kotlinx.coroutines.flow.combine(
+        playerUiState.map(::playbackPresentationSnapshot).distinctUntilChanged(), playerCover
+    ) { state, cover -> com.example.ui.util.playerCoverState(state, cover) }
         .distinctUntilChanged().flowOn(AppDispatchers.Presentation)
-        .stateIn(viewModelScope + AppDispatchers.Presentation, SharingStarted.WhileSubscribed(5_000L), com.example.ui.util.playerCoverState(playerUiState.value, playerCover.value))
+        .stateIn(viewModelScope + AppDispatchers.Presentation, SharingStarted.WhileSubscribed(5_000L),
+            com.example.ui.util.playerCoverState(playbackPresentationSnapshot(playerUiState.value), playerCover.value))
+    internal val queuePresentation = combine(
+        playerUiState.map(::queuePlayerSnapshot).distinctUntilChanged(), playerCover
+    ) { state, cover -> com.example.ui.util.playerCoverState(state, cover) }
+        .distinctUntilChanged().flowOn(AppDispatchers.Presentation)
+    internal fun currentQueuePresentation() = com.example.ui.util.playerCoverState(
+        queuePlayerSnapshot(playerUiState.value), playerCover.value)
     val navigationPlayerUiState = kotlinx.coroutines.flow.combine(
         playerUiState.map(::navigationPlayerSnapshot).distinctUntilChanged(), playerCover
     ) { state, cover -> com.example.ui.util.playerCoverState(state, cover) }

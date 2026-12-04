@@ -35,6 +35,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
+import com.example.data.local.OtherSettingsPreferences
+import com.example.data.local.PerformanceSettings
 import com.example.performance.AppDispatchers
 import com.example.playback.dsd.DsdOpenRequest
 import com.example.ui.components.MainNavigationScaffold
@@ -53,6 +55,7 @@ class MainActivity : ComponentActivity() {
     private var mediaSearchDispatched = false
     private lateinit var updateLaunchId: String
     private var performanceSettingsJob: Job? = null
+    private var performanceSettings: PerformanceSettings? = null
     private var initialContentReady = false
     private var firstDrawListener: android.view.ViewTreeObserver.OnDrawListener? = null
     private var frameThread: HandlerThread? = null
@@ -111,9 +114,10 @@ class MainActivity : ComponentActivity() {
         }
         performanceSettingsJob?.cancel()
         performanceSettingsJob = lifecycleScope.launch {
-            com.example.data.local.OtherSettingsPreferences
-                .observePerformanceSettings(applicationContext)
-                .collect { updateRefreshRate() }
+            OtherSettingsPreferences.observePerformanceSettings(applicationContext).collect { settings ->
+                performanceSettings = settings
+                updateRefreshRate()
+            }
         }
         updateRefreshRate()
         // A 60Hz display can change modes or be replaced by an external display.
@@ -196,9 +200,6 @@ class MainActivity : ComponentActivity() {
 
         val app = application as XtremeMusicApp
         app.prepareLaunchSettings()
-        lifecycleScope.launch(com.example.performance.AppDispatchers.Io) {
-            runCatching { app.awaitImageLoader() }
-        }
         // Keep the Android launch window until local settings are ready, avoiding
         // a frame of onboarding/default colours for a returning user.
         window.decorView.viewTreeObserver.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
@@ -244,13 +245,13 @@ class MainActivity : ComponentActivity() {
                 initialValue = com.example.data.local.OtherSettingsPreferences
                     .playerExperienceSettings(this@MainActivity).adaptAlbumArtAccent
             )
-            val currentAccentTrack by androidx.compose.runtime.remember(playerViewModel) {
+            val currentAccentTrack = if (adaptAlbumArtAccent) androidx.compose.runtime.remember(playerViewModel) {
                 playerViewModel.navigationPlayerUiState
                     .map { it.currentTrack }
                     .distinctUntilChanged()
             }.collectAsStateWithLifecycle(
                 initialValue = playerViewModel.navigationPlayerUiState.value.currentTrack
-            )
+            ).value else null
             val adaptedAlbumArtAccent = com.example.ui.util.rememberAdaptedAlbumArtAccent(
                 track = currentAccentTrack,
                 enabled = adaptAlbumArtAccent
@@ -430,10 +431,9 @@ class MainActivity : ComponentActivity() {
     private fun updateRefreshRate() {
         val decor = window.decorView
         val display = decor.display ?: return
-        val settings = com.example.data.local.OtherSettingsPreferences.performanceSettings(applicationContext)
-
         val actualRate = display.refreshRate.takeIf { it.isFinite() && it > 0f } ?: 60f
         frameBudgetNanos = (1_000_000_000L / actualRate).toLong()
+        val settings = performanceSettings ?: return
 
         // High Performance opts out of Android's frame-rate power-saving
         // balancing on API 35+, while still allowing thermal/system safety throttling.

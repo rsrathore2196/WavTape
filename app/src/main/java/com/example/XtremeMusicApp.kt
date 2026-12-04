@@ -3,6 +3,7 @@ package com.example
 import com.example.performance.AppDispatchers
 
 import android.app.Application
+import android.os.StrictMode
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
@@ -132,6 +133,20 @@ class XtremeMusicApp : Application(), ImageLoaderFactory, androidx.work.Configur
 
     override fun onCreate() {
         super.onCreate()
+        if (BuildConfig.DEBUG) {
+            // Android logs each violation and its stack trace under the StrictMode tag.
+            StrictMode.setThreadPolicy(StrictMode.ThreadPolicy.Builder()
+                .detectDiskReads()
+                .detectDiskWrites()
+                .detectNetwork()
+                .penaltyLog()
+                .build())
+            StrictMode.setVmPolicy(StrictMode.VmPolicy.Builder()
+                .detectLeakedClosableObjects()
+                .detectActivityLeaks()
+                .penaltyLog()
+                .build())
+        }
         com.example.network.AppNetworkProxy.install(this)
         com.example.data.local.AppLanguage.refresh(this)
         _instance = this
