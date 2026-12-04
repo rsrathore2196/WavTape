@@ -43,6 +43,7 @@
     <string name="now_playing">NOW PLAYING</string>
     <string name="unknown_artist">Unknown Artist</string>
     <string name="library_title">Your Library</string>
+    <string name="library_tab_recap">Recap</string>
     <string name="library_subtitle">Saved music, custom playlists &amp; liked songs</string>
     <string name="liked_songs">Liked Songs</string>
     <string name="downloads">Downloads</string>

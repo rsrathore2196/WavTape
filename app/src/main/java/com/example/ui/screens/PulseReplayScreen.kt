@@ -274,7 +274,7 @@ internal fun PulseReplayDialog(
             snapshot = snapshot,
             slides = slides,
             activeIndex = activeIndex,
-            progress = slideProgress,
+            progress = { slideProgress },
             loading = loading,
             paused = isPaused,
             muted = isMuted,
@@ -319,7 +319,7 @@ internal fun PulseReplayStory(
     snapshot: PulseReplaySnapshot?,
     slides: List<PulseReplaySlide>,
     activeIndex: Int,
-    progress: Float,
+    progress: () -> Float,
     loading: Boolean,
     paused: Boolean,
     muted: Boolean,
@@ -404,7 +404,7 @@ private fun ReplayShareControl(sharing: Boolean, onShare: () -> Unit) {
 }
 
 @Composable
-private fun ReplayProgress(slideCount: Int, loading: Boolean, activeIndex: Int, progress: Float) {
+private fun ReplayProgress(slideCount: Int, loading: Boolean, activeIndex: Int, progress: () -> Float) {
     val palette = currentPulsePalette()
     val progressBrush = remember(palette) { palette.accentGradient() }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -412,7 +412,7 @@ private fun ReplayProgress(slideCount: Int, loading: Boolean, activeIndex: Int, 
             val fill = when {
                 loading -> 0f
                 index < activeIndex -> 1f
-                index == activeIndex -> progress
+                index == activeIndex -> progress()
                 else -> 0f
             }
             Box(Modifier.weight(1f).height(3.dp).clip(CircleShape)

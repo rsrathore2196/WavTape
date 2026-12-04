@@ -8,11 +8,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.lerp
 import com.example.ui.theme.AppThemeColors
+import com.example.ui.theme.LiquidGlass
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.PresetGlassPalette
 import com.example.ui.theme.WavTapeGlassPalette
 import com.example.ui.theme.isTideglass
 import com.example.ui.theme.tideglassInsetBrush
+import com.example.ui.theme.tideglassInsetColors
 
 @Immutable
 internal data class PulsePalette(
@@ -42,24 +44,36 @@ internal val TideglassPulsePalette = PulsePalette(
     WavTapeGlassPalette, Color(0xFF78CAFF), Color(0xFF82EAD3), Color(0xFF071B25), WavTapeGlassPalette
 )
 
-internal fun resolvePulsePalette(colors: AppThemeColors): PulsePalette {
+internal val AppThemeColors.hasCustomPulseColors: Boolean
+    get() = tonalPalette == null && !neutralSurfaces
+
+internal fun resolvePulsePalette(colors: AppThemeColors, applyCustomTheme: Boolean = false): PulsePalette {
     val roles = colors.tonalPalette
-    if (colors.isTideglass || roles == null) return TideglassPulsePalette
-    val accents = colors.glassPalette ?: PresetGlassPalette(roles.primary, roles.secondary)
+    val custom = applyCustomTheme && colors.hasCustomPulseColors
+    if (colors.isTideglass || (roles == null && !custom)) return TideglassPulsePalette
+    val accents = colors.glassPalette ?: if (custom) PresetGlassPalette(colors.primaryAccent, colors.secondaryAccent)
+        else PresetGlassPalette(checkNotNull(roles).primary, roles.secondary)
     val blend = if (colors.isDark) .16f else .60f
-    return PulsePalette(
+    val palette = PulsePalette(
         accents = accents,
         primaryHighlight = lerp(accents.primary, Color.White, blend),
         secondaryHighlight = lerp(accents.secondary, Color.White, blend),
-        replayInk = lerp(Color.Black, accents.primary, if (colors.glassPalette != null) .15f else 0f),
-        pageGlow = colors.glassPalette
+        replayInk = lerp(Color.Black, accents.primary, if (colors.glassPalette != null || custom) .15f else 0f),
+        pageGlow = if (custom) accents else colors.glassPalette
+    )
+    if (!custom) return palette
+    val surfaces = palette.replayColors(.12f) + palette.replayInk
+    val minimum = if (colors.highContrastTypography) 7f else 4.5f
+    return palette.copy(
+        primaryHighlight = LiquidGlass.contrastColor(palette.primaryHighlight, surfaces, minimum),
+        secondaryHighlight = LiquidGlass.contrastColor(palette.secondaryHighlight, surfaces, minimum)
     )
 }
 
 @Composable
-internal fun currentPulsePalette(): PulsePalette {
+internal fun currentPulsePalette(applyCustomTheme: Boolean = false): PulsePalette {
     val colors = LocalAppColors.current
-    return remember(colors.glassPalette, colors.tonalPalette, colors.isDark) { resolvePulsePalette(colors) }
+    return remember(colors, applyCustomTheme) { resolvePulsePalette(colors, applyCustomTheme) }
 }
 
 internal fun AppThemeColors.pulseInset(): Color = when {
@@ -67,5 +81,14 @@ internal fun AppThemeColors.pulseInset(): Color = when {
     else -> cardBackgroundElevated
 }
 
-internal fun AppThemeColors.pulseInsetBrush(alpha: Float = 1f): Brush =
-    tideglassInsetBrush() ?: SolidColor(pulseInset().copy(alpha = alpha))
+internal fun AppThemeColors.pulseInsetColors(): List<Color> =
+    tideglassInsetColors() ?: if (hasCustomPulseColors) {
+        val tint = if (isDark) .11f else .08f
+        listOf(lerp(cardBackgroundElevated, primaryAccent, tint), lerp(cardBackgroundElevated, secondaryAccent, tint))
+    } else listOf(pulseInset())
+
+internal fun AppThemeColors.pulseInsetBrush(alpha: Float = 1f): Brush {
+    tideglassInsetBrush()?.let { return it }
+    val colors = pulseInsetColors().map { it.copy(alpha = alpha) }
+    return if (colors.size == 1) SolidColor(colors.first()) else Brush.linearGradient(colors)
+}

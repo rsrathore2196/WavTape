@@ -433,19 +433,23 @@ internal class AiRecommendationAdapter(context: Context, private val store: Conn
     private suspend fun moodStarterQueries(connection: AssistantConnection, preferences: AssistantMusicPreferences,
         moods: List<MoodRadio>, available: Map<MoodRadio, List<MusicTrack>>): List<Pair<MoodRadio, List<CatalogueQuery>>> =
         recover(connection) {
-            currentRequest(connection, 15_000L) {
+            untilDisconnected(connection) {
                 val input = JSONObject().put("moods", JSONArray(moods.map { mood ->
                     JSONObject().put("mood_id", mood.name).put("brief", mood.musicBrief)
                         .put("existing", JSONArray(available.getValue(mood).filter(::publicAssistantRecording)
                             .take(3).map(::publicRecording)))
                 })).also(preferences::putHints)
-                val answer = GeminiAssistant.structured(connection,
-                    "Choose five widely available original songs per mood, each from a different release with an album cover. " +
-                        "Match the mood closely, avoid the existing picks and their albums, use the preferred music languages where suitable, " +
-                        "and return the exact mood ID with recording titles and performing artists.",
-                    input, jsonObject("starters" to jsonArray(jsonObject("mood_id" to jsonString(),
-                        "tracks" to jsonArray(catalogueQuerySchema(), 5)), moods.size)), 4_096, minimalThinking = true)
-                val rows = answer.optJSONArray("starters") ?: return@currentRequest emptyList()
+                val answer = DiscoveryRequestCoordinator.network(timeoutMillis = null) {
+                    withTimeoutOrNull(15_000L) {
+                        GeminiAssistant.structured(connection,
+                            "Choose five widely available original songs per mood, each from a different release with an album cover. " +
+                                "Match the mood closely, avoid the existing picks and their albums, use the preferred music languages where suitable, " +
+                                "and return the exact mood ID with recording titles and performing artists.",
+                            input, jsonObject("starters" to jsonArray(jsonObject("mood_id" to jsonString(),
+                                "tracks" to jsonArray(catalogueQuerySchema(), 5)), moods.size)), 4_096, minimalThinking = true)
+                    }
+                }
+                val rows = answer?.optJSONArray("starters") ?: return@untilDisconnected emptyList()
                 (0 until minOf(rows.length(), moods.size)).mapNotNull { index ->
                     val row = rows.optJSONObject(index) ?: return@mapNotNull null
                     val mood = MoodRadio.fromId(row.optString("mood_id"))?.takeIf(moods::contains) ?: return@mapNotNull null
@@ -508,19 +512,20 @@ internal class AiRecommendationAdapter(context: Context, private val store: Conn
     }
 
     private suspend fun <T> currentRequest(connection: AssistantConnection, timeout: Long, block: suspend () -> T): T? =
-        withTimeoutOrNull(timeout) {
-            coroutineScope {
-                val request = async { if (isCurrent(connection)) block() else null }
-                val disconnected = async { store.state.first { !isCurrent(connection) } }
-                try {
-                    select<T?> {
-                        request.onAwait { it.takeIf { isCurrent(connection) } }
-                        disconnected.onAwait { null }
-                    }
-                } finally {
-                    request.cancel()
-                    disconnected.cancel()
+        withTimeoutOrNull(timeout) { untilDisconnected(connection, block) }
+
+    private suspend fun <T> untilDisconnected(connection: AssistantConnection, block: suspend () -> T): T? =
+        coroutineScope {
+            val request = async { if (isCurrent(connection)) block() else null }
+            val disconnected = async { store.state.first { !isCurrent(connection) } }
+            try {
+                select<T?> {
+                    request.onAwait { it.takeIf { isCurrent(connection) } }
+                    disconnected.onAwait { null }
                 }
+            } finally {
+                request.cancel()
+                disconnected.cancel()
             }
         }
 

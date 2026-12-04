@@ -58,7 +58,7 @@ class ListeningStatsUiTest {
             LibraryScreen(favorites, emptyList(), onTrackClick = { track, tracks -> plays++; queue = tracks; selected = track },
                 onToggleFavorite = {}, onOpenPlaylist = {}, onCreatePlaylistClick = {})
         }
-        compose.onNodeWithText("Listening Stats").assertExists()
+        compose.onNodeWithText("Recap").assertExists()
         compose.onNodeWithTag("play_liked_songs").performClick()
         compose.runOnIdle { assertEquals(1, plays); assertEquals(favorites, queue) }
         compose.onNodeWithTag("library_screen").assertExists()
@@ -86,12 +86,12 @@ class ListeningStatsUiTest {
         }
         compose.onNodeWithTag("create_playlist_button").performClick()
         compose.runOnIdle { assertEquals(1, creates) }
-        compose.onNodeWithText("Listening Stats").performClick()
+        compose.onNodeWithText("Recap").performClick()
         compose.onNodeWithTag("listening_stats_page").assertExists()
         compose.onNodeWithTag("library_screen").assertExists()
         compose.onNodeWithText("Your Library").assertIsDisplayed()
         compose.onNodeWithText("Playlists").assertIsDisplayed()
-        compose.onNodeWithText("Listening Stats").assertIsSelected()
+        compose.onNodeWithText("Recap").assertIsSelected()
         compose.onNodeWithTag("create_playlist_button").assertDoesNotExist()
         compose.onNodeWithContentDescription("Back").assertDoesNotExist()
         compose.onNodeWithText("Yearly").performClick()
@@ -103,8 +103,8 @@ class ListeningStatsUiTest {
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("playlist_profile_header").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("playlist_back_button").assertDoesNotExist()
         androidx.test.espresso.Espresso.pressBack()
-        compose.onNodeWithTag("library_screen").performScrollToNode(hasText("Listening Stats"))
-        compose.onNodeWithText("Listening Stats").performClick()
+        compose.onNodeWithTag("library_screen").performScrollToNode(hasText("Recap"))
+        compose.onNodeWithText("Recap").performClick()
         compose.onNodeWithText("Yearly").assertIsSelected()
     }
 
@@ -122,12 +122,15 @@ class ListeningStatsUiTest {
             }
         } }
         fun indicatorCenter(): Float {
+            val tab = compose.onNodeWithTag("library_tab_0").fetchSemanticsNode().boundsInRoot
             val file = java.io.File.createTempFile("library-selection-", ".png")
             try {
                 compose.onNodeWithTag("library_tabs").captureRoboImage(file.absolutePath,
                     roborazziOptions = RoborazziOptions(taskType = RoborazziTaskType.Record))
                 val image = javax.imageio.ImageIO.read(file)
                 var left = image.width; var right = -1; var count = 0
+                var firstStop = false
+                var lastStop = false
                 for (y in 0 until image.height) for (x in 0 until image.width) {
                     val pixel = java.awt.Color(image.getRGB(x, y), true)
                     val start = listOf(colors.primaryAccent.red, colors.primaryAccent.green, colors.primaryAccent.blue).map { it * 255 }
@@ -141,16 +144,20 @@ class ListeningStatsUiTest {
                     }
                     if (pixel.alpha > 240 && matchesGradient) {
                         left = minOf(left, x); right = maxOf(right, x); count++
+                        firstStop = firstStop || amount < .2
+                        lastStop = lastStop || amount > .8
                     }
                 }
-                assertTrue("The active tab has an opaque accent gradient, including when glass is enabled", count > image.width * image.height / 4)
+                // The indicator occupies one tab, with pixels lost to corners and label text.
+                assertTrue("The indicator covers its tab with both accent colors",
+                    right - left + 1 >= tab.width * .8f && count > tab.width * tab.height * .7f && firstStop && lastStop)
                 return (left + right) / 2f
             } finally { file.delete() }
         }
         compose.mainClock.advanceTimeBy(800)
         val start = indicatorCenter()
-        compose.onNodeWithText("Listening Stats").performClick()
-        compose.onNodeWithText("Listening Stats").assertIsSelected()
+        compose.onNodeWithText("Recap").performClick()
+        compose.onNodeWithText("Recap").assertIsSelected()
         compose.mainClock.advanceTimeByFrame()
         compose.waitForIdle()
         compose.mainClock.advanceTimeBy(96)

@@ -314,14 +314,7 @@ fun SignalPathPopupCard(state: SignalPathState, modifier: Modifier = Modifier, o
         } else if (state.submittedPcm?.matches(state) == true && verifiedDepth != null &&
             verifiedDepth < BitPerfectPcm.precisionBits(state.outputEncoding)) {
             "${state.outputFormat} • $verifiedDepth valid bits"
-        } else state.outputFormat,
-        "System" to when {
-            !outputKnown -> "—"
-            state.nativeKind == NativePcmKind.USB && state.nativeTransportHealthy -> "Independent USB • system mixer bypassed"
-            state.nativeKind == NativePcmKind.AAUDIO && state.nativeTransportHealthy -> "Exclusive stream • hardware format unverified"
-            directRoute -> "Android Bit-Perfect mixer"
-            else -> "Mixer / HAL format not exposed by Android"
-        }
+        } else state.outputFormat
     )
 
     if (landscape) {

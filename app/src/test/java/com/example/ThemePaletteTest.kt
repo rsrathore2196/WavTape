@@ -13,6 +13,7 @@ import com.example.ui.theme.*
 import com.example.ui.screens.PulseReplaySlide
 import com.example.ui.screens.TideglassPulsePalette
 import com.example.ui.screens.pulseReplayGradientFor
+import com.example.ui.screens.pulseInsetColors
 import com.example.ui.screens.resolvePulsePalette
 import com.example.ui.util.playerAppearanceColors
 import org.junit.Assert.*
@@ -139,6 +140,7 @@ class ThemePaletteTest {
             val colors = resolveAppThemeColors(preset.isDark, preset.toCustomThemeState())
             val palette = resolvePulsePalette(colors)
             val message = "${preset.name} (dark=${preset.isDark})"
+            assertEquals(message, palette, resolvePulsePalette(colors, applyCustomTheme = true))
             if (preset.id == MaterialThemePresets.DEFAULT_ID) {
                 assertEquals(TideglassPulsePalette, palette)
             } else {
@@ -156,6 +158,28 @@ class ThemePaletteTest {
             }
             listOf(palette.primaryHighlight, palette.secondaryHighlight).forEach { background ->
                 assertTrue("$message: Replay pill foreground", contrast(palette.replayInk, background) >= 4.5f)
+            }
+        }
+    }
+
+    @Test fun customPulseUsesTheSelectedColorsAndDoesNotOverrideReplayStories() {
+        for (dark in listOf(false, true)) {
+            val custom = ThemePresets.default(dark).toCustomThemeState().copy(
+                presetId = "", currentThemeName = "Custom",
+                accentColorHex = "#381932", secondaryAccentHex = "#B8435F",
+                canvasColorHex = if (dark) "#241025" else "#FFF0FA",
+                cardColorHex = if (dark) "#341D34" else "#FEE6F6"
+            )
+            val colors = resolveAppThemeColors(dark, custom)
+            val palette = resolvePulsePalette(colors, applyCustomTheme = true)
+            assertEquals(colors.primaryAccent, palette.accents.primary)
+            assertEquals(colors.secondaryAccent, palette.accents.secondary)
+            assertEquals(palette.accents, palette.pageGlow)
+            assertEquals(2, colors.pulseInsetColors().distinct().size)
+            assertEquals(TideglassPulsePalette, resolvePulsePalette(colors))
+            for (highlight in listOf(palette.primaryHighlight, palette.secondaryHighlight)) {
+                assertTrue(contrast(highlight, palette.replayInk) >= 4.5f)
+                assertTrue(palette.replayColors(.12f).all { contrast(highlight, it) >= 4.5f })
             }
         }
     }

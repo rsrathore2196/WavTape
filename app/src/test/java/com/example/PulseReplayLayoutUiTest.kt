@@ -179,7 +179,7 @@ class PulseReplayLayoutUiTest {
         compose.setContent {
             MaterialTheme {
                 Box(Modifier.width(width.dp).height(height.dp)) {
-                    PulseReplayStory(snapshot, listOf(slide), 0, .6f, loading = false,
+                    PulseReplayStory(snapshot, listOf(slide), 0, { .6f }, loading = false,
                         paused = true, muted = true, sharing = false,
                         background = Brush.verticalGradient(pulseReplayGradientFor(slide)),
                         onMute = {}, onClose = {}, onShare = onShare)

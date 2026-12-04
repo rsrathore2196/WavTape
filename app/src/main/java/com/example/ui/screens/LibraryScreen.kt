@@ -81,6 +81,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -123,6 +125,8 @@ import com.example.downloads.playableQueue
 import com.example.ui.components.CollectionCardPlayButton
 import com.example.ui.components.LocalCollectionPlayback
 import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import com.example.playback.PlayerUiState
 import com.example.ui.theme.LocalAppColors
@@ -176,7 +180,7 @@ internal fun LibraryScreen(
 ) {
     val localLibraryState = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     var selectedTab by androidx.compose.runtime.saveable.rememberSaveable { mutableIntStateOf(0) }
-    val tabs = listOf("Playlists", "Listening Stats", "Local files")
+    val tabs = listOf("Playlists", stringResource(R.string.library_tab_recap), "Local files")
     var likedOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var downloadsOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     val downloadsScroll = rememberLazyListState()
@@ -221,8 +225,13 @@ internal fun LibraryScreen(
         return
     }
     val playback = LocalCollectionPlayback.current
-    val downloadedCount by remember(downloadStore) { downloadStore.observeSavedCount() }.collectAsStateWithLifecycle(0)
-    LaunchedEffect(downloadStore) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val savedCount = remember(downloadStore, selectedTab == 0) {
+        if (selectedTab == 0) downloadStore.observeSavedCount() else emptyFlow()
+    }
+    val downloadedCount by savedCount.collectAsStateWithLifecycle(0)
+    LaunchedEffect(downloadStore, lifecycle) {
+        lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.STARTED) }
         try { downloadStore.load() }
         catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
         catch (error: Exception) { android.util.Log.w("LibraryScreen", "Could not load download count", error) }

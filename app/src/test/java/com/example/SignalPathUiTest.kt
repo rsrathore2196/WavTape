@@ -80,8 +80,8 @@ class SignalPathUiTest {
         val close = compose.onNodeWithTag("pipeline_close").fetchSemanticsNode().boundsInRoot
         compose.onNodeWithTag("pipeline_3_Buffers").performScrollTo().assertTextEquals("Buffers: 500 ms, 24000 frames")
         compose.onNodeWithTag("pipeline_3_Gain").performScrollTo().assertTextEquals("Gain: —")
-        compose.onNodeWithTag("pipeline_4_System").performScrollTo()
-            .assertTextEquals("System: Mixer / HAL format not exposed by Android")
+        compose.onNodeWithTag("pipeline_4_AudioTrack").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("pipeline_4_System").assertDoesNotExist()
         assertEquals(close, compose.onNodeWithTag("pipeline_close").fetchSemanticsNode().boundsInRoot)
         compose.onNodeWithContentDescription("Close audio pipeline").assertIsDisplayed().performClick()
         compose.waitForIdle()

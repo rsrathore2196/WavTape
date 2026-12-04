@@ -76,7 +76,6 @@ import com.example.ui.theme.bouncyClickable
 import com.example.ui.theme.liquidGlassCard
 import com.example.ui.theme.presetGlassGlow
 import com.example.ui.theme.tideglassInsetBrush
-import com.example.ui.theme.tideglassInsetColors
 import com.example.ui.util.rememberOptimizedImageRequest
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -88,7 +87,7 @@ internal fun AiPulseEntryCard(onClick: () -> Unit) {
     val colors = LocalAppColors.current
     val shape = RoundedCornerShape(24.dp)
     Row(Modifier.fillMaxWidth()
-        .liquidGlassCard(colors, shape = shape, tintAccent = false, highlightAlpha = .25f)
+        .liquidGlassCard(colors, shape = shape, tintAccent = colors.hasCustomPulseColors, highlightAlpha = .25f)
         .pulseGlow()
         .bouncyClickable(targetScaleOnPress = .98f, indication = ripple(), onClick = onClick)
         .testTag("ai_pulse_entry").padding(16.dp),
@@ -120,7 +119,7 @@ internal fun AiPulseScreen(
     val colors = LocalAppColors.current
     val entrance = remember { MutableTransitionState(false).apply { targetState = true } }
     val accent = readablePulseAccent()
-    val glow = currentPulsePalette().pageGlow
+    val glow = currentPulsePalette(applyCustomTheme = true).pageGlow
     val pageGlow = if (glow != null) Modifier.presetGlassGlow(colors.isDark, glow) else Modifier
     Surface(Modifier.fillMaxSize().testTag("ai_pulse_page"), color = colors.scaffoldBackground) {
         AnimatedVisibility(visibleState = entrance,
@@ -226,7 +225,7 @@ private fun PulseReplayEntryCard(onClick: () -> Unit) {
     val today = remember { LocalDate.now() }
     val shortMonth = remember(today) { today.format(DateTimeFormatter.ofPattern("MMM")) }
     val shape = RoundedCornerShape(24.dp)
-    val palette = currentPulsePalette()
+    val palette = currentPulsePalette(applyCustomTheme = true)
     val bgBrush = remember(palette) { Brush.linearGradient(palette.replayColors(.12f)) }
     val pillBrush = remember(palette) { Brush.horizontalGradient(listOf(palette.primaryHighlight, palette.secondaryHighlight)) }
 
@@ -320,7 +319,7 @@ private fun PulseReplayEntryCard(onClick: () -> Unit) {
 @Composable
 private fun PulsePeriods(period: ListeningPeriod, onPeriod: (ListeningPeriod) -> Unit, modifier: Modifier = Modifier) {
     val accent = readablePulseAccent()
-    val palette = currentPulsePalette()
+    val palette = currentPulsePalette(applyCustomTheme = true)
     val colors = LocalAppColors.current
     val style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
     val textMeasurer = rememberTextMeasurer()
@@ -357,7 +356,7 @@ private fun PulsePeriods(period: ListeningPeriod, onPeriod: (ListeningPeriod) ->
 private fun PulseDiscoveryModes(mode: PulseMode, onMode: (PulseMode) -> Unit) {
     val colors = LocalAppColors.current
     val accent = readablePulseAccent()
-    val palette = currentPulsePalette()
+    val palette = currentPulsePalette(applyCustomTheme = true)
     val inset = remember(colors) { colors.pulseInsetBrush() }
     val shape = RoundedCornerShape(14.dp)
     Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(7.dp)) {
@@ -539,7 +538,7 @@ private fun PulseCard(featured: Boolean = false, content: @Composable ColumnScop
     val colors = LocalAppColors.current
     val shape = RoundedCornerShape(25.dp)
     val highlight = if (featured) Modifier.pulseGlow() else Modifier
-    Column(Modifier.fillMaxWidth().liquidGlassCard(colors, shape = shape, elevation = 1.dp, tintAccent = false)
+    Column(Modifier.fillMaxWidth().liquidGlassCard(colors, shape = shape, elevation = 1.dp, tintAccent = colors.hasCustomPulseColors)
         .then(highlight).padding(16.dp), verticalArrangement = Arrangement.spacedBy(11.dp), content = content)
 }
 
@@ -557,7 +556,7 @@ private fun PulseSection(title: String, icon: ImageVector) {
 
 @Composable
 private fun PulseMark(size: Int) {
-    val palette = currentPulsePalette()
+    val palette = currentPulsePalette(applyCustomTheme = true)
     val accent = readablePulseAccent()
     Box(Modifier.size(size.dp).clip(CircleShape).background(palette.accentGradient(.25f))
         .border(1.dp, accent.copy(alpha = .29f), CircleShape),
@@ -570,7 +569,7 @@ private fun PulseMark(size: Int) {
 @Composable
 private fun Modifier.pulseGlow(): Modifier {
     val colors = LocalAppColors.current
-    val palette = currentPulsePalette().pageGlow ?: return this
+    val palette = currentPulsePalette(applyCustomTheme = true).pageGlow ?: return this
     return drawWithCache {
         val center = Offset(size.width * .89f, 8.dp.toPx())
         val accent = palette.secondary
@@ -598,14 +597,14 @@ private fun Modifier.pulseGlow(): Modifier {
 @Composable
 private fun readablePulseAccent(): Color {
     val colors = LocalAppColors.current
-    val palette = currentPulsePalette()
+    val palette = currentPulsePalette(applyCustomTheme = true)
     val accent = if (palette == TideglassPulsePalette) {
         if (colors.isDark) palette.secondaryHighlight else Color(0xFF006768)
     } else palette.accents.primary
     val background = colors.cardBackground
     return remember(colors, accent) {
         val tint = accent.copy(alpha = .22f).compositeOver(background)
-        val insets = colors.tideglassInsetColors()?.map { it.compositeOver(background) } ?: listOf(colors.pulseInset())
+        val insets = colors.pulseInsetColors().map { it.compositeOver(background) }
         val highlighted = insets.map { accent.copy(alpha = .17f).compositeOver(it) }
         LiquidGlass.contrastColor(accent, listOf(background, tint) + insets + highlighted,
             if (colors.highContrastTypography) 7f else 4.5f)
@@ -640,7 +639,7 @@ private fun PulseStat(value: String, label: String, modifier: Modifier = Modifie
 @Composable
 private fun PulseBar(label: String, value: String, ratio: Float) {
     val colors = LocalAppColors.current
-    val palette = currentPulsePalette()
+    val palette = currentPulsePalette(applyCustomTheme = true)
     val gradient = remember(palette) { palette.accentGradient() }
     val fraction = ratio.coerceIn(0f, 1f)
     var shown by remember { mutableStateOf(false) }

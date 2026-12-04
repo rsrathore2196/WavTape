@@ -31,6 +31,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -131,7 +132,7 @@ class OfflineDownloads internal constructor(
         for (record in records.value.values) {
             if (record.status !in setOf(DownloadStatus.QUEUED, DownloadStatus.DOWNLOADING)) continue
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
-            val work = WorkManager.getInstance(context).getWorkInfosForUniqueWork(workName(record.track.id)).get()
+            val work = WorkManager.getInstance(context).getWorkInfosForUniqueWorkFlow(workName(record.track.id)).first()
             val state = work.firstOrNull { !it.state.isFinished }?.state ?: work.firstOrNull()?.state
             when (state) {
                 androidx.work.WorkInfo.State.CANCELLED -> update(record.track.id) {
