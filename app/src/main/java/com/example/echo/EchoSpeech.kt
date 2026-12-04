@@ -52,10 +52,32 @@ internal class EchoSpeech(context: Context) {
     private val app = context.applicationContext
     private val root = File(app.noBackupFilesDir, "echo-speech")
 
-    suspend fun transcribe(audio: ShortArray, language: String, onProgress: (Int) -> Unit): EchoTranscript {
+    suspend fun transcribeAutomatically(audio: ShortArray, onProgress: (Int) -> Unit): EchoTranscript {
+        val deviceLocales = app.resources.configuration.locales
+        val preferred = (0 until deviceLocales.size()).map { deviceLocales[it].language }.distinct()
+        val candidates = (preferred + listOf("hi", "en")).distinct().filter { echoSpeechModel(it) != null }
+        val installed = withContext(AppDispatchers.Io) {
+            candidates.filter { language -> echoSpeechModel(language)?.let(::installedModel) != null }
+        }
+        var outcome: EchoTranscript = EchoTranscript.Unavailable
+        for (language in installed) {
+            val next = transcribe(audio, language, onProgress, allowInstall = false)
+            if (next is EchoTranscript.Ready) return next
+            if (next == EchoTranscript.Empty) outcome = next
+        }
+        // Older devices have no injected on-device STT. Use an OS-preferred language
+        // for an optional fallback model download, independent of the app language.
+        val fallback = preferred.firstOrNull { echoSpeechModel(it) != null && it !in installed } ?: return outcome
+        return transcribe(audio, fallback, onProgress)
+    }
+
+    private suspend fun transcribe(audio: ShortArray, language: String, onProgress: (Int) -> Unit,
+        allowInstall: Boolean = true): EchoTranscript {
         val model = echoSpeechModel(language) ?: return EchoTranscript.Unavailable
         val path = try {
-            withContext(AppDispatchers.Io) { modelLock.withLock { install(model, onProgress) } }
+            withContext(AppDispatchers.Io) {
+                modelLock.withLock { if (allowInstall) install(model, onProgress) else installedModel(model) }
+            }
                 ?: return EchoTranscript.NeedsUnmetered
         } catch (_: IOException) {
             return EchoTranscript.Network
@@ -92,10 +114,17 @@ internal class EchoSpeech(context: Context) {
         }
     }
 
+    private fun installedModel(model: EchoSpeechModel): File? {
+        val path = File(root, model.id)
+        return path.takeIf {
+            File(path, ".manifest").takeIf(File::isFile)?.readText() == model.sha256 &&
+                File(path, "am/final.mdl").isFile && File(path, "graph/HCLr.fst").isFile
+        }
+    }
+
     private suspend fun install(model: EchoSpeechModel, onProgress: (Int) -> Unit): File? {
+        installedModel(model)?.let { return it }
         val installed = File(root, model.id)
-        if (File(installed, ".manifest").takeIf(File::isFile)?.readText() == model.sha256 &&
-            File(installed, "am/final.mdl").isFile && File(installed, "graph/HCLr.fst").isFile) return installed
         val connectivity = app.getSystemService(ConnectivityManager::class.java) ?: return null
         val network = connectivity.getNetworkCapabilities(connectivity.activeNetwork) ?: return null
         if (!network.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) ||

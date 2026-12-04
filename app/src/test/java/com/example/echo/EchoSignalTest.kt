@@ -25,12 +25,20 @@ class EchoSignalTest {
         assertTrue(silence.bands.all { it == 0f } && silence.wave.all { it == 0f })
     }
 
+    @Test fun aQuietTonalSignalRemainsUsable() {
+        val result = EchoSignal().analyze(tone(250.0, amplitude = 125))
+        assertTrue(result.usable)
+        assertEquals(250f, result.visual.pitch, 3f)
+    }
+
     @Test fun clippingSettlesWhenTheMicrophoneGoesSilent() {
         val signal = EchoSignal()
-        val peaks = IntArray(ECHO_PEAK_BANDS)
-        assertTrue(signal.analyze(ShortArray(ECHO_FRAME) { if (it % 20 < 10) 32767 else -32768 }, peaks).clipped)
-        assertTrue(peaks.any { it != 0 })
-        assertFalse(signal.analyze(ShortArray(ECHO_FRAME), peaks).usable)
-        assertTrue(peaks.all { it == 0 })
+        val clipped = signal.analyze(ShortArray(ECHO_FRAME) { if (it % 20 < 10) 32767 else -32768 })
+        assertTrue(clipped.clipped)
+        assertTrue(clipped.visual.bands.any { it > 0f })
+        val silence = signal.analyze(ShortArray(ECHO_FRAME))
+        assertFalse(silence.usable)
+        assertFalse(silence.clipped)
+        assertTrue(silence.visual.bands.all { it == 0f })
     }
 }

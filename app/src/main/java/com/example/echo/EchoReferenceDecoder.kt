@@ -7,29 +7,64 @@ import android.media.MediaFormat
 import android.os.SystemClock
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.roundToInt
 
-internal suspend fun readEchoFeatures(open: MediaExtractor.() -> Unit): EchoFeatures? {
+internal const val ECHO_INDEX_WINDOW = 24 * ECHO_RATE
+internal const val ECHO_INDEX_OVERLAP = 10 * ECHO_RATE
+
+/** A bounded rolling window. The overlap preserves evidence at a window boundary. */
+internal class EchoReferenceWindows(
+    private val consumer: suspend (startSample: Long, window: ShortArray) -> Unit
+) {
+    private val window = ShortArray(ECHO_INDEX_WINDOW)
+    private var size = 0
+    private var startSample = 0L
+
+    fun append(sample: Short): Boolean {
+        window[size++] = sample
+        return size == window.size
+    }
+
+    suspend fun flush() {
+        consumer(startSample, window)
+        window.copyInto(window, 0, size - ECHO_INDEX_OVERLAP, size)
+        startSample += size - ECHO_INDEX_OVERLAP
+        size = ECHO_INDEX_OVERLAP
+    }
+
+    suspend fun finish() {
+        if (size >= 2 * ECHO_RATE && (startSample == 0L || size > ECHO_INDEX_OVERLAP)) {
+            val tail = window.copyOf(size)
+            try { consumer(startSample, tail) } finally { tail.fill(0) }
+        }
+    }
+}
+
+internal suspend fun readEchoWindows(
+    consumer: suspend (startSample: Long, window: ShortArray) -> Unit,
+    open: MediaExtractor.() -> Unit
+): Boolean {
     val extractor = MediaExtractor()
     try {
         extractor.open()
         val audio = (0 until extractor.trackCount).firstOrNull {
             extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
-        } ?: return null
+        } ?: return false
         extractor.selectTrack(audio)
         val input = extractor.getTrackFormat(audio)
-        val mime = input.getString(MediaFormat.KEY_MIME) ?: return null
-        val pcm = EchoReferencePcm()
-        val until = SystemClock.elapsedRealtime() + 3_500L
+        val mime = input.getString(MediaFormat.KEY_MIME) ?: return false
+        val windows = EchoReferenceWindows(consumer)
+        val pcm = EchoReferencePcm(windows)
         if (mime == "audio/raw") {
             val buffer = ByteBuffer.allocateDirect(256 * 1024)
-            while (!pcm.complete && SystemClock.elapsedRealtime() < until) {
+            while (true) {
                 currentCoroutineContext().ensureActive()
                 buffer.clear()
                 val bytes = extractor.readSampleData(buffer, 0)
-                if (bytes <= 0) break
+                if (bytes < 0) break
                 buffer.position(0).limit(bytes)
                 pcm.accept(buffer, input)
                 if (!extractor.advance()) break
@@ -39,22 +74,25 @@ internal suspend fun readEchoFeatures(open: MediaExtractor.() -> Unit): EchoFeat
             try {
                 codec.configure(input, null, null, 0)
                 codec.start()
-                decodeEchoPcm(extractor, codec, pcm, until)
+                decodeEchoPcm(extractor, codec, pcm)
             } finally {
                 codec.release()
             }
         }
-        return pcm.features()
+        windows.finish()
+        return pcm.supported
     } finally {
         extractor.release()
     }
 }
 
-private suspend fun decodeEchoPcm(extractor: MediaExtractor, codec: MediaCodec, pcm: EchoReferencePcm, until: Long) {
+private suspend fun decodeEchoPcm(extractor: MediaExtractor, codec: MediaCodec, pcm: EchoReferencePcm) {
     val info = MediaCodec.BufferInfo()
     var inputEnded = false
     var outputEnded = false
-    while (!pcm.complete && !outputEnded && SystemClock.elapsedRealtime() < until) {
+    var lastOutput = SystemClock.elapsedRealtime()
+    while (!outputEnded) {
+        if (SystemClock.elapsedRealtime() - lastOutput > 5_000) throw IOException("Echo audio decoder stalled")
         currentCoroutineContext().ensureActive()
         if (!inputEnded) {
             val index = codec.dequeueInputBuffer(4_000)
@@ -79,6 +117,7 @@ private suspend fun decodeEchoPcm(extractor: MediaExtractor, codec: MediaCodec, 
                     buffer.limit(info.offset + info.size).position(info.offset)
                     pcm.accept(buffer, codec.outputFormat)
                 }
+                lastOutput = SystemClock.elapsedRealtime()
                 outputEnded = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
             } finally {
                 codec.releaseOutputBuffer(index, false)
@@ -87,19 +126,15 @@ private suspend fun decodeEchoPcm(extractor: MediaExtractor, codec: MediaCodec, 
     }
 }
 
-private class EchoReferencePcm {
-    private val frame = ShortArray(ECHO_FRAME)
-    private val signal = EchoSignal()
-    private val builder = EchoFeatureBuilder()
-    private val peaks = IntArray(ECHO_PEAK_BANDS)
-    private var position = 0
+private class EchoReferencePcm(private val windows: EchoReferenceWindows) {
     private var accumulator = 0
     private var sum = 0.0
     private var samples = 0
     private var previousRate = 0
-    val complete: Boolean get() = builder.frames >= ECHO_REFERENCE_FRAMES
+    var supported = false
+        private set
 
-    fun accept(pcm: ByteBuffer, format: MediaFormat) {
+    suspend fun accept(pcm: ByteBuffer, format: MediaFormat) {
         val rate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
         val channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
         if (rate !in 8_000..384_000 || channels !in 1..8) return
@@ -118,8 +153,9 @@ private class EchoReferencePcm {
             AudioFormat.ENCODING_PCM_32BIT, AudioFormat.ENCODING_PCM_FLOAT -> 4
             else -> return
         }
+        supported = true
         pcm.order(ByteOrder.LITTLE_ENDIAN)
-        while (pcm.remaining() >= width * channels && !complete) {
+        while (pcm.remaining() >= width * channels) {
             var mono = 0.0
             repeat(channels) {
                 mono += when (encoding) {
@@ -136,14 +172,9 @@ private class EchoReferencePcm {
             sum += mono / channels
             samples++
             accumulator += ECHO_RATE
-            while (accumulator >= rate && !complete) {
+            while (accumulator >= rate) {
                 accumulator -= rate
-                frame[position++] = (sum / samples).roundToInt().toShort()
-                if (position == frame.size) {
-                    val analysis = signal.analyze(frame, peaks, render = false)
-                    builder.append(peaks, analysis.visual.pitch)
-                    position = 0
-                }
+                if (windows.append((sum / samples).roundToInt().toShort())) windows.flush()
             }
             if (accumulator < ECHO_RATE) {
                 sum = 0.0
@@ -152,5 +183,4 @@ private class EchoReferencePcm {
         }
     }
 
-    fun features(): EchoFeatures = builder.snapshot()
 }

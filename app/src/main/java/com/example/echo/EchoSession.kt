@@ -11,11 +11,11 @@ import androidx.annotation.StringRes
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import com.example.R
-import com.example.data.local.AppLanguage
 import com.example.data.model.MusicTrack
 import com.example.data.model.isLocalRecording
 import com.example.data.repository.RecordingIdentity
 import com.example.playback.PlaybackManager
+import com.example.performance.AppDispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -57,6 +58,8 @@ internal class EchoSession(
     private val storage = EchoStorage(activity)
     private val index = EchoReferenceIndex(activity)
     private val speech = EchoSpeech(activity)
+    private val deviceSpeech = EchoDeviceSpeech(activity)
+    private val melodyLibrary = EchoMelodyLibrary(activity)
     private val mutable = MutableStateFlow(EchoState())
     val state = mutable.asStateFlow()
     private val visual = MutableStateFlow(EchoVisual.Quiet)
@@ -149,127 +152,160 @@ internal class EchoSession(
     }
 
     private suspend fun recognize(token: Long, finish: AtomicBoolean) = coroutineScope {
-        val references = MutableStateFlow<List<EchoReference>>(emptyList())
         val indexing = launch {
             try {
-                index.prepare { references.value = it }
+                index.schedule()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                // An unavailable storage provider does not disable the sung-lyrics route.
+                // A scheduler failure does not prevent searches against the current index.
             }
         }
-        val checkpoints = Channel<EchoFeatures>(Channel.CONFLATED)
+        val checkpoints = Channel<ShortArray>(Channel.CONFLATED, onUndeliveredElement = { it.fill(0) })
         var early = emptyList<MusicTrack>()
         val matching = launch {
-            for (features in checkpoints) {
-                val result = findEchoMatches(features, references.value)
-                if (result.reliable) {
-                    val playable = available(result.tracks)
-                    if (playable.isNotEmpty() && current(token)) {
-                        early = playable
+            for (pcm in checkpoints) {
+                try {
+                    val result = localMatch(pcm)
+                    if (result.matches.reliable && result.matches.tracks.isNotEmpty() && current(token)) {
+                        early = result.matches.tracks
                         finish.set(true)
                         break
                     }
+                } finally {
+                    pcm.fill(0)
                 }
             }
         }
-        try {
-            val clip = try {
-                val paused = withTimeoutOrNull(1_200L) { playback.uiState.first { !it.isPlaying } }
-                if (paused == null) {
-                    if (current(token)) retry(R.string.echo_playback_busy)
-                    return@coroutineScope
-                }
-                coroutineScope {
-                    val playbackWatch = launch {
-                        playback.uiState.first { it.isPlaying }
-                        if (current(token)) interrupt()
-                    }
-                    try {
-                        EchoRecorder.record(finish::get, onCheckpoint = { checkpoints.trySend(it) }) {
-                            if (!finish.get()) visual.value = it
-                        }
-                    } finally {
-                        playbackWatch.cancel()
-                    }
-                }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                if (current(token)) retry(R.string.echo_mic_unavailable)
-                return@coroutineScope
-            } finally {
-                if (current(token)) {
-                    abandonFocus()
-                    visual.value = EchoVisual.Quiet
-                }
-                checkpoints.close()
-                matching.cancel()
-            }
 
-            if (!current(token) || clip == null) {
-                clip?.pcm?.fill(0)
-                if (current(token)) retry(R.string.echo_audio_short)
+        val clip = try {
+            val paused = withTimeoutOrNull(1_200L) { playback.uiState.first { !it.isPlaying } }
+            if (paused == null) {
+                if (current(token)) retry(R.string.echo_playback_busy)
                 return@coroutineScope
             }
-            try {
-                if (early.isNotEmpty()) {
-                    showResults(early, reliable = true)
-                    return@coroutineScope
+            coroutineScope {
+                val playbackWatch = launch {
+                    playback.uiState.first { it.isPlaying }
+                    if (current(token)) interrupt()
                 }
-                if (references.value.isEmpty() && indexing.isActive) {
-                    notice(R.string.echo_indexing)
-                    withTimeoutOrNull(3_500L) { references.first { it.isNotEmpty() } }
+                EchoIndexWorker.listening.incrementAndGet()
+                try {
+                    EchoRecorder.record(finish::get, onCheckpoint = { pcm ->
+                        if (checkpoints.trySend(pcm).isFailure) pcm.fill(0)
+                    }) {
+                        if (!finish.get()) visual.value = it
+                    }
+                } finally {
+                    EchoIndexWorker.listening.decrementAndGet()
+                    playbackWatch.cancel()
                 }
-                notice(R.string.echo_identifying)
-                val snapshot = references.value
-                val local = findEchoMatches(clip.features, snapshot)
-                val localTracks = available(local.tracks)
-                if (!current(token)) return@coroutineScope
-                if (local.reliable && localTracks.isNotEmpty()) {
-                    showResults(localTracks, reliable = true)
-                    return@coroutineScope
-                }
-
-                val transcribing = AtomicBoolean(true)
-                val transcript = if (clip.speechCandidate) {
-                    withTimeoutOrNull(112_000L) {
-                        speech.transcribe(clip.pcm, AppLanguage.catalogTag) { percent ->
-                            scope.launch {
-                                if (transcribing.get() && current(token)) notice(R.string.echo_model_progress, percent)
-                            }
-                        }
-                    } ?: EchoTranscript.Network
-                } else EchoTranscript.Empty
-                transcribing.set(false)
-                if (!current(token)) return@coroutineScope
-                notice(R.string.echo_identifying)
-                val catalogue = if (transcript is EchoTranscript.Ready)
-                    withTimeoutOrNull(24_000L) { EchoRecognition.fromLyrics(transcript.words) } ?: EchoCatalogueResult.Failed
-                    else EchoCatalogueResult.Empty
-                if (!current(token)) return@coroutineScope
-                when {
-                    catalogue is EchoCatalogueResult.Found ->
-                        showResults(mergeEvidence(localTracks, catalogue.tracks), reliable = false)
-                    localTracks.isNotEmpty() -> showResults(localTracks, reliable = false)
-                    catalogue == EchoCatalogueResult.Failed -> retry(R.string.echo_catalogue)
-                    transcript == EchoTranscript.Network -> retry(R.string.echo_network)
-                    transcript == EchoTranscript.NeedsUnmetered -> retry(R.string.echo_model_wifi)
-                    clip.noisy -> retry(R.string.echo_noise)
-                    snapshot.isEmpty() -> retry(R.string.echo_index_empty)
-                    else -> retry(R.string.echo_no_match)
-                }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                if (current(token)) retry(R.string.echo_catalogue)
-            } finally {
-                clip.pcm.fill(0)
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            if (current(token)) retry(R.string.echo_mic_unavailable)
+            return@coroutineScope
         } finally {
+            if (current(token)) {
+                abandonFocus()
+                visual.value = EchoVisual.Quiet
+            }
+            checkpoints.cancel()
+            matching.cancel()
             indexing.cancel()
         }
+
+        if (clip == null) {
+            if (current(token)) retry(R.string.echo_audio_short)
+            return@coroutineScope
+        }
+        try {
+            if (!current(token)) return@coroutineScope
+            if (early.isNotEmpty()) {
+                showResults(early, reliable = true)
+                return@coroutineScope
+            }
+            notice(R.string.echo_identifying)
+            val acoustic = localMatch(clip.pcm)
+            if (!current(token)) return@coroutineScope
+            if (acoustic.matches.reliable) {
+                showResults(acoustic.matches.tracks, reliable = true)
+                return@coroutineScope
+            }
+            val melody = if (EchoNative.available && acoustic.matches.tracks.isEmpty()) {
+                withContext(AppDispatchers.CpuBounded) { EchoNative.melody(clip.pcm) }
+            } else null
+            val localTracks = acoustic.matches.tracks.ifEmpty {
+                melody?.takeIf { it.isNotEmpty() }?.let { localMatch(clip.pcm, it, searchAcoustic = false).matches.tracks }.orEmpty()
+            }
+            val imported = if (melody != null && melody.isNotEmpty() && localTracks.isEmpty()) {
+                withTimeoutOrNull(8_000L) { melodyLibrary.recognize(melody) } ?: EchoCatalogueResult.Failed
+            } else EchoCatalogueResult.Empty
+            if (!current(token)) return@coroutineScope
+            if (imported is EchoCatalogueResult.Found) {
+                showResults(imported.tracks, reliable = false)
+                return@coroutineScope
+            }
+
+            val device = if (clip.speechCandidate && acoustic.matches.tracks.isEmpty())
+                deviceSpeech.transcribe(clip.pcm) else emptyList()
+            val transcribing = AtomicBoolean(true)
+            val transcript = if (clip.speechCandidate && device.isEmpty() && localTracks.isEmpty()) {
+                withTimeoutOrNull(18_000L) {
+                    speech.transcribeAutomatically(clip.pcm) { percent ->
+                        scope.launch {
+                            if (transcribing.get() && current(token)) notice(R.string.echo_model_progress, percent)
+                        }
+                    }
+                } ?: EchoTranscript.Unavailable
+            } else EchoTranscript.Empty
+            transcribing.set(false)
+            if (!current(token)) return@coroutineScope
+            notice(R.string.echo_identifying)
+            val phrases = device + listOfNotNull((transcript as? EchoTranscript.Ready)?.words)
+            val catalogue = if (phrases.isNotEmpty())
+                withTimeoutOrNull(15_000L) {
+                    var outcome: EchoCatalogueResult = EchoCatalogueResult.Empty
+                    for (phrase in phrases.distinct().take(2)) {
+                        when (val candidate = EchoRecognition.fromLyrics(phrase)) {
+                            is EchoCatalogueResult.Found -> return@withTimeoutOrNull candidate
+                            EchoCatalogueResult.Failed -> outcome = candidate
+                            else -> Unit
+                        }
+                    }
+                    outcome
+                } ?: EchoCatalogueResult.Failed else EchoCatalogueResult.Empty
+            if (!current(token)) return@coroutineScope
+            when {
+                catalogue is EchoCatalogueResult.Found ->
+                    showResults(mergeEvidence(localTracks, catalogue.tracks), reliable = false)
+                localTracks.isNotEmpty() -> showResults(localTracks, reliable = false)
+                catalogue == EchoCatalogueResult.Failed || imported == EchoCatalogueResult.Failed -> retry(R.string.echo_catalogue)
+                transcript == EchoTranscript.Network -> retry(R.string.echo_network)
+                transcript == EchoTranscript.NeedsUnmetered -> retry(R.string.echo_model_wifi)
+                clip.noisy -> retry(R.string.echo_noise)
+                !acoustic.complete -> retry(R.string.echo_index_pending)
+                !acoustic.covered -> retry(R.string.echo_index_empty)
+                clip.speechCandidate && transcript == EchoTranscript.Unavailable -> retry(R.string.echo_speech_unavailable)
+                else -> retry(R.string.echo_no_match)
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            if (current(token)) retry(R.string.echo_catalogue)
+        } finally {
+            clip.pcm.fill(0)
+        }
+    }
+
+    private suspend fun localMatch(pcm: ShortArray, melody: FloatArray? = null,
+        searchAcoustic: Boolean = true): EchoIndexResult = try {
+        index.find(pcm, melody, searchAcoustic)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        EchoIndexResult(EchoMatches(emptyList(), false), covered = false, complete = false)
     }
 
     private suspend fun available(tracks: List<MusicTrack>): List<MusicTrack> = tracks.mapNotNull {

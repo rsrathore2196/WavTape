@@ -11,6 +11,14 @@
     <string name="echo_catalogue">The music catalogue couldn’t verify a match. Try again later.</string>
     <string name="echo_indexing">Indexing music on this device…</string>
     <string name="echo_index_empty">No match. Echo uses compatible local files and downloads for audio matching.</string>
+    <string name="echo_index_pending">No verified match yet. Echo finishes indexing accessible music in the background.</string>
+    <string name="echo_speech_unavailable">No match. On-device speech recognition is unavailable for this clip.</string>
+    <string name="echo_melody_import">Import melody library</string>
+    <string name="echo_melody_remove">Remove</string>
+    <string name="echo_melody_version">Melody library · %1$s</string>
+    <string name="echo_melody_import_progress">Importing melody library… %1$d%%</string>
+    <string name="echo_melody_import_pending">Importing melody library…</string>
+    <string name="echo_melody_import_failed">Couldn’t import this library. Choose an authorized MFMELODY format 2 file.</string>
     <string name="echo_track_unavailable">This recording is no longer available.</string>
     <string name="echo_model_wifi">Connect to an unmetered network to prepare sung-lyrics recognition.</string>
     <string name="echo_model_progress">Preparing offline speech model… %1$d%%</string>
@@ -34,7 +42,7 @@
     <string name="echo_mic_settings">Allow microphone permission in Android settings, then try again.</string>
     <string name="echo_open_settings">Open Android settings</string>
     <string name="echo_consent_title">Listen with Echo</string>
-    <string name="echo_consent">Playback pauses while Echo listens. Echo compares audio with your local files and downloads on this device. If it hears words, it may download an offline speech model over Wi-Fi and send a short text phrase to the music catalogue. The microphone recording stays on your device and is never saved.</string>
+    <string name="echo_consent">Playback pauses while Echo listens. Echo compares audio with local music, downloads and imported melody libraries on this device. If it hears words, it may download an offline speech model over Wi-Fi and send a short text phrase to the music catalogue. The microphone recording stays on your device and is never saved.</string>
     <string name="echo_continue">Continue</string>
     <string name="echo_cancel">Cancel</string>
     <string name="echo_play">Play %1$s</string>

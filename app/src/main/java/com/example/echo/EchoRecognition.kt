@@ -108,8 +108,14 @@ internal fun echoLyricPhrase(text: String): String? {
 internal fun echoLyricEvidence(phrase: String, lines: List<String>): Int {
     val selected = lines.take(240).map { it.take(300) }
     val direct = wordRun(words(phrase), selected)
-    if (direct > 0 || Build.VERSION.SDK_INT < 29) return direct
-    return transliteratedWordRun(phrase, selected)
+    if (direct > 0) return direct
+    if (Build.VERSION.SDK_INT >= 29) {
+        transliteratedWordRun(phrase, selected).takeIf { it > 0 }?.let { return it }
+    }
+    // The upstream fuzzy phonetic verifier is trained around Latin text. Keep the
+    // exact/transliterated comparison for other scripts and for short phrases.
+    val latin = phrase.all { it.isWhitespace() || it == '\'' || it in 'a'..'z' }
+    return if (latin && EchoNative.available) EchoNative.lyricEvidence(phrase, selected.joinToString("\n").take(64_000)) else 0
 }
 
 @RequiresApi(29)

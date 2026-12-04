@@ -97,6 +97,32 @@ internal fun EchoDialog(
     var consentOpen by remember { mutableStateOf(false) }
     var requesting by remember { mutableStateOf(false) }
     var startWhenResumed by remember { mutableStateOf(false) }
+    val melodyLibrary = remember(context) { EchoMelodyLibrary(context) }
+    var melodyVersion by remember { mutableStateOf<String?>(null) }
+    var melodyProgress by remember { mutableStateOf<Int?>(null) }
+    var melodyImporting by remember { mutableStateOf(false) }
+    var melodyFailed by remember { mutableStateOf(false) }
+    LaunchedEffect(state.historyOpen) {
+        if (state.historyOpen) melodyVersion = melodyLibrary.installedVersion()
+    }
+    val melodyPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null && state.open) {
+            melodyImporting = true
+            melodyFailed = false
+            scope.launch {
+                try {
+                    melodyVersion = melodyLibrary.import(uri) { value -> melodyProgress = value }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    melodyFailed = true
+                } finally {
+                    melodyImporting = false
+                    melodyProgress = null
+                }
+            }
+        }
+    }
     val mic = Manifest.permission.RECORD_AUDIO
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
         requesting = false
@@ -180,6 +206,23 @@ internal fun EchoDialog(
                                 if (state.notice == R.string.echo_track_unavailable) EchoNotice(state)
                                 state.history.forEach { track ->
                                     EchoTrackRow(track, { session.confirm(track, onPlay) })
+                                }
+                                if (melodyImporting) {
+                                    Text(melodyProgress?.let { stringResource(R.string.echo_melody_import_progress, it) }
+                                        ?: stringResource(R.string.echo_melody_import_pending), color = colors.textSecondary)
+                                } else {
+                                    melodyVersion?.let {
+                                        Text(stringResource(R.string.echo_melody_version, it), color = colors.textSecondary)
+                                    }
+                                    if (melodyFailed) Text(stringResource(R.string.echo_melody_import_failed), color = colors.textSecondary)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        TextButton(onClick = { melodyPicker.launch(arrayOf("application/octet-stream", "application/vnd.wavtape.melody-index")) }) {
+                                            Text(stringResource(R.string.echo_melody_import))
+                                        }
+                                        if (melodyVersion != null) TextButton(onClick = {
+                                            scope.launch { melodyLibrary.remove(); melodyVersion = null }
+                                        }) { Text(stringResource(R.string.echo_melody_remove)) }
+                                    }
                                 }
                             }
                             EchoPanel.Matches -> {

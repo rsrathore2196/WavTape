@@ -1,0 +1,13 @@
+Audile, Copyright (C) 2023-2026 Aleksey Saenko
+GPL version 3 or, at your option, any later version.
+Source: https://github.com/AudileTeam/Audile/tree/5115ed882351f6d26ca30a64c0ff4e46c7ac8bdc
+
+Echo includes Audile's RecordingScheme and songrecfp fingerprinting sources.
+Audile's songrecfp is based on SongRec by marin-m and contributors at
+https://github.com/marin-m/SongRec/tree/5afbf7361fcd72a3edaaeed24dc0ea150fd79385
+(GPL version 3 or later). The fingerprinting source is included in
+app/src/main/echo-native/src/fingerprinting in WavTape's corresponding source.
+
+WavTape adapts the progressive schedule to one foreground microphone session
+and uses Audile's acoustic peaks for local landmark matching. The Android
+bindings and SQLite integration are part of WavTape's corresponding source.

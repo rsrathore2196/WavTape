@@ -3,7 +3,21 @@ package com.example.echo
 import android.content.Context
 import android.media.MediaDataSource
 import android.net.Uri
-import android.util.AtomicFile
+import android.database.sqlite.SQLiteDatabase
+import android.os.PowerManager
+import androidx.work.Constraints
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import com.example.XtremeMusicApp
+import com.example.performance.BackgroundWorkCoordinator
+import kotlinx.coroutines.delay
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import com.example.data.local.LocalMusicCatalog
@@ -12,7 +26,6 @@ import com.example.data.model.isLocalRecording
 import com.example.downloads.DownloadRecord
 import com.example.downloads.DownloadStatus
 import com.example.downloads.OfflineDownloads
-import com.example.downloads.downloadKey
 import com.example.performance.AppDispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
@@ -21,64 +34,22 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import java.io.DataInputStream
-import java.io.DataOutputStream
-import java.io.File
 import java.io.IOException
 
-private const val INDEX_VERSION = 1
-private const val INDEX_LIMIT = 24L * 1024 * 1024
-private const val CACHE_FILE_LIMIT = 384 * 1024L
-private const val TRACK_LIMIT = 96
+internal data class EchoMatches(val tracks: List<MusicTrack>, val reliable: Boolean)
+
+internal data class EchoIndexResult(
+    val matches: EchoMatches,
+    val covered: Boolean,
+    val complete: Boolean
+)
 
 internal class EchoReferenceIndex(context: Context) {
     private val app = context.applicationContext
-    private val directory = File(app.noBackupFilesDir, "echo-index")
     private val local by lazy { LocalMusicCatalog.get(app) }
     private val downloads by lazy { OfflineDownloads.get(app) }
-
-    private data class Source(val track: MusicTrack, val stamp: String, val download: DownloadRecord? = null)
-
-    suspend fun prepare(onReferences: (List<EchoReference>) -> Unit) = withContext(AppDispatchers.Io) {
-        indexLock.withLock {
-            val sources = sources()
-            val ready = ArrayList<EchoReference>()
-            val missing = ArrayList<Source>()
-            for (source in sources) {
-                currentCoroutineContext().ensureActive()
-                val features = read(source)
-                if (features != null) ready += EchoReference(source.track, features)
-                else missing += source
-            }
-            onReferences(ready.toList())
-            for (source in missing) {
-                currentCoroutineContext().ensureActive()
-                val features = withTimeoutOrNull(4_000L) { analyze(source) }
-                if (features != null) {
-                    runCatching { write(source, features) }
-                    ready += EchoReference(source.track, features)
-                    onReferences(ready.toList())
-                }
-            }
-        }
-    }
-
-    private suspend fun sources(): List<Source> {
-        downloads.loadLedger()
-        val saved = downloads.records.value.values.asSequence()
-            .filter { it.status == DownloadStatus.COMPLETE && it.plan?.progressive == true && it.bytes > 0 }
-            .sortedByDescending { it.addedAt }
-            .take(TRACK_LIMIT / 2)
-            .map { Source(it.track, "${it.addedAt}:${it.bytes}:${it.plan?.representation}", it) }.toList()
-        val files = local.tracks("", "", "", "Modified", TRACK_LIMIT - saved.size, 0)
-            .filter { it.size > 0 && !it.fileName.endsWith(".dsf", true) && !it.fileName.endsWith(".dff", true) }
-            .map { Source(it.track(), "${it.modified}:${it.size}:${it.generation}") }
-        return buildList {
-            for (i in 0 until maxOf(saved.size, files.size)) {
-                saved.getOrNull(i)?.let(::add)
-                files.getOrNull(i)?.let(::add)
-            }
-        }
+    private val db get() = synchronized(EchoReferenceIndex::class.java) {
+        (database ?: EchoIndexDatabase(app).also { database = it }).writableDatabase
     }
 
     suspend fun playable(track: MusicTrack, requireOffline: Boolean = false): MusicTrack? = when {
@@ -88,103 +59,202 @@ internal class EchoReferenceIndex(context: Context) {
         else -> downloads.localTrack(track) ?: track
     }
 
-    private suspend fun analyze(source: Source): EchoFeatures? {
-        return try {
-            val saved = source.download
-            val features = if (saved == null) {
-                val uri = local.resolve(source.track)?.audioUrl?.let(Uri::parse) ?: return null
-                if (uri.scheme != "content") return null
-                readEchoFeatures { setDataSource(app, uri, null) }
-            } else {
-                val plan = saved.plan ?: return null
-                val id = source.track.id
-                if (!downloads.retainCache(id, saved)) return null
-                try {
-                    val factory = downloads.dataSource(id, progressive = true)
-                    EchoDownloadReader(factory, Uri.parse(plan.uri), saved.bytes).use { reader ->
-                        readEchoFeatures { setDataSource(reader) }
+    suspend fun schedule() = withContext(AppDispatchers.Io) {
+        val constraints = Constraints.Builder().setRequiresBatteryNotLow(true).setRequiresStorageNotLow(true).build()
+        val manager = WorkManager.getInstance(app)
+        manager.enqueueUniqueWork(INDEX_WORK, ExistingWorkPolicy.KEEP,
+            OneTimeWorkRequestBuilder<EchoIndexWorker>().setConstraints(constraints).build())
+        manager.enqueueUniquePeriodicWork("$INDEX_WORK-periodic", ExistingPeriodicWorkPolicy.KEEP,
+            PeriodicWorkRequestBuilder<EchoIndexWorker>(1, TimeUnit.HOURS)
+                .setInitialDelay(1, TimeUnit.HOURS).setConstraints(constraints).build())
+    }
+
+    private data class Source(val track: MusicTrack, val stamp: String, val download: DownloadRecord? = null)
+
+    /** Return only after a stable catalogue scan. Per-window writes allow cancelled workers to resume. */
+    suspend fun update(): Boolean = withContext(AppDispatchers.Io) {
+        if (!EchoNative.available) return@withContext true
+        indexLock.withLock {
+            val database = db
+            val startedRevision = local.revision.value
+            downloads.loadLedger()
+            val saved = downloads.records.value
+            val scan = System.currentTimeMillis()
+            database.execSQL("UPDATE scan_state SET ready=0")
+            for (item in saved.values) {
+                if (item.status != DownloadStatus.COMPLETE || item.plan?.progressive != true || item.bytes <= 0) continue
+                process(database, Source(item.track, "${item.addedAt}:${item.bytes}:${item.plan?.representation}", item), scan)
+            }
+            var offset = 0
+            while (true) {
+                val page = local.tracks("", "", "", "Modified", PAGE_SIZE, offset)
+                if (page.isEmpty()) break
+                for (entry in page) {
+                    if (entry.size <= 0 || entry.fileName.endsWith(".dsf", true) || entry.fileName.endsWith(".dff", true)) continue
+                    process(database, Source(entry.track(), "${entry.modified}:${entry.size}:${entry.generation}"), scan)
+                }
+                offset += page.size
+            }
+            val currentDownloads = downloads.records.value
+            if (startedRevision != local.revision.value ||
+                saved !== currentDownloads && completedDownloads(saved) != completedDownloads(currentDownloads)) {
+                return@withLock false
+            }
+            database.inTransaction {
+                database.execSQL("DELETE FROM recording WHERE seen != ?", arrayOf(scan))
+                database.execSQL("UPDATE scan_state SET ready=1")
+            }
+            Snapshot.store(startedRevision, currentDownloads)
+            true
+        }
+    }
+
+    private fun completedDownloads(records: Map<String, DownloadRecord>) =
+        records.values.filter { it.status == DownloadStatus.COMPLETE }
+
+    private suspend fun process(database: SQLiteDatabase, source: Source, scan: Long) {
+        currentCoroutineContext().ensureActive()
+        val id = source.track.id
+        database.execSQL(
+            "INSERT OR IGNORE INTO recording (track, stamp, seen) VALUES (?, ?, ?)", arrayOf<Any>(id, source.stamp, scan)
+        )
+        val previous = database.rawQuery("SELECT id, stamp, status, retry, attempts FROM recording WHERE track=?", arrayOf(id))
+            .use { cursor ->
+                check(cursor.moveToFirst())
+                RecordingState(cursor.getLong(0), cursor.getString(1), cursor.getInt(2), cursor.getLong(3), cursor.getInt(4))
+            }
+        if (previous.stamp != source.stamp) {
+            database.inTransaction {
+                database.execSQL("DELETE FROM feature WHERE recording=?", arrayOf(previous.id))
+                database.execSQL("UPDATE recording SET stamp=?, status=0, retry=0, attempts=0 WHERE id=?",
+                    arrayOf<Any>(source.stamp, previous.id))
+            }
+        }
+        database.execSQL("UPDATE recording SET seen=? WHERE id=?", arrayOf(scan, previous.id))
+        if (previous.stamp == source.stamp && (previous.status == 1 || previous.retry > scan)) return
+
+        awaitResources()
+        try {
+            val completed = analyze(source) { start, pcm ->
+                currentCoroutineContext().ensureActive()
+                if (!database.exists("SELECT 1 FROM feature WHERE recording=? AND start=?", previous.id.toString(), start.toString())) {
+                    awaitResources()
+                    val (hashes, contour) = withContext(AppDispatchers.CpuBounded) {
+                        checkNotNull(EchoNative.landmarks(pcm)) to (EchoNative.melody(pcm) ?: FloatArray(0))
                     }
-                } finally {
-                    downloads.releaseOwner(id)
+                    val melody = if (contour.isNotEmpty()) (EchoNative.melodyKeys(contour, false) ?: LongArray(0)) else LongArray(0)
+                    database.writeWindow(previous.id, start, hashes, contour, melody)
                 }
             }
-            features?.takeIf { it.landmarks.size >= 48 || it.notes.size >= 7 }
+            if (!completed) throw IOException("Recording is unavailable to the Echo decoder")
+            database.execSQL("UPDATE recording SET status=1, retry=0, attempts=0 WHERE id=?", arrayOf(previous.id))
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            // Missing, inaccessible and unsupported sources stay outside the index.
-            null
+            val attempts = if (previous.stamp == source.stamp) minOf(previous.attempts + 1, 6) else 1
+            val retry = System.currentTimeMillis() + (5L * 60 * 1_000 shl (attempts - 1))
+            database.execSQL("UPDATE recording SET retry=?, attempts=? WHERE id=?", arrayOf<Any>(retry, attempts, previous.id))
         }
     }
 
-    private fun file(source: Source) = AtomicFile(File(directory, downloadKey(source.track.id)))
-    private fun read(source: Source): EchoFeatures? = try {
-        val file = file(source)
-        if (file.baseFile.length() > CACHE_FILE_LIMIT) null else
-            DataInputStream(file.openRead().buffered()).use { input ->
-                readEchoFeatures(input, source.stamp)?.also { file.baseFile.setLastModified(System.currentTimeMillis()) }
-            }
-    } catch (_: IOException) {
-        null
+    private data class RecordingState(val id: Long, val stamp: String, val status: Int, val retry: Long, val attempts: Int)
+
+    private suspend fun awaitResources() {
+        BackgroundWorkCoordinator.awaitOptionalBatch()
+        while ((app as? XtremeMusicApp)?.localDigestPlaybackActive() == true ||
+            app.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true || EchoIndexWorker.listening.get() > 0) {
+            delay(1_000)
+        }
     }
 
-    private fun write(source: Source, features: EchoFeatures) {
-        if (!directory.isDirectory && !directory.mkdirs()) return
-        val target = file(source)
-        val output = target.startWrite()
+    private suspend fun analyze(source: Source, accept: suspend (Long, ShortArray) -> Unit): Boolean {
+        val saved = source.download
+        if (saved == null) {
+            val uri = local.resolve(source.track)?.audioUrl?.let(Uri::parse) ?: return false
+            if (uri.scheme != "content") return false
+            return readEchoWindows(accept) { setDataSource(app, uri, null) }
+        }
+        val plan = saved.plan ?: return false
+        val id = source.track.id
+        if (!downloads.retainCache(id, saved)) return false
         try {
-            val data = DataOutputStream(output.buffered())
-            writeEchoFeatures(data, source.stamp, features)
-            data.flush()
-            target.finishWrite(output)
-        } catch (failure: IOException) {
-            target.failWrite(output)
-            throw failure
-        }
-        val files = directory.listFiles()?.filter { it.isFile && it.name.length == 64 }.orEmpty()
-        var bytes = files.sumOf(File::length)
-        for (file in files.sortedBy(File::lastModified)) {
-            if (bytes <= INDEX_LIMIT) break
-            val size = file.length()
-            if (file.delete()) bytes -= size
+            val factory = downloads.dataSource(id, progressive = true)
+            EchoDownloadReader(factory, Uri.parse(plan.uri), saved.bytes).use { reader ->
+                return readEchoWindows(accept) { setDataSource(reader) }
+            }
+        } finally {
+            downloads.releaseOwner(id)
         }
     }
 
-    private companion object { val indexLock = Mutex() }
+    suspend fun find(pcm: ShortArray, melody: FloatArray? = null, searchAcoustic: Boolean = true): EchoIndexResult = withContext(AppDispatchers.Io) {
+        val database = db
+        val known = database.exists("SELECT 1 FROM recording WHERE status=1 LIMIT 1")
+        val complete = database.exists("SELECT 1 FROM scan_state WHERE ready=1") &&
+            !database.exists("SELECT 1 FROM recording WHERE status=0 LIMIT 1") &&
+            Snapshot.matches(local.revision.value, downloads.records.value)
+        if (!known || !EchoNative.available) return@withContext EchoIndexResult(EchoMatches(emptyList(), false), false, complete)
+        val fingerprintHits = if (searchAcoustic) {
+            val landmarks = withContext(AppDispatchers.CpuBounded) { EchoNative.landmarks(pcm) ?: LongArray(0) }
+            database.acousticCandidates(landmarks)
+        } else emptyList()
+        val found = fingerprintHits.mapNotNull { currentTrack(it) }
+        if (found.isNotEmpty()) {
+            val tracks = uniqueEchoTracks(found)
+            val unchanged = complete && Snapshot.matches(local.revision.value, downloads.records.value) &&
+                database.exists("SELECT 1 FROM scan_state WHERE ready=1")
+            return@withContext EchoIndexResult(EchoMatches(tracks, unchanged && tracks.size == 1), true, unchanged)
+        }
+
+        val melodyHits = if (melody == null || melody.isEmpty()) emptyList() else database.melodyCandidates(melody)
+        val tracks = uniqueEchoTracks(melodyHits.mapNotNull { currentTrack(it) })
+        EchoIndexResult(EchoMatches(tracks, false), true, complete)
+    }
+
+    private suspend fun currentTrack(candidate: EchoIndexCandidate): MusicTrack? {
+        val id = candidate.id
+        if (isLocalRecording(id)) {
+            if (local.echoRecordingStamp(id) != candidate.stamp) return null
+            return local.resolve(MusicTrack(id, "", "", "", 0L, "", "", source = "LOCAL"))
+        }
+        downloads.loadLedger()
+        val record = downloads.records.value[id] ?: return null
+        if (record.status != DownloadStatus.COMPLETE || "${record.addedAt}:${record.bytes}:${record.plan?.representation}" != candidate.stamp)
+            return null
+        return downloads.localTrack(record.track)
+    }
+
+    private object Snapshot {
+        @Volatile private var current: Pair<Long, Map<String, DownloadRecord>>? = null
+        fun store(revision: Long, downloads: Map<String, DownloadRecord>) { current = revision to downloads }
+        fun matches(revision: Long, downloads: Map<String, DownloadRecord>): Boolean =
+            current?.let { it.first == revision && it.second === downloads } == true
+    }
+
+    companion object {
+        private const val PAGE_SIZE = 128
+        private const val INDEX_WORK = "wavtape-echo-reference-index-v2"
+        private val indexLock = Mutex()
+        private var database: EchoIndexDatabase? = null
+    }
 }
 
-internal fun readEchoFeatures(input: DataInputStream, stamp: String): EchoFeatures? {
-    if (input.readInt() != INDEX_VERSION || input.readUTF() != stamp) return null
-    val frames = input.readInt().takeIf { it in 1..ECHO_REFERENCE_FRAMES } ?: return null
-    val count = input.readInt().takeIf { it in 0..frames * 21 } ?: return null
-    var previous = 0L
-    val landmarks = LongArray(count) {
-        val value = input.readLong()
-        if (value < previous || value ushr 30 != 0L || (value.toInt() and 0x7ff) >= frames) return null
-        previous = value
-        value
+class EchoIndexWorker(context: Context, parameters: WorkerParameters) : CoroutineWorker(context, parameters) {
+    override suspend fun doWork(): Result {
+        if (!EchoStorage(applicationContext).hasConsent()) return Result.success()
+        return try {
+            val finished = withTimeoutOrNull(8 * 60 * 1_000L) {
+                BackgroundWorkCoordinator.maintenance { EchoReferenceIndex(applicationContext).update() }
+            }
+            if (finished == true) Result.success() else Result.retry()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            Result.retry()
+        }
     }
-    val noteCount = input.readInt().takeIf { it in 0..minOf(300, frames / 2) } ?: return null
-    val notes = List(noteCount) {
-        val pitch = input.readFloat().takeIf { it in 20f..115f } ?: return null
-        val length = input.readInt().takeIf { it in 2..frames } ?: return null
-        EchoNote(pitch, length)
-    }
-    if (notes.sumOf(EchoNote::frames) > frames || input.read() != -1) return null
-    return EchoFeatures(landmarks, notes, frames)
-}
 
-internal fun writeEchoFeatures(output: DataOutputStream, stamp: String, features: EchoFeatures) {
-    output.writeInt(INDEX_VERSION)
-    output.writeUTF(stamp)
-    output.writeInt(features.frames)
-    output.writeInt(features.landmarks.size)
-    features.landmarks.forEach(output::writeLong)
-    output.writeInt(features.notes.size)
-    for (note in features.notes) {
-        output.writeFloat(note.pitch)
-        output.writeInt(note.frames)
-    }
+    companion object { internal val listening = AtomicInteger() }
 }
 
 /** MediaExtractor can seek the saved cache without a network upstream or a temporary audio file. */
