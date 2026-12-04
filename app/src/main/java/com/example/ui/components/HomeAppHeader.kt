@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.AbsoluteRoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material3.Icon
@@ -70,9 +71,10 @@ internal fun TabHeaderScaffold(
 }
 
 @Composable
-internal fun HomeAppHeader(onOpenSettings: (() -> Unit)?, modifier: Modifier = Modifier, headerTag: String = "home_fixed_header") {
+internal fun HomeAppHeader(onOpenSettings: (() -> Unit)?, modifier: Modifier = Modifier, headerTag: String = "home_fixed_header",
+    onOpenEcho: (() -> Unit)? = null) {
     GlassHeaderSurface(modifier, headerTag) {
-        HomeHeaderContent(onOpenSettings)
+        HomeHeaderContent(onOpenSettings, onOpenEcho)
     }
 }
 
@@ -108,7 +110,7 @@ private fun GlassHeaderSurface(modifier: Modifier = Modifier, headerTag: String,
 }
 
 @Composable
-private fun HomeHeaderContent(onOpenSettings: (() -> Unit)?) {
+private fun HomeHeaderContent(onOpenSettings: (() -> Unit)?, onOpenEcho: (() -> Unit)?) {
     val colors = LocalAppColors.current
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     Row(
@@ -139,6 +141,9 @@ private fun HomeHeaderContent(onOpenSettings: (() -> Unit)?) {
                     .testTag("home_header_wordmark"),
                 adaptForLightSurface = !colors.isDark
             )
+        }
+        if (onOpenEcho != null) {
+            HomeHeaderAction(Icons.Outlined.GraphicEq, stringResource(R.string.echo_title), "top_echo_button", onOpenEcho)
         }
         HomeHeaderAction(Icons.Outlined.Settings, stringResource(R.string.nav_settings), "top_settings_button") { onOpenSettings?.invoke() }
     }

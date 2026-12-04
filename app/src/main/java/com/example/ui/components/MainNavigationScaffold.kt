@@ -136,10 +136,13 @@ enum class NavigationTab(val title: String) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun MainNavigationScaffold(
+internal fun MainNavigationScaffold(
     viewModel: PlayerViewModel,
+    echo: com.example.echo.EchoSession,
     modifier: Modifier = Modifier
 ) {
+    val echoRevision by echo.availability.collectAsStateWithLifecycle(initialValue = null)
+    val echoState by echo.state.collectAsStateWithLifecycle()
     val navigationPlayer = viewModel.navigationPlayerUiState.collectAsStateWithLifecycle()
     val currentPlayingTrackId by remember(navigationPlayer) { derivedStateOf { navigationPlayer.value.currentTrack?.id } }
     val catalogDetail by viewModel.catalogBrowser.detail.collectAsStateWithLifecycle()
@@ -179,6 +182,9 @@ fun MainNavigationScaffold(
                 selectedTabIndex = index
             }
         }
+    }
+    LaunchedEffect(echoState.open) {
+        if (echoState.open) selectTab(0)
     }
     // Retarget a single cancellable page animation on rapid taps. Keep optional
     // work out of the whole slide, including the incoming page's first layout.
@@ -393,6 +399,7 @@ fun MainNavigationScaffold(
                                 onShuffleQuickPicks = viewModel::playPlaylistTrack,
                                 onToggleFavorite = onHomeToggleFavorite,
                                 onOpenSettings = onHomeOpenSettings,
+                                onOpenEcho = if (echoRevision != null) echo::open else null,
                                 onPlayInfiniteRadio = onHomePlayInfiniteRadio,
                                 onPlayArtistRadio = viewModel::playArtistRadio,
                                 onPlayMoodRadio = viewModel::playMoodRadio,
@@ -674,6 +681,13 @@ fun MainNavigationScaffold(
                 // Floating 3D Liquid Glass Auto-Update Pop-up Dialog
                 UpdateNotificationBar(suppressDisplay = isPlayerExpanded)
             }
+        }
+
+        if (echoRevision != null && echoState.open) {
+            com.example.echo.EchoDialog(echo, echoState,
+                onPlay = { track -> viewModel.playTrack(track, listOf(track)); echo.dismiss() },
+                onQueue = viewModel::addToQueue,
+                onFavorite = viewModel::toggleLike)
         }
 
         // One retained scene and measured shared elements follow the same path in both directions.

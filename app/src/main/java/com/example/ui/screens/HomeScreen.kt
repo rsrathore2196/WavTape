@@ -221,6 +221,7 @@ fun HomeScreen(
     onTrackClick: (MusicTrack, List<MusicTrack>) -> Unit,
     onToggleFavorite: (MusicTrack) -> Unit,
     onOpenSettings: (() -> Unit)? = null,
+    onOpenEcho: (() -> Unit)? = null,
     onPlayInfiniteRadio: ((MusicTrack?) -> Unit)? = null,
     onAddToQueue: ((MusicTrack) -> Unit)? = null,
     modifier: Modifier = Modifier,
@@ -259,6 +260,7 @@ fun HomeScreen(
             onShuffleQuickPicks = onShuffleQuickPicks,
             onToggleFavorite = onToggleFavorite,
             onOpenSettings = onOpenSettings,
+            onOpenEcho = onOpenEcho,
             onPlayInfiniteRadio = onPlayInfiniteRadio,
             onPlayArtistRadio = onPlayArtistRadio,
             onPlayMoodRadio = onPlayMoodRadio,
@@ -286,6 +288,7 @@ fun HomeScreenContent(
     onTrackClick: (MusicTrack, List<MusicTrack>) -> Unit,
     onToggleFavorite: (MusicTrack) -> Unit,
     onOpenSettings: (() -> Unit)? = null,
+    onOpenEcho: (() -> Unit)? = null,
     onPlayInfiniteRadio: ((MusicTrack?) -> Unit)? = null,
     onAddToQueue: ((MusicTrack) -> Unit)? = null,
     mostListenedArtists: List<MostListenedArtist> = emptyList(),
@@ -379,7 +382,7 @@ fun HomeScreenContent(
     androidx.compose.runtime.CompositionLocalProvider(com.example.ui.util.LocalHomeThumbnailLoading provides true) {
     com.example.ui.components.TabHeaderScaffold(
         modifier = modifier.fillMaxSize().background(screenBg),
-        header = { HomeAppHeader(onOpenSettings = onOpenSettings) }
+        header = { HomeAppHeader(onOpenSettings = onOpenSettings, onOpenEcho = onOpenEcho) }
     ) { headerInsets ->
         val headerInset = headerInsets.calculateTopPadding()
         HomePullRefreshOverscrollLayout(

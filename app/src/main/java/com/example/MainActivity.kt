@@ -171,6 +171,11 @@ class MainActivity : ComponentActivity() {
         frameThread = null
     }
 
+    private val echoSessionDelegate = lazy {
+        com.example.echo.EchoSession(this, lifecycle, lifecycleScope, (application as XtremeMusicApp).playbackManager)
+    }
+    private val echoSession by echoSessionDelegate
+
     private val playerViewModel: PlayerViewModel by viewModels {
         val app = application as XtremeMusicApp
         PlayerViewModel.provideFactory(app.repository, app.playbackManager)
@@ -277,7 +282,7 @@ class MainActivity : ComponentActivity() {
                     label = "onboarding_crossfade"
                 ) { completed ->
                     if (completed) {
-                        MainNavigationScaffold(viewModel = playerViewModel)
+                        MainNavigationScaffold(viewModel = playerViewModel, echo = echoSession)
                     } else {
                         com.example.ui.screens.OnboardingScreen(
                             onComplete = { name, languages, country, countryCode, flag ->
@@ -301,10 +306,17 @@ class MainActivity : ComponentActivity() {
         handleMediaSearchIntent(intent, mediaSearchRequestId, mediaSearchDispatched)
         dsdIntentDispatched = savedInstanceState?.getBoolean("dsd_document_dispatched") == true
         if (!dsdIntentDispatched) handleDsdOpenIntent(intent)
+        if (intent?.action == com.example.echo.ECHO_IMPORT_ACTION) {
+            com.example.echo.echoSharedText(intent)?.let(echoSession::restoreShare)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (intent.action == com.example.echo.ECHO_IMPORT_ACTION) {
+            com.example.echo.echoSharedText(intent)?.let(echoSession::restoreShare)
+            return
+        }
         setIntent(intent)
         dsdIntentJob?.cancel()
         dsdIntentDispatched = false
@@ -365,6 +377,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onPause() {
+        if (echoSessionDelegate.isInitialized()) echoSession.interrupt()
         uiResumed = false
         removeFirstDrawListener()
         updateRefreshRate()

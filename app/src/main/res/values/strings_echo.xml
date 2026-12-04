@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Echo uses Android's default English resources until each interface translation is available. -->
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+    <string name="echo_title">WavTape Echo</string>
+    <string name="echo_powered">Powered by WavTape AI</string>
+    <string name="echo_instruction">Hum, sing, whistle or play a song.</string>
+    <string name="echo_tap_to_listen">Tap to listen</string>
+    <string name="echo_listening">Listening…</string>
+    <string name="echo_identifying">Identifying track…</string>
+    <string name="echo_history">Echo history</string>
+    <string name="echo_empty_history">Confirmed tracks will appear here.</string>
+    <string name="echo_history_save_failed">History could not be saved.</string>
+    <string name="echo_possible_matches">Possible matches</string>
+    <string name="echo_uncertain">Compare these possible matches.</string>
+    <string name="echo_listen">Start listening</string>
+    <string name="echo_finish">Stop listening and identify</string>
+    <string name="echo_back">Back</string>
+    <string name="echo_close">Close Echo</string>
+    <string name="echo_retry">Try again</string>
+    <string name="echo_audio_short">Echo needs a few clear seconds. Move closer and try again.</string>
+    <string name="echo_noise">Try again somewhere quieter.</string>
+    <string name="echo_no_match">No reliable match. Try a longer melody or add a few lyrics.</string>
+    <string name="echo_network">Echo couldn’t connect. Check your internet connection and try again.</string>
+    <string name="echo_model">WavTape AI audio is unavailable right now.</string>
+    <string name="echo_quota">WavTape AI has reached its request limit. Try again later.</string>
+    <string name="echo_interrupted">Listening was interrupted. Tap to try again.</string>
+    <string name="echo_playback_busy">Wait for playback to finish loading, then try again.</string>
+    <string name="echo_mic_unavailable">Echo couldn’t use the microphone. Check microphone access and try again.</string>
+    <string name="echo_mic_denied">Microphone permission is required to listen.</string>
+    <string name="echo_mic_settings">Allow microphone permission in Android settings, then try again.</string>
+    <string name="echo_open_settings">Open Android settings</string>
+    <string name="echo_consent_title">Listen with Echo</string>
+    <string name="echo_consent">Playback pauses while Echo listens. WavTape sends a short audio sample to the Gemini service configured in WavTape AI for recognition. WavTape doesn’t save the recording.</string>
+    <string name="echo_continue">Continue</string>
+    <string name="echo_cancel">Cancel</string>
+    <string name="echo_google">Try Google Sound Search</string>
+    <string name="echo_google_return">Repeat your melody in Google. Then share the result to WavTape Echo or return here and paste it.</string>
+    <string name="echo_google_unavailable">Google Sound Search isn’t available on this device. You can still paste a song result.</string>
+    <string name="echo_paste_hint">Paste a title and artist, or a YouTube Music or Spotify track link.</string>
+    <string name="echo_paste_label">Song result</string>
+    <string name="echo_find_result">Find track</string>
+    <string name="echo_play">Play %1$s</string>
+    <string name="echo_queue">Add %1$s to queue</string>
+    <string name="echo_favorite">Toggle favourite for %1$s</string>
+</resources>
