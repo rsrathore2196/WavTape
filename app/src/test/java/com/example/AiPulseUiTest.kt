@@ -1,6 +1,8 @@
 package com.example
 
 import android.app.Application
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
@@ -9,6 +11,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -23,6 +26,8 @@ import com.example.ui.screens.ListeningStatsContent
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.resolveAppThemeColors
 import com.example.ui.util.LocalArtworkRequestsActive
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -100,23 +105,36 @@ class AiPulseUiTest {
 
     @Test
     @Config(qualifiers = "w740dp-h360dp-land")
-    fun discoveryViewportKeepsItsLastTrackAboveTheMeasuredDockAfterResize() {
+    fun discoveryViewportExtendsBehindTheDockAndItsLastTrackClearsBothDockHeights() {
         val dock = mutableIntStateOf(60)
+        lateinit var listState: LazyListState
+        lateinit var scope: CoroutineScope
         compose.setContent { MaterialTheme {
+            listState = rememberLazyListState()
+            scope = rememberCoroutineScope()
             AiPulseScreen(true, ListeningPeriod.WEEKLY, {}, {}, facts, history, localFailed = false, insight = null,
                 onRetryInsight = {}, mode = PulseMode.COMFORT, onMode = {}, suggestions = picks,
                 discovery = PulseResult.Ready(picks), discoveryLoading = false, onRefresh = {},
                 onPlay = { _, _ -> }, onSave = {}, saving = false,
-                snackbar = remember { SnackbarHostState() }, scroll = rememberLazyListState(), dockHeightPx = dock)
+                snackbar = remember { SnackbarHostState() }, scroll = listState, dockHeightPx = dock)
         } }
+        fun scrollToEnd() {
+            compose.runOnIdle { scope.launch { listState.scrollBy(10_000f) } }
+            compose.runOnIdle { assertFalse(listState.canScrollForward) }
+        }
         val scroll = compose.onNodeWithTag("ai_pulse_scroll")
         val before = scroll.fetchSemanticsNode().boundsInRoot.bottom
+        scrollToEnd()
+        val last = compose.onNodeWithTag("pulse_track_${second.id}").assertIsDisplayed()
+        val collapsedBottom = last.fetchSemanticsNode().boundsInRoot.bottom
+        assertTrue(collapsedBottom <= before - 60)
         compose.runOnIdle { dock.intValue = 116 }
         val resized = scroll.fetchSemanticsNode().boundsInRoot.bottom
-        assertEquals(56f, before - resized, 1.1f)
-        scroll.performScrollToKey("pulse_track_${second.id}")
-        val last = compose.onNodeWithTag("pulse_track_${second.id}").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        assertTrue(last.bottom <= resized)
+        assertEquals(before, resized, 1.1f)
+        scrollToEnd()
+        val expandedBottom = last.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.bottom
+        assertTrue("Last track bottom $expandedBottom must clear dock top ${resized - 116}", expandedBottom <= resized - 116)
+        assertEquals(56f, collapsedBottom - expandedBottom, 1.1f)
     }
 
     @Test fun discoveryPlaybackShuffleSaveAndRefreshUseVerifiedTracks() {

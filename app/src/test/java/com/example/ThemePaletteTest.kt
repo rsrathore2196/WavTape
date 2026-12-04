@@ -12,11 +12,12 @@ import androidx.compose.ui.unit.dp
 import com.example.data.local.CustomThemeState
 import com.example.data.local.ThemePresets
 import com.example.data.local.MaterialThemePresets
+import com.example.ui.components.trackMenuIconPalette
 import com.example.ui.theme.*
 import com.example.ui.screens.PulseReplaySlide
 import com.example.ui.screens.TideglassPulsePalette
 import com.example.ui.screens.pulseReplayGradientFor
-import com.example.ui.screens.pulseInsetColors
+import com.example.ui.screens.resolvePulsePagePalette
 import com.example.ui.screens.resolvePulsePalette
 import com.example.ui.screens.resolveReplayPalette
 import com.example.ui.util.playerAppearanceColors
@@ -197,6 +198,41 @@ class ThemePaletteTest {
         }
     }
 
+    @Test fun pulsePageUsesDistinctReadableGlassForEachPresetInBothModes() {
+        for (highContrast in listOf(false, true)) {
+            val palettes = variants().map { preset ->
+                val colors = resolveAppThemeColors(preset.isDark, preset.toCustomThemeState(), highContrast)
+                val page = resolvePulsePagePalette(colors)
+                assertNotEquals(page.panel, page.inset)
+                assertNotEquals(page.inset, page.selected)
+                val surfaces = listOf(page.panel.start, page.panel.end, page.inset.start, page.inset.end,
+                    page.selected.start, page.selected.end, page.glow.compositeOver(page.panel.end))
+                for (text in listOf(page.title, page.detail, page.accent.start, page.accent.end)) {
+                    assertTrue("${preset.name}: readable Pulse glass in dark=${preset.isDark}, high contrast=$highContrast",
+                        surfaces.all { contrast(text, it) >= if (highContrast) 7f else 4.5f })
+                }
+                page.panel
+            }
+            assertEquals(palettes.size, palettes.toSet().size)
+        }
+    }
+
+    @Test fun trackMenuUsesBothAccentStopsAndReadableGlyphsInBothModes() {
+        variants().forEach { preset ->
+            val colors = resolveAppThemeColors(preset.isDark, preset.toCustomThemeState())
+            val stops = checkNotNull(colors.presetGradient)
+            val palette = colors.trackMenuIconPalette()
+            val opacity = if (colors.isDark) .24f else .14f
+            assertEquals(stops.start.copy(alpha = opacity).compositeOver(colors.scaffoldBackground), palette.badge.start)
+            assertEquals(stops.end.copy(alpha = opacity).compositeOver(colors.scaffoldBackground), palette.badge.end)
+            assertNotEquals(palette.badge.start, palette.badge.end)
+            for (glyph in listOf(palette.glyph.start, palette.glyph.end)) {
+                assertTrue("${preset.name}: track menu glyph contrast", contrast(glyph, palette.badge.start) >= 4.5f)
+                assertTrue("${preset.name}: track menu glyph contrast", contrast(glyph, palette.badge.end) >= 4.5f)
+            }
+        }
+    }
+
     @Test fun customPulseAndReplayUseTheSelectedColors() {
         for (dark in listOf(false, true)) {
             val custom = ThemePresets.default(dark).toCustomThemeState().copy(
@@ -210,7 +246,10 @@ class ThemePaletteTest {
             assertEquals(colors.primaryAccent, palette.accents.primary)
             assertEquals(colors.secondaryAccent, palette.accents.secondary)
             assertEquals(palette.accents, palette.pageGlow)
-            assertEquals(2, colors.pulseInsetColors().distinct().size)
+            val page = resolvePulsePagePalette(colors)
+            assertNotEquals(page.inset.start, page.inset.end)
+            val defaultPage = resolvePulsePagePalette(resolveAppThemeColors(dark, ThemePresets.default(dark).toCustomThemeState()))
+            assertNotEquals(defaultPage.panel, page.panel)
             assertEquals(TideglassPulsePalette, resolvePulsePalette(colors))
             val replay = resolveReplayPalette(colors)
             assertEquals(palette.accents, replay.accents)

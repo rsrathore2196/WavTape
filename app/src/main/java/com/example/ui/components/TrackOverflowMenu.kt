@@ -34,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -44,8 +45,12 @@ import com.example.data.model.MusicTrack
 import com.example.downloads.DownloadStatus
 import com.example.downloads.OfflineDownloads
 import com.example.downloads.observeStatus
+import com.example.ui.theme.AppThemeColors
+import com.example.ui.theme.LiquidGlass
 import com.example.ui.theme.LocalAppColors
-import com.example.ui.theme.XtremeRose
+import com.example.ui.theme.PresetAccentGradient
+import com.example.ui.theme.activePresetGradient
+import com.example.ui.theme.brandGradientMask
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -63,6 +68,22 @@ enum class TrackRowMenuMode {
 
 /** App-wide callback to open the full-screen Track Info catalog page from any track menu. */
 val LocalOpenTrackInfo = staticCompositionLocalOf<((MusicTrack, String?) -> Unit)?> { null }
+
+internal data class TrackMenuIconPalette(val badge: PresetAccentGradient, val glyph: PresetAccentGradient)
+
+internal fun AppThemeColors.trackMenuIconPalette(): TrackMenuIconPalette {
+    val accents = activePresetGradient ?: PresetAccentGradient(primaryAccent, secondaryAccent)
+    val opacity = if (isDark) .24f else .14f
+    val surfaces = listOf(accents.start, accents.end).map { it.copy(alpha = opacity).compositeOver(scaffoldBackground) }
+    val contrast = if (highContrastTypography) 7f else 4.5f
+    return TrackMenuIconPalette(
+        PresetAccentGradient(surfaces.first(), surfaces.last()),
+        PresetAccentGradient(
+            LiquidGlass.contrastColor(accents.start, surfaces, contrast),
+            LiquidGlass.contrastColor(accents.end, surfaces, contrast)
+        )
+    )
+}
 
 /**
  * Compact 3-dot menu button and popup for track rows across albums, playlists,
@@ -94,14 +115,6 @@ fun TrackOverflowMenuButton(
         if (expanded && showDownloadOption) runCatching { downloadStore.load() }
     }
 
-    val iconBg = if (appColors.isAmoled) {
-        Color(0xFF141414)
-    } else if (appColors.isDark) {
-        appColors.cardBorder.copy(alpha = 0.35f)
-    } else {
-        appColors.chipBackground
-    }
-
     Box(modifier = modifier) {
         IconButton(
             onClick = { expanded = true },
@@ -128,12 +141,12 @@ fun TrackOverflowMenuButton(
                 .widthIn(min = 196.dp)
                 .testTag("track_menu_popup_${track.id}")
         ) {
+            val iconPalette = remember(appColors) { appColors.trackMenuIconPalette() }
             // 1. Like / Unlike
             CompactTrackMenuItem(
                 label = if (track.isLiked) "Unlike" else "Like",
                 icon = if (track.isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                iconTint = if (track.isLiked) XtremeRose else appColors.primaryAccent,
-                iconBg = iconBg,
+                iconPalette = iconPalette,
                 tag = "track_menu_like",
                 onClick = {
                     expanded = false
@@ -152,8 +165,7 @@ fun TrackOverflowMenuButton(
                 CompactTrackMenuItem(
                     label = downloadLabel,
                     icon = downloadIcon,
-                    iconTint = appColors.primaryAccent,
-                    iconBg = iconBg,
+                    iconPalette = iconPalette,
                     tag = "track_menu_download",
                     onClick = {
                         expanded = false
@@ -184,8 +196,7 @@ fun TrackOverflowMenuButton(
                 CompactTrackMenuItem(
                     label = "Remove",
                     icon = Icons.Default.DeleteOutline,
-                    iconTint = Color(0xFFEF4444),
-                    iconBg = iconBg,
+                    iconPalette = iconPalette,
                     tag = "track_menu_remove",
                     onClick = {
                         expanded = false
@@ -198,8 +209,7 @@ fun TrackOverflowMenuButton(
             CompactTrackMenuItem(
                 label = "Track Info",
                 icon = Icons.Default.Info,
-                iconTint = appColors.primaryAccent,
-                iconBg = iconBg,
+                iconPalette = iconPalette,
                 tag = "track_menu_info",
                 onClick = {
                     expanded = false
@@ -218,8 +228,7 @@ fun TrackOverflowMenuButton(
 private fun CompactTrackMenuItem(
     label: String,
     icon: ImageVector,
-    iconTint: Color,
-    iconBg: Color,
+    iconPalette: TrackMenuIconPalette,
     tag: String,
     onClick: () -> Unit
 ) {
@@ -239,14 +248,14 @@ private fun CompactTrackMenuItem(
                 modifier = Modifier
                     .size(32.dp)
                     .clip(CircleShape)
-                    .background(iconBg),
+                    .background(iconPalette.badge.brush()),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = iconTint,
-                    modifier = Modifier.size(18.dp)
+                    tint = Color.White,
+                    modifier = Modifier.size(18.dp).brandGradientMask(iconPalette.glyph)
                 )
             }
         },

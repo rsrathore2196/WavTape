@@ -5,15 +5,15 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.lerp
 import com.example.ui.theme.AppThemeColors
 import com.example.ui.theme.LiquidGlass
 import com.example.ui.theme.LocalAppColors
+import com.example.ui.theme.PresetAccentGradient
 import com.example.ui.theme.PresetGlassPalette
 import com.example.ui.theme.WavTapeGlassPalette
-import com.example.ui.theme.tideglassInsetBrush
-import com.example.ui.theme.tideglassInsetColors
+import com.example.ui.theme.activePresetGradient
 
 @Immutable
 internal data class PulsePalette(
@@ -80,12 +80,6 @@ internal fun resolvePulsePalette(colors: AppThemeColors, applyCustomTheme: Boole
     )
 }
 
-@Composable
-internal fun currentPulsePalette(applyCustomTheme: Boolean = false): PulsePalette {
-    val colors = LocalAppColors.current
-    return remember(colors, applyCustomTheme) { resolvePulsePalette(colors, applyCustomTheme) }
-}
-
 internal fun resolveReplayPalette(colors: AppThemeColors): PulsePalette {
     val accents = colors.presetGradient?.let { PresetGlassPalette(it.start, it.end) }
         ?: resolvePulsePalette(colors, applyCustomTheme = true).accents
@@ -112,19 +106,46 @@ internal fun currentReplayPalette(): PulsePalette {
     return remember(colors) { resolveReplayPalette(colors) }
 }
 
-internal fun AppThemeColors.pulseInset(): Color = when {
-    glassPalette != null -> lerp(cardBackgroundElevated, glassPalette.primary, if (isDark) .11f else .08f)
-    else -> cardBackgroundElevated
-}
+@Immutable
+internal data class PulsePagePalette(
+    val panel: PresetAccentGradient,
+    val inset: PresetAccentGradient,
+    val selected: PresetAccentGradient,
+    val accent: PresetAccentGradient,
+    val glow: Color,
+    val title: Color,
+    val detail: Color
+)
 
-internal fun AppThemeColors.pulseInsetColors(): List<Color> =
-    tideglassInsetColors() ?: if (hasCustomPulseColors) {
-        val tint = if (isDark) .11f else .08f
-        listOf(lerp(cardBackgroundElevated, primaryAccent, tint), lerp(cardBackgroundElevated, secondaryAccent, tint))
-    } else listOf(pulseInset())
-
-internal fun AppThemeColors.pulseInsetBrush(alpha: Float = 1f): Brush {
-    tideglassInsetBrush()?.let { return it }
-    val colors = pulseInsetColors().map { it.copy(alpha = alpha) }
-    return if (colors.size == 1) SolidColor(colors.first()) else Brush.linearGradient(colors)
+internal fun resolvePulsePagePalette(colors: AppThemeColors): PulsePagePalette {
+    val accents = colors.activePresetGradient ?: PresetAccentGradient(colors.primaryAccent, colors.secondaryAccent)
+    val canvas = colors.scaffoldBackground.copy(alpha = 1f)
+    val card = colors.cardBackground.copy(alpha = 1f)
+    val recess = lerp(card, canvas, .37f)
+    fun shade(base: Color, darkAmount: Float, lightAmount: Float): PresetAccentGradient {
+        val amount = (if (colors.isDark) darkAmount else lightAmount) *
+            if (colors.highContrastTypography) .62f else 1f
+        return PresetAccentGradient(lerp(base, accents.start, amount), lerp(base, accents.end, amount))
+    }
+    val panel = shade(card, .31f, .17f)
+    val inset = shade(recess, .26f, .13f)
+    val selected = shade(card, .45f, .28f)
+    val glow = accents.end.copy(alpha = when {
+        !colors.dynamicGlassEnabled -> 0f
+        colors.highContrastTypography -> .08f
+        else -> .12f
+    })
+    // Include the brightest region of the featured-card sheen in the contrast calculation.
+    val panelColors = listOf(panel.start, lerp(panel.start, panel.end, .5f), panel.end)
+    val surfaces = listOf(canvas, inset.start, lerp(inset.start, inset.end, .5f), inset.end,
+        selected.start, lerp(selected.start, selected.end, .5f), selected.end) + panelColors +
+        panelColors.map { glow.compositeOver(it) }
+    val minimum = if (colors.highContrastTypography) 7.1f else 4.6f
+    val readableAccent = PresetAccentGradient(
+        LiquidGlass.contrastColor(accents.start, surfaces, minimum),
+        LiquidGlass.contrastColor(accents.end, surfaces, minimum)
+    )
+    return PulsePagePalette(panel, inset, selected, readableAccent, glow,
+        LiquidGlass.contrastColor(colors.textPrimary, surfaces, minimum),
+        LiquidGlass.contrastColor(colors.textSecondary, surfaces, minimum))
 }
