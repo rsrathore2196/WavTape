@@ -10,6 +10,9 @@ import com.example.assistant.PulseReplaySnapshot
 import com.example.data.model.MusicTrack
 import com.example.data.repository.ArtistPhotoRepository
 import com.example.performance.AppDispatchers
+import com.example.ui.theme.AppThemeColors
+import com.example.ui.theme.PresetAccentGradient
+import com.example.ui.theme.brandGradient
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -22,7 +25,7 @@ internal object PulseReplayShareImage {
     private val medium by lazy { Typeface.create("sans-serif-medium", Typeface.NORMAL) }
     private val bold by lazy { Typeface.create("sans-serif", Typeface.BOLD) }
 
-    suspend fun create(context: Context, snapshot: PulseReplaySnapshot): File = withContext(AppDispatchers.Io) {
+    suspend fun create(context: Context, snapshot: PulseReplaySnapshot, colors: AppThemeColors): File = withContext(AppDispatchers.Io) {
         val artistBitmap = withTimeoutOrNull(10_000L) {
             val winner = snapshot.topArtists.firstOrNull()
             val portrait = winner?.let { artist ->
@@ -42,7 +45,9 @@ internal object PulseReplayShareImage {
         var file: File? = null
         try {
             withContext(AppDispatchers.CpuBounded) {
-                bitmap = renderSummary(context, snapshot, artistBitmap)
+                val gradient = colors.takeIf { it.albumArtAccentApplied }
+                    ?.brandGradient(androidx.compose.ui.graphics.Color(0xFF243968))
+                bitmap = renderSummary(context, snapshot, artistBitmap, gradient)
             }
             val dir = File(context.cacheDir, "listening-stats").apply { check(isDirectory || mkdirs()) }
             file = File.createTempFile("WavTape-PulseReplay-${snapshot.snapshotMonth}-", ".png", dir)
@@ -61,7 +66,9 @@ internal object PulseReplayShareImage {
         }
     }
 
-    private fun renderSummary(context: Context, snapshot: PulseReplaySnapshot, artistBitmap: Bitmap?): Bitmap {
+    internal fun renderSummary(
+        context: Context, snapshot: PulseReplaySnapshot, artistBitmap: Bitmap?, gradient: PresetAccentGradient?
+    ): Bitmap {
         val output = Bitmap.createBitmap(1080, 1920, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(output)
         canvas.scale(1.5f, 1.5f) // 720 x 1280 logical space
@@ -99,7 +106,7 @@ internal object PulseReplayShareImage {
 
         // Month label on the left, WavTape lockup on the right.
         canvas.drawLabel("Pulse Replay · ${snapshot.periodLabel}", 48f, 98f, 22f, 340f, Color.WHITE, bold = true)
-        drawLockup(canvas, context)
+        drawLockup(canvas, context, gradient)
 
         // Hero row with the top artist portrait and current month.
         val cx = 148f
@@ -174,7 +181,7 @@ internal object PulseReplayShareImage {
         return output
     }
 
-    private fun drawLockup(canvas: Canvas, context: Context) {
+    private fun drawLockup(canvas: Canvas, context: Context, gradient: PresetAccentGradient?) {
         val lockup = context.getDrawable(R.drawable.wavtape_lockup) ?: return
         val aspect = lockup.intrinsicWidth.toFloat() / lockup.intrinsicHeight.coerceAtLeast(1)
         val width = 172f
@@ -187,12 +194,7 @@ internal object PulseReplayShareImage {
         try {
             lockup.setBounds(0, 0, bmpW, bmpH)
             lockup.draw(Canvas(rendered))
-            canvas.drawBitmap(
-                rendered,
-                null,
-                RectF(left, top, left + width, top + height),
-                Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-            )
+            canvas.drawBrandBitmap(rendered, RectF(left, top, left + width, top + height), gradient)
         } finally {
             rendered.recycle()
         }

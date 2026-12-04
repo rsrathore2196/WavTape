@@ -75,6 +75,7 @@ import com.example.ui.theme.AccentButton
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.PresetAccentGradient
 import com.example.ui.theme.accentBrush
+import com.example.ui.theme.brandAccent
 import com.example.ui.theme.brandGradient
 import com.example.ui.theme.clearGlassFrame
 import com.example.ui.theme.clearGlassSurfaces
@@ -97,7 +98,7 @@ internal fun AiPulseEntryCard(onClick: () -> Unit) {
     val washAlpha = if (colors.isDark) .16f else .09f
     val fill = remember(colors, washAlpha) { colors.accentBrush(alpha = washAlpha) }
     val surfaces = remember(colors, washAlpha) {
-        val gradient = colors.presetGradient ?: PresetAccentGradient(colors.primaryAccent, colors.secondaryAccent)
+        val gradient = colors.brandAccent
         colors.clearGlassSurfaces().flatMap { surface ->
             listOf(gradient.start, gradient.end).map { it.copy(alpha = washAlpha).compositeOver(surface) }
         }

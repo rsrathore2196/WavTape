@@ -280,6 +280,8 @@ fun CustomThemingPage(state: CustomThemeState, onUpdate: (CustomThemeState) -> U
                 Text("Choose any color on the spectrum", color = colors.textMuted, fontSize = 12.sp,
                     modifier = Modifier.padding(top = 4.dp, bottom = 12.dp))
                 AccentGamut(hue, saturation, accentHex, onChange = { h, s ->
+                    // Hue and saturation cannot change the RGB value at zero brightness.
+                    if (accentHex == "#000000") brightness = 1f
                     hue = h; saturation = s; savedNotice = false
                 }, modifier = Modifier.align(Alignment.CenterHorizontally).widthIn(max = 280.dp)
                     .fillMaxWidth().aspectRatio(1f))

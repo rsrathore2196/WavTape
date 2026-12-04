@@ -267,7 +267,8 @@ internal fun applyAlbumArtAccent(baseColors: AppThemeColors, albumAccent: Color)
         primaryAccent = adaptedPrimary,
         secondaryAccent = adaptedSecondary,
         bottomBarIndicator = adaptedPrimary.copy(alpha = if (baseColors.isDark) 0.22f else 0.15f),
-        bottomBarSelectedIcon = adaptedPrimary
+        bottomBarSelectedIcon = adaptedPrimary,
+        albumArtAccentApplied = true
     )
 }
 

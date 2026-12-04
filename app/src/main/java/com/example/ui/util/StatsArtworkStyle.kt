@@ -1,9 +1,12 @@
 package com.example.ui.util
 
 import android.graphics.Canvas
+import android.graphics.Bitmap
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
@@ -215,7 +218,9 @@ internal data class StatsPosterPalette(
     val brandGradient: PresetAccentGradient
 )
 
-internal fun statsPosterPalette(isDark: Boolean, accents: PresetAccentGradient): StatsPosterPalette {
+internal fun statsPosterPalette(
+    isDark: Boolean, accents: PresetAccentGradient, brandAccents: PresetAccentGradient = accents
+): StatsPosterPalette {
     val base = if (isDark) Color(0xFF23262F) else Color(0xFFF7F7FA)
     val midpoint = lerp(accents.start, accents.end, .5f)
     val background = listOf(
@@ -231,17 +236,33 @@ internal fun statsPosterPalette(isDark: Boolean, accents: PresetAccentGradient):
     val contrastSurfaces = background.flatMap { listOf(it, upperGlow.compositeOver(lowerGlow.compositeOver(it))) }
     // The upper-right lockup only crosses the opening tones and the edge of the upper glow.
     val brandSurfaces = background.take(2).map { upperGlow.copy(alpha = upperGlow.alpha / 2).compositeOver(it) }
-    fun readableGradient(surfaces: List<Color>) = PresetAccentGradient(
-        LiquidGlass.contrastColor(accents.start, surfaces, 4.6f),
-        LiquidGlass.contrastColor(accents.end, surfaces, 4.6f)
+    fun readableGradient(gradient: PresetAccentGradient, surfaces: List<Color>) = PresetAccentGradient(
+        LiquidGlass.contrastColor(gradient.start, surfaces, 4.6f),
+        LiquidGlass.contrastColor(gradient.end, surfaces, 4.6f)
     )
     return StatsPosterPalette(
         isDark, background, upperGlow, lowerGlow,
         lerp(featureBase, accents.start, featureTint),
         lerp(featureBase, accents.end, featureTint),
-        readableGradient(contrastSurfaces),
-        readableGradient(brandSurfaces)
+        readableGradient(accents, contrastSurfaces),
+        readableGradient(brandAccents, brandSurfaces)
     )
+}
+
+internal fun Canvas.drawBrandBitmap(bitmap: Bitmap, bounds: RectF, gradient: PresetAccentGradient?) {
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    if (gradient == null) {
+        drawBitmap(bitmap, null, bounds, paint)
+        return
+    }
+    val layer = saveLayer(bounds, null)
+    drawBitmap(bitmap, null, bounds, paint)
+    val extent = (bounds.width() + bounds.height()) / 2f
+    paint.shader = LinearGradient(bounds.left, bounds.top, bounds.left + extent, bounds.top + extent,
+        gradient.start.toArgb(), gradient.end.toArgb(), Shader.TileMode.CLAMP)
+    paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
+    drawRect(bounds, paint)
+    restoreToCount(layer)
 }
 
 internal fun drawStatsPosterBackground(canvas: Canvas, palette: StatsPosterPalette, height: Float) {

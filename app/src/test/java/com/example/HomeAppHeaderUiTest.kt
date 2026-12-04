@@ -9,6 +9,7 @@ import androidx.compose.foundation.lazy.layout.NestedPrefetchScope
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
@@ -143,6 +144,25 @@ class HomeAppHeaderUiTest {
         assertGreetingBelowHeader()
         capture("compact-custom-accent")
         assertBrandFits()
+    }
+
+    @Test fun albumArtAccentRecolorsBothTheLogoAndTheWordmark() {
+        show(applyAlbumArtAccent(DarkAppColors, Color(0xFFDE3153)))
+        for (tag in listOf("home_header_logo", "home_header_wordmark")) {
+            val file = File.createTempFile("album-art-brand-", ".png")
+            try {
+                compose.onNodeWithTag(tag).captureRoboImage(file.absolutePath,
+                    roborazziOptions = RoborazziOptions(taskType = RoborazziTaskType.Record))
+                val image = javax.imageio.ImageIO.read(file)
+                val coloredPixels = (0 until image.height).sumOf { y ->
+                    (0 until image.width).count { x ->
+                        val pixel = Color(image.getRGB(x, y))
+                        pixel.red > pixel.blue + .18f && pixel.red > pixel.green + .18f
+                    }
+                }
+                assertTrue("$tag uses the rose album-art accent", coloredPixels > 15)
+            } finally { file.delete() }
+        }
     }
 
     @Test @Config(qualifiers = "w891dp-h411dp-land")

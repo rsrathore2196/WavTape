@@ -27,6 +27,7 @@ import com.example.performance.AppDispatchers
 import com.example.ui.screens.listeningTime
 import com.example.ui.theme.AppThemeColors
 import com.example.ui.theme.PresetAccentGradient
+import com.example.ui.theme.brandAccent
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -69,7 +70,8 @@ internal object ListeningStatsImage {
     ): ListeningStatsImageRequest {
         val accents = themeColors?.let { it.presetGradient ?: PresetAccentGradient(it.primaryAccent, it.secondaryAccent) }
             ?: checkNotNull(MaterialThemePresets.displayGradient(MaterialThemePresets.DEFAULT_ID))
-        return ListeningStatsImageRequest(summary, period, statsPosterPalette(isDark, accents))
+        val brandAccents = themeColors?.brandAccent ?: accents
+        return ListeningStatsImageRequest(summary, period, statsPosterPalette(isDark, accents, brandAccents))
     }
 
     suspend fun create(context: Context, request: ListeningStatsImageRequest, name: String): File = withContext(AppDispatchers.Io) {
@@ -266,15 +268,7 @@ internal object ListeningStatsImage {
             }
             canvas.drawBitmap(rendered, null, RectF(dst.left, dst.top + 1.5f, dst.right, dst.bottom + 1.5f), shadowPaint)
 
-            val brandPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-            val layer = canvas.saveLayer(dst, null)
-            canvas.drawBitmap(rendered, null, dst, brandPaint)
-            val extent = (dst.width() + dst.height()) / 2f
-            brandPaint.shader = LinearGradient(dst.left, dst.top, dst.left + extent, dst.top + extent,
-                gradient.start.toArgb(), gradient.end.toArgb(), Shader.TileMode.CLAMP)
-            brandPaint.xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
-            canvas.drawRect(dst, brandPaint)
-            canvas.restoreToCount(layer)
+            canvas.drawBrandBitmap(rendered, dst, gradient)
         } finally {
             rendered.recycle()
         }

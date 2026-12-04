@@ -94,6 +94,35 @@ class CustomThemingUiTest {
         assertTrue(updates.isEmpty())
     }
 
+    @Test fun spectrumCanReplaceObsidianSilversBlackAccentAndPreserveItsSurfaces() {
+        val obsidian = ThemePresets.AmoledPureBlack.toCustomThemeState()
+        show(obsidian)
+        val save = compose.onNodeWithTag("custom_theme_save")
+        save.assertIsNotEnabled()
+        compose.onNodeWithContentDescription("Accent color spectrum").performScrollTo().performTouchInput {
+            click(center.copy(x = centerX + width * .28f))
+        }
+        save.assertIsEnabled().performClick()
+        compose.runOnIdle {
+            assertEquals(1, updates.size)
+            assertEquals("", state.presetId)
+            assertNotEquals("#000000", state.accentColorHex)
+            assertNotEquals(state.accentColorHex, state.secondaryAccentHex)
+            assertEquals(obsidian.canvasColorHex, state.canvasColorHex)
+            assertEquals(obsidian.cardColorHex, state.cardColorHex)
+        }
+        save.assertIsNotEnabled()
+    }
+
+    @Test fun obsidianSilverCanChooseAColorUsingTheSpectrumAccessibilityActions() {
+        show(ThemePresets.forMode(ThemePresets.AmoledPureBlack, false).toCustomThemeState())
+        val actions = compose.onNodeWithContentDescription("Accent color spectrum")
+            .fetchSemanticsNode().config[SemanticsActions.CustomActions]
+        compose.runOnIdle { assertTrue(actions.first { it.label == "More vivid" }.action()) }
+        compose.onNodeWithTag("custom_theme_save").assertIsEnabled().performClick()
+        compose.runOnIdle { assertNotEquals("#000000", state.accentColorHex) }
+    }
+
     @Test fun canvasOnlyChangesPreserveAnImportedPairAndItsAlphaChannels() {
         val imported = state.copy(presetId = "imported-theme", currentThemeName = "Imported",
             accentColorHex = "#804099FF", secondaryAccentHex = "#40FFAA88")

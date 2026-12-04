@@ -17,6 +17,10 @@ import com.example.data.local.MusicDatabase
 import com.example.data.local.TrackEntity
 import com.example.data.local.ThemePresets
 import com.example.data.repository.ListeningSummary
+import com.example.ui.theme.DarkAppColors
+import com.example.ui.theme.LightAppColors
+import com.example.ui.theme.applyAlbumArtAccent
+import com.example.ui.theme.brandGradient
 import com.example.ui.theme.resolveAppThemeColors
 import com.example.ui.util.*
 import coil.Coil
@@ -50,6 +54,34 @@ class ListeningStatsImageTest {
         // Robolectric creates a new cache directory per test; AndroidX's static roots otherwise outlive it.
         val roots = androidx.core.content.FileProvider::class.java.getDeclaredField("sCache").apply { isAccessible = true }
         (roots.get(null) as MutableMap<*, *>).clear()
+    }
+
+    @Test fun recapExportUsesTheAlbumArtAccentForTheLockupAndRetainsThePosterPalette() {
+        val summary = ListeningSummary(120_000, 2, emptyList(), emptyList())
+        for (colors in listOf(DarkAppColors, LightAppColors)) {
+            val adapted = applyAlbumArtAccent(colors, androidx.compose.ui.graphics.Color(0xFFDE3153))
+            val base = ListeningStatsImage.requestForMode(summary, ListeningPeriod.WEEKLY, colors.isDark, colors).palette
+            val poster = ListeningStatsImage.requestForMode(summary, ListeningPeriod.WEEKLY, colors.isDark, adapted).palette
+            assertNotEquals(base.brandGradient, poster.brandGradient)
+            assertEquals(base, poster.copy(brandGradient = base.brandGradient))
+        }
+    }
+
+    @Test fun replayPosterRecolorsOnlyItsLockupWhenAnAlbumArtGradientIsSupplied() {
+        val adapted = applyAlbumArtAccent(DarkAppColors, androidx.compose.ui.graphics.Color(0xFFDE3153))
+        val gradient = adapted.brandGradient(androidx.compose.ui.graphics.Color(0xFF243968))
+        val original = PulseReplayShareImage.renderSummary(context, replayFixture(), null, null)
+        val recolored = PulseReplayShareImage.renderSummary(context, replayFixture(), null, gradient)
+        try {
+            assertEquals(original.getPixel(30, 400), recolored.getPixel(30, 400))
+            val changed = (110 until 166).sumOf { y ->
+                (750 until 1008).count { x -> original.getPixel(x, y) != recolored.getPixel(x, y) }
+            }
+            assertTrue("The replay poster lockup uses the supplied accent gradient", changed > 300)
+        } finally {
+            original.recycle()
+            recolored.recycle()
+        }
     }
 
     @Test fun exportCountsUseAllDistinctListeningRowsWithoutChangingTopFiveOrQualifiedPlayRules() {

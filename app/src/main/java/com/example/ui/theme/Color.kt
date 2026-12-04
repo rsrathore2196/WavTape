@@ -75,7 +75,8 @@ data class AppThemeColors(
     val tonalPalette: TonalThemeColors? = null,
     val glassPalette: PresetGlassPalette? = null,
     val presetGradient: PresetAccentGradient? = null,
-    val usesDefaultInsetGlass: Boolean = false
+    val usesDefaultInsetGlass: Boolean = false,
+    internal val albumArtAccentApplied: Boolean = false
 ) {
     // Copies that explicitly edit an accent must not inherit another palette's roles.
     val accentRoles: TonalThemeColors?

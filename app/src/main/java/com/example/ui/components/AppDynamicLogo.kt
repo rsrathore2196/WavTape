@@ -22,6 +22,7 @@ import com.example.R
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.PresetAccentGradient
 import com.example.ui.theme.brandGradientMask
+import com.example.ui.theme.rememberBrandGradient
 
 internal const val WAVTAPE_WORDMARK_ASPECT_RATIO = 1231f / 270f
 
@@ -56,6 +57,9 @@ fun AppDynamicLogo(
     showLightSurfaceShadow: Boolean = true,
     gradient: PresetAccentGradient? = null
 ) {
+    val artworkGradient = gradient ?: if (LocalAppColors.current.albumArtAccentApplied) {
+        rememberBrandGradient(cutoutColor)
+    } else null
     BoxWithConstraints(modifier.semantics { contentDescription = contentDescriptionText }) {
         // Small chrome avoids decoding the large onboarding/about asset.
         val asset = if (maxWidth <= 80.dp && maxHeight <= 80.dp) R.drawable.wavtape_logo_small else R.drawable.wavtape_logo
@@ -72,9 +76,9 @@ fun AppDynamicLogo(
         Image(
             painter = painter,
             contentDescription = null,
-            modifier = Modifier.fillMaxSize().brandGradientMask(gradient),
+            modifier = Modifier.fillMaxSize().brandGradientMask(artworkGradient),
             contentScale = ContentScale.Fit,
-            colorFilter = if (adaptForLightSurface && gradient == null) LightSurfaceBrandColorFilter else null
+            colorFilter = if (adaptForLightSurface && artworkGradient == null) LightSurfaceBrandColorFilter else null
         )
     }
 }
@@ -87,13 +91,14 @@ fun AppBrandWordmark(
     adaptForLightSurface: Boolean = false,
     gradient: PresetAccentGradient? = null
 ) {
+    val artworkGradient = gradient ?: if (LocalAppColors.current.albumArtAccentApplied) rememberBrandGradient() else null
     val painter = painterResource(R.drawable.wavtape_wordmark)
     val sizedModifier = modifier.aspectRatio(WAVTAPE_WORDMARK_ASPECT_RATIO)
     if (!adaptForLightSurface) {
         Image(
             painter = painter,
             contentDescription = contentDescriptionText,
-            modifier = sizedModifier.brandGradientMask(gradient),
+            modifier = sizedModifier.brandGradientMask(artworkGradient),
             contentScale = ContentScale.Fit
         )
     } else {
@@ -108,9 +113,9 @@ fun AppBrandWordmark(
             Image(
                 painter = painter,
                 contentDescription = null,
-                modifier = Modifier.fillMaxSize().brandGradientMask(gradient),
+                modifier = Modifier.fillMaxSize().brandGradientMask(artworkGradient),
                 contentScale = ContentScale.Fit,
-                colorFilter = if (gradient == null) LightSurfaceBrandColorFilter else null
+                colorFilter = if (artworkGradient == null) LightSurfaceBrandColorFilter else null
             )
         }
     }

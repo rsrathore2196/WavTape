@@ -79,6 +79,7 @@ import com.example.data.remote.YouTubeMusicApiService
 import com.example.data.repository.ListeningStatsRepository
 import com.example.playback.AudioQuality
 import com.example.service.YouTubeMediaDataSource
+import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.brandGradientMask
 import com.example.ui.theme.rememberBrandGradient
 import com.example.ui.util.ListeningStatsImage
@@ -119,6 +120,7 @@ internal fun PulseReplayDialog(
 ) {
     val context = LocalContext.current
     val app = context.applicationContext
+    val colors = LocalAppColors.current
     val repository = remember(app) { ListeningStatsRepository.get(app) }
     val scope = rememberCoroutineScope()
 
@@ -275,7 +277,7 @@ internal fun PulseReplayDialog(
                 isSharing = true
                 scope.launch {
                     try {
-                        val file = PulseReplayShareImage.create(app, data)
+                        val file = PulseReplayShareImage.create(app, data, colors)
                         val intent = ListeningStatsImage.shareIntent(app, file, "Pulse Replay")
                         context.startActivity(Intent.createChooser(intent, "Share Pulse Replay"))
                     } catch (cancelled: CancellationException) {
