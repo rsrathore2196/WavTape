@@ -652,7 +652,7 @@ private fun ThemeExportSuccessDialog(
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             shape = RoundedCornerShape(22.dp),
-            color = cardBg,
+            color = appColors.scaffoldBackground,
             border = BorderStroke(1.dp, if (appColors.isDark) Color.White.copy(alpha = 0.08f) else appColors.cardBorder),
             modifier = Modifier
                 .fillMaxWidth()
@@ -846,7 +846,7 @@ private fun AccentColorHueDialog(
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             shape = RoundedCornerShape(22.dp),
-            color = cardBg,
+            color = appColors.scaffoldBackground,
             border = BorderStroke(1.dp, if (appColors.isDark) Color.White.copy(alpha = 0.08f) else appColors.cardBorder),
             modifier = Modifier
                 .fillMaxWidth()
@@ -1070,7 +1070,7 @@ private fun ColorSelectionDialog(
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             shape = RoundedCornerShape(22.dp),
-            color = cardBg,
+            color = appColors.scaffoldBackground,
             border = BorderStroke(1.dp, cardBorder),
             modifier = Modifier
                 .fillMaxWidth()
@@ -1284,7 +1284,7 @@ private fun GradientSelectionDialog(
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             shape = RoundedCornerShape(22.dp),
-            color = cardBg,
+            color = appColors.scaffoldBackground,
             border = BorderStroke(1.dp, cardBorder),
             modifier = Modifier
                 .fillMaxWidth()

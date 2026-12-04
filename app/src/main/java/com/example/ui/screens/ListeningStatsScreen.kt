@@ -6,7 +6,6 @@ import com.example.assistant.aiToolAvailability
 import com.example.connections.ConnectionStore
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -48,10 +47,8 @@ import com.example.data.model.MusicTrack
 import com.example.data.repository.*
 import com.example.ui.components.ArtistPortrait
 import com.example.ui.components.AppDynamicLogo
-import com.example.ui.theme.onAccentGradient
-import com.example.ui.theme.accentControlStops
-import com.example.ui.theme.animatedAccentBrush
 import com.example.ui.theme.LocalAppColors
+import com.example.ui.theme.animatedClearGlassFrame
 import com.example.ui.theme.rememberBrandGradient
 import com.example.ui.theme.LiquidGlass
 import com.example.ui.util.landscapeSafeHorizontalPadding
@@ -154,14 +151,11 @@ internal fun ListeningStatsContent(summary: ListeningSummary?, period: Listening
             Text("Listening Stats", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = colors.textPrimary)
         } }
         item(key = "stats_periods") { Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            val (start, finish) = remember(colors) { colors.accentControlStops }
             ListeningPeriod.entries.forEach { choice ->
-                val fill by animateColorAsState(if (choice == period) start else colors.cardBackground, label = "stats_period")
-                val end by animateColorAsState(if (choice == period) finish else colors.cardBackground, label = "stats_period_end")
-                Box(Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(colors.animatedAccentBrush(fill, end))
+                Box(Modifier.weight(1f).animatedClearGlassFrame(colors, RoundedCornerShape(14.dp), choice == period)
                     .selectable(choice == period, role = Role.Tab, onClick = { onPeriod(choice) }).padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
                     Text(choice.label, style = MaterialTheme.typography.labelMedium, maxLines = 1,
-                        color = if (choice == period) colors.onAccentGradient else colors.textPrimary)
+                        color = if (choice == period) colors.textPrimary else colors.textSecondary)
                 }
             }
         } }
@@ -469,15 +463,11 @@ private fun LandscapePeriodSelector(
 ) {
     val colors = LocalAppColors.current
     Row(modifier = modifier, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        val (start, finish) = remember(colors) { colors.accentControlStops }
         ListeningPeriod.entries.forEach { choice ->
-            val fill by animateColorAsState(if (choice == period) start else colors.cardBackground, label = "stats_period")
-            val end by animateColorAsState(if (choice == period) finish else colors.cardBackground, label = "stats_period_end")
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(colors.animatedAccentBrush(fill, end))
+                    .animatedClearGlassFrame(colors, RoundedCornerShape(14.dp), choice == period)
                     .selectable(choice == period, role = Role.Tab, onClick = { onPeriod(choice) })
                     .padding(horizontal = 6.dp, vertical = verticalPadding),
                 contentAlignment = Alignment.Center
@@ -488,7 +478,7 @@ private fun LandscapePeriodSelector(
                     fontWeight = if (choice == period) FontWeight.Bold else FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    color = if (choice == period) colors.onAccentGradient else colors.textPrimary
+                    color = if (choice == period) colors.textPrimary else colors.textSecondary
                 )
             }
         }

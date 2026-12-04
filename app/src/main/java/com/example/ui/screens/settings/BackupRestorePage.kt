@@ -71,7 +71,7 @@ import androidx.compose.ui.unit.sp
 import com.example.data.local.BackupRestoreManager
 import com.example.data.local.MusicDatabase
 import com.example.ui.theme.LocalAppColors
-import com.example.ui.theme.TideglassInsetSurface
+import com.example.ui.theme.SettingsGlassInset
 import com.example.ui.theme.LiquidGlass
 import com.example.ui.theme.liquidGlassCard
 import com.example.ui.theme.liquidGlassPill
@@ -303,9 +303,8 @@ fun BackupRestorePage(
                 // Last backup details if available
                 lastBackupInfo?.let { info ->
                     Spacer(modifier = Modifier.height(12.dp))
-                    TideglassInsetSurface(
+                    SettingsGlassInset(
                         shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, cardBorder),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.padding(12.dp)) {
@@ -433,9 +432,8 @@ fun BackupRestorePage(
 
                 Spacer(modifier = Modifier.height(14.dp))
 
-                TideglassInsetSurface(
+                SettingsGlassInset(
                     shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, cardBorder),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -580,9 +578,8 @@ fun BackupRestorePage(
                     Spacer(modifier = Modifier.height(8.dp))
 
                     availableBackups.take(5).forEach { backup ->
-                        TideglassInsetSurface(
+                        SettingsGlassInset(
                             shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, cardBorder),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(vertical = 4.dp)
@@ -671,11 +668,12 @@ fun BackupRestorePage(
     // Storage Permission Rationale Dialog (shown on first use)
     if (showPermissionRationaleDialog) {
         AlertDialog(
+            tonalElevation = 0.dp,
             onDismissRequest = {
                 showPermissionRationaleDialog = false
                 pendingAction = null
             },
-            containerColor = appColors.cardBackground,
+            containerColor = LocalAppColors.current.scaffoldBackground,
             icon = {
                 Icon(
                     imageVector = Icons.Default.Security,
@@ -734,8 +732,9 @@ fun BackupRestorePage(
     // Confirm Restore Dialog
     selectedBackupToRestore?.let { backup ->
         AlertDialog(
+            tonalElevation = 0.dp,
             onDismissRequest = { selectedBackupToRestore = null },
-            containerColor = appColors.cardBackground,
+            containerColor = LocalAppColors.current.scaffoldBackground,
             title = {
                 Text(
                     text = "Restore Backup?",
@@ -844,8 +843,9 @@ fun BackupRestorePage(
     // Explicit Replace Confirmation Dialog
     backupToConfirmReplace?.let { backup ->
         AlertDialog(
+            tonalElevation = 0.dp,
             onDismissRequest = { backupToConfirmReplace = null },
-            containerColor = appColors.cardBackground,
+            containerColor = LocalAppColors.current.scaffoldBackground,
             title = {
                 Text(
                     text = "Confirm Library Replacement",

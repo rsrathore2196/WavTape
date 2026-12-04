@@ -1,17 +1,10 @@
 package com.example.ui.theme
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.material3.Surface
-import androidx.compose.material3.contentColorFor
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import com.example.ui.theme.colorutilities.hct.Hct
@@ -44,27 +37,6 @@ internal fun AppThemeColors.tideglassInsetColors(): List<Color>? {
 
 internal fun AppThemeColors.tideglassInsetBrush(): Brush? = tideglassInsetColors()?.let {
     Brush.linearGradient(0f to it[0], .47f to lerp(it[0], it[1], .29f), 1f to it[1])
-}
-
-@Composable
-internal fun TideglassInsetSurface(
-    shape: Shape,
-    modifier: Modifier = Modifier,
-    color: Color = LocalAppColors.current.cardBackgroundElevated,
-    border: BorderStroke? = null,
-    useInset: Boolean = true,
-    content: @Composable () -> Unit
-) {
-    val colors = LocalAppColors.current
-    val brush = remember(colors, useInset) { if (useInset) colors.tideglassInsetBrush() else null }
-    Surface(
-        modifier = if (brush == null) modifier else modifier.background(brush, shape),
-        shape = shape,
-        color = if (brush == null) color else Color.Transparent,
-        contentColor = contentColorFor(color),
-        border = border,
-        content = content
-    )
 }
 
 internal fun Modifier.presetGlassGlow(dark: Boolean, palette: PresetGlassPalette): Modifier = drawWithCache {

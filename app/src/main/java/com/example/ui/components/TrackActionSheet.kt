@@ -94,7 +94,8 @@ fun TrackActionSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        containerColor = if (appColors.isAmoled) Color(0xFF000000) else appColors.cardBackground,
+        containerColor = appColors.scaffoldBackground,
+        tonalElevation = 0.dp,
         dragHandle = {
             Box(
                 modifier = Modifier

@@ -1,6 +1,5 @@
 package com.example.ui.screens.settings
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -11,7 +10,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -19,7 +17,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.downloads.*
 import com.example.ui.theme.LocalAppColors
-import com.example.ui.theme.TideglassInsetSurface
+import com.example.ui.theme.SettingsGlassInset
 import kotlinx.coroutines.launch
 
 @Composable
@@ -41,7 +39,11 @@ fun DownloadsPage(modifier: Modifier = Modifier, store: OfflineDownloads = Offli
         catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
         catch (_: Exception) { error = "Saved downloads could not be loaded." }
     }
-    if (clear) AlertDialog(onDismissRequest = { clear = false }, title = { Text("Remove all downloads?") },
+    if (clear) AlertDialog(
+        onDismissRequest = { clear = false },
+        containerColor = colors.scaffoldBackground,
+        tonalElevation = 0.dp,
+        title = { Text("Remove all downloads?") },
         text = { Text("This removes saved audio from this device. Your playlists stay in your library.") },
         confirmButton = { TextButton(onClick = { clear = false; action { store.clear() } }) { Text("Remove") } },
         dismissButton = { TextButton(onClick = { clear = false }) { Text("Cancel") } })
@@ -53,8 +55,8 @@ fun DownloadsPage(modifier: Modifier = Modifier, store: OfflineDownloads = Offli
                 color = colors.textSecondary, modifier = Modifier.padding(top = 4.dp))
         }
         item {
-            TideglassInsetSurface(shape = RoundedCornerShape(20.dp), color = colors.cardBackground,
-                border = BorderStroke(1.dp, colors.cardBorder), modifier = Modifier.testTag("downloads_options_frame")) {
+            SettingsGlassInset(shape = RoundedCornerShape(20.dp),
+                modifier = Modifier.testTag("downloads_options_frame")) {
                 Column(Modifier.padding(16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         SettingsOptionIcon(Icons.Default.WifiLock)
@@ -78,7 +80,8 @@ fun DownloadsPage(modifier: Modifier = Modifier, store: OfflineDownloads = Offli
                             }
                             Icon(Icons.Default.ExpandMore, null, tint = colors.textSecondary)
                         }
-                        DropdownMenu(qualityMenu, { qualityMenu = false }) {
+                        DropdownMenu(qualityMenu, { qualityMenu = false },
+                            containerColor = colors.scaffoldBackground, tonalElevation = 0.dp) {
                             DownloadQuality.entries.forEach { quality -> DropdownMenuItem(text = { Text(quality.label) }, onClick = {
                                 qualityMenu = false; action { store.updatePreferences { it.copy(quality = quality) } }
                             }) }
@@ -107,8 +110,7 @@ fun DownloadsPage(modifier: Modifier = Modifier, store: OfflineDownloads = Offli
 @Composable
 private fun DownloadedSongsCard(summary: DownloadSummary) {
     val colors = LocalAppColors.current
-    TideglassInsetSurface(shape = RoundedCornerShape(20.dp), color = colors.cardBackground,
-        border = BorderStroke(1.dp, colors.cardBorder),
+    SettingsGlassInset(shape = RoundedCornerShape(20.dp),
         modifier = Modifier.fillMaxWidth().testTag("downloaded_songs_summary")) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -118,11 +120,11 @@ private fun DownloadedSongsCard(summary: DownloadSummary) {
                     color = colors.textPrimary, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
             }
             Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                DownloadQualityCount("Lossless", summary.lossless, colors.primaryAccent,
+                DownloadQualityCount("Lossless", summary.lossless,
                     Modifier.weight(1f).testTag("downloaded_songs_lossless"))
-                DownloadQualityCount("High quality", summary.high, colors.textSecondary,
+                DownloadQualityCount("High quality", summary.high,
                     Modifier.weight(1f).testTag("downloaded_songs_high"))
-                DownloadQualityCount("Standard quality", summary.standard, colors.textSecondary,
+                DownloadQualityCount("Standard quality", summary.standard,
                     Modifier.weight(1f).testTag("downloaded_songs_standard"))
             }
         }
@@ -130,10 +132,9 @@ private fun DownloadedSongsCard(summary: DownloadSummary) {
 }
 
 @Composable
-private fun DownloadQualityCount(label: String, count: Int, tint: Color, modifier: Modifier) {
+private fun DownloadQualityCount(label: String, count: Int, modifier: Modifier) {
     val colors = LocalAppColors.current
-    TideglassInsetSurface(modifier = modifier.fillMaxHeight(), shape = RoundedCornerShape(14.dp),
-        color = tint.copy(alpha = .09f), useInset = tint != colors.primaryAccent) {
+    SettingsGlassInset(modifier = modifier.fillMaxHeight(), shape = RoundedCornerShape(14.dp)) {
         Column(Modifier.padding(horizontal = 10.dp, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(count.toString(), color = colors.textPrimary, style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold)

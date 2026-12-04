@@ -59,7 +59,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.Color
 import com.example.ui.theme.contrastingContentColor
 import androidx.compose.ui.platform.LocalContext
@@ -75,7 +74,7 @@ import com.example.ui.components.AppBrandWordmark
 import com.example.ui.components.AppDynamicLogo
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.rememberBrandGradient
-import com.example.ui.theme.tideglassInsetBrush
+import com.example.ui.theme.clearGlassFrame
 import com.example.ui.theme.LiquidGlass
 import com.example.ui.theme.liquidGlassCard
 import com.example.ui.theme.liquidGlassPill
@@ -230,6 +229,8 @@ fun AboutPage(
                 val isAvailable = updateStatus is com.example.updater.UpdateStatus.UpdateAvailable
                 val isReadyToInstall = updateStatus is com.example.updater.UpdateStatus.ReadyToInstall
                 val availableInfo = (updateStatus as? com.example.updater.UpdateStatus.UpdateAvailable)?.updateInfo
+                val updateReady = isAvailable || isReadyToInstall
+                val updateButtonShape = RoundedCornerShape(14.dp)
 
                 Surface(
                     onClick = {
@@ -267,15 +268,12 @@ fun AboutPage(
                             }
                         }
                     },
-                    shape = RoundedCornerShape(14.dp),
-                    color = if (isAvailable || isReadyToInstall) accentColor else (if (appColors.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.05f)),
-                    border = BorderStroke(
-                        1.dp,
-                        if (isAvailable || isReadyToInstall) accentColor
-                        else if (appColors.isDark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.12f)
-                    ),
+                    shape = updateButtonShape,
+                    color = if (updateReady) accentColor else Color.Transparent,
+                    border = if (updateReady) BorderStroke(1.dp, accentColor) else null,
                     modifier = Modifier
                         .fillMaxWidth()
+                        .then(if (updateReady) Modifier else Modifier.clearGlassFrame(appColors, updateButtonShape))
                         .testTag("check_for_update_button")
                 ) {
                     Box(
@@ -507,8 +505,6 @@ fun SupportDonationCard(
     var selectedPreset by remember { mutableStateOf("100") }
     var customAmount by remember { mutableStateOf("") }
 
-    val innerBg = remember(appColors) { appColors.tideglassInsetBrush() ?: SolidColor(appColors.cardBackgroundElevated) }
-    val innerBorder = appColors.cardBorder
 
     Box(
         modifier = modifier
@@ -548,9 +544,7 @@ fun SupportDonationCard(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(innerBg)
-                    .border(BorderStroke(1.dp, innerBorder), RoundedCornerShape(16.dp))
+                    .clearGlassFrame(appColors, RoundedCornerShape(16.dp))
                     .padding(14.dp)
             ) {
                 // Indian Badge & Title

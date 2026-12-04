@@ -513,6 +513,7 @@ private fun AddAddonDialog(
 
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
+        tonalElevation = 0.dp,
         title = {
             Text(
                 text = if (currentUrl.isNotBlank()) "Streaming Addon" else "Add Streaming Addon",
@@ -600,6 +601,6 @@ private fun AddAddonDialog(
             }
         },
         shape = RoundedCornerShape(22.dp),
-        containerColor = colors.cardBackground
+        containerColor = colors.scaffoldBackground
     )
 }

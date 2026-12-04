@@ -6,6 +6,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -109,8 +110,8 @@ class ListeningStatsUiTest {
     }
 
     @Test @OptIn(ExperimentalRoborazziApi::class)
-    fun libraryTabsUseTheAccentGradientAndKeepTheIndicatorMovingAcrossContentChanges() {
-        var colors by mutableStateOf(DarkAppColors.copy(primaryAccent = Color(0xFF7651D0)))
+    fun libraryTabsUseNeutralGlassAndKeepTheIndicatorMovingAcrossContentChanges() {
+        var colors by mutableStateOf(DarkAppColors.copy(primaryAccent = Color(0xFF7651D0), dynamicGlassEnabled = false))
         compose.mainClock.autoAdvance = false
         compose.setContent { MaterialTheme {
             CompositionLocalProvider(LocalAppColors provides colors, LocalDynamicGlassEnabled provides false,
@@ -128,30 +129,15 @@ class ListeningStatsUiTest {
                 compose.onNodeWithTag("library_tabs").captureRoboImage(file.absolutePath,
                     roborazziOptions = RoborazziOptions(taskType = RoborazziTaskType.Record))
                 val image = javax.imageio.ImageIO.read(file)
-                var left = image.width; var right = -1; var count = 0
-                var firstStop = false
-                var lastStop = false
-                for (y in 0 until image.height) for (x in 0 until image.width) {
-                    val pixel = java.awt.Color(image.getRGB(x, y), true)
-                    val start = listOf(colors.primaryAccent.red, colors.primaryAccent.green, colors.primaryAccent.blue).map { it * 255 }
-                    val end = listOf(colors.secondaryAccent.red, colors.secondaryAccent.green, colors.secondaryAccent.blue).map { it * 255 }
-                    val sample = listOf(pixel.red.toFloat(), pixel.green.toFloat(), pixel.blue.toFloat())
-                    val delta = start.indices.map { end[it] - start[it] }
-                    val amount = start.indices.sumOf { ((sample[it] - start[it]) * delta[it]).toDouble() } /
-                        delta.sumOf { (it * it).toDouble() }.coerceAtLeast(1.0)
-                    val matchesGradient = amount in -.02..1.02 && start.indices.all {
-                        kotlin.math.abs(sample[it] - (start[it] + amount * delta[it])) < 4
-                    }
-                    if (pixel.alpha > 240 && matchesGradient) {
-                        left = minOf(left, x); right = maxOf(right, x); count++
-                        firstStop = firstStop || amount < .2
-                        lastStop = lastStop || amount > .8
-                    }
+                val glass = if (colors.isDark) Color.White.copy(alpha = .23f) else Color.Black.copy(alpha = .055f)
+                val expected = glass.compositeOver(colors.scaffoldBackground).toArgb()
+                // Ignore isolated pixels in the outer glass rim with the same shade.
+                val filledColumns = (0 until image.width).filter { x ->
+                    (0 until image.height).count { y -> image.getRGB(x, y) == expected } >= tab.height * .55f
                 }
                 // The indicator occupies one tab, with pixels lost to corners and label text.
-                assertTrue("The indicator covers its tab with both accent colors",
-                    right - left + 1 >= tab.width * .8f && count > tab.width * tab.height * .7f && firstStop && lastStop)
-                return (left + right) / 2f
+                assertTrue("The neutral indicator covers the selected tab", filledColumns.size >= tab.width * .8f)
+                return (filledColumns.first() + filledColumns.last()) / 2f
             } finally { file.delete() }
         }
         compose.mainClock.advanceTimeBy(800)
@@ -159,13 +145,17 @@ class ListeningStatsUiTest {
         compose.onNodeWithText("Recap").performClick()
         compose.onNodeWithText("Recap").assertIsSelected()
         compose.mainClock.advanceTimeByFrame()
-        compose.waitForIdle()
-        compose.mainClock.advanceTimeBy(96)
-        val middle = indicatorCenter()
+        val intermediatePositions = List(5) {
+            compose.mainClock.advanceTimeBy(32)
+            indicatorCenter()
+        }
         compose.mainClock.advanceTimeBy(800)
         val end = indicatorCenter()
-        assertTrue("The shared indicator slides instead of snapping when the header is recreated", middle > start + 2 && middle < end - 2)
-        compose.runOnIdle { colors = LightAppColors.copy(primaryAccent = Color(0xFFB8E9E7)) }
+        assertTrue("The indicator should slide from $start to $end, sampled $intermediatePositions",
+            intermediatePositions.any { it > start + 2 && it < end - 2 })
+        compose.runOnIdle {
+            colors = LightAppColors.copy(primaryAccent = Color(0xFFB8E9E7), dynamicGlassEnabled = false)
+        }
         compose.mainClock.advanceTimeByFrame()
         compose.waitForIdle()
         compose.mainClock.advanceTimeBy(800)

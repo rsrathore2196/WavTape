@@ -225,8 +225,11 @@ internal fun RecommendationProviderRow(provider: RecommendationProvider, enabled
 internal fun RecommendationProviderDialog(selected: RecommendationProvider, spotifyConnected: Boolean,
     onDismiss: () -> Unit, onSelect: (RecommendationProvider) -> Unit, assistantAvailable: Boolean = false) {
     val colors = LocalAppColors.current
-    AlertDialog(onDismissRequest = onDismiss, shape = RoundedCornerShape(24.dp),
-        containerColor = colors.cardBackgroundElevated,
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(24.dp),
+        containerColor = colors.scaffoldBackground,
+        tonalElevation = 0.dp,
         title = { Text(stringResource(R.string.recommendation_provider), color = colors.textPrimary) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -346,8 +349,11 @@ internal fun LastFmConnectDialog(initial: LastFmConnection, onDismiss: () -> Uni
             unfocusedTextColor = colors.textPrimary, focusedBorderColor = service.accent,
             unfocusedBorderColor = service.accent.copy(alpha = .45f), focusedLabelColor = service.accent,
             unfocusedLabelColor = colors.textSecondary, cursorColor = service.accent)
-        AlertDialog(onDismissRequest = { if (!busy) { password = ""; onDismiss() } },
-            containerColor = connectionSurface(service), shape = RoundedCornerShape(24.dp),
+        AlertDialog(
+            onDismissRequest = { if (!busy) { password = ""; onDismiss() } },
+            shape = RoundedCornerShape(24.dp),
+            containerColor = colors.scaffoldBackground,
+            tonalElevation = 0.dp,
             titleContentColor = colors.textPrimary, textContentColor = colors.textSecondary,
             icon = { ConnectionServiceIcon(service) },
             title = { Text("Sign in to Last.fm") }, text = {

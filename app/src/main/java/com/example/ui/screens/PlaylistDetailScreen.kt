@@ -161,6 +161,7 @@ fun PlaylistDetailScreen(
     if (trackPendingRemoval != null) {
         val pendingTrack = trackPendingRemoval!!
         AlertDialog(
+            tonalElevation = 0.dp,
             onDismissRequest = { trackPendingRemoval = null },
             title = {
                 Text(
@@ -198,13 +199,14 @@ fun PlaylistDetailScreen(
                     Text("Cancel", color = appColors.textMuted)
                 }
             },
-            containerColor = appColors.cardBackground,
+            containerColor = LocalAppColors.current.scaffoldBackground,
             shape = RoundedCornerShape(16.dp)
         )
     }
 
     if (showDeletePlaylistDialog) {
         AlertDialog(
+            tonalElevation = 0.dp,
             onDismissRequest = { showDeletePlaylistDialog = false },
             title = {
                 Text(
@@ -242,13 +244,14 @@ fun PlaylistDetailScreen(
                     Text("Cancel", color = appColors.textMuted)
                 }
             },
-            containerColor = appColors.cardBackground,
+            containerColor = LocalAppColors.current.scaffoldBackground,
             shape = RoundedCornerShape(16.dp)
         )
     }
 
     if (showRenameDialog) {
         AlertDialog(
+            tonalElevation = 0.dp,
             onDismissRequest = { showRenameDialog = false },
             title = {
                 Text(
@@ -305,7 +308,7 @@ fun PlaylistDetailScreen(
                     Text("Cancel", color = appColors.textMuted)
                 }
             },
-            containerColor = appColors.cardBackground,
+            containerColor = LocalAppColors.current.scaffoldBackground,
             shape = RoundedCornerShape(18.dp)
         )
     }

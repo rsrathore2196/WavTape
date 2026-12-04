@@ -292,7 +292,7 @@ class PlayerPopupThemeUiTest {
                             {}, {}, {}, { dismissed++ })
                         4 -> LyricsOffsetBottomSheet(track, { dismissed++ })
                         5 -> AddToPlaylistDialog(track, emptyList(), onPlaylistSelected = {},
-                            onCreateNewPlaylist = {}, onDismiss = { dismissed++ })
+                            onCreateNewPlaylist = {}, onDismiss = { dismissed++ }, fromPlayer = true)
                         6 -> AudioQualityBadge(track.id, "", Color.White, Modifier.testTag("fixture_pipeline_open"))
                         7 -> LyricsTextSizePopup(size, { size = it }, { dismissed++ })
                         8 -> LyricsProviderSelectionPopup(selectedProvider, { selectedProvider = it },
@@ -429,7 +429,7 @@ class PlayerPopupThemeUiTest {
                         0 -> SleepTimerDialog { popup = -1 }
                         1 -> LyricsOffsetBottomSheet(track, { popup = -1 })
                         2 -> AddToPlaylistDialog(track, playlists, onPlaylistSelected = { selectedPlaylist = it },
-                            onCreateNewPlaylist = { createPlaylist = true }, onDismiss = { popup = -1 })
+                            onCreateNewPlaylist = { createPlaylist = true }, onDismiss = { popup = -1 }, fromPlayer = true)
                     }
                 }
             }
@@ -492,7 +492,7 @@ class PlayerPopupThemeUiTest {
                         }, playlistPickerContent = {
                             playlistTrack?.let { selectedTrack ->
                                 AddToPlaylistDialog(selectedTrack, emptyList(), onPlaylistSelected = {},
-                                    onCreateNewPlaylist = {}, onDismiss = { playlistTrack = null })
+                                    onCreateNewPlaylist = {}, onDismiss = { playlistTrack = null }, fromPlayer = true)
                             }
                         })
                 }

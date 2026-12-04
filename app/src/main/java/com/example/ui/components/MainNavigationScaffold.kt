@@ -222,7 +222,7 @@ internal fun MainNavigationScaffold(
     val tabTransition = updateTransition(if (selectedTabIndex == 3) 3 else 0, label = "settings_navigation_transition")
     var isPlayerExpanded by rememberSaveable { mutableStateOf(false) }
     var isEqualizerOpen by rememberSaveable { mutableStateOf(false) }
-    var isCreatePlaylistOpen by rememberSaveable { mutableStateOf(false) }
+    var createPlaylistFromPlayer by rememberSaveable { mutableStateOf<Boolean?>(null) }
     var trackToAddToPlaylist by remember { mutableStateOf<MusicTrack?>(null) }
     LaunchedEffect(viewModel, selectedTabIndex, catalogDetail != null, isPlayerExpanded) {
         viewModel.prepareCatalogUi(searchVisible = selectedTabIndex == 1 && !isPlayerExpanded && catalogDetail == null,
@@ -457,7 +457,7 @@ internal fun MainNavigationScaffold(
                                     onTrackClick = { track, queue -> viewModel.playTrack(track, queue) },
                                     onToggleFavorite = { track -> viewModel.toggleLike(track) },
                                     onOpenPlaylist = { id -> viewModel.openPlaylist(id) },
-                                    onCreatePlaylistClick = { isCreatePlaylistOpen = true },
+                                    onCreatePlaylistClick = { createPlaylistFromPlayer = false },
                                     onOpenArtist = { viewModel.catalogBrowser.open(com.example.data.repository.CatalogDestination.Artist(it)) },
                                     onImportPlaylistClick = { viewModel.openImportDialog() },
                                     pulseProfile = viewModel.userProfile,
@@ -789,9 +789,10 @@ internal fun MainNavigationScaffold(
                             },
                             onCreateNewPlaylist = {
                                 trackToAddToPlaylist = null
-                                isCreatePlaylistOpen = true
+                                createPlaylistFromPlayer = true
                             },
-                            onDismiss = { trackToAddToPlaylist = null }
+                            onDismiss = { trackToAddToPlaylist = null },
+                            fromPlayer = true
                         )
                     }
                 }
@@ -828,14 +829,15 @@ internal fun MainNavigationScaffold(
         }
 
         // CREATE PLAYLIST DIALOG
-        if (isCreatePlaylistOpen) {
+        createPlaylistFromPlayer?.let { fromPlayer ->
             CreatePlaylistDialog(
                 isDarkMode = isDarkMode,
-                onDismiss = { isCreatePlaylistOpen = false },
+                onDismiss = { createPlaylistFromPlayer = null },
                 onConfirm = { title, description ->
                     viewModel.createPlaylist(title, description)
-                    isCreatePlaylistOpen = false
-                }
+                    createPlaylistFromPlayer = null
+                },
+                fromPlayer = fromPlayer
             )
         }
 

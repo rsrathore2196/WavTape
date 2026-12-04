@@ -42,7 +42,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
@@ -57,8 +56,10 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.local.PlaylistEntity
 import com.example.data.model.MusicTrack
+import com.example.ui.theme.CanvasDialogSurface
 import com.example.ui.theme.LiquidGlass
 import com.example.ui.theme.LocalAppColors
+import com.example.ui.theme.clearGlassFrame
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
@@ -71,7 +72,8 @@ import com.example.ui.util.landscapeSafeHorizontalPadding
 fun CreatePlaylistDialog(
     isDarkMode: Boolean = false,
     onDismiss: () -> Unit,
-    onConfirm: (title: String, description: String) -> Unit
+    onConfirm: (title: String, description: String) -> Unit,
+    fromPlayer: Boolean = false
 ) {
     var title by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
@@ -82,20 +84,17 @@ fun CreatePlaylistDialog(
     val appColors = LocalAppColors.current
     val isDark = appColors.isDark
     val dialogShape = RoundedCornerShape(22.dp)
+    val dialogColor = when {
+        !fromPlayer -> appColors.scaffoldBackground
+        appColors.isAmoled -> Color.Black
+        else -> appColors.cardBackground
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
         properties = if (landscape) DialogProperties(usePlatformDefaultWidth = false) else DialogProperties()
     ) {
         androidx.compose.runtime.CompositionLocalProvider(LocalAppColors provides appColors) {
-            val opaqueDialogBaseColor = if (appColors.isAmoled) Color(0xFF000000) else appColors.cardBackground
-            val opaqueDialogBrush = Brush.verticalGradient(
-                if (appColors.isAmoled) {
-                    listOf(Color(0xFF000000), Color(0xFF000000))
-                } else {
-                    listOf(appColors.cardBackground, appColors.cardBackground)
-                }
-            )
             val dialogBorderStroke = if (appColors.isAmoled) {
                 BorderStroke(1.2.dp, Color(0xFF222222))
             } else {
@@ -125,9 +124,9 @@ fun CreatePlaylistDialog(
                 },
                 contentAlignment = Alignment.Center
             ) {
-                Surface(
+                CanvasDialogSurface(
                     shape = dialogShape,
-                    color = opaqueDialogBaseColor,
+                    color = dialogColor,
                     border = dialogBorderStroke,
                     modifier = Modifier
                         .then(if (landscape) Modifier.widthIn(max = 560.dp) else Modifier)
@@ -141,27 +140,15 @@ fun CreatePlaylistDialog(
                         .clip(dialogShape)
                 ) {
                     Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(opaqueDialogBrush)
+                        modifier = Modifier.fillMaxWidth()
+                            .then(if (fromPlayer) Modifier.background(dialogColor) else Modifier)
                     ) {
-                        if (!appColors.isAmoled && appColors.dynamicGlassEnabled) {
-                            Box(
-                                modifier = Modifier
-                                    .matchParentSize()
-                                    .background(
-                                        Brush.verticalGradient(
-                                            listOf(
-                                                Color.White.copy(alpha = if (isDark) 0.12f else 0.25f),
-                                                Color.Transparent
-                                            ),
-                                            startY = 0f,
-                                            endY = 40f
-                                        )
-                                    )
-                            )
+                        if (fromPlayer && !appColors.isAmoled && appColors.dynamicGlassEnabled) {
+                            Box(Modifier.matchParentSize().background(Brush.verticalGradient(
+                                colors = listOf(Color.White.copy(alpha = if (isDark) .12f else .25f), Color.Transparent),
+                                endY = 40f
+                            )))
                         }
-
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -275,26 +262,32 @@ fun AddToPlaylistDialog(
     isDarkMode: Boolean = false,
     onPlaylistSelected: (Long) -> Unit,
     onCreateNewPlaylist: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    fromPlayer: Boolean = false
 ) {
     val config = LocalConfiguration.current
     val landscape = config.orientation == Configuration.ORIENTATION_LANDSCAPE
     val useLandscapeGrid = landscape && config.screenWidthDp >= 480
-    val appColors = PlayerGlassPopupColors
+    val appColors = if (fromPlayer) PlayerGlassPopupColors else LocalAppColors.current
     val dialogShape = RoundedCornerShape(22.dp)
 
     Dialog(
         onDismissRequest = onDismiss,
         properties = if (landscape) DialogProperties(usePlatformDefaultWidth = false) else DialogProperties()
     ) {
-        KeepPlayerPopupWindowClear()
+        if (fromPlayer) KeepPlayerPopupWindowClear()
         PlayerPopupTheme(appColors) {
+            @Composable
+            fun Modifier.pickerInset(shape: RoundedCornerShape, emphasized: Boolean = false): Modifier =
+                if (fromPlayer) playerPopupInsetGlass(shape, emphasized)
+                else clearGlassFrame(appColors, shape, selected = emphasized)
+
             @Composable
             fun PlaylistPickerTile(playlist: PlaylistEntity, tileModifier: Modifier = Modifier) {
                 Row(
                     modifier = tileModifier
                         .clip(RoundedCornerShape(10.dp))
-                        .playerPopupInsetGlass(RoundedCornerShape(10.dp))
+                        .pickerInset(RoundedCornerShape(10.dp))
                         .clickable {
                             onPlaylistSelected(playlist.playlistId)
                             onDismiss()
@@ -343,7 +336,7 @@ fun AddToPlaylistDialog(
             ) {
                 Surface(
                     shape = dialogShape,
-                    color = playerPopupSurfaceColor(),
+                    color = if (fromPlayer) playerPopupSurfaceColor() else appColors.scaffoldBackground,
                     modifier = Modifier
                         .testTag("add_to_playlist_popup")
                         .then(
@@ -362,7 +355,7 @@ fun AddToPlaylistDialog(
                             spotColor = Color.Black.copy(alpha = 0.55f),
                             ambientColor = Color.Transparent
                         )
-                        .playerPopupGlass(dialogShape)
+                        .then(if (fromPlayer) Modifier.playerPopupGlass(dialogShape) else Modifier)
                 ) {
                     Column(
                         modifier = Modifier
@@ -398,7 +391,7 @@ fun AddToPlaylistDialog(
                                 Row(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(12.dp))
-                                        .playerPopupInsetGlass(RoundedCornerShape(12.dp), emphasized = true)
+                                        .pickerInset(RoundedCornerShape(12.dp), emphasized = true)
                                         .clickable {
                                             onDismiss()
                                             onCreateNewPlaylist()
@@ -495,7 +488,7 @@ fun AddToPlaylistDialog(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(12.dp))
-                                    .playerPopupInsetGlass(RoundedCornerShape(12.dp), emphasized = true)
+                                    .pickerInset(RoundedCornerShape(12.dp), emphasized = true)
                                     .clickable {
                                         onDismiss()
                                         onCreateNewPlaylist()

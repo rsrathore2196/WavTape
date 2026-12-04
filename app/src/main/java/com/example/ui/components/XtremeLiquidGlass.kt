@@ -268,6 +268,27 @@ fun Modifier.xtremeLiquidGlassBackground(
         .border(BorderStroke(borderWidth, rim), shape)
 }
 
+/** The Home controls and small collection buttons share this glass finish. */
+@Composable
+internal fun Modifier.headerActionGlass(
+    colors: AppThemeColors, backdrop: LiquidGlassBackdrop? = null, tintAccent: Boolean = false
+): Modifier {
+    // Artwork can be very bright or dark. Use a neutral fill for a stable glyph
+    // when there is no safe backdrop to sample inside a scrolling shelf.
+    val neutral = if (colors.isDark) Color(0xFF101013) else Color(0xFFD7DADE)
+    val glassColors = if (tintAccent) colors else remember(colors, neutral) {
+        colors.copy(cardBackground = neutral, cardBorder = if (colors.isDark) Color(0xFF48484B) else Color(0xFFB8BABE))
+    }
+    return xtremeLiquidGlassBackground(
+        shape = CircleShape, floatingDock = true,
+        surfaceTintAlpha = if (tintAccent) .02f else 0f,
+        tintColor = if (tintAccent) colors.primaryAccent else Color.Transparent,
+        borderWidth = .8.dp, elevation = 16.dp, appColors = glassColors, backdrop = backdrop,
+        baseFillAlpha = if (colors.isDark) .32f else .30f, neutralFinish = true,
+        unsampledDockFillAlpha = if (tintAccent) .90f else if (colors.isDark) .69f else .76f
+    )
+}
+
 /** Give player controls the floating dock's glass, with a brighter bevel around the smaller shapes. */
 @Composable
 fun Modifier.playerLiquidGlassButton(

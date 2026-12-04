@@ -88,7 +88,7 @@ internal fun AvatarPickerDialog(selectedId: String, customSelected: Boolean, onS
     onChooseImage: () -> Unit, onDismiss: () -> Unit) {
     val colors = LocalAppColors.current
     Dialog(onDismissRequest = onDismiss) {
-        Surface(shape = RoundedCornerShape(28.dp), color = colors.bottomSheetBackground,
+        Surface(shape = RoundedCornerShape(28.dp), color = colors.scaffoldBackground,
             border = androidx.compose.foundation.BorderStroke(1.dp, colors.cardBorder),
             modifier = Modifier.widthIn(max = 340.dp).testTag("avatar_picker")) {
             Column(Modifier.padding(20.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {

@@ -87,9 +87,10 @@ internal fun WavTapeAiSettings(store: ConnectionStore, state: AssistantConnectio
         var key by remember { mutableStateOf("") }
         var adult by remember { mutableStateOf(false) }
         AlertDialog(
+            tonalElevation = 0.dp,
             onDismissRequest = { if (!busy) open = false },
             shape = RoundedCornerShape(26.dp),
-            containerColor = colors.cardBackgroundElevated,
+            containerColor = LocalAppColors.current.scaffoldBackground,
             title = { Text(stringResource(R.string.assistant_configure), color = colors.textPrimary) },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {

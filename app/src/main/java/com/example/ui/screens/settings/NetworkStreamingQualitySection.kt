@@ -1,6 +1,5 @@
 package com.example.ui.screens.settings
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -56,7 +55,7 @@ import com.example.playback.NetworkConnectionType
 import com.example.playback.NetworkQualityMonitor
 import com.example.playback.PlaybackMode
 import com.example.ui.theme.LocalAppColors
-import com.example.ui.theme.TideglassInsetSurface
+import com.example.ui.theme.SettingsGlassInset
 import com.example.ui.theme.liquidGlassCard
 import com.example.ui.theme.liquidGlassSwitchColors
 
@@ -79,8 +78,7 @@ internal fun NetworkStreamingQualitySection() {
                 fontSize = 15.sp, fontWeight = FontWeight.Bold)
         }
         Spacer(Modifier.height(12.dp))
-        TideglassInsetSurface(shape = RoundedCornerShape(16.dp),
-            border = BorderStroke(1.dp, colors.cardBorder)) {
+        SettingsGlassInset(shape = RoundedCornerShape(16.dp)) {
             Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Column(Modifier.weight(1f)) {
@@ -120,7 +118,9 @@ internal fun NetworkStreamingQualitySection() {
     editingWifi?.let { wifi ->
         val selected = if (wifi) prefs.wifiQualityCeiling else prefs.cellularQualityCeiling
         AlertDialog(
-            onDismissRequest = { editingWifi = null }, containerColor = colors.bottomSheetBackground,
+            onDismissRequest = { editingWifi = null },
+            containerColor = colors.scaffoldBackground,
+            tonalElevation = 0.dp,
             shape = RoundedCornerShape(30.dp),
             icon = {
                 SettingsOptionIcon(if (wifi) Icons.Default.Wifi else Icons.Default.SignalCellularAlt)
@@ -173,7 +173,8 @@ internal fun PlaybackModeSetting() {
     NetworkQualityRow("Playback Mode", selected.title) { open = true }
     if (open) AlertDialog(
         onDismissRequest = { open = false },
-        containerColor = colors.bottomSheetBackground,
+        containerColor = colors.scaffoldBackground,
+        tonalElevation = 0.dp,
         shape = RoundedCornerShape(28.dp),
         title = { Text("Playback Mode", color = colors.textPrimary, fontSize = 21.sp, fontWeight = FontWeight.Bold) },
         text = {

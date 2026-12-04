@@ -304,9 +304,6 @@ fun UpdateNotificationBar(
                 )
             )
         }
-        val surfaceGradientBrush = remember(appColors.isDark, appColors.cardBackgroundElevated, appColors.cardBackground) {
-            LiquidGlass.miniPlayerAndBottomBarBrush(appColors)
-        }
         val rimBorderBrush = remember(appColors.isDark, heroTint) {
             LiquidGlass.specularBorderBrush(
                 appColors,
@@ -328,7 +325,7 @@ fun UpdateNotificationBar(
 
             Surface(
                 shape = popupShape,
-                color = appColors.cardBackgroundElevated,
+                color = appColors.scaffoldBackground,
                 border = BorderStroke(1.2.dp, rimBorderBrush),
                 modifier = modifier
                     .widthIn(max = 400.dp)
@@ -358,7 +355,6 @@ fun UpdateNotificationBar(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(surfaceGradientBrush)
                 ) {
                     // Ambient luminous top glass aura
                     Box(

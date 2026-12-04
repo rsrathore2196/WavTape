@@ -66,6 +66,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
@@ -92,7 +93,6 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -130,6 +130,10 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import com.example.playback.PlayerUiState
 import com.example.ui.theme.LocalAppColors
+import com.example.ui.theme.clearGlassFrame
+import com.example.ui.theme.clearGlassBrush
+import com.example.ui.theme.clearGlassRim
+import com.example.ui.theme.clearGlassLabelBrush
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
@@ -139,10 +143,6 @@ import com.example.ui.theme.XtremeCyan
 import com.example.ui.theme.XtremeGradients
 import com.example.ui.theme.XtremeGreen
 import com.example.ui.theme.XtremeLightBlue
-import com.example.ui.theme.onAccentGradient
-import com.example.ui.theme.accentBrush
-import com.example.ui.theme.activePresetGradient
-import com.example.ui.theme.inPresetBrushBounds
 import com.example.ui.theme.XtremePurple
 import com.example.ui.theme.XtremeRose
 
@@ -245,7 +245,7 @@ internal fun LibraryScreen(
     val tabPosition = animateFloatAsState(selectedTab.toFloat(),
         animationSpec = spring(dampingRatio = 1f, stiffness = 220f), label = "library_tab_position")
     val tabLabelColors = tabs.indices.map { index ->
-        animateColorAsState(if (selectedTab == index) appColors.onAccentGradient
+        animateColorAsState(if (selectedTab == index) appColors.textPrimary
             else appColors.textMuted, animationSpec = tween(220), label = "library_tab_label_$index")
     }
     val layoutDirection = LocalLayoutDirection.current
@@ -276,8 +276,7 @@ internal fun LibraryScreen(
                     .fillMaxWidth()
                     .testTag("library_tabs")
             ) {
-                Box(Modifier.matchParentSize().liquidGlassCard(appColors,
-                    shape = RoundedCornerShape(16.dp), elevation = 4.dp, translucency = 0.95f))
+                Box(Modifier.matchParentSize().clearGlassFrame(appColors, RoundedCornerShape(16.dp)))
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -286,15 +285,17 @@ internal fun LibraryScreen(
                             val gap = 4.dp.toPx()
                             val lastTab = tabs.lastIndex.toFloat()
                             val tabWidth = (size.width - gap * lastTab) / tabs.size
-                            val fill = if (appColors.activePresetGradient != null) appColors.accentBrush()
-                                else Brush.horizontalGradient(listOf(appColors.primaryAccent, appColors.secondaryAccent), endX = tabWidth)
+                            val fill = clearGlassBrush(appColors, selected = true)
+                            val rim = clearGlassRim(appColors, selected = true)
                             onDrawBehind {
                                 val progress = tabPosition.value.coerceIn(0f, lastTab)
                                 val position = if (layoutDirection == LayoutDirection.Rtl) lastTab - progress else progress
                                 translate(left = (tabWidth + gap) * position) {
-                                    inPresetBrushBounds(fill, Offset.Zero, Size(tabWidth, size.height)) { offset, bounds ->
-                                        drawRoundRect(fill, topLeft = offset, size = bounds, cornerRadius = CornerRadius(12.dp.toPx()))
-                                    }
+                                    val bounds = Size(tabWidth, size.height)
+                                    val radius = CornerRadius(12.dp.toPx())
+                                    drawRoundRect(fill, size = bounds, cornerRadius = radius)
+                                    drawRoundRect(rim, size = bounds, cornerRadius = radius,
+                                        style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
                                 }
                             }
                         },
@@ -449,7 +450,7 @@ internal fun LibraryScreen(
                                     iconTint = appColors.primaryAccent,
                                     height = tileHeight,
                                     cardTag = "import_playlist_banner_card",
-                                    tintAccentSurface = true,
+                                    isImport = true,
                                     onClick = onImportPlaylistClick,
                                     modifier = Modifier.weight(1f)
                                 )
@@ -474,7 +475,7 @@ internal fun LibraryScreen(
                                     iconTint = appColors.primaryAccent,
                                     height = 66.dp,
                                     cardTag = "import_playlist_banner_card",
-                                    tintAccentSurface = true,
+                                    isImport = true,
                                     onClick = onImportPlaylistClick,
                                     modifier = Modifier.fillMaxWidth()
                                 )
@@ -520,7 +521,7 @@ internal fun LibraryScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 20.dp, vertical = 6.dp)
-                                .liquidGlassCard(appColors, shape = RoundedCornerShape(18.dp), elevation = 4.dp, translucency = 0.78f, tintAccent = true)
+                                .clearGlassFrame(appColors, RoundedCornerShape(18.dp))
                                 .clickable { onImportPlaylistClick() }
                                 .testTag("import_playlist_banner_card")
                         ) {
@@ -561,7 +562,7 @@ internal fun LibraryScreen(
                                         text = "Spotify, Apple Music, YouTube",
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = appColors.primaryAccent
+                                        style = LocalTextStyle.current.copy(brush = clearGlassLabelBrush(appColors))
                                     )
                                 }
                             }
@@ -929,7 +930,7 @@ private fun LandscapeCollectionQuickTile(
     cardTag: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    tintAccentSurface: Boolean = false,
+    isImport: Boolean = false,
     onPlayClick: (() -> Unit)? = null,
     playButtonTag: String = "",
     playLoading: Boolean = false
@@ -938,13 +939,9 @@ private fun LandscapeCollectionQuickTile(
     Box(
         modifier = modifier
             .height(height)
-            .liquidGlassCard(
-                appColors,
-                shape = RoundedCornerShape(18.dp),
-                elevation = 4.dp,
-                translucency = if (tintAccentSurface) 0.78f else 0.88f,
-                tintAccent = tintAccentSurface
-            )
+            .then(if (isImport) Modifier.clearGlassFrame(appColors, RoundedCornerShape(18.dp))
+                else Modifier.liquidGlassCard(appColors, shape = RoundedCornerShape(18.dp),
+                    elevation = 4.dp, translucency = 0.88f))
             .bouncyClickable(onClick = onClick)
             .testTag(cardTag)
     ) {
@@ -981,8 +978,10 @@ private fun LandscapeCollectionQuickTile(
                 )
                 Text(
                     text = subtitle,
-                    color = if (tintAccentSurface) appColors.primaryAccent else appColors.textSecondary,
-                    fontWeight = if (tintAccentSurface) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (isImport) Color.Unspecified else appColors.textSecondary,
+                    style = if (isImport) LocalTextStyle.current.copy(brush = clearGlassLabelBrush(appColors))
+                        else LocalTextStyle.current,
+                    fontWeight = if (isImport) FontWeight.SemiBold else FontWeight.Normal,
                     fontSize = 11.5.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis

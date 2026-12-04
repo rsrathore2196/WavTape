@@ -413,7 +413,8 @@ private fun DsdOutputModeSetting(selected: DsdOutputMode, onSelect: (DsdOutputMo
     }
     if (open) AlertDialog(
         onDismissRequest = { open = false },
-        containerColor = colors.bottomSheetBackground,
+        containerColor = colors.scaffoldBackground,
+        tonalElevation = 0.dp,
         shape = RoundedCornerShape(28.dp),
         title = { Text("DSD Output Mode", color = colors.textPrimary, fontWeight = FontWeight.Bold) },
         text = {
@@ -481,7 +482,8 @@ private fun FixedVolumeUsbSetting(enabled: Boolean, onChange: (Boolean) -> Boole
     )
     if (confirming) AlertDialog(
         onDismissRequest = { confirming = false },
-        containerColor = colors.bottomSheetBackground,
+        containerColor = colors.scaffoldBackground,
+        tonalElevation = 0.dp,
         shape = RoundedCornerShape(28.dp),
         title = { Text("Allow fixed-volume USB output?", color = colors.textPrimary, fontWeight = FontWeight.Bold) },
         text = {

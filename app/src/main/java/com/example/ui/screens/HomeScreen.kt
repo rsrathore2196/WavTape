@@ -121,6 +121,7 @@ import com.example.ui.components.HomeAppHeader
 import com.example.ui.components.InfiniteRadioHeroCard
 import com.example.ui.components.LocalVisualEffectsActive
 import com.example.ui.theme.LocalAppColors
+import com.example.ui.theme.onAccentGradient
 import com.example.ui.util.LocalArtworkRequestsActive
 import com.example.ui.util.rememberOptimizedImageRequest
 import com.example.ui.viewmodel.MostListenedArtist
@@ -714,8 +715,9 @@ private fun MostListenedArtistCard(
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (onPlayRadio != null) {
                     Surface(onClick = { onPlayRadio(artist) }, shape = CircleShape,
-                        color = colors.primaryAccent, contentColor = colors.onPrimaryAccent,
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("artist_radio_play_${artist.name}")) {
+                        color = Color.Transparent, contentColor = colors.onAccentGradient,
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).background(colors.heroGradient, CircleShape)
+                            .testTag("artist_radio_play_${artist.name}")) {
                         Row(Modifier.padding(horizontal = 8.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
                             verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))

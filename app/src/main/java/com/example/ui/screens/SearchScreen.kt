@@ -1038,8 +1038,8 @@ fun SearchScreen(
                     singleLine = true,
                     shape = SearchFieldShape,
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = appColors.inputBackground,
-                        unfocusedContainerColor = appColors.inputBackground,
+                        focusedContainerColor = Color.Transparent,
+                        unfocusedContainerColor = Color.Transparent,
                         focusedBorderColor = appColors.primaryAccent,
                         unfocusedBorderColor = Color.Transparent,
                         focusedTextColor = appColors.textPrimary,
@@ -1091,7 +1091,6 @@ fun SearchScreen(
                             },
                             selected = catalogState.type == filterName,
                             colors = appColors,
-                            selectedContent = selectedPillContentColor,
                             modifier = Modifier.weight(1f).testTag("filter_pill_${filterName.lowercase()}")
                         ) { onSelectType(filterName) }
                     }

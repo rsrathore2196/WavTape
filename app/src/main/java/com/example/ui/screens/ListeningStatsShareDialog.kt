@@ -116,7 +116,7 @@ internal fun ListeningStatsShareDialog(request: ListeningStatsImageRequest, onDi
         ) {
             Surface(
                 shape = RoundedCornerShape(28.dp),
-                color = if (colors.isDark) Color.Black else Color.White,
+                color = colors.scaffoldBackground,
                 modifier = Modifier
                     .padding(horizontal = 24.dp, vertical = 12.dp)
                     .widthIn(max = 580.dp)
@@ -188,7 +188,7 @@ internal fun ListeningStatsShareDialog(request: ListeningStatsImageRequest, onDi
         }
     } else {
         Dialog(onDismissRequest = { if (!saving) onDismiss() }) {
-            Surface(shape = RoundedCornerShape(28.dp), color = if (colors.isDark) Color.Black else Color.White,
+            Surface(shape = RoundedCornerShape(28.dp), color = colors.scaffoldBackground,
                 modifier = Modifier.fillMaxWidth().testTag("listening_stats_share_popup")) {
                 Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp),
                     horizontalAlignment = Alignment.CenterHorizontally) {

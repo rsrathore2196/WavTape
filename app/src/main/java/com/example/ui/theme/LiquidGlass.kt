@@ -135,22 +135,23 @@ object LiquidGlass {
         translucency: Float = 0.75f,
         tintAccent: Boolean = false
     ): Brush {
+        if (colors.settingsSurface) return clearGlassBrush(colors, opacity = translucency.coerceIn(0f, 1f))
         if (!colors.dynamicGlassEnabled) return Brush.linearGradient(listOf(colors.cardBackground, colors.cardBackground))
         val palette = colors.glassPalette
         if (palette != null) {
             val base = colors.cardBackground
             val tints = colors.presetGlassTints(palette)
-            val opacity = if (colors.settingsSurface) translucency.coerceIn(.88f, .98f) else .94f
+            val opacity = .94f
             return Brush.linearGradient(
                 0f to tints.primary.copy(alpha = opacity),
                 .72f to tints.secondary.copy(alpha = opacity),
                 1f to base.copy(alpha = .98f)
             )
         }
-        if (colors.settingsSurface || colors.neutralSurfaces) {
+        if (colors.neutralSurfaces) {
             val base = colors.cardBackground.copy(alpha = 1f)
             val raised = colors.cardBackgroundElevated.copy(alpha = 1f)
-            val opacity = if (colors.settingsSurface) translucency.coerceIn(.88f, .98f) else .94f
+            val opacity = .94f
             return Brush.verticalGradient(listOf(
                 lerp(base, raised, .25f).copy(alpha = opacity),
                 base.copy(alpha = opacity), base.copy(alpha = .98f)
@@ -659,6 +660,9 @@ fun Modifier.liquidGlassCard(
     borderWidth: Dp = 1.3.dp,
     highlightAlpha: Float = 0.38f
 ): Modifier = composed {
+    if (!colors.dynamicGlassEnabled && colors.settingsSurface) {
+        return@composed this.clip(shape).background(clearGlassBrush(colors)).border(.8.dp, clearGlassRim(colors), shape)
+    }
     if (!colors.dynamicGlassEnabled) return@composed matteThemeSurface(colors, shape, elevation, borderWidth)
     val restrained = colors.settingsSurface
     this
@@ -707,7 +711,8 @@ fun Modifier.liquidGlassCard(
     }
     .border(
         remember(colors, borderWidth, highlightAlpha) { BorderStroke(if (restrained) minOf(borderWidth, .8.dp) else borderWidth,
-            LiquidGlass.specularBorderBrush(colors, highlightAlpha = highlightAlpha)) },
+            if (restrained) clearGlassRim(colors)
+            else LiquidGlass.specularBorderBrush(colors, highlightAlpha = highlightAlpha)) },
         shape
     )
 

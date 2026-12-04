@@ -164,18 +164,7 @@ private fun HomeHeaderAction(icon: ImageVector, label: String, tag: String, onCl
         Box(
             Modifier
                 .size(40.dp)
-                .xtremeLiquidGlassBackground(
-                    shape = CircleShape,
-                    floatingDock = true,
-                    surfaceTintAlpha = .02f,
-                    tintColor = colors.primaryAccent,
-                    borderWidth = 0.8.dp,
-                    elevation = 16.dp,
-                    appColors = colors,
-                    backdrop = LocalTabHeaderBackdrop.current,
-                    baseFillAlpha = if (colors.isDark) .32f else .30f,
-                    neutralFinish = true
-                )
+                .headerActionGlass(colors, backdrop = LocalTabHeaderBackdrop.current, tintAccent = true)
                 .testTag("${tag}_surface"),
             contentAlignment = Alignment.Center
         ) {

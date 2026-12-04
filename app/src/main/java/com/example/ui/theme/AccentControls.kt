@@ -23,15 +23,6 @@ import androidx.compose.ui.unit.dp
 internal val AppThemeColors.activePresetGradient: PresetAccentGradient?
     get() = presetGradient?.takeIf { accentRoles != null }
 
-internal val AppThemeColors.accentControlStops: List<Color>
-    get() = activePresetGradient?.let { preset ->
-        if (preset.foreground == null) listOf(primaryAccent, primaryAccent) else listOf(preset.start, preset.end)
-    } ?: listOf(primaryAccent, secondaryAccent)
-
-internal fun AppThemeColors.animatedAccentBrush(start: Color, end: Color): Brush =
-    if (activePresetGradient == null) Brush.horizontalGradient(listOf(start, end))
-    else DiagonalPresetBrush(listOf(start, end))
-
 /** Controls keep their existing shape and take the exact stops when the full fill supports legible content. */
 fun AppThemeColors.accentBrush(alpha: Float = 1f, over: Color? = null, iconOnly: Boolean = false): Brush {
     fun fill(color: Color): Color = color.copy(alpha = alpha).let { if (over == null) it else it.compositeOver(over) }

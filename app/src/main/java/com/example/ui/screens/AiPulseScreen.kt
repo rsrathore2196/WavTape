@@ -45,7 +45,6 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -71,12 +70,12 @@ import com.example.data.local.ListeningPeriod
 import com.example.data.model.MusicTrack
 import com.example.data.repository.ListeningSummary
 import com.example.ui.theme.LocalAppColors
+import com.example.ui.theme.clearGlassFrame
 import com.example.ui.theme.brandGradientMask
 import com.example.ui.theme.rememberBrandGradient
 import com.example.ui.theme.LiquidGlass
 import com.example.ui.theme.bouncyClickable
 import com.example.ui.theme.liquidGlassCard
-import com.example.ui.theme.tideglassInsetBrush
 import com.example.ui.util.rememberOptimizedImageRequest
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -317,8 +316,6 @@ private fun PulseReplayEntryCard(onClick: () -> Unit) {
 
 @Composable
 private fun PulsePeriods(period: ListeningPeriod, onPeriod: (ListeningPeriod) -> Unit, modifier: Modifier = Modifier) {
-    val accent = readablePulseAccent()
-    val palette = currentPulsePalette(applyCustomTheme = true)
     val colors = LocalAppColors.current
     val style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
     val textMeasurer = rememberTextMeasurer()
@@ -328,9 +325,7 @@ private fun PulsePeriods(period: ListeningPeriod, onPeriod: (ListeningPeriod) ->
         with(density) { labelWidth.toDp() } + 14.dp
     }
     val shape = RoundedCornerShape(20.dp)
-    val surface = remember(colors) { colors.tideglassInsetBrush() ?: SolidColor(colors.cardBackground) }
-    BoxWithConstraints(modifier.fillMaxWidth().clip(shape).background(surface)
-        .border(1.dp, accent.copy(alpha = .23f), shape).padding(4.dp)) {
+    BoxWithConstraints(modifier.fillMaxWidth().clearGlassFrame(colors, shape).padding(4.dp)) {
         val fits = maxWidth >= minimum * ListeningPeriod.entries.size + 12.dp
         Row(Modifier.fillMaxWidth().selectableGroup().then(if (fits) Modifier else Modifier.horizontalScroll(rememberScrollState()))
             .testTag("pulse_periods"), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -338,12 +333,11 @@ private fun PulsePeriods(period: ListeningPeriod, onPeriod: (ListeningPeriod) ->
                 val selected = option == period
                 val pill = RoundedCornerShape(16.dp)
                 Box((if (fits) Modifier.weight(1f) else Modifier.width(minimum))
-                    .heightIn(min = 48.dp).clip(pill)
-                    .background(palette.accentGradient(if (selected) .22f else 0f))
+                    .heightIn(min = 48.dp).clearGlassFrame(colors, pill, selected)
                     .selectable(selected, role = Role.Tab, onClick = { onPeriod(option) })
                     .testTag("pulse_period_${option.name}").padding(horizontal = 6.dp, vertical = 8.dp),
                     contentAlignment = Alignment.Center) {
-                    Text(option.label, style = style, color = if (selected) accent else colors.textSecondary,
+                    Text(option.label, style = style, color = if (selected) colors.textPrimary else colors.textSecondary,
                         maxLines = 1, softWrap = false)
                 }
             }

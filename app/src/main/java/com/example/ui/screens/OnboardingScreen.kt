@@ -1147,7 +1147,7 @@ fun CountryPickerBottomSheet(
         }
     }
 
-    val bg = appColors.bottomSheetBackground
+    val bg = if (appColors.settingsSurface) appColors.scaffoldBackground else appColors.bottomSheetBackground
     val cardBorder = appColors.cardBorder
     val textPrimary = appColors.textPrimary
     val textMuted = appColors.textMuted

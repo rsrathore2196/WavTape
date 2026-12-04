@@ -124,7 +124,7 @@ fun EditProfileSheet(
         }
     }
 
-    val bg = appColors.bottomSheetBackground
+    val bg = appColors.scaffoldBackground
     val cardBg = appColors.cardBackground
     val cardBorder = appColors.cardBorder
     val textPrimary = appColors.textPrimary
@@ -138,6 +138,7 @@ fun EditProfileSheet(
         properties = androidx.compose.material3.ModalBottomSheetProperties(shouldDismissOnBackPress = false),
         sheetState = sheetState,
         containerColor = bg,
+        tonalElevation = 0.dp,
         dragHandle = null
     ) {
         androidx.activity.compose.BackHandler(enabled = !isCountryPickerOpen && !avatarPickerOpen && cropSourceUri == null) { keyboard?.hide() }

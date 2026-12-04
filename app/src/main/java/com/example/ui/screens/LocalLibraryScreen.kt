@@ -256,7 +256,6 @@ internal fun LocalLibraryScreen(
     }
 
     val colors = LocalAppColors.current
-    val selectedContent = searchPillContentColor(colors)
     val showPager = page > 0 || (if (grouped) groups.size else rows.size) > 64
     val showFolderActions = category == "Folders" && group == null && folders.isNotEmpty()
     val recordingsEmpty = if (grouped) groups.isEmpty() else tracks.isEmpty()
@@ -295,8 +294,8 @@ internal fun LocalLibraryScreen(
             placeholder = { Text("Search local music", color = colors.textMuted, fontSize = 14.sp) },
             shape = SearchFieldShape,
             colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = colors.inputBackground,
-                unfocusedContainerColor = colors.inputBackground,
+                focusedContainerColor = Color.Transparent,
+                unfocusedContainerColor = Color.Transparent,
                 focusedBorderColor = colors.primaryAccent,
                 unfocusedBorderColor = Color.Transparent,
                 focusedTextColor = colors.textPrimary,
@@ -308,7 +307,7 @@ internal fun LocalLibraryScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for (choice in listOf("Tracks", "Albums", "Artists", "Folders")) {
                 val active = category == choice
-                SearchCategoryPill(choice, active, colors, selectedContent, Modifier.weight(1f).semantics {
+                SearchCategoryPill(choice, active, colors, Modifier.weight(1f).semantics {
                     selected = active
                     role = Role.Tab
                 }) {
@@ -360,7 +359,8 @@ internal fun LocalLibraryScreen(
                     TrackListItem(track, track.id == playingId, showQualityBadge = true,
                         onClick = { playCollection(false, track.id) }, onToggleFavorite = { onFavorite(track) },
                         onMoreClick = { menu = track.id })
-                    DropdownMenu(expanded = menu == track.id, onDismissRequest = { menu = null }) {
+                    DropdownMenu(expanded = menu == track.id, onDismissRequest = { menu = null },
+                        containerColor = colors.scaffoldBackground, tonalElevation = 0.dp) {
                         DropdownMenuItem(text = { Text("Play next") }, onClick = { onQueue(track, true); menu = null })
                         DropdownMenuItem(text = { Text("Add to queue") }, onClick = { onQueue(track, false); menu = null })
                         DropdownMenuItem(text = { Text("Add to playlist") }, onClick = { addSong = track; menu = null })
@@ -455,7 +455,8 @@ private fun LocalLibraryActionsMenu(
             Icon(Icons.Default.MoreVert, contentDescription = "Local files options", tint = foreground,
                 modifier = Modifier.size(26.dp))
         }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }, shape = RoundedCornerShape(18.dp)) {
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false },
+            shape = RoundedCornerShape(18.dp), containerColor = LocalAppColors.current.scaffoldBackground, tonalElevation = 0.dp) {
             if (page != LocalLibraryMenuPage.Actions) {
                 LocalLibraryMenuItem("Back to actions", Icons.AutoMirrored.Filled.ArrowBack) { page = LocalLibraryMenuPage.Actions }
             }

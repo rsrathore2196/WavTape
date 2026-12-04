@@ -114,6 +114,7 @@ fun LibraryDownloadsScreen(
     }
     deletionCandidates?.let { candidates ->
         AlertDialog(
+            tonalElevation = 0.dp,
             onDismissRequest = { deletionCandidates = null },
             title = { Text("Delete downloaded tracks?") },
             text = { Text("Remove ${candidates.size} downloaded ${if (candidates.size == 1) "track" else "tracks"} from this device? Your liked songs and playlists will be kept.") },
@@ -134,7 +135,7 @@ fun LibraryDownloadsScreen(
                     Text("Cancel", color = colors.textSecondary)
                 }
             },
-            containerColor = colors.cardBackground,
+            containerColor = LocalAppColors.current.scaffoldBackground,
             titleContentColor = colors.textPrimary,
             textContentColor = colors.textSecondary
         )

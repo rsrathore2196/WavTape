@@ -418,7 +418,8 @@ internal fun EqPresetNameDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = appColors.bottomSheetBackground,
+        containerColor = appColors.scaffoldBackground,
+        tonalElevation = 0.dp,
         title = {
             Text(
                 text = if (renaming == null) "Save Preset" else "Rename Preset",
@@ -473,7 +474,8 @@ internal fun EqDeletePresetDialog(
     val appColors = LocalAppColors.current
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = appColors.bottomSheetBackground,
+        containerColor = appColors.scaffoldBackground,
+        tonalElevation = 0.dp,
         title = {
             Text(
                 text = "Delete \"$presetName\"?",

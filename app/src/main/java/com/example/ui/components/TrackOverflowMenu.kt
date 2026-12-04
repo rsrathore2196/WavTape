@@ -121,7 +121,7 @@ fun TrackOverflowMenuButton(
             expanded = expanded,
             onDismissRequest = { expanded = false },
             shape = RoundedCornerShape(18.dp),
-            containerColor = appColors.cardBackground,
+            containerColor = appColors.scaffoldBackground,
             tonalElevation = 0.dp,
             shadowElevation = 6.dp,
             modifier = Modifier

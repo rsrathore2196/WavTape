@@ -78,7 +78,7 @@ fun FontStylePickerDialog(
         initialFirstVisibleItemIndex = (selectedIndex - 1).coerceAtLeast(0)
     )
 
-    val dialogSurface = if (appColors.isAmoled) Color(0xFF0A0A0A) else appColors.cardBackground
+    val dialogSurface = appColors.scaffoldBackground
     val previewSurface = if (appColors.isAmoled) Color(0xFF121212) else appColors.cardBackgroundElevated
     val accentColor = appColors.primaryAccent
     val centeredLineStyle = remember {

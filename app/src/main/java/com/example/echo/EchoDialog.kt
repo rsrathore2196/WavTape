@@ -10,6 +10,8 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -48,6 +50,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -68,8 +71,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.model.MusicTrack
-import com.example.ui.components.xtremeLiquidGlassBackground
+import com.example.ui.components.LocalLiquidGlassProfile
 import com.example.ui.theme.LocalAppColors
+import com.example.ui.theme.clearGlassRim
 import com.example.ui.util.rememberOptimizedImageRequest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
@@ -136,8 +140,8 @@ internal fun EchoDialog(
             val orbSize = minOf(if (maxHeight < 480.dp) 152.dp else 226.dp, maxWidth - 44.dp).coerceAtLeast(80.dp)
             val shape = RoundedCornerShape(32.dp)
             Column(Modifier.widthIn(max = 420.dp).fillMaxWidth().heightIn(max = maxHeight)
-                .xtremeLiquidGlassBackground(shape, surfaceTintAlpha = .13f, borderWidth = 1.dp,
-                    elevation = 15.dp, baseFillAlpha = .96f, backdrop = null, neutralFinish = true)
+                .then(if (LocalLiquidGlassProfile.current.enableShadows) Modifier.shadow(15.dp, shape) else Modifier)
+                .clip(shape).background(colors.scaffoldBackground).border(1.dp, clearGlassRim(colors), shape)
                 .verticalScroll(rememberScrollState()).padding(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 20.dp)
                 .testTag("echo_dialog")) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -220,6 +224,7 @@ internal fun EchoDialog(
         }
     }
     if (consentOpen) AlertDialog(onDismissRequest = { consentOpen = false },
+        containerColor = colors.scaffoldBackground, tonalElevation = 0.dp,
         title = { Text(stringResource(R.string.echo_consent_title)) },
         text = { Text(stringResource(R.string.echo_consent)) },
         confirmButton = {

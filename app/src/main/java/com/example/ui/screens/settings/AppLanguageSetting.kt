@@ -111,7 +111,7 @@ internal fun AppLanguageSetting() {
                 contentAlignment = Alignment.Center) {
                 Surface(Modifier.widthIn(max = 380.dp).fillMaxWidth()
                     .pointerInput(Unit) { detectTapGestures(onTap = {}) },
-                    shape = RoundedCornerShape(26.dp), color = colors.cardBackground, shadowElevation = 16.dp) {
+                    shape = RoundedCornerShape(26.dp), color = colors.scaffoldBackground, shadowElevation = 16.dp) {
                     Column(Modifier.heightIn(max = 470.dp).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(title, style = MaterialTheme.typography.titleLarge, color = colors.textPrimary, fontWeight = FontWeight.Bold)
                         OutlinedTextField(

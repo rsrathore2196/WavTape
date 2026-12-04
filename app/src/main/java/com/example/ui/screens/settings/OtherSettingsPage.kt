@@ -99,8 +99,8 @@ import com.example.data.cache.SmartCacheManager
 import com.example.data.local.OtherSettingsPreferences
 import kotlinx.coroutines.launch
 import com.example.ui.theme.LocalAppColors
-import com.example.ui.theme.TideglassInsetSurface
-import com.example.ui.theme.tideglassInsetBrush
+import com.example.ui.theme.SettingsGlassInset
+import com.example.ui.theme.clearGlassFrame
 import com.example.ui.theme.LiquidGlass
 import com.example.ui.theme.liquidGlassCard
 import com.example.ui.theme.liquidGlassPill
@@ -290,7 +290,7 @@ fun OtherSettingsPage(
                         val chipShape = RoundedCornerShape(14.dp)
                         OtherSettingsPreferences.PERFORMANCE_REFRESH_RATE_OPTIONS.forEach { rate ->
                             val selected = performanceSettings.refreshRateHz == rate
-                            TideglassInsetSurface(
+                            SettingsGlassInset(
                                 modifier = Modifier
                                     .weight(1f)
                                     .clip(chipShape)
@@ -299,9 +299,7 @@ fun OtherSettingsPage(
                                     })
                                     .testTag("refresh_rate_$rate"),
                                 shape = chipShape,
-                                color = if (selected) accentColor.copy(alpha = 0.18f) else appColors.cardBackgroundElevated,
-                                useInset = !selected,
-                                border = BorderStroke(1.dp, if (selected) accentColor else cardBorder)
+                                selected = selected
                             ) {
                                 Row(
                                     modifier = Modifier.padding(vertical = 11.dp, horizontal = 4.dp),
@@ -358,9 +356,8 @@ fun OtherSettingsPage(
                 Spacer(modifier = Modifier.height(14.dp))
 
                 // Cache Usage Stat Box
-                TideglassInsetSurface(
+                SettingsGlassInset(
                     shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, cardBorder),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.padding(14.dp)) {
@@ -443,9 +440,8 @@ fun OtherSettingsPage(
                 Spacer(modifier = Modifier.height(12.dp))
 
                 // Smart Auto-Trim Toggle
-                TideglassInsetSurface(
+                SettingsGlassInset(
                     shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, cardBorder),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -680,6 +676,8 @@ fun OtherSettingsPage(
 
     if (showHighPerformanceConfirmation) {
         AlertDialog(
+            tonalElevation = 0.dp,
+            containerColor = LocalAppColors.current.scaffoldBackground,
             onDismissRequest = { showHighPerformanceConfirmation = false },
             title = { Text("Enable High Performance?") },
             text = {
@@ -717,8 +715,9 @@ fun OtherSettingsPage(
 
     if (showClearCacheDialog) {
         AlertDialog(
+            tonalElevation = 0.dp,
             onDismissRequest = { showClearCacheDialog = false },
-            containerColor = appColors.cardBackground,
+            containerColor = LocalAppColors.current.scaffoldBackground,
             title = {
                 Text(
                     text = "Clear Application Cache?",
@@ -851,11 +850,9 @@ private fun ProxySettingsCard(
                 ) {
                     listOf("HTTP", "SOCKS5").forEach { type ->
                         val isSelected = proxyType.equals(type, ignoreCase = true)
-                        TideglassInsetSurface(
+                        SettingsGlassInset(
                             shape = RoundedCornerShape(8.dp),
-                            color = if (isSelected) accentColor.copy(alpha = 0.18f) else appColors.cardBackgroundElevated,
-                            useInset = !isSelected,
-                            border = BorderStroke(1.dp, if (isSelected) accentColor else cardBorder),
+                            selected = isSelected,
                             modifier = Modifier
                                 .weight(1f)
                                 .clip(RoundedCornerShape(8.dp))
@@ -880,11 +877,9 @@ private fun ProxySettingsCard(
                 Spacer(modifier = Modifier.height(14.dp))
 
                 val fieldShape = RoundedCornerShape(10.dp)
-                val fieldBrush = remember(appColors, optionsEnabled) {
-                    if (optionsEnabled) appColors.tideglassInsetBrush() else null
-                }
-                val fieldColor = if (fieldBrush == null) appColors.cardBackgroundElevated else Color.Transparent
-                val fieldBackground = if (fieldBrush == null) Modifier else Modifier.background(fieldBrush, fieldShape)
+                val fieldColor = if (optionsEnabled) Color.Transparent else appColors.cardBackgroundElevated
+                val fieldBackground = if (optionsEnabled) Modifier.clearGlassFrame(appColors, fieldShape)
+                    else Modifier
 
                 // Proxy Host
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1092,8 +1087,7 @@ internal fun CacheQuotaSlider(quotaBytes: Long, onQuotaSelected: (Long) -> Unit)
     var selection by remember(quotaBytes) {
         androidx.compose.runtime.mutableFloatStateOf((SmartCacheManager.normalizeQuota(quotaBytes) / megabyte).toFloat())
     }
-    TideglassInsetSurface(shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.dp, colors.cardBorder)) {
+    SettingsGlassInset(shape = RoundedCornerShape(16.dp)) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween) {
