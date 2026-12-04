@@ -39,6 +39,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -69,7 +70,10 @@ import com.example.data.model.LanguageData
 import com.example.ui.screens.CountryPickerBottomSheet
 import com.example.ui.theme.onAccentGradient
 import com.example.ui.theme.LocalAppColors
-import com.example.ui.theme.XtremeLightBlue
+import com.example.ui.screens.settings.SettingsOptionIcon
+import com.example.ui.screens.settings.profileBadgeGradient
+import com.example.ui.theme.accentBrush
+import com.example.ui.theme.brandGradientMask
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -130,6 +134,14 @@ fun EditProfileSheet(
     val textPrimary = appColors.textPrimary
     val textMuted = appColors.textMuted
     val primaryAccent = appColors.primaryAccent
+    val badgeFill = remember(appColors) { appColors.accentBrush(alpha = .12f) }
+    val badgeGradient = remember(appColors) { appColors.profileBadgeGradient(cardBg, .12f) }
+    val selectionOpacity = if (isDark) .22f else .16f
+    val selectionFill = remember(appColors, selectionOpacity) { appColors.accentBrush(alpha = selectionOpacity) }
+    val selectionBorder = remember(appColors) { appColors.accentBrush(alpha = .75f) }
+    val selectionGradient = remember(appColors, selectionOpacity) {
+        appColors.profileBadgeGradient(cardBg, selectionOpacity)
+    }
 
     val isFormValid = nameInput.trim().isNotBlank() && selectedLanguages.isNotEmpty()
 
@@ -214,20 +226,7 @@ fun EditProfileSheet(
                 ) {
                     Column(modifier = Modifier.padding(14.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                modifier = Modifier
-                                    .size(28.dp)
-                                    .clip(CircleShape)
-                                    .background(primaryAccent.copy(alpha = 0.12f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Person,
-                                    contentDescription = null,
-                                    tint = primaryAccent,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
+                            SettingsOptionIcon(Icons.Default.Person, size = 28.dp, glyphSize = 16.dp, useAccentGradient = true)
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text = "Display Name",
@@ -281,20 +280,7 @@ fun EditProfileSheet(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(28.dp)
-                                        .clip(CircleShape)
-                                        .background(primaryAccent.copy(alpha = 0.12f)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Language,
-                                        contentDescription = null,
-                                        tint = primaryAccent,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
+                                SettingsOptionIcon(Icons.Default.Language, size = 28.dp, glyphSize = 16.dp, useAccentGradient = true)
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
                                     text = "Preferred Languages",
@@ -306,13 +292,14 @@ fun EditProfileSheet(
 
                             Surface(
                                 shape = RoundedCornerShape(6.dp),
-                                color = primaryAccent.copy(alpha = 0.12f)
+                                color = Color.Transparent,
+                                modifier = Modifier.background(badgeFill, RoundedCornerShape(6.dp))
                             ) {
                                 Text(
                                     text = "${selectedLanguages.size} active",
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = primaryAccent,
+                                    style = LocalTextStyle.current.copy(brush = badgeGradient.brush()),
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                 )
                             }
@@ -327,19 +314,14 @@ fun EditProfileSheet(
                         ) {
                             LanguageData.allLanguages.forEach { lang ->
                                 val isSelected = selectedLanguages.contains(lang.name)
+                                val chipShape = RoundedCornerShape(10.dp)
                                 Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = if (isSelected) {
-                                        primaryAccent.copy(alpha = if (isDark) 0.22f else 0.16f)
-                                    } else {
-                                        appColors.chipBackground
-                                    },
-                                    border = BorderStroke(
-                                        1.dp,
-                                        if (isSelected) primaryAccent else cardBorder
-                                    ),
+                                    shape = chipShape,
+                                    color = if (isSelected) Color.Transparent else appColors.chipBackground,
+                                    border = if (isSelected) BorderStroke(1.dp, selectionBorder) else BorderStroke(1.dp, cardBorder),
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(10.dp))
+                                        .clip(chipShape)
+                                        .then(if (isSelected) Modifier.background(selectionFill) else Modifier)
                                         .clickable {
                                             selectedLanguages = if (isSelected) {
                                                 if (selectedLanguages.size > 1) selectedLanguages - lang.name else selectedLanguages
@@ -356,8 +338,8 @@ fun EditProfileSheet(
                                             Icon(
                                                 imageVector = Icons.Default.Check,
                                                 contentDescription = null,
-                                                tint = primaryAccent,
-                                                modifier = Modifier.size(12.dp)
+                                                tint = Color.White,
+                                                modifier = Modifier.size(12.dp).brandGradientMask(selectionGradient)
                                             )
                                             Spacer(modifier = Modifier.width(4.dp))
                                         }
@@ -385,20 +367,7 @@ fun EditProfileSheet(
                 ) {
                     Column(modifier = Modifier.padding(14.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                modifier = Modifier
-                                    .size(28.dp)
-                                    .clip(CircleShape)
-                                    .background(primaryAccent.copy(alpha = 0.12f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Public,
-                                    contentDescription = null,
-                                    tint = primaryAccent,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
+                            SettingsOptionIcon(Icons.Default.Public, size = 28.dp, glyphSize = 16.dp, useAccentGradient = true)
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text = "Country (Regional Charts)",
@@ -451,15 +420,19 @@ fun EditProfileSheet(
                                 }
 
                                 Row(verticalAlignment = Alignment.CenterVertically) {
+                                    val changeGradient = remember(appColors, countryBoxBg) {
+                                        appColors.profileBadgeGradient(countryBoxBg, .12f)
+                                    }
                                     Surface(
                                         shape = RoundedCornerShape(6.dp),
-                                        color = primaryAccent.copy(alpha = 0.12f)
+                                        color = Color.Transparent,
+                                        modifier = Modifier.background(badgeFill, RoundedCornerShape(6.dp))
                                     ) {
                                         Text(
                                             text = "CHANGE",
                                             fontSize = 10.sp,
                                             fontWeight = FontWeight.Bold,
-                                            color = primaryAccent,
+                                            style = LocalTextStyle.current.copy(brush = changeGradient.brush()),
                                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                         )
                                     }

@@ -6,7 +6,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.SdStorage
 import androidx.compose.material3.MaterialTheme
@@ -17,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -79,14 +79,12 @@ internal fun DownloadStorageCard(
     val colors = LocalAppColors.current
     val usage = device?.takeIf { it.totalBytes > 0 }?.let { DownloadStorageUsage(it, downloadedBytes) }
     val audioColor = colors.primaryAccent
-    val otherColor = colors.textSecondary.copy(alpha = if (colors.isDark) .45f else .3f)
+    // Give other used space a softer accent so it stays distinct from downloads.
+    val otherColor = lerp(colors.scaffoldBackground, colors.secondaryAccent, .72f)
     val availableColor = colors.cardBorder.copy(alpha = .5f)
     Column(Modifier.fillMaxWidth().testTag("download_storage_summary"), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Box(Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(audioColor.copy(alpha = .12f)),
-                contentAlignment = Alignment.Center) {
-                SettingsOptionIcon(Icons.Default.SdStorage, accent = audioColor)
-            }
+            SettingsOptionIcon(Icons.Default.SdStorage)
             Column(Modifier.weight(1f)) {
                 Text("Device storage", color = colors.textPrimary, fontWeight = FontWeight.SemiBold)
                 Text(usage?.let { "${formatDownloadBytes(it.totalBytes)} total" }

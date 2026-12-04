@@ -9,6 +9,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
@@ -70,7 +71,7 @@ class DownloadsSettingsUiTest {
             Box(Modifier.fillMaxSize().background(colors.scaffoldBackground)) { DownloadsPage(store = store) }
         } } }
         for ((name, theme) in listOf("dark" to DarkAppColors, "light" to LightAppColors,
-            "custom" to DarkAppColors.copy(primaryAccent = Color(0xFF63D5C4)))) {
+            "custom" to DarkAppColors.copy(primaryAccent = Color(0xFF63D5C4), secondaryAccent = Color(0xFFF9AA73)))) {
             compose.runOnIdle { colors = theme }
             compose.waitUntil(5_000) { compose.onAllNodesWithText("64.0 GB total").fetchSemanticsNodes().isNotEmpty() }
             val summary = compose.onNodeWithTag("download_storage_summary").fetchSemanticsNode().boundsInRoot
@@ -98,6 +99,9 @@ class DownloadsSettingsUiTest {
             bar.captureRoboImage(file.absolutePath, roborazziOptions = RoborazziOptions(taskType = RoborazziTaskType.Record))
             val bitmap = ImageIO.read(file)
             assertEquals("Offline audio uses the theme accent", theme.primaryAccent.toArgb(), bitmap.getRGB(bitmap.width / 8, bitmap.height / 2))
+            val otherAccent = lerp(theme.scaffoldBackground, theme.secondaryAccent, .72f)
+            assertEquals("Other used space uses the softer accent", otherAccent.toArgb(),
+                bitmap.getRGB(bitmap.width / 2, bitmap.height / 2))
             compose.onNodeWithTag("downloads_page").captureRoboImage("build/reports/download-settings-review/$name.png",
                 roborazziOptions = RoborazziOptions(taskType = RoborazziTaskType.Record))
         }

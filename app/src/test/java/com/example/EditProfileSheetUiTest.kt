@@ -6,11 +6,14 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.text.TextLayoutResult
 import com.example.data.local.UserProfile
 import com.example.ui.components.EditProfileSheet
 import com.example.ui.theme.DarkAppColors
+import com.example.ui.theme.DiagonalPresetBrush
 import com.example.ui.theme.LocalAppColors
 import com.github.takahirom.roborazzi.*
 import org.junit.Assert.*
@@ -165,6 +168,9 @@ class EditProfileSheetUiTest {
         } }
         val button = compose.onNodeWithTag("save_profile_button").assertIsDisplayed().assertIsEnabled()
         val initialBounds = button.fetchSemanticsNode().boundsInRoot
+        val labelLayouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText("1 active").performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(labelLayouts) }
+        assertTrue(labelLayouts.single().layoutInput.style.brush is DiagonalPresetBrush)
         compose.onNodeWithTag("edit_profile_name_input").performTextReplacement("Updated Listener")
         compose.onNodeWithTag("edit_profile_fields").performScrollToNode(hasText("Country (Regional Charts)"))
         button.assertIsDisplayed()

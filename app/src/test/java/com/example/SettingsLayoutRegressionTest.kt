@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
@@ -15,13 +16,17 @@ import com.example.data.local.UserProfile
 import com.example.ui.screens.settings.OtherSettingsPage
 import com.example.ui.screens.settings.ProfileDetailPage
 import com.example.ui.theme.DarkAppColors
+import com.example.ui.theme.LightAppColors
 import com.example.ui.theme.LocalAppColors
+import com.example.ui.theme.DiagonalPresetBrush
+import com.example.ui.theme.applyAlbumArtAccent
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.RoborazziOptions
 import com.github.takahirom.roborazzi.RoborazziTaskType
 import com.github.takahirom.roborazzi.captureRoboImage
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -84,6 +89,30 @@ class SettingsLayoutRegressionTest {
         assertEquals(android.graphics.Color.BLACK, avatar.getRGB(avatar.width / 5, avatar.height / 3))
         compose.onNodeWithTag("button_edit_profile_details").performScrollTo().assertIsDisplayed().performClick()
         compose.runOnIdle { assertEquals(1, edits) }
+    }
+
+    @Test fun profileListenerLabelFollowsThePresetAndAlbumArtAccentInBothModes() {
+        val colors = mutableStateOf(DarkAppColors)
+        compose.setContent { MaterialTheme {
+            CompositionLocalProvider(LocalAppColors provides colors.value) {
+                ProfileDetailPage(UserProfile(name = "Listener"), isDarkMode = colors.value.isDark, onEditDetailsClick = {})
+            }
+        } }
+        fun labelStops(): List<Color> {
+            val layouts = mutableListOf<TextLayoutResult>()
+            compose.onNodeWithText("High-Res Hi-Fi Listener", useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            return (layouts.single().layoutInput.style.brush as DiagonalPresetBrush).colors
+        }
+        for (base in listOf(DarkAppColors, LightAppColors)) {
+            compose.runOnIdle { colors.value = base }
+            val preset = labelStops()
+            assertNotEquals(preset.first(), preset.last())
+            compose.runOnIdle { colors.value = applyAlbumArtAccent(base, Color(0xFFCF417A)) }
+            val adapted = labelStops()
+            assertNotEquals(adapted.first(), adapted.last())
+            assertNotEquals(preset, adapted)
+        }
     }
 
     private fun assertMatchingSize(first: SemanticsNodeInteraction, second: SemanticsNodeInteraction) {

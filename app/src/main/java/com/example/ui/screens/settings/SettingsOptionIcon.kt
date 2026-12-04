@@ -53,10 +53,12 @@ internal fun SettingsOptionIcon(
     glyphSize: Dp = size * .52f,
     accent: Color = Color.Unspecified,
     tint: Color = Color.Unspecified,
-    contentDescription: String? = null
+    contentDescription: String? = null,
+    useAccentGradient: Boolean = false
 ) {
     val colors = LocalAppColors.current
-    val themed = accent == Color.Unspecified && tint == Color.Unspecified && colors.activePresetGradient != null
+    val themed = accent == Color.Unspecified && tint == Color.Unspecified &&
+        (useAccentGradient || colors.activePresetGradient != null)
     val frameAccent = if (accent == Color.Unspecified) colors.primaryAccent else accent
     val foreground = when {
         themed -> colors.onAccentIconGradient

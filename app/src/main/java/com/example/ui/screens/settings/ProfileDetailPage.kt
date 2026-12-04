@@ -1,6 +1,5 @@
 package com.example.ui.screens.settings
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -26,21 +25,17 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Verified
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -50,12 +45,15 @@ import com.example.data.local.UserProfile
 import com.example.data.model.CountryData
 import com.example.ui.components.AccentGradientActionButton
 import com.example.ui.components.ProfileAvatar
+import com.example.ui.theme.AppThemeColors
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.LiquidGlass
+import com.example.ui.theme.PresetAccentGradient
+import com.example.ui.theme.accentBrush
+import com.example.ui.theme.activePresetGradient
+import com.example.ui.theme.brandGradientMask
 import com.example.ui.theme.liquidGlassCard
 import com.example.ui.theme.liquidGlassPill
-import com.example.ui.theme.liquidGlassButton
-import com.example.ui.theme.contrastingContentColor
 
 /**
  * Clean, view-only Profile Detail screen displaying attributes:
@@ -73,9 +71,6 @@ fun ProfileDetailPage(
     modifier: Modifier = Modifier
 ) {
     val appColors = LocalAppColors.current
-    val cardBg = appColors.cardBackground
-    val cardBorder = appColors.cardBorder
-    val accentColor = appColors.primaryAccent
 
     val currentCountry = remember(userProfile?.countryCode, userProfile?.country) {
         CountryData.findCountry(userProfile?.countryCode ?: "")
@@ -85,15 +80,6 @@ fun ProfileDetailPage(
 
     val displayName = userProfile?.name?.trim()?.ifBlank { "WavTape Listener" } ?: "WavTape Listener"
     val displayLanguages = userProfile?.languages?.takeIf { it.isNotEmpty() } ?: listOf("English", "Hindi", "Punjabi")
-
-    // Dynamic contrast & theme management:
-    // Calculates luminance of primary accent to guarantee WCAG compliance and theme-matching vibrancy
-    val accentLum = (0.299f * appColors.primaryAccent.red + 0.587f * appColors.primaryAccent.green + 0.114f * appColors.primaryAccent.blue)
-    val adaptiveAccentColor = when {
-        appColors.isDark && accentLum < 0.38f -> Color(0xFFF8FAFC)
-        !appColors.isDark && accentLum > 0.72f -> Color(0xFF0F172A)
-        else -> appColors.primaryAccent
-    }
 
     Column(
         modifier = modifier
@@ -119,24 +105,25 @@ fun ProfileDetailPage(
 
         Spacer(modifier = Modifier.height(6.dp))
 
-        // High-Res Hi-Fi Listener Badge: Theme-adaptive translucent container with crisp accent text & icon
-        val badgeBg = if (appColors.isAmoled) {
-            appColors.primaryAccent.copy(alpha = 0.14f)
-        } else {
-            appColors.primaryAccent.copy(alpha = if (appColors.isDark) 0.18f else 0.10f)
+        val badgeOpacity = when {
+            appColors.isAmoled -> .14f
+            appColors.isDark -> .18f
+            else -> .10f
         }
-        val badgeBorder = if (appColors.isAmoled) {
-            appColors.primaryAccent.copy(alpha = 0.50f)
-        } else {
-            appColors.primaryAccent.copy(alpha = if (appColors.isDark) 0.38f else 0.25f)
+        val rimOpacity = when {
+            appColors.isAmoled -> .50f
+            appColors.isDark -> .38f
+            else -> .25f
         }
-        val badgeContentColor = adaptiveAccentColor
+        val badgeAccent = remember(appColors, badgeOpacity) {
+            appColors.profileBadgeGradient(appColors.scaffoldBackground, badgeOpacity)
+        }
 
         Box(
             modifier = Modifier
                 .clip(RoundedCornerShape(12.dp))
-                .background(badgeBg)
-                .border(1.dp, badgeBorder, RoundedCornerShape(12.dp))
+                .background(appColors.accentBrush(alpha = badgeOpacity))
+                .border(1.dp, appColors.accentBrush(alpha = rimOpacity), RoundedCornerShape(12.dp))
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -145,13 +132,13 @@ fun ProfileDetailPage(
                 Icon(
                     imageVector = Icons.Default.Verified,
                     contentDescription = null,
-                    tint = badgeContentColor,
-                    modifier = Modifier.size(13.dp)
+                    tint = Color.White,
+                    modifier = Modifier.size(13.dp).brandGradientMask(badgeAccent)
                 )
                 Spacer(modifier = Modifier.width(5.dp))
                 Text(
                     text = "High-Res Hi-Fi Listener",
-                    color = badgeContentColor,
+                    style = LocalTextStyle.current.copy(brush = badgeAccent.brush()),
                     fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -181,10 +168,7 @@ fun ProfileDetailPage(
             icon = Icons.Default.Person,
             label = "Display Name",
             value = displayName,
-            appColors = appColors,
-            accentColor = adaptiveAccentColor,
-            cardBg = cardBg,
-            cardBorder = cardBorder
+            appColors = appColors
         )
 
         Spacer(modifier = Modifier.height(12.dp))
@@ -194,10 +178,7 @@ fun ProfileDetailPage(
             icon = Icons.Default.Public,
             label = "Country & Region",
             value = "${currentCountry.flag} ${currentCountry.name} (${currentCountry.code})",
-            appColors = appColors,
-            accentColor = adaptiveAccentColor,
-            cardBg = cardBg,
-            cardBorder = cardBorder
+            appColors = appColors
         )
 
         Spacer(modifier = Modifier.height(12.dp))
@@ -217,7 +198,7 @@ fun ProfileDetailPage(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    SettingsOptionIcon(Icons.Default.Translate, accent = adaptiveAccentColor)
+                    SettingsOptionIcon(Icons.Default.Translate, useAccentGradient = true)
 
                     Spacer(modifier = Modifier.width(12.dp))
 
@@ -262,7 +243,7 @@ fun ProfileDetailPage(
                                     modifier = Modifier
                                         .size(6.dp)
                                         .clip(CircleShape)
-                                        .background(adaptiveAccentColor)
+                                        .background(appColors.accentBrush(iconOnly = true))
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
@@ -287,15 +268,22 @@ fun ProfileDetailPage(
     }
 }
 
+internal fun AppThemeColors.profileBadgeGradient(background: Color, opacity: Float): PresetAccentGradient {
+    val accent = activePresetGradient ?: PresetAccentGradient(primaryAccent, secondaryAccent)
+    val surfaces = listOf(accent.start, accent.end).map { it.copy(alpha = opacity).compositeOver(background) }
+    val contrast = if (highContrastTypography) 7f else 4.5f
+    return PresetAccentGradient(
+        LiquidGlass.contrastColor(accent.start, surfaces, contrast),
+        LiquidGlass.contrastColor(accent.end, surfaces, contrast)
+    )
+}
+
 @Composable
 private fun ProfileAttributeCard(
     icon: ImageVector,
     label: String,
     value: String,
-    appColors: com.example.ui.theme.AppThemeColors,
-    accentColor: Color,
-    cardBg: Color,
-    cardBorder: Color,
+    appColors: AppThemeColors,
     modifier: Modifier = Modifier
 ) {
     Box(
@@ -309,7 +297,7 @@ private fun ProfileAttributeCard(
                 .fillMaxWidth()
                 .padding(16.dp)
         ) {
-            SettingsOptionIcon(icon, accent = accentColor)
+            SettingsOptionIcon(icon, useAccentGradient = true)
 
             Spacer(modifier = Modifier.width(12.dp))
 
