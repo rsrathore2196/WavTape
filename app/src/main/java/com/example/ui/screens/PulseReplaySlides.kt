@@ -608,6 +608,14 @@ internal fun BiggestDayReplaySlide(
     }
 }
 
+/** Keep each reveal caption directly below its visual in the story's center region. */
+@Composable
+private fun ColumnScope.ReplayRevealBody(content: @Composable ColumnScope.() -> Unit) {
+    Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = ReplayVisualAlignment) {
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, content = content)
+    }
+}
+
 /** Slide 3: Peak listening hour with 24-hour animated radial sunburst dial & persona callout. */
 @Composable
 internal fun PeakHourReplaySlide(
@@ -630,8 +638,7 @@ internal fun PeakHourReplaySlide(
         modifier = modifier
             .fillMaxSize()
             .padding(horizontal = 24.dp, vertical = if (isCompactHeight) 6.dp else 20.dp)
-            .testTag("pulse_replay_slide_peak_hour"),
-        verticalArrangement = Arrangement.SpaceBetween
+            .testTag("pulse_replay_slide_peak_hour")
     ) {
         Text(
             text = "You came alive\naround",
@@ -642,85 +649,91 @@ internal fun PeakHourReplaySlide(
             letterSpacing = (-0.5).sp
         )
 
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
-            contentAlignment = ReplayVisualAlignment
-        ) {
-            Canvas(modifier = Modifier.size(if (isCompactHeight) 180.dp else 260.dp)) {
-                val c = center
-                val innerR = size.minDimension * 0.24f
-                val baseTick = size.minDimension * 0.08f
-                val maxExtra = size.minDimension * 0.16f
-                val visibleTicks = (sweep.value * 24f).coerceIn(0f, 24f)
+        ReplayRevealBody {
+            Box(
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .size(if (isCompactHeight) 180.dp else 260.dp)
+                    .testTag("pulse_replay_reveal_visual"),
+                contentAlignment = ReplayVisualAlignment
+            ) {
+                Canvas(modifier = Modifier.matchParentSize()) {
+                    val c = center
+                    val innerR = size.minDimension * 0.24f
+                    val baseTick = size.minDimension * 0.08f
+                    val maxExtra = size.minDimension * 0.16f
+                    val visibleTicks = (sweep.value * 24f).coerceIn(0f, 24f)
 
-                for (h in 0 until 24) {
-                    val tickAppear = (visibleTicks - h).coerceIn(0f, 1f)
-                    if (tickAppear <= 0f) continue
-                    // 0h at top (-90 deg), clockwise
-                    val angleRad = ((h * 15f) - 90f) * (PI / 180.0)
-                    val weight = peakHour.hourlyWeights.getOrElse(h) { 0f }
-                    val isPeak = h == peakHour.hour24
-                    val length = if (isPeak) {
-                        size.minDimension * 0.26f * tickAppear
-                    } else {
-                        (baseTick + weight * maxExtra) * tickAppear
-                    }
-                    val start = Offset(
-                        x = c.x + cos(angleRad).toFloat() * innerR,
-                        y = c.y + sin(angleRad).toFloat() * innerR
-                    )
-                    val end = Offset(
-                        x = c.x + cos(angleRad).toFloat() * (innerR + length),
-                        y = c.y + sin(angleRad).toFloat() * (innerR + length)
-                    )
-                    if (isPeak) {
+                    for (h in 0 until 24) {
+                        val tickAppear = (visibleTicks - h).coerceIn(0f, 1f)
+                        if (tickAppear <= 0f) continue
+                        // 0h at top (-90 deg), clockwise
+                        val angleRad = ((h * 15f) - 90f) * (PI / 180.0)
+                        val weight = peakHour.hourlyWeights.getOrElse(h) { 0f }
+                        val isPeak = h == peakHour.hour24
+                        val length = if (isPeak) {
+                            size.minDimension * 0.26f * tickAppear
+                        } else {
+                            (baseTick + weight * maxExtra) * tickAppear
+                        }
+                        val start = Offset(
+                            x = c.x + cos(angleRad).toFloat() * innerR,
+                            y = c.y + sin(angleRad).toFloat() * innerR
+                        )
+                        val end = Offset(
+                            x = c.x + cos(angleRad).toFloat() * (innerR + length),
+                            y = c.y + sin(angleRad).toFloat() * (innerR + length)
+                        )
+                        if (isPeak) {
+                            drawLine(
+                                color = cyan.copy(alpha = 0.35f),
+                                start = start,
+                                end = end,
+                                strokeWidth = 10.dp.toPx(),
+                                cap = StrokeCap.Round
+                            )
+                        }
                         drawLine(
-                            color = cyan.copy(alpha = 0.35f),
+                            color = if (isPeak) cyan else Color.White.copy(alpha = 0.28f + weight * 0.45f),
                             start = start,
                             end = end,
-                            strokeWidth = 10.dp.toPx(),
+                            strokeWidth = (if (isPeak) 4.5f else 2.6f).dp.toPx(),
                             cap = StrokeCap.Round
                         )
                     }
-                    drawLine(
-                        color = if (isPeak) cyan else Color.White.copy(alpha = 0.28f + weight * 0.45f),
-                        start = start,
-                        end = end,
-                        strokeWidth = (if (isPeak) 4.5f else 2.6f).dp.toPx(),
-                        cap = StrokeCap.Round
-                    )
                 }
+                Text(
+                    text = peakHour.displayLabel,
+                    color = Color.White,
+                    fontSize = if (isCompactHeight) 28.sp else 36.sp,
+                    fontWeight = FontWeight.Black,
+                    modifier = Modifier.alpha(sweep.value.coerceIn(0f, 1f))
+                )
             }
-            Text(
-                text = peakHour.displayLabel,
-                color = Color.White,
-                fontSize = if (isCompactHeight) 28.sp else 36.sp,
-                fontWeight = FontWeight.Black,
-                modifier = Modifier.alpha(sweep.value.coerceIn(0f, 1f))
-            )
-        }
 
-        Column(
-            modifier = Modifier
-                .padding(bottom = if (isCompactHeight) 6.dp else 24.dp)
-                .alpha(labelAlpha.value),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Text(
-                text = peakHour.title,
-                color = cyan,
-                fontSize = if (isCompactHeight) 28.sp else 38.sp,
-                fontWeight = FontWeight.Black,
-                letterSpacing = (-0.5).sp
-            )
-            Text(
-                text = peakHour.subtitle,
-                color = Color.White.copy(alpha = 0.88f),
-                fontSize = if (isCompactHeight) 15.sp else 19.sp,
-                fontWeight = FontWeight.Medium
-            )
+            Column(
+                modifier = Modifier
+                    .padding(top = if (isCompactHeight) 12.dp else 32.dp)
+                    .alpha(labelAlpha.value),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = peakHour.title,
+                    textAlign = TextAlign.Center,
+                    color = cyan,
+                    fontSize = if (isCompactHeight) 28.sp else 38.sp,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = (-0.5).sp
+                )
+                Text(
+                    text = peakHour.subtitle,
+                    textAlign = TextAlign.Center,
+                    color = Color.White.copy(alpha = 0.88f),
+                    fontSize = if (isCompactHeight) 15.sp else 19.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            }
         }
     }
 }
@@ -855,8 +868,7 @@ internal fun TopArtistRevealSlide(
         }
 
         Column(
-            modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.SpaceBetween
+            modifier = Modifier.fillMaxSize()
         ) {
             Text(
                 text = "Your top artist this\nmonth was...",
@@ -867,56 +879,62 @@ internal fun TopArtistRevealSlide(
                 letterSpacing = (-0.5).sp
             )
 
-            Box(
-                modifier = Modifier.fillMaxWidth().weight(1f),
-                contentAlignment = ReplayVisualAlignment
-            ) {
-                if (!revealed && countdownIndex in countdownList.indices) {
-                    val (rank, name) = countdownList[countdownIndex]
+            ReplayRevealBody {
+                Box(
+                    modifier = Modifier.fillMaxWidth().weight(1f, fill = false)
+                        .testTag("pulse_replay_reveal_visual"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (!revealed && countdownIndex in countdownList.indices) {
+                        val (rank, name) = countdownList[countdownIndex]
+                        Text(
+                            text = "#$rank $name",
+                            color = Color.White.copy(alpha = 0.65f),
+                            fontSize = if (isCompactHeight) 24.sp else 30.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center
+                        )
+                    } else if (revealed) {
+                        ReplayArtworkThumb(
+                            url = winner.imageUrl,
+                            artist = replayArtist(winner),
+                            track = replayArtistTrack(winner),
+                            size = if (isCompactHeight) 142.dp else 212.dp,
+                            circular = true,
+                            modifier = Modifier
+                                .scale(avatarScale.value)
+                                .border(2.dp, Color.White.copy(alpha = 0.35f), CircleShape)
+                        )
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .padding(top = if (isCompactHeight) 12.dp else 32.dp)
+                        .alpha(textAlpha.value),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
                     Text(
-                        text = "#$rank $name",
-                        color = Color.White.copy(alpha = 0.65f),
-                        fontSize = if (isCompactHeight) 24.sp else 30.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center
+                        text = winner.name,
+                        textAlign = TextAlign.Center,
+                        color = Color.White,
+                        fontSize = if (isCompactHeight) 30.sp else 40.sp,
+                        fontWeight = FontWeight.Black,
+                        letterSpacing = (-0.8).sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
-                } else if (revealed) {
-                    ReplayArtworkThumb(
-                        url = winner.imageUrl,
-                        artist = replayArtist(winner),
-                        track = replayArtistTrack(winner),
-                        size = if (isCompactHeight) 142.dp else 212.dp,
-                        circular = true,
-                        modifier = Modifier
-                            .scale(avatarScale.value)
-                            .border(2.dp, Color.White.copy(alpha = 0.35f), CircleShape)
+                    Text(
+                        text = "$minutes ${if (minutes == 1) "minute" else "minutes"} together • ${winner.plays} ${if (winner.plays == 1L) "play" else "plays"}",
+                        textAlign = TextAlign.Center,
+                        color = Color.White.copy(alpha = 0.85f),
+                        fontSize = if (isCompactHeight) 15.sp else 18.sp,
+                        fontWeight = FontWeight.Medium
                     )
                 }
-            }
-
-            Column(
-                modifier = Modifier
-                    .padding(bottom = if (isCompactHeight) 6.dp else 24.dp)
-                    .alpha(textAlpha.value),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Text(
-                    text = winner.name,
-                    color = Color.White,
-                    fontSize = if (isCompactHeight) 30.sp else 40.sp,
-                    fontWeight = FontWeight.Black,
-                    letterSpacing = (-0.8).sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "$minutes ${if (minutes == 1) "minute" else "minutes"} together • ${winner.plays} ${if (winner.plays == 1L) "play" else "plays"}",
-                    color = Color.White.copy(alpha = 0.85f),
-                    fontSize = if (isCompactHeight) 15.sp else 18.sp,
-                    fontWeight = FontWeight.Medium
-                )
             }
         }
     }
@@ -1052,8 +1070,7 @@ internal fun TopSongRevealSlide(
         }
 
         Column(
-            modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.SpaceBetween
+            modifier = Modifier.fillMaxSize()
         ) {
             Text(
                 text = "And your song of the\nmonth...",
@@ -1064,70 +1081,77 @@ internal fun TopSongRevealSlide(
                 letterSpacing = (-0.5).sp
             )
 
-            Box(
-                modifier = Modifier.fillMaxWidth().weight(1f),
-                contentAlignment = ReplayVisualAlignment
-            ) {
+            ReplayRevealBody {
                 Box(
-                    modifier = Modifier
-                        .size(cardSize)
-                        .graphicsLayer {
-                            rotationZ = wobble.value
-                            rotationY = flip.value
-                            cameraDistance = 14f * density
-                        }
-                        .clip(RoundedCornerShape(24.dp))
-                        .background(Color.White.copy(alpha = 0.14f))
-                        .border(1.5.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(24.dp)),
+                    modifier = Modifier.fillMaxWidth().weight(1f, fill = false)
+                        .testTag("pulse_replay_reveal_visual"),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (!revealed) {
-                        Text(
-                            text = "?",
-                            color = Color.White.copy(alpha = 0.92f),
-                            fontSize = if (isCompactHeight) 64.sp else 86.sp,
-                            fontWeight = FontWeight.Black
-                        )
-                    } else {
-                        ReplayArtworkThumb(
-                            url = song.coverUrl,
-                            track = replayTrack(song),
-                            size = cardSize,
-                            circular = false
-                        )
+                    Box(
+                        modifier = Modifier
+                            .size(cardSize)
+                            .graphicsLayer {
+                                rotationZ = wobble.value
+                                rotationY = flip.value
+                                cameraDistance = 14f * density
+                            }
+                            .clip(RoundedCornerShape(24.dp))
+                            .background(Color.White.copy(alpha = 0.14f))
+                            .border(1.5.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(24.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (!revealed) {
+                            Text(
+                                text = "?",
+                                color = Color.White.copy(alpha = 0.92f),
+                                fontSize = if (isCompactHeight) 64.sp else 86.sp,
+                                fontWeight = FontWeight.Black
+                            )
+                        } else {
+                            ReplayArtworkThumb(
+                                url = song.coverUrl,
+                                track = replayTrack(song),
+                                size = cardSize,
+                                circular = false
+                            )
+                        }
                     }
                 }
-            }
 
-            Column(
-                modifier = Modifier
-                    .padding(bottom = if (isCompactHeight) 6.dp else 24.dp)
-                    .alpha(textAlpha.value),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Text(
-                    text = song.title,
-                    color = Color.White,
-                    fontSize = if (isCompactHeight) 28.sp else 36.sp,
-                    fontWeight = FontWeight.Black,
-                    letterSpacing = (-0.6).sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = song.artist,
-                    color = palette.primaryHighlight,
-                    fontSize = if (isCompactHeight) 16.sp else 20.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "Played ${song.plays} ${if (song.plays == 1L) "time" else "times"}",
-                    color = Color.White.copy(alpha = 0.80f),
-                    fontSize = if (isCompactHeight) 14.sp else 16.sp,
-                    fontWeight = FontWeight.Medium
-                )
+                Column(
+                    modifier = Modifier
+                        .padding(top = if (isCompactHeight) 12.dp else 32.dp)
+                        .alpha(textAlpha.value),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = song.title,
+                        textAlign = TextAlign.Center,
+                        color = Color.White,
+                        fontSize = if (isCompactHeight) 28.sp else 36.sp,
+                        fontWeight = FontWeight.Black,
+                        letterSpacing = (-0.6).sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = song.artist,
+                        textAlign = TextAlign.Center,
+                        color = palette.primaryHighlight,
+                        fontSize = if (isCompactHeight) 16.sp else 20.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "Played ${song.plays} ${if (song.plays == 1L) "time" else "times"}",
+                        textAlign = TextAlign.Center,
+                        color = Color.White.copy(alpha = 0.80f),
+                        fontSize = if (isCompactHeight) 14.sp else 16.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
             }
         }
     }

@@ -22,6 +22,7 @@ import com.example.assistant.PulseReplayArtist
 import com.example.data.model.MusicTrack
 import com.example.ui.screens.ReplayArtworkImage
 import com.example.assistant.PulseReplayPeakDay
+import com.example.assistant.PulseReplayPeakHour
 import com.example.assistant.PulseReplaySnapshot
 import com.example.assistant.PulseReplayTrack
 import com.example.ui.screens.PulseReplaySlide
@@ -61,6 +62,40 @@ class PulseReplayLayoutUiTest {
         compose.mainClock.advanceTimeBy(2_200)
         assertStartsNearTop("Your biggest day was", 32)
         compose.onNodeWithText("Mostly Track 1").assertIsDisplayed()
+    }
+
+    @Test fun peakHourCaptionSitsBelowTheClock() {
+        val peakHour = PulseReplayPeakHour(22, "10 PM", "Night Owl", "Evenings were your time to listen.",
+            List(24) { if (it == 22) 1f else .2f })
+        render(393, 830, PulseReplaySlide.PEAK_HOUR, replayFixture().copy(peakHour = peakHour))
+        compose.mainClock.advanceTimeBy(2_200)
+        assertCaptionBelowVisual(peakHour.title, peakHour.subtitle)
+        compose.onNodeWithText(peakHour.displayLabel).assertIsDisplayed()
+    }
+
+    @Test fun topArtistCaptionSitsBelowThePortrait() {
+        render(393, 830, PulseReplaySlide.TOP_ARTIST_REVEAL)
+        compose.mainClock.advanceTimeBy(3_800)
+        assertCaptionBelowVisual("Artist 1", "10 minutes together • 12 plays")
+    }
+
+    @Test fun topSongCaptionSitsBelowTheCover() {
+        render(393, 830, PulseReplaySlide.TOP_SONG_REVEAL)
+        compose.mainClock.advanceTimeBy(3_800)
+        assertCaptionBelowVisual("Track 1", "Played 5 times")
+        compose.onNodeWithText("Artist 1").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w740dp-h360dp-land")
+    fun shortSongRevealScrollsToTheCaptionWithShareStillVisible() {
+        render(690, 225, PulseReplaySlide.TOP_SONG_REVEAL)
+        compose.mainClock.advanceTimeBy(3_800)
+        val share = compose.onNodeWithTag("pulse_replay_share").assertIsDisplayed()
+        val originalBounds = share.fetchSemanticsNode().boundsInRoot
+        compose.onNodeWithText("Played 5 times").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Track 1").assertIsDisplayed()
+        assertEquals(originalBounds, share.fetchSemanticsNode().boundsInRoot)
     }
 
     @Test
@@ -172,6 +207,18 @@ class PulseReplayLayoutUiTest {
         val stage = compose.onNodeWithTag("pulse_replay_stage").fetchSemanticsNode().boundsInRoot
         val heading = compose.onNodeWithText(text).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         assertTrue(heading.top - stage.top <= with(compose.density) { maximumGapDp.dp.toPx() })
+    }
+
+    private fun assertCaptionBelowVisual(title: String, details: String) {
+        val stage = compose.onNodeWithTag("pulse_replay_stage").fetchSemanticsNode().boundsInRoot
+        val visual = compose.onNodeWithTag("pulse_replay_reveal_visual").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val caption = compose.onNodeWithText(title).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val supportingText = compose.onNodeWithText(details).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertEquals(with(compose.density) { 32.dp.toPx() }, caption.top - visual.bottom, 2f)
+        assertEquals(visual.center.x, caption.center.x, 1f)
+        assertEquals(visual.center.x, supportingText.center.x, 1f)
+        assertTrue(caption.top < stage.top + stage.height * .78f)
+        assertTrue(supportingText.top >= caption.bottom && supportingText.bottom < stage.bottom)
     }
 
     private fun render(width: Int, height: Int, slide: PulseReplaySlide = PulseReplaySlide.SUMMARY,
