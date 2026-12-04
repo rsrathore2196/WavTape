@@ -37,7 +37,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -98,7 +97,6 @@ internal fun EchoDialog(
     var consentOpen by remember { mutableStateOf(false) }
     var requesting by remember { mutableStateOf(false) }
     var startWhenResumed by remember { mutableStateOf(false) }
-    var pasted by remember { mutableStateOf("") }
     val mic = Manifest.permission.RECORD_AUDIO
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
         requesting = false
@@ -106,7 +104,7 @@ internal fun EchoDialog(
         else session.listeningPermissionDenied(activity?.shouldShowRequestPermissionRationale(mic) == false)
     }
     fun obtainPermission() {
-        if (!session.availableNow) return
+        if (!session.state.value.open) return
         if (ContextCompat.checkSelfPermission(context, mic) == PackageManager.PERMISSION_GRANTED) startWhenResumed = true
         else {
             requesting = true
@@ -122,6 +120,10 @@ internal fun EchoDialog(
             if (granted) obtainPermission()
             else consentOpen = true
         }
+    }
+    LaunchedEffect(session) {
+        lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.RESUMED) }
+        begin()
     }
     LaunchedEffect(startWhenResumed) {
         if (startWhenResumed) {
@@ -175,6 +177,7 @@ internal fun EchoDialog(
                             EchoPanel.History -> {
                                 if (state.history.isEmpty()) Text(stringResource(R.string.echo_empty_history),
                                     Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary)
+                                if (state.notice == R.string.echo_track_unavailable) EchoNotice(state)
                                 state.history.forEach { track ->
                                     EchoTrackRow(track, { session.confirm(track, onPlay) })
                                 }
@@ -197,19 +200,6 @@ internal fun EchoDialog(
                                 EchoNotice(state)
                                 Text(stringResource(R.string.echo_instruction), color = colors.textSecondary,
                                     textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall)
-                            }
-                        }
-                        if (page != EchoPanel.History && state.importAvailable) {
-                            if (state.googleAvailable && state.phase != EchoPhase.Google) {
-                                TextButton(onClick = session::launchGoogle) { Text(stringResource(R.string.echo_google)) }
-                            }
-                            if (state.phase != EchoPhase.Results) {
-                                OutlinedTextField(pasted, { pasted = it.take(ECHO_IMPORT_LIMIT) },
-                                    Modifier.fillMaxWidth(), singleLine = true,
-                                    label = { Text(stringResource(R.string.echo_paste_label)) })
-                                TextButton(onClick = { session.importResult(pasted) }, enabled = pasted.isNotBlank()) {
-                                    Text(stringResource(R.string.echo_find_result))
-                                }
                             }
                         }
                         if (page != EchoPanel.History && state.notice == R.string.echo_mic_settings) {
@@ -248,7 +238,8 @@ private sealed interface EchoPanel {
 
 @Composable
 private fun EchoNotice(state: EchoState) {
-    Text(stringResource(state.notice), Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
+    val message = state.progress?.let { stringResource(state.notice, it) } ?: stringResource(state.notice)
+    Text(message, Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
         color = LocalAppColors.current.textPrimary, textAlign = TextAlign.Center,
         style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
 }

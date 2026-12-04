@@ -2,31 +2,25 @@ package com.example.echo
 
 import android.Manifest
 import android.app.Activity
-import android.content.ActivityNotFoundException
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Build
-import android.net.ConnectivityManager
 import androidx.annotation.StringRes
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import com.example.R
-import com.example.assistant.AiFailure
-import com.example.assistant.AssistantApiException
-import com.example.assistant.GeminiAssistant
-import com.example.assistant.aiToolAvailability
-import com.example.assistant.noteAssistantFailure
-import com.example.connections.ConnectionStore
+import com.example.data.local.AppLanguage
 import com.example.data.model.MusicTrack
+import com.example.data.model.isLocalRecording
+import com.example.data.repository.RecordingIdentity
 import com.example.playback.PlaybackManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
@@ -42,94 +36,63 @@ internal sealed interface EchoPhase {
     data object Identifying : EchoPhase
     data object Results : EchoPhase
     data object TryAgain : EchoPhase
-    data object Google : EchoPhase
 }
+
 internal data class EchoState(
     val open: Boolean = false,
     val phase: EchoPhase = EchoPhase.Idle,
     @StringRes val notice: Int = R.string.echo_tap_to_listen,
-    val historyOpen: Boolean = false,
-    val history: List<MusicTrack> = emptyList(),
+    val progress: Int? = null,
     val matches: List<MusicTrack> = emptyList(),
-    val googleAvailable: Boolean = false,
-    val importAvailable: Boolean = false
+    val historyOpen: Boolean = false,
+    val history: List<MusicTrack> = emptyList()
 )
 
-/** Owned by MainActivity. Only the recorder thread touches PCM and the visual flow. */
 internal class EchoSession(
     private val activity: Activity,
     private val lifecycle: Lifecycle,
     private val scope: CoroutineScope,
     private val playback: PlaybackManager
 ) {
-    private val connections = ConnectionStore.get(activity)
     private val storage = EchoStorage(activity)
-    private val cache = EchoMatchCache()
+    private val index = EchoReferenceIndex(activity)
+    private val speech = EchoSpeech(activity)
     private val mutable = MutableStateFlow(EchoState())
     val state = mutable.asStateFlow()
-    val availability = connections.aiToolAvailability()
-    val availableNow: Boolean get() = connections.state.value.assistant.available
     private val visual = MutableStateFlow(EchoVisual.Quiet)
     val visuals = visual.asStateFlow()
     private var work: Job? = null
-    private var shareExpiry: Job? = null
-    private var revision: String? = null
-    private var fingerprint: String? = null
+    private var generation = 0L
     private var stop = AtomicBoolean()
     private var focus: AudioFocusRequest? = null
+    private var legacyFocus = false
     private val audio = activity.getSystemService(AudioManager::class.java)
     private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
         if (change < 0 && mutable.value.phase == EchoPhase.Listening) interrupt()
     }
-    private var legacyFocus = false
-
-    init {
-        scope.launch {
-            availability.collect { current ->
-                if (current == null || (revision != null && current != revision)) {
-                    if (mutable.value.open || revision != null) dismiss()
-                    cache.clear()
-                }
-            }
-        }
-        restoreShare(null)
-    }
 
     fun open() {
-        val current = connections.state.value.assistant
-        if (!current.available || mutable.value.open) return
-        revision = current.revision
-        mutable.value = EchoState(open = true, googleAvailable = activity.canLaunchGoogleEcho())
+        if (!mutable.value.open) mutable.value = EchoState(open = true)
     }
 
     fun dismiss() {
         resetWork()
-        revision = null
         mutable.value = EchoState()
-        endHandoff()
-    }
-
-    private fun endHandoff() {
-        shareExpiry?.cancel()
-        shareExpiry = null
-        activity.setEchoShareTarget(false)
-        scope.launch(start = CoroutineStart.UNDISPATCHED) { storage.endHandoff() }
     }
 
     private fun resetWork() {
+        generation++
         stop.set(true)
         work?.cancel()
         work = null
-        fingerprint = null
         visual.value = EchoVisual.Quiet
         abandonFocus()
     }
 
     fun interrupt() {
-        val phase = mutable.value.phase
-        if (phase == EchoPhase.Listening || phase == EchoPhase.Identifying) {
+        if (phaseIsBusy()) {
             resetWork()
-            if (isCurrent()) retry(R.string.echo_interrupted)
+            retry(R.string.echo_interrupted)
         }
     }
 
@@ -137,31 +100,32 @@ internal class EchoSession(
     suspend fun saveConsent() = storage.saveConsent()
 
     fun showHistory(open: Boolean) {
-        if (!isCurrent()) return
-        if (open && phaseIsBusy()) interrupt()
+        if (!mutable.value.open) return
+        if (open) interrupt()
         mutable.update { it.copy(historyOpen = open) }
         if (open) scope.launch {
+            val token = generation
             val tracks = storage.history()
-            if (isCurrent()) mutable.update { it.copy(history = tracks) }
+            if (current(token)) mutable.update { it.copy(history = tracks) }
+            for (track in tracks) {
+                if (!current(token) || !mutable.value.historyOpen) return@launch
+                if (isLocalRecording(track.id) || track.isCached) {
+                    val playable = available(listOf(track)).singleOrNull() ?: continue
+                    if (current(token)) mutable.update { state ->
+                        state.copy(history = state.history.map { if (it.id == track.id) playable else it })
+                    }
+                }
+            }
         }
     }
 
     fun listeningPermissionDenied(permanent: Boolean) {
-        if (isCurrent()) retry(if (permanent) R.string.echo_mic_settings else R.string.echo_mic_denied, allowImport = false)
+        if (mutable.value.open) retry(if (permanent) R.string.echo_mic_settings else R.string.echo_mic_denied)
     }
 
-    fun canBeginListening(): Boolean {
-        if (!isCurrent() || phaseIsBusy() || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return false
-        if (GeminiAssistant.isCoolingDown(connections.state.value.assistant)) {
-            retry(R.string.echo_quota)
-            return false
-        }
-        if (activity.getSystemService(ConnectivityManager::class.java)?.activeNetwork == null) {
-            retry(R.string.echo_network)
-            return false
-        }
-        return true
-    }
+    fun canBeginListening(): Boolean =
+        mutable.value.open && !mutable.value.historyOpen && !phaseIsBusy() &&
+            lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
 
     fun startListening() {
         if (!canBeginListening()) return
@@ -170,32 +134,62 @@ internal class EchoSession(
             return
         }
         if (!playback.pauseForEcho()) {
-            retry(R.string.echo_playback_busy, allowImport = false)
+            retry(R.string.echo_playback_busy)
             return
         }
         if (!requestFocus()) {
-            retry(R.string.echo_mic_unavailable, allowImport = false)
+            retry(R.string.echo_mic_unavailable)
             return
         }
-        val connection = connections.state.value.assistant
-        stop = AtomicBoolean(false)
-        val finish = stop
-        fingerprint = null
-        mutable.update { it.copy(phase = EchoPhase.Listening, notice = R.string.echo_listening, matches = emptyList(), importAvailable = false) }
-        work = scope.launch {
+        val token = ++generation
+        val finish = AtomicBoolean(false)
+        stop = finish
+        mutable.update { it.copy(phase = EchoPhase.Listening, notice = R.string.echo_listening, matches = emptyList(), progress = null) }
+        work = scope.launch { recognize(token, finish) }
+    }
+
+    private suspend fun recognize(token: Long, finish: AtomicBoolean) = coroutineScope {
+        val references = MutableStateFlow<List<EchoReference>>(emptyList())
+        val indexing = launch {
+            try {
+                index.prepare { references.value = it }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // An unavailable storage provider does not disable the sung-lyrics route.
+            }
+        }
+        val checkpoints = Channel<EchoFeatures>(Channel.CONFLATED)
+        var early = emptyList<MusicTrack>()
+        val matching = launch {
+            for (features in checkpoints) {
+                val result = findEchoMatches(features, references.value)
+                if (result.reliable) {
+                    val playable = available(result.tracks)
+                    if (playable.isNotEmpty() && current(token)) {
+                        early = playable
+                        finish.set(true)
+                        break
+                    }
+                }
+            }
+        }
+        try {
             val clip = try {
                 val paused = withTimeoutOrNull(1_200L) { playback.uiState.first { !it.isPlaying } }
                 if (paused == null) {
-                    if (isCurrent()) retry(R.string.echo_playback_busy, allowImport = false)
-                    return@launch
+                    if (current(token)) retry(R.string.echo_playback_busy)
+                    return@coroutineScope
                 }
                 coroutineScope {
                     val playbackWatch = launch {
                         playback.uiState.first { it.isPlaying }
-                        interrupt()
+                        if (current(token)) interrupt()
                     }
                     try {
-                        EchoRecorder.record(finish::get) { if (!finish.get()) visual.value = it }
+                        EchoRecorder.record(finish::get, onCheckpoint = { checkpoints.trySend(it) }) {
+                            if (!finish.get()) visual.value = it
+                        }
                     } finally {
                         playbackWatch.cancel()
                     }
@@ -203,186 +197,144 @@ internal class EchoSession(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                if (isCurrent()) retry(R.string.echo_mic_unavailable, allowImport = false)
-                return@launch
+                if (current(token)) retry(R.string.echo_mic_unavailable)
+                return@coroutineScope
             } finally {
-                if (stop === finish) {
+                if (current(token)) {
                     abandonFocus()
                     visual.value = EchoVisual.Quiet
                 }
+                checkpoints.close()
+                matching.cancel()
             }
-            if (!isCurrent()) return@launch
-            if (clip == null) {
-                retry(R.string.echo_audio_short)
-                return@launch
+
+            if (!current(token) || clip == null) {
+                clip?.pcm?.fill(0)
+                if (current(token)) retry(R.string.echo_audio_short)
+                return@coroutineScope
             }
-            fingerprint = clip.fingerprint
-            cache.get(connection.revision, clip.fingerprint)?.let { track ->
-                clip.wav.fill(0)
-                showResults(listOf(track), recommendGoogle = false)
-                return@launch
-            }
-            mutable.update { it.copy(phase = EchoPhase.Identifying, notice = R.string.echo_identifying) }
             try {
-                val candidates = try {
-                    EchoRecognition.candidates(connection, clip)
-                } finally {
-                    clip.wav.fill(0)
+                if (early.isNotEmpty()) {
+                    showResults(early, reliable = true)
+                    return@coroutineScope
                 }
-                if (!isCurrent()) return@launch
-                val matches = withTimeoutOrNull(18_000L) { EchoRecognition.resolve(candidates) }.orEmpty()
-                if (!isCurrent()) return@launch
-                if (matches.isEmpty()) retry(if (clip.noisy) R.string.echo_noise else R.string.echo_no_match)
-                else showResults(matches, recommendGoogle = clip.likelyMelody || matches.size > 1 ||
-                    candidates.any { it.uncertain })
+                if (references.value.isEmpty() && indexing.isActive) {
+                    notice(R.string.echo_indexing)
+                    withTimeoutOrNull(3_500L) { references.first { it.isNotEmpty() } }
+                }
+                notice(R.string.echo_identifying)
+                val snapshot = references.value
+                val local = findEchoMatches(clip.features, snapshot)
+                val localTracks = available(local.tracks)
+                if (!current(token)) return@coroutineScope
+                if (local.reliable && localTracks.isNotEmpty()) {
+                    showResults(localTracks, reliable = true)
+                    return@coroutineScope
+                }
+
+                val transcribing = AtomicBoolean(true)
+                val transcript = if (clip.speechCandidate) {
+                    withTimeoutOrNull(112_000L) {
+                        speech.transcribe(clip.pcm, AppLanguage.catalogTag) { percent ->
+                            scope.launch {
+                                if (transcribing.get() && current(token)) notice(R.string.echo_model_progress, percent)
+                            }
+                        }
+                    } ?: EchoTranscript.Network
+                } else EchoTranscript.Empty
+                transcribing.set(false)
+                if (!current(token)) return@coroutineScope
+                notice(R.string.echo_identifying)
+                val catalogue = if (transcript is EchoTranscript.Ready)
+                    withTimeoutOrNull(24_000L) { EchoRecognition.fromLyrics(transcript.words) } ?: EchoCatalogueResult.Failed
+                    else EchoCatalogueResult.Empty
+                if (!current(token)) return@coroutineScope
+                when {
+                    catalogue is EchoCatalogueResult.Found ->
+                        showResults(mergeEvidence(localTracks, catalogue.tracks), reliable = false)
+                    localTracks.isNotEmpty() -> showResults(localTracks, reliable = false)
+                    catalogue == EchoCatalogueResult.Failed -> retry(R.string.echo_catalogue)
+                    transcript == EchoTranscript.Network -> retry(R.string.echo_network)
+                    transcript == EchoTranscript.NeedsUnmetered -> retry(R.string.echo_model_wifi)
+                    clip.noisy -> retry(R.string.echo_noise)
+                    snapshot.isEmpty() -> retry(R.string.echo_index_empty)
+                    else -> retry(R.string.echo_no_match)
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (failure: AssistantApiException) {
-                if (failure.reason == AiFailure.KEY) {
-                    connections.noteAssistantFailure(connection, failure)
-                    if (isCurrent()) dismiss()
-                } else if (isCurrent()) {
-                    retry(when (failure.reason) {
-                        AiFailure.QUOTA -> R.string.echo_quota
-                        AiFailure.MODEL, AiFailure.REGION -> R.string.echo_model
-                        AiFailure.RESPONSE -> R.string.echo_no_match
-                        else -> R.string.echo_network
-                    })
-                }
-            } catch (_: IOException) {
-                if (isCurrent()) retry(R.string.echo_network)
+            } catch (_: Exception) {
+                if (current(token)) retry(R.string.echo_catalogue)
+            } finally {
+                clip.pcm.fill(0)
             }
+        } finally {
+            indexing.cancel()
         }
+    }
+
+    private suspend fun available(tracks: List<MusicTrack>): List<MusicTrack> = tracks.mapNotNull {
+        try {
+            index.playable(it, requireOffline = true)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun mergeEvidence(local: List<MusicTrack>, lyrics: List<MusicTrack>): List<MusicTrack> {
+        val agreed = local.filter { file ->
+            lyrics.any { RecordingIdentity.same(file, it, requireAlbum = true) }
+        }
+        return uniqueEchoTracks(agreed + lyrics + local).take(4)
     }
 
     fun finishListening() {
-        if (isCurrent() && mutable.value.phase == EchoPhase.Listening) stop.set(true)
-    }
-
-    fun launchGoogle() {
-        if (!isCurrent() || phaseIsBusy() || !mutable.value.importAvailable || work?.isActive == true) return
-        if (!activity.canLaunchGoogleEcho()) {
-            retry(R.string.echo_google_unavailable)
-            return
-        }
-        if (!playback.pauseForEcho()) {
-            retry(R.string.echo_playback_busy)
-            return
-        }
-        work = scope.launch {
-            try {
-                storage.beginHandoff(requireNotNull(revision))
-                if (!isCurrent() || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
-                    storage.endHandoff()
-                    return@launch
-                }
-                activity.setEchoShareTarget(true)
-                shareExpiry?.cancel()
-                shareExpiry = scope.launch {
-                    delay(600_000)
-                    activity.setEchoShareTarget(false)
-                    storage.endHandoff()
-                }
-                mutable.update { it.copy(phase = EchoPhase.Google, notice = R.string.echo_google_return, importAvailable = true) }
-                activity.startActivity(googleEchoIntent())
-            } catch (_: ActivityNotFoundException) {
-                endHandoff()
-                retry(R.string.echo_google_unavailable)
-            } catch (_: SecurityException) {
-                endHandoff()
-                retry(R.string.echo_google_unavailable)
-            } catch (_: IOException) {
-                retry(R.string.echo_google_unavailable)
-            }
-        }
-    }
-
-    fun restoreShare(text: String?) {
-        scope.launch {
-            try {
-                if (!storage.hasHandoff()) {
-                    activity.setEchoShareTarget(false)
-                    return@launch
-                }
-                if (text != null && parseEchoImport(text) == null) return@launch
-                connections.load()
-                lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.RESUMED) }
-                val current = connections.state.value.assistant
-                if (!current.available) {
-                    endHandoff()
-                    return@launch
-                }
-                if (!storage.waitingForShare(current.revision, consume = text != null)) return@launch
-                if (text != null) activity.setEchoShareTarget(false)
-                if (!mutable.value.open) {
-                    open()
-                    mutable.update { it.copy(phase = EchoPhase.Google, notice = R.string.echo_google_return, importAvailable = true) }
-                }
-                if (text != null && !phaseIsBusy()) importResult(text)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                // The account store can be locked during activity restoration.
-            }
-        }
-    }
-
-    fun importResult(text: String) {
-        if (!isCurrent() || phaseIsBusy() || !mutable.value.importAvailable) return
-        val query = parseEchoImport(text)
-        if (query == null) {
-            retry(R.string.echo_paste_hint)
-            return
-        }
-        resetWork()
-        mutable.update { it.copy(phase = EchoPhase.Identifying, notice = R.string.echo_identifying, matches = emptyList()) }
-        work = scope.launch {
-            try {
-                val matches = withTimeoutOrNull(15_000L) { EchoRecognition.import(query) }.orEmpty()
-                if (!isCurrent()) return@launch
-                if (matches.isEmpty()) retry(R.string.echo_no_match)
-                else {
-                    endHandoff()
-                    showResults(matches, recommendGoogle = false)
-                }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                if (isCurrent()) retry(R.string.echo_network)
-            }
-        }
+        if (mutable.value.phase == EchoPhase.Listening) stop.set(true)
     }
 
     fun confirm(track: MusicTrack, action: (MusicTrack) -> Unit) {
-        if (!isCurrent() || track !in (if (mutable.value.historyOpen) mutable.value.history else mutable.value.matches)) return
-        fingerprint?.takeUnless { mutable.value.historyOpen }?.let { cache.put(requireNotNull(revision), it, track) }
+        val current = mutable.value
+        if (!current.open || track !in (if (current.historyOpen) current.history else current.matches)) return
+        val token = generation
         scope.launch {
-            try {
-                val history = storage.confirm(track)
-                if (isCurrent()) mutable.update { it.copy(history = history) }
+            val playable = try {
+                index.playable(track, requireOffline = track.isCached)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (_: IOException) {
-                if (isCurrent()) mutable.update { it.copy(notice = R.string.echo_history_save_failed) }
+                null
             }
+            if (!current(token)) return@launch
+            if (playable == null) {
+                retry(R.string.echo_track_unavailable)
+                return@launch
+            }
+            try {
+                val history = storage.confirm(playable)
+                if (current(token)) mutable.update { it.copy(history = history) }
+            } catch (_: IOException) {
+                if (current(token)) mutable.update { it.copy(notice = R.string.echo_history_save_failed) }
+            }
+            if (current(token)) action(playable)
         }
-        action(track)
     }
 
-    private fun showResults(matches: List<MusicTrack>, recommendGoogle: Boolean) {
-        mutable.update { it.copy(phase = EchoPhase.Results, matches = matches, notice = if (recommendGoogle)
-            R.string.echo_uncertain else R.string.echo_possible_matches, importAvailable = recommendGoogle) }
+    private fun notice(@StringRes message: Int, progress: Int? = null) {
+        mutable.update { it.copy(phase = EchoPhase.Identifying, notice = message, progress = progress) }
     }
 
-    private fun retry(@StringRes notice: Int, allowImport: Boolean = true) {
-        mutable.update { it.copy(phase = EchoPhase.TryAgain, notice = notice, matches = emptyList(), importAvailable = allowImport) }
+    private fun showResults(matches: List<MusicTrack>, reliable: Boolean) {
+        mutable.update { it.copy(phase = EchoPhase.Results, matches = matches, progress = null,
+            notice = if (reliable) R.string.echo_match else R.string.echo_possible_matches) }
     }
 
-    private fun phaseIsBusy() = when (mutable.value.phase) {
-        EchoPhase.Listening, EchoPhase.Identifying -> true
-        else -> false
+    private fun retry(@StringRes notice: Int) {
+        mutable.update { it.copy(phase = EchoPhase.TryAgain, notice = notice, matches = emptyList(), progress = null) }
     }
-    private fun isCurrent() = mutable.value.open && connections.state.value.assistant.let {
-        it.available && it.revision == revision
-    }
+
+    private fun phaseIsBusy() = mutable.value.phase.let { it == EchoPhase.Listening || it == EchoPhase.Identifying }
+    private fun current(token: Long) = mutable.value.open && generation == token
 
     private fun requestFocus(): Boolean {
         if (audio == null) return false

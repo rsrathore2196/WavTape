@@ -1,6 +1,5 @@
 package com.example.assistant
 
-import android.util.Base64
 import com.example.connections.AssistantConnection
 import com.example.connections.ConnectionStore
 import com.example.data.model.MusicTrack
@@ -54,9 +53,9 @@ internal object GeminiAssistant {
 
     suspend fun structured(
         connection: AssistantConnection, instruction: String, input: JSONObject, schema: JSONObject,
-        task: GeminiTask = GeminiTask.RECOMMENDATION, wav: ByteArray? = null
+        task: GeminiTask = GeminiTask.RECOMMENDATION
     ): JSONObject {
-        val result = client.structured(connection, instruction, input, schema, task, wav)
+        val result = client.structured(connection, instruction, input, schema, task)
         currentCoroutineContext().ensureActive()
         recordModel(connection.revision, result.model)
         return result.output
@@ -80,14 +79,10 @@ internal class GeminiClient(
 
     suspend fun structured(
         connection: AssistantConnection, instruction: String, input: JSONObject, schema: JSONObject,
-        task: GeminiTask, wav: ByteArray? = null
+        task: GeminiTask
     ): GeminiResult {
         check(connection.available)
-        val payload = geminiPayload(instruction, input, schema).apply {
-            if (wav != null) {
-                getJSONArray("contents").getJSONObject(0).getJSONArray("parts").put(geminiWavePart(wav))
-            }
-        }
+        val payload = geminiPayload(instruction, input, schema)
         val required = schema.optJSONArray("required")
         return generate(connection.key, payload, task) { output ->
             required == null || (0 until required.length()).all { index -> !output.isNull(required.getString(index)) }
@@ -217,12 +212,6 @@ private fun geminiPayload(instruction: String, input: JSONObject, schema: JSONOb
     // The model default leaves room for both thinking and the final JSON.
     .put("generationConfig", JSONObject().put("responseFormat", JSONObject().put("text",
         JSONObject().put("mimeType", "APPLICATION_JSON").put("schema", schema))))
-
-internal fun geminiWavePart(wav: ByteArray): JSONObject {
-    require(wav.size in 44..640_044)
-    return JSONObject().put("inlineData", JSONObject().put("mimeType", "audio/wav")
-        .put("data", Base64.encodeToString(wav, Base64.NO_WRAP)))
-}
 
 internal fun keyVerificationPayload(): JSONObject = geminiPayload(
     """Return the JSON object {"ok":true}.""", JSONObject(),

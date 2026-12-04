@@ -180,6 +180,8 @@ android {
     jniLibs {
       // Compress bundled native libraries to keep universal APKs smaller.
       useLegacyPackaging = true
+      // JNA ships archives for obsolete ABIs that WavTape does not target.
+      excludes += listOf("lib/armeabi/libjnidispatch.so", "lib/mips/libjnidispatch.so", "lib/mips64/libjnidispatch.so")
     }
   }
   dependenciesInfo {
@@ -262,6 +264,7 @@ dependencies {
   implementation("androidx.profileinstaller:profileinstaller:1.4.0")
   implementation("androidx.emoji2:emoji2:1.3.0") // Explicit API for deferred initialization (already present at runtime).
   implementation(libs.okhttp)
+  implementation("com.alphacephei:vosk-android:0.3.75")
   implementation(libs.innertubex)
   implementation(libs.ktor.client.okhttp)
   implementation(libs.ktor.client.content.negotiation)

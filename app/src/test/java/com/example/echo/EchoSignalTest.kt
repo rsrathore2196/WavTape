@@ -2,8 +2,6 @@ package com.example.echo
 
 import org.junit.Assert.*
 import org.junit.Test
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.sin
@@ -27,35 +25,12 @@ class EchoSignalTest {
         assertTrue(silence.bands.all { it == 0f } && silence.wave.all { it == 0f })
     }
 
-    @Test fun clippingAndSteadyPulseAreDetectedWithoutAFabricatedSilenceTempo() {
+    @Test fun clippingSettlesWhenTheMicrophoneGoesSilent() {
         val signal = EchoSignal()
-        assertTrue(signal.analyze(ShortArray(1024) { if (it % 20 < 10) 32767 else -32768 }).clipped)
-        val rhythm = EchoRhythm()
-        repeat(80) { step ->
-            val tone = EchoVisual(.68f, FloatArray(ECHO_BANDS), if (step < 32) 200f else 300f, FloatArray(ECHO_WAVE_POINTS))
-            rhythm.observe(if (step % 8 == 0) tone else tone.copy(level = .03f))
-        }
-        assertEquals(117, rhythm.pulseBpm())
-        assertEquals(1, rhythm.melodyChanges)
-        assertNull(EchoRhythm().pulseBpm())
-    }
-
-    @Test fun waveHasAStandardMonoPcmHeaderAndHeadroom() {
-        val output = ByteBuffer.wrap(echoWave(tone(440.0, 32_000), 1024)).order(ByteOrder.LITTLE_ENDIAN)
-        assertEquals(0x46464952, output.int)
-        assertEquals(36 + 2048, output.int)
-        assertEquals(0x45564157, output.int)
-        assertEquals(0x20746d66, output.int)
-        assertEquals(16, output.int)
-        assertEquals(1, output.short.toInt())
-        assertEquals(1, output.short.toInt())
-        assertEquals(ECHO_RATE, output.int)
-        assertEquals(2 * ECHO_RATE, output.int)
-        assertEquals(2, output.short.toInt())
-        assertEquals(16, output.short.toInt())
-        assertEquals(0x61746164, output.int)
-        assertEquals(2048, output.int)
-        assertTrue((0 until 1024).map { abs(output.short.toInt()) }.max() in 27_950..28_002)
-        assertFalse(output.hasRemaining())
+        val peaks = IntArray(ECHO_PEAK_BANDS)
+        assertTrue(signal.analyze(ShortArray(ECHO_FRAME) { if (it % 20 < 10) 32767 else -32768 }, peaks).clipped)
+        assertTrue(peaks.any { it != 0 })
+        assertFalse(signal.analyze(ShortArray(ECHO_FRAME), peaks).usable)
+        assertTrue(peaks.all { it == 0 })
     }
 }

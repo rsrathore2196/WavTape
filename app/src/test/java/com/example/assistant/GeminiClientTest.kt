@@ -1,9 +1,7 @@
 package com.example.assistant
 
 import android.app.Application
-import android.util.Base64
 import com.example.connections.AssistantConnection
-import com.example.echo.echoWave
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
@@ -41,7 +39,7 @@ class GeminiClientTest {
     @Test fun generateContentUsesTaskThinkingAndStructuredOutputForEveryModel() = runBlocking {
         assertEquals(listOf(primary, secondary, finalModel), GEMINI_MODELS)
         for (task in listOf(GeminiTask.RECOMMENDATION, GeminiTask.QUICK_RECOMMENDATION, GeminiTask.ADAPTIVE_SOUND,
-            GeminiTask.LYRICS, GeminiTask.PULSE, GeminiTask.ECHO)) {
+            GeminiTask.LYRICS, GeminiTask.PULSE)) {
             val fixture = Fixture { model ->
                 if (model == finalModel) answer("""{"value":"verified"}""", "gemini-3.5-flash-lite-001")
                 else Reply(404)
@@ -54,7 +52,7 @@ class GeminiClientTest {
                 val json = request.payload()
                 val config = json.getJSONObject("generationConfig")
                 val thinking = config.getJSONObject("thinkingConfig")
-                val expected = if (task == GeminiTask.PULSE || task == GeminiTask.ECHO) "MEDIUM" else "LOW"
+                val expected = if (task == GeminiTask.PULSE) "MEDIUM" else "LOW"
                 assertEquals(expected, thinking.getString("thinkingLevel"))
                 assertFalse(thinking.getBoolean("includeThoughts"))
                 assertEquals(setOf("thinkingLevel", "includeThoughts"), thinking.keys().asSequence().toSet())
@@ -95,21 +93,6 @@ class GeminiClientTest {
         val neverCalled = Fixture { error("Malformed keys must be rejected before HTTP") }
         assertEquals(AiFailure.KEY, failure { neverCalled.client.validate("a key with a space") }.reason)
         assertTrue(neverCalled.requests.isEmpty())
-    }
-
-    @Test fun echoSendsTheOriginalWavAndSkipsReasoningPartsInTheResponse() = runBlocking {
-        val samples = ShortArray(1_024) { (it * 4).toShort() }
-        val wav = echoWave(samples, samples.size)
-        val parts = JSONArray().put(JSONObject().put("thought", true).put("text", "Internal reasoning"))
-            .put(JSONObject().put("text", """{"value":""")).put(JSONObject().put("text", """"heard"}"""))
-        val fixture = Fixture { Reply(200, envelope(parts, "STOP").toString()) }
-        val result = fixture.client.structured(connection, "Recognize music", JSONObject(), schema, GeminiTask.ECHO, wav)
-        assertEquals("heard", result.output.getString("value"))
-        assertEquals(primary, result.model)
-        val content = fixture.requests.single().payload().getJSONArray("contents").getJSONObject(0)
-        val audio = content.getJSONArray("parts").getJSONObject(1).getJSONObject("inlineData")
-        assertEquals("audio/wav", audio.getString("mimeType"))
-        assertArrayEquals(wav, Base64.decode(audio.getString("data"), Base64.NO_WRAP))
     }
 
     @Test fun lyricsKeepIndexedRowsAndLanguageThroughTheRestClient() = runBlocking {
@@ -243,7 +226,7 @@ class GeminiClientTest {
                 override fun enqueue(responseCallback: Callback) = Unit
             }
         })
-        val result = failure { client.structured(connection, "Recognize", JSONObject(), schema, GeminiTask.ECHO) }
+        val result = failure { client.structured(connection, "Summarize", JSONObject(), schema, GeminiTask.PULSE) }
         assertEquals(AiFailure.NETWORK, result.reason)
         assertTrue(attempts.single().isCanceled())
     }

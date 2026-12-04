@@ -2,8 +2,8 @@ package com.example.echo
 
 import android.content.Context
 import android.util.AtomicFile
-import android.util.LruCache
 import com.example.data.model.MusicTrack
+import com.example.data.model.isLocalRecording
 import com.example.performance.AppDispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -19,10 +19,9 @@ internal fun echoHistoryAfter(history: List<MusicTrack>, track: MusicTrack): Lis
     (listOf(track) + history.filterNot { echoSameTrack(it, track) }).take(3)
 
 /** Private local files are deliberately outside Android backup and the exported library backup. */
-internal class EchoStorage(context: Context, private val now: () -> Long = System::currentTimeMillis) {
+internal class EchoStorage(context: Context) {
     private val directory = context.noBackupFilesDir
     private val history = AtomicFile(File(directory, "echo-history.json"))
-    private val handoff = AtomicFile(File(directory, "echo-handoff"))
     private val consent = AtomicFile(File(directory, "echo-consent"))
 
     suspend fun history(): List<MusicTrack> = access { readHistory() }
@@ -34,25 +33,8 @@ internal class EchoStorage(context: Context, private val now: () -> Long = Syste
         tracks
     }
 
-    suspend fun hasConsent(): Boolean = access { read(consent, 16) == "1" }
-    suspend fun saveConsent() = access { write(consent, "1") }
-
-    suspend fun hasHandoff(): Boolean = access { readHandoff() != null }
-
-    suspend fun waitingForShare(revision: String, consume: Boolean = false): Boolean = access {
-        if (readHandoff() != revision) return@access false
-        if (consume) handoff.delete()
-        true
-    }
-
-    suspend fun beginHandoff(revision: String) = access { write(handoff, "${now()}/$revision") }
-    suspend fun endHandoff() = access { handoff.delete() }
-
-    private fun readHandoff(): String? {
-        val saved = read(handoff, 100) ?: return null
-        val started = saved.substringBefore('/').toLongOrNull() ?: return null
-        return saved.substringAfter('/', "").takeIf { it.isNotBlank() && now() - started in 0..600_000L }
-    }
+    suspend fun hasConsent(): Boolean = access { read(consent, 16) == "2" }
+    suspend fun saveConsent() = access { write(consent, "2") }
 
     private fun readHistory(): List<MusicTrack> {
         val saved = read(history, 16 * 1024) ?: return emptyList()
@@ -61,11 +43,12 @@ internal class EchoStorage(context: Context, private val now: () -> Long = Syste
             val row = rows.optJSONObject(index) ?: return@mapNotNull null
             val id = row.optString("id")
             val name = row.optString("title")
-            if (name.isBlank() || !(id.startsWith("yt_") || id.startsWith("online_"))) return@mapNotNull null
+            if (name.isBlank() || !(isLocalRecording(id) || id.startsWith("yt_") || id.startsWith("online_")))
+                return@mapNotNull null
             val credits = row.optJSONArray("credits")
             MusicTrack(id, name, row.optString("artist"), row.optString("album"), row.optLong("duration"),
                 imageUrl(row.optString("art")), audioUrl = "", bitrateKbps = 0, qualityBadge = "",
-                source = row.optString("source"), isrc = row.optString("isrc"),
+                isCached = row.optBoolean("offline"), source = row.optString("source"), isrc = row.optString("isrc"),
                 originalProviderTitle = name, primaryArtists = if (credits == null) emptyList() else
                     (0 until minOf(8, credits.length())).map { credits.optString(it) }.filter(String::isNotBlank))
         }
@@ -74,7 +57,7 @@ internal class EchoStorage(context: Context, private val now: () -> Long = Syste
     private fun trackJson(track: MusicTrack) = JSONObject()
         .put("id", track.id.take(100)).put("title", track.fullTitle.take(250)).put("artist", track.artist.take(200))
         .put("album", track.album.take(200)).put("duration", track.durationMs).put("art", imageUrl(track.coverUrl))
-        .put("source", track.source.take(45)).put("isrc", track.isrc.take(20))
+        .put("offline", track.isCached).put("source", track.source.take(45)).put("isrc", track.isrc.take(20))
         .put("credits", JSONArray(track.primaryArtists.take(8).map { it.take(100) }))
 
     private fun imageUrl(raw: String): String {
@@ -108,12 +91,4 @@ internal class EchoStorage(context: Context, private val now: () -> Long = Syste
     }
 
     private companion object { val lock = Mutex() }
-}
-
-/** Keep confirmed exact repeat clips in the process cache. No raw audio or fingerprints go to disk. */
-internal class EchoMatchCache {
-    private val matches = LruCache<String, MusicTrack>(12)
-    fun get(revision: String, fingerprint: String): MusicTrack? = matches.get("$revision/$fingerprint")
-    fun put(revision: String, fingerprint: String, track: MusicTrack) = matches.put("$revision/$fingerprint", track)
-    fun clear() = matches.evictAll()
 }

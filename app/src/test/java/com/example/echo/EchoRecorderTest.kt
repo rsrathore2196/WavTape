@@ -44,8 +44,8 @@ class EchoRecorderTest {
             }
         }
         assertNotNull(audio)
-        assertTrue(audio!!.likelyMelody)
-        assertTrue(audio.wav.size > ECHO_RATE * 6)
+        assertFalse(audio!!.speechCandidate)
+        assertTrue(audio.pcm.size >= ECHO_RATE * 3)
         assertEquals(AudioRecord.STATE_UNINITIALIZED, recorder.state)
     }
 

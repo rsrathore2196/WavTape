@@ -1,0 +1,17 @@
+# WavTape Echo
+
+Open **Echo** from Home. After consent and microphone access, it starts listening automatically. Close it or leave WavTape to stop capture. Musical passages, singing, humming and whistling use the same microphone session.
+
+Echo compares the recording's spectral landmarks against an on-device index, then tries matching pitch intervals and relative rhythm. It considers the strength and lead of the available evidence and can stop early for a clear match. Echo uses the original local or downloaded track when it matches that file. A sung-lyrics result must match the lyrics of a playable catalogue recording before it appears. Multiple compatible recordings can still share one melody or set of lyrics.
+
+## Coverage
+
+The offline index builds while Echo is open and is reused across app launches. It prioritizes up to 48 recent completed progressive downloads and fills the remainder of its 96-track window with recently modified local files. Echo indexes up to 96 seconds from the start of each file that Android can decode. The file still needs to be accessible to play it. An unindexed passage or recording can produce no match.
+
+On-device lyrics transcription supports Hindi and Indian English, selected by WavTape's language. It is a fallback for clips that might contain words. The first such attempt can download a 38–45 MB speech model over an unmetered connection. WavTape pins the model version, byte length, and SHA-256 digest, verifies the archive, and installs it in private storage. Punjabi and other languages can use acoustic and melody matching against the local index. Lyrics lookup requires a network connection and compatible catalogue coverage. [Available speech models](https://alphacephei.com/vosk/models)
+
+## Reference implementations and permissions
+
+- Audile informed progressive recognition and the separation of capture, acoustic fingerprints, and matching. Its private Shazam endpoint impersonates a first-party client. Apple's supported Android SDK requires a developer token. AudD and ACRCloud require service credentials. WavTape has no integration with those recognition services. The acoustic engine matches against authorized audio on the device. [Audile source](https://github.com/AudileTeam/Audile/tree/1cee8dd/core/recognition) · [Apple ShazamKit for Android](https://developer.apple.com/shazamkit/android/)
+- Music Fetch informed pitch-contour matching and validating transcribed lyrics against actual recordings. Its released melody index includes contours derived from copyrighted compositions, previews, and recordings. The source-code licence does not establish independent permission for that corpus. WavTape builds its own private index and ships no part of that dataset. [Music Fetch matcher](https://github.com/x1f4r/music-fetch/tree/3300314/core/crates/mfcore/src/melody) · [Dataset sources and licensing](https://github.com/x1f4r/music-fetch/tree/3300314/tools/melody-index#etiquette-and-licences)
+- Echo uses Vosk Android 0.3.75 and JNA 5.18.1 under Apache-2.0. Vosk's Hindi and Indian English model listings identify both packs as Apache-2.0. The APK includes native dependency notices in `assets/licenses/echo`. Test recordings include Kevin MacLeod's “Sneaky Snitch”, a historic vocal performance, and human whistling and humming. Their licences and attribution are in the test resources. [Vosk source](https://github.com/alphacep/vosk-api) · [JNA source](https://github.com/java-native-access/jna/tree/5.18.1) · [Privacy Policy](privacy-policy.md)

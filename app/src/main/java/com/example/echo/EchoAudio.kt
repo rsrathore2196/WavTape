@@ -13,9 +13,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.IOException
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
-import java.security.MessageDigest
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -28,9 +25,8 @@ import kotlin.math.sqrt
 internal const val ECHO_RATE = 16_000
 internal const val ECHO_BANDS = 32
 internal const val ECHO_WAVE_POINTS = 43
-private const val WINDOW = 1024
-private const val MIN_CAPTURE = 10
-private const val MAX_CAPTURE = 20
+private const val WINDOW = ECHO_FRAME
+private const val MAX_CAPTURE = 16
 
 internal data class EchoVisual(val level: Float, val bands: FloatArray, val pitch: Float, val wave: FloatArray) {
     companion object {
@@ -39,12 +35,10 @@ internal data class EchoVisual(val level: Float, val bands: FloatArray, val pitc
 }
 
 internal data class EchoAudio(
-    val wav: ByteArray,
-    val fingerprint: String,
-    val likelyMelody: Boolean,
+    val pcm: ShortArray,
+    val features: EchoFeatures,
     val noisy: Boolean,
-    val melodyChanges: Int,
-    val pulseBpm: Int?
+    val speechCandidate: Boolean
 )
 
 /** The mutex also covers teardown when a new activity replaces an old capture. */
@@ -52,7 +46,11 @@ internal object EchoRecorder {
     private val microphone = Mutex()
 
     @SuppressLint("MissingPermission") // The foreground entry point checks RECORD_AUDIO before acquiring the microphone.
-    suspend fun record(stop: () -> Boolean, onVisual: (EchoVisual) -> Unit): EchoAudio? = microphone.withLock {
+    suspend fun record(
+        stop: () -> Boolean,
+        onCheckpoint: (EchoFeatures) -> Unit = {},
+        onVisual: (EchoVisual) -> Unit
+    ): EchoAudio? = microphone.withLock {
         withContext(AppDispatchers.Io) {
             val minBytes = AudioRecord.getMinBufferSize(ECHO_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
             if (minBytes <= 0) throw IOException("Microphone format unavailable")
@@ -74,61 +72,71 @@ internal object EchoRecorder {
             val samples = ShortArray(ECHO_RATE * MAX_CAPTURE)
             val frame = ShortArray(WINDOW)
             val analyzer = EchoSignal()
-            val rhythm = EchoRhythm()
+            val builder = EchoFeatureBuilder()
+            val peaks = IntArray(ECHO_PEAK_BANDS)
             var count = 0
             var usable = 0
             var pitched = 0
             var overloaded = 0
             var noisy = 0
+            var nextCheckpoint = ECHO_RATE * 4
             try {
-                record.startRecording()
-                if (record.recordingState != AudioRecord.RECORDSTATE_RECORDING) throw IOException("Recording did not start")
-                val endTime = SystemClock.elapsedRealtime() + MAX_CAPTURE * 1_000L
-                var buffered = 0
-                var emptyReads = 0
-                while (count < samples.size && !stop() && SystemClock.elapsedRealtime() < endTime) {
-                    currentCoroutineContext().ensureActive()
-                    val read = record.read(frame, buffered, minOf(frame.size - buffered, samples.size - count),
-                        AudioRecord.READ_NON_BLOCKING)
-                    if (read < 0) throw IOException("Recording interrupted")
-                    if (read == 0) {
-                        if (++emptyReads >= 200) throw IOException("Microphone stopped delivering data")
-                        delay(8)
-                        continue
-                    }
-                    emptyReads = 0
-                    frame.copyInto(samples, count, buffered, buffered + read)
-                    count += read
-                    buffered += read
-                    if (buffered != frame.size) continue
-                    buffered = 0
-                    val result = analyzer.analyze(frame)
-                    onVisual(result.visual)
-                    rhythm.observe(result.visual)
-                    if (result.clipped) overloaded++
-                    if (result.noisy) noisy++
-                    if (result.usable) {
-                        usable += WINDOW
-                        if (result.visual.pitch > 0) pitched += WINDOW
-                    }
-                    val seconds = count / ECHO_RATE
-                    // Slow/quiet performances get the rest of the window automatically.
-                    if (seconds >= MIN_CAPTURE && usable >= ECHO_RATE * 7) break
-                    if (seconds >= 8 && usable < ECHO_RATE / 3) break
-                }
-            } finally {
                 try {
-                    if (record.recordingState == AudioRecord.RECORDSTATE_RECORDING) record.stop()
+                    record.startRecording()
+                    if (record.recordingState != AudioRecord.RECORDSTATE_RECORDING) throw IOException("Recording did not start")
+                    val endTime = SystemClock.elapsedRealtime() + MAX_CAPTURE * 1_000L
+                    var buffered = 0
+                    var emptyReads = 0
+                    while (count < samples.size && !stop() && SystemClock.elapsedRealtime() < endTime) {
+                        currentCoroutineContext().ensureActive()
+                        val read = record.read(frame, buffered, minOf(frame.size - buffered, samples.size - count),
+                            AudioRecord.READ_NON_BLOCKING)
+                        if (read < 0) throw IOException("Recording interrupted")
+                        if (read == 0) {
+                            if (++emptyReads >= 200) throw IOException("Microphone stopped delivering data")
+                            delay(8)
+                            continue
+                        }
+                        emptyReads = 0
+                        frame.copyInto(samples, count, buffered, buffered + read)
+                        count += read
+                        buffered += read
+                        if (buffered != frame.size) continue
+                        buffered = 0
+                        val result = analyzer.analyze(frame, peaks)
+                        builder.append(peaks, result.visual.pitch)
+                        onVisual(result.visual)
+                        if (result.clipped) overloaded++
+                        if (result.noisy) noisy++
+                        if (result.usable) {
+                            usable += WINDOW
+                            if (result.visual.pitch > 0) pitched += WINDOW
+                        }
+                        val seconds = count / ECHO_RATE
+                        if (count >= nextCheckpoint) {
+                            if (usable >= ECHO_RATE * 2) onCheckpoint(builder.snapshot())
+                            nextCheckpoint += ECHO_RATE * 4
+                        }
+                        if (seconds >= 8 && usable < ECHO_RATE / 3) break
+                    }
                 } finally {
-                    record.release()
+                    try {
+                        if (record.recordingState == AudioRecord.RECORDSTATE_RECORDING) record.stop()
+                    } finally {
+                        record.release()
+                    }
                 }
+                currentCoroutineContext().ensureActive()
+                if (usable < ECHO_RATE * 2 || count < ECHO_RATE * 3) return@withContext null
+                val singleTone = analyzer.singleToneFrames
+                val overloadedOrNoisy = overloaded + noisy > count / WINDOW / 3
+                val speechCandidate = !overloadedOrNoisy &&
+                    (singleTone < usable / WINDOW * .62 || pitched < usable * .85)
+                EchoAudio(samples.copyOf(count), builder.snapshot(), overloadedOrNoisy, speechCandidate)
+            } finally {
+                samples.fill(0)
+                frame.fill(0)
             }
-            currentCoroutineContext().ensureActive()
-            if (usable < ECHO_RATE * 2 || count < ECHO_RATE * 3) return@withContext null
-            val wav = echoWave(samples, count)
-            val digest = MessageDigest.getInstance("SHA-256").digest(wav).joinToString("") { "%02x".format(it) }
-            EchoAudio(wav, digest, pitched > usable * .68 && analyzer.singleToneFrames > 6,
-                overloaded + noisy > count / WINDOW / 3, rhythm.melodyChanges, rhythm.pulseBpm())
         }
     }
 }
@@ -154,7 +162,7 @@ internal class EchoSignal {
     var singleToneFrames = 0
         private set
 
-    fun analyze(pcm: ShortArray): EchoFrame {
+    fun analyze(pcm: ShortArray, peaks: IntArray? = null, render: Boolean = true): EchoFrame {
         require(pcm.size == WINDOW)
         var power = 0.0
         var previous = pcm[0] / 32768.0
@@ -169,7 +177,10 @@ internal class EchoSignal {
             if (abs(pcm[i].toInt()) >= 32_500) clipped++
         }
         val rms = sqrt(power / WINDOW)
-        if (rms < .006) return EchoFrame(EchoVisual.Quiet, false, false, false)
+        if (rms < .006) {
+            peaks?.fill(0)
+            return EchoFrame(EchoVisual.Quiet, false, false, false)
+        }
 
         for (i in pcm.indices) {
             val index = Integer.reverse(i) ushr 22
@@ -177,6 +188,9 @@ internal class EchoSignal {
             imaginary[index] = 0.0
         }
         fft()
+        peaks?.let(::landmarks)
+        val pitch = detectPitch()
+        if (!render) return EchoFrame(EchoVisual.Quiet.copy(pitch = pitch), true, false, false)
         val bands = FloatArray(ECHO_BANDS)
         var peak = 0.0
         var total = 0.0
@@ -194,7 +208,6 @@ internal class EchoSignal {
             if (start >= WINDOW / 4) upper += energy
             bands[i] = (ln1p(12 * sqrt(energy / (end - start)) / (WINDOW / 4)) / 1.65).toFloat().coerceIn(0f, 1f)
         }
-        val pitch = detectPitch()
         if (pitch > 0f && peak > total * .43) singleToneFrames++
         val wave = FloatArray(ECHO_WAVE_POINTS) { point ->
             (signal[point * (WINDOW / ECHO_WAVE_POINTS)] / maxOf(.07, rms * 2.5)).toFloat().coerceIn(-1f, 1f)
@@ -202,6 +215,25 @@ internal class EchoSignal {
         return EchoFrame(EchoVisual((sqrt(rms * 2.5) - .08).toFloat().coerceIn(0f, 1f), bands, pitch, wave),
             true, clipped > WINDOW / 40, upper > total * .48 && pitch == 0f)
     }
+
+    private fun landmarks(peaks: IntArray) {
+        var maximum = 0.0
+        for (bin in 5..350) maximum = maxOf(maximum, powerAt(bin))
+        for (band in peaks.indices) {
+            var frequency = 0
+            var threshold = maximum * .014
+            for (bin in PEAK_EDGES[band] until PEAK_EDGES[band + 1]) {
+                val power = powerAt(bin)
+                if (power > threshold && power >= powerAt(bin - 1) && power >= powerAt(bin + 1)) {
+                    frequency = bin
+                    threshold = power
+                }
+            }
+            peaks[band] = if (frequency == 0) 0 else frequency / 2 + 1
+        }
+    }
+
+    private fun powerAt(bin: Int) = real[bin] * real[bin] + imaginary[bin] * imaginary[bin]
 
     private fun fft() {
         var stride = 2
@@ -244,73 +276,4 @@ internal class EchoSignal {
     }
 }
 
-/** Coarse onsets and sustained pitch changes are hints, never a recognition result. */
-internal class EchoRhythm {
-    private val onsets = IntArray(60)
-    private var events = 0
-    private var frame = 0
-    private var envelope = 0f
-    private var note = 0f
-    private var changeFrames = 0
-    var melodyChanges = 0
-        private set
-
-    fun observe(visual: EchoVisual) {
-        frame++
-        val level = visual.level
-        if (events < onsets.size && level > .16f && level > envelope + .14f &&
-            (events == 0 || frame - onsets[events - 1] >= 4)) {
-            onsets[events++] = frame
-            envelope = level
-        } else envelope = envelope * .82f + level * .18f
-        val pitch = visual.pitch
-        if (pitch == 0f) {
-            changeFrames = 0
-            return
-        }
-        if (note == 0f) note = pitch
-        if (abs(pitch / note - 1f) > .07f) {
-            if (++changeFrames == 3) {
-                melodyChanges++
-                note = pitch
-                changeFrames = 0
-            }
-        } else changeFrames = 0
-    }
-
-    fun pulseBpm(): Int? {
-        if (events < 6) return null
-        val gaps = IntArray(events - 1) { onsets[it + 1] - onsets[it] }.sorted()
-        val median = gaps[gaps.size / 2]
-        if (gaps.count { abs(it - median) <= 1 } * 4 < gaps.size * 3) return null
-        return (60.0 * ECHO_RATE / WINDOW / median).roundToInt().takeIf { it in 50..220 }
-    }
-}
-
-internal fun echoWave(samples: ShortArray, count: Int): ByteArray {
-    val bytes = count * 2
-    val output = ByteBuffer.allocate(44 + bytes).order(ByteOrder.LITTLE_ENDIAN)
-    output.putInt(0x46464952).putInt(36 + bytes).putInt(0x45564157)
-        .putInt(0x20746d66).putInt(16).putShort(1).putShort(1)
-        .putInt(ECHO_RATE).putInt(ECHO_RATE * 2).putShort(2).putShort(16)
-        .putInt(0x61746164).putInt(bytes)
-    var previous = samples[0].toDouble()
-    var filtered = 0.0
-    var peak = 1.0
-    for (i in 0 until count) {
-        val value = samples[i].toDouble()
-        filtered = value - previous + .988 * filtered
-        previous = value
-        peak = maxOf(peak, abs(filtered))
-    }
-    val gain = (28_000 / peak).coerceAtMost(2.5)
-    previous = samples[0].toDouble()
-    filtered = 0.0
-    for (i in 0 until count) {
-        val value = samples[i].toDouble()
-        filtered = value - previous + .988 * filtered
-        previous = value
-        output.putShort((filtered * gain).roundToInt().toShort())
-    }
-    return output.array()
-}
+private val PEAK_EDGES = intArrayOf(5, 25, 67, 143, 351)

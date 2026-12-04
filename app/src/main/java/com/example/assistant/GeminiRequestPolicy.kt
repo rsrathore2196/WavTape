@@ -31,8 +31,7 @@ internal enum class GeminiTask(val thinking: GeminiThinking, val attemptMs: Long
     RECOMMENDATION(GeminiThinking.LOW, 16_000L, 34_000L),
     ADAPTIVE_SOUND(GeminiThinking.LOW, 12_000L, 25_000L),
     LYRICS(GeminiThinking.LOW, 24_000L, 48_000L),
-    PULSE(GeminiThinking.MEDIUM, 23_000L, 47_000L),
-    ECHO(GeminiThinking.MEDIUM, 30_000L, 62_000L)
+    PULSE(GeminiThinking.MEDIUM, 23_000L, 47_000L)
 }
 
 internal class GeminiCooldowns(private val now: () -> Long = SystemClock::elapsedRealtime) {

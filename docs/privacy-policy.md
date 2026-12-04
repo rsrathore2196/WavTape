@@ -16,9 +16,11 @@ When WavTape AI Adaptive Sound requests a Gemini strategy for a recognized publi
 
 ## WavTape Echo
 
-Echo requests microphone access when you choose to listen. With your permission, Echo captures up to 20 seconds of audio while the app is in the foreground. It can send that clip and basic signal measurements to the Gemini service configured in WavTape AI. The clip can contain nearby voices or other sounds picked up by the microphone. WavTape does not save recordings. Echo searches the music catalogue using proposed song titles and artist names and stores up to three confirmed tracks on your device outside Android backups and WavTape backup exports.
+Opening Echo prompts for consent and microphone permission on first use. Echo captures up to 16 seconds while its popup is open in the foreground. Audio and acoustic features from that capture stay on the device. The capture can include nearby voices, and WavTape keeps it only in memory while identifying the track.
 
-If you choose Google Sound Search, the Google app handles its own microphone capture and recognition. WavTape does not send the Echo recording to Sound Search. You can share or paste the song result back into Echo. Disabling WavTape AI stops Echo capture and closes the feature. You can revoke microphone access in Android settings. [Gemini API terms](https://ai.google.dev/gemini-api/docs/terms) · [Google Privacy Policy](https://policies.google.com/privacy)
+Echo builds a private index of fingerprints and pitch patterns from a bounded set of your accessible local files and completed downloads. It can download an English or Hindi speech model from Alpha Cephei over an unmetered connection. Speech recognition runs on the device. If it finds a usable phrase, Echo can send a short text query to the music catalogue and look up lyrics to verify the result. It does not send the microphone audio or fingerprints to the catalogue. The model download reveals ordinary network information such as your IP address.
+
+Echo stores its index, speech models and three most recent confirmed tracks outside Android and WavTape backups. You can revoke microphone access in Android settings. Clearing WavTape's app data removes its local Echo data.
 
 ## Other network services
 

@@ -30,7 +30,6 @@
     <uses-feature android:name="android.hardware.screen.landscape" android:required="false" />
 
     <queries>
-        <package android:name="com.google.android.googlequicksearchbox" />
         <intent>
             <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
         </intent>
@@ -71,20 +70,6 @@
         <meta-data
             android:name="androidx.car.app.minCarApiLevel"
             android:value="1" />
-
-        <activity
-            android:name=".echo.EchoShareActivity"
-            android:enabled="false"
-            android:exported="true"
-            android:excludeFromRecents="true"
-            android:label="@string/echo_title"
-            android:theme="@style/Theme.WavTape.EchoShare">
-            <intent-filter>
-                <action android:name="android.intent.action.SEND" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <data android:mimeType="text/plain" />
-            </intent-filter>
-        </activity>
 
         <activity android:name=".connections.ConnectionLoginActivity" android:exported="false"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode"

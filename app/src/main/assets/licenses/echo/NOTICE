@@ -1,0 +1,30 @@
+Vosk Android 0.3.75
+Copyright Alpha Cephei Inc. and contributors.
+Licensed under the Apache License, Version 2.0.
+Java source and build artifacts:
+https://repo.maven.apache.org/maven2/com/alphacephei/vosk-android/0.3.75/
+Native source and Android build instructions:
+https://github.com/alphacep/vosk-api
+https://github.com/alphacep/vosk-api/blob/master/android/lib/build-vosk.sh
+
+Vosk incorporates Kaldi and OpenFst under the Apache License, Version 2.0.
+https://github.com/alphacep/kaldi/tree/vosk-android
+https://github.com/alphacep/openfst
+
+OpenBLAS 0.3.20 and CLAPACK 3.2.1 are distributed under the terms in the
+included OpenBLAS.txt and CLAPACK.txt files.
+https://github.com/OpenMathLib/OpenBLAS/tree/v0.3.20
+https://github.com/alphacep/clapack/tree/v3.2.1
+CLAPACK includes libf2c under the terms in f2c.txt.
+
+Java Native Access (JNA) 5.18.1
+Copyright Todd Fast, Timothy Wall and JNA contributors.
+WavTape uses the Apache-2.0 option described in JNA.txt.
+https://github.com/java-native-access/jna/tree/5.18.1
+JNA includes libffi under the terms in libffi.txt.
+
+Optional, separately downloaded Vosk speech models
+vosk-model-small-hi-0.22 and vosk-model-small-en-in-0.4
+Copyright Alpha Cephei Inc. and contributors.
+Licensed under the Apache License, Version 2.0.
+https://alphacephei.com/vosk/models

@@ -1,120 +1,100 @@
 package com.example.echo
 
 import android.app.Application
-import android.content.Intent
-import android.util.Base64
 import androidx.test.core.app.ApplicationProvider
-import com.example.assistant.CatalogueQuery
-import com.example.assistant.geminiWavePart
-import com.example.connections.AssistantConnection
 import com.example.data.model.MusicTrack
+import com.example.data.remote.AudioRoutingService
 import kotlinx.coroutines.runBlocking
-import org.json.JSONArray
-import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
 class EchoRecognitionTest {
     private val app get() = ApplicationProvider.getApplicationContext<Application>()
-    private fun track(id: String, title: String = "Tu Juliet Jatt Di", artist: String = "Diljit Dosanjh",
-        album: String = "Jatt and Juliet") = MusicTrack(id, title, artist, album, 218000, "https://cdn.example.org/art.jpg",
-        "https://provider.example.org/audio?token=ephemeral", primaryArtists = listOf(artist))
 
-    @Test fun candidateParsingPreservesIndicScriptAndRejectsUnsafeOrIncompleteValues() {
-        fun row(title: String, artist: String) = JSONObject().put("song_name", title).put("artist_name", artist)
-        val rows = JSONArray()
-            .put(row("ਮੇਰਾ ਦਿਲ", "ਦਿਲਜੀਤ ਦੋਸਾਂਝ").put("certainty", "uncertain"))
-            .put(row("ਮੇਰਾ ਦਿਲ", "ਦਿਲਜੀਤ ਦੋਸਾਂਝ"))
-            .put(row("https://example.org", "Artist"))
-            .put(row("Song", ""))
-        val items = decodeEchoCandidates(JSONObject().put("candidates", rows))
-        assertEquals(listOf(CatalogueQuery("ਮੇਰਾ ਦਿਲ", "ਦਿਲਜੀਤ ਦੋਸਾਂਝ")), items.map { it.recording })
-        assertTrue(items.single().uncertain)
+    private fun track(id: String, name: String = "A Song", artist: String = "An Artist") =
+        MusicTrack(id, name, artist, "An Album", 218_000, "https://cdn.example.org/art.jpg?token=ephemeral",
+            "https://provider.example.org/audio?token=ephemeral", primaryArtists = listOf(artist))
+
+    @Test fun lyricLookupOnlyReturnsTracksWithVerifiedWordsAndKeepsVersionsSeparate() = runBlocking {
+        val phrase = "I found a new road to the ocean"
+        val original = track("yt_original")
+        val live = track("yt_live", "A Song (Live)")
+        val unrelated = track("yt_unrelated", phrase)
+        val result = EchoRecognition.fromLyrics(phrase,
+            search = { text, useStandard ->
+                assertEquals(phrase.lowercase(), text)
+                assertFalse(useStandard)
+                AudioRoutingService.SearchPage(listOf(unrelated, original, original, live), null, null)
+            }, lyrics = {
+                if (it == unrelated) listOf("Unrelated words") else listOf("I found a new road", "to the ocean and beyond")
+            }) as EchoCatalogueResult.Found
+        assertEquals(listOf(original, live), result.tracks)
     }
 
-    @Test fun onlyCompatibleCatalogueTracksAreRankedAndAnotherProviderIsConsulted() = runBlocking {
-        val candidate = EchoCandidate(CatalogueQuery("Tu Juliet Jatt Di", "Diljit Dosanjh"), "Jatt and Juliet")
-        val incorrect = track("yt_other", artist = "Bunny")
-        val cover = track("yt_cover", title = "Tu Juliet Jatt Di (Cover)")
-        val remix = track("yt_remix", title = "Tu Juliet Jatt Di (Remix)")
-        val original = track("online_song")
-        assertTrue(rankEchoTracks(candidate, listOf(incorrect, cover, remix, track("local-test"))).isEmpty())
-        assertEquals(listOf(original), EchoRecognition.resolve(listOf(candidate),
-            search = { listOf(incorrect, cover) }, standardSearch = { listOf(original, remix) }))
-        val otherRelease = track("online_rerecording", album = "Decades later")
-        assertEquals(original, rankEchoTracks(candidate, listOf(otherRelease, original)).first())
-        assertEquals(listOf(remix), rankEchoTracks(candidate.copy(
-            recording = candidate.recording.copy(title = "Tu Juliet Jatt Di (Remix)")), listOf(original, remix)))
+    @Test fun incompleteSpeechAndNetworkAndCatalogueFailuresStayDistinct() = runBlocking {
+        assertEquals(EchoCatalogueResult.Empty, EchoRecognition.fromLyrics("la la hmm hmm",
+            search = { _, _ -> error("Non-words cannot be sent to the catalogue") }))
+        val phrase = "this road leads down to the sea"
+        assertEquals(EchoCatalogueResult.Failed, EchoRecognition.fromLyrics(phrase,
+            search = { _, _ -> AudioRoutingService.SearchPage(emptyList(), null, null, youtubeFailed = true) }))
+        assertEquals(EchoCatalogueResult.Empty, EchoRecognition.fromLyrics(phrase,
+            search = { _, _ -> AudioRoutingService.SearchPage(listOf(track("yt_a")), null, null) }, lyrics = { emptyList() }))
+        assertEquals(EchoCatalogueResult.Failed, EchoRecognition.fromLyrics(phrase,
+            search = { _, _ -> AudioRoutingService.SearchPage(listOf(track("yt_a")), null, null) },
+            lyrics = { throw java.io.IOException("Offline") }))
     }
 
-    @Test fun sharesAreBoundedAndOnlyKnownTrackEndpointsAreCanonicalized() {
-        val url = parseEchoImport("Check this out https://youtu.be/eBG7P-K-r1Y?si=tracking") as EchoImport.Link
-        assertEquals("https://www.youtube.com/watch?v=eBG7P-K-r1Y", url.url)
-        assertEquals("eBG7P-K-r1Y", url.videoId)
-        assertNull(parseEchoImport("https://music.youtube.com.evil.test/watch?v=eBG7P-K-r1Y"))
-        assertNull(parseEchoImport("https://youtu.be:8443/eBG7P-K-r1Y"))
-        assertNull(parseEchoImport("https://evil@youtu.be/eBG7P-K-r1Y"))
-        assertNull(parseEchoImport("https://www.youtube.com/playlist?list=PL123"))
-        assertNull(parseEchoImport("http://youtu.be/eBG7P-K-r1Y"))
-        assertNull(parseEchoImport("x".repeat(513)))
-        val terms = parseEchoImport("“ਇੱਕ ਕੁੜੀ” — ਦਿਲਜੀਤ ਦੋਸਾਂਝ") as EchoImport.Terms
-        assertEquals("ਇੱਕ ਕੁੜੀ", terms.candidate.recording.title)
-        val plain = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "Track by Artist")
-        assertEquals("Track by Artist", echoSharedText(plain))
-        assertNull(echoSharedText(Intent(plain).setAction(Intent.ACTION_VIEW)))
-        assertNull(echoSharedText(Intent(plain).setType("image/*")))
-        assertEquals("com.google.android.googlequicksearchbox.MUSIC_SEARCH", googleEchoIntent().action)
-        assertEquals("com.google.android.googlequicksearchbox", googleEchoIntent().`package`)
-        assertFalse(app.canLaunchGoogleEcho())
+    @Test fun anUnverifiedPrimaryResultFallsBackToASecondCatalogue() = runBlocking {
+        val candidate = track("online_second")
+        val requested = ArrayList<Boolean>()
+        val phrase = "this road leads all the way to the sea"
+        val result = EchoRecognition.fromLyrics(phrase, search = { _, useStandard ->
+            requested += useStandard
+            AudioRoutingService.SearchPage(listOf(if (useStandard) candidate else track("yt_wrong", "Wrong")), null, null)
+        }, lyrics = { if (it == candidate) listOf(phrase) else emptyList() })
+        assertEquals(listOf(false, true), requested)
+        assertEquals(EchoCatalogueResult.Found(listOf(candidate)), result)
     }
 
-    @Test fun aShareNeedsFreshAuthorizationForTheSameConnectionAndCanBeConsumedOnlyOnce() = runBlocking {
-        var timestamp = 100_000L
-        val storage = EchoStorage(app) { timestamp }
-        storage.endHandoff()
-        assertFalse(storage.waitingForShare("first"))
-        storage.beginHandoff("first")
-        assertFalse(storage.waitingForShare("reconfigured"))
-        assertTrue(EchoStorage(app) { timestamp }.waitingForShare("first", consume = true))
-        assertFalse(storage.waitingForShare("first", consume = true))
-        storage.beginHandoff("first")
-        timestamp += 600_001L
-        assertFalse(storage.waitingForShare("first"))
-        storage.endHandoff()
+    @Test fun matchingHandlesIndicWordsWithoutFuzzyTitleOnlyAcceptance() {
+        val lyrics = "ਇਹ ਦਿਲ ਤੇਰਾ ਨਾਮ ਸਦਾ ਬੋਲਦਾ ਹੈ"
+        assertEquals(lyrics, echoLyricPhrase(lyrics))
+        assertTrue(echoLyricEvidence(lyrics, listOf("ਇਹ ਦਿਲ ਤੇਰਾ ਨਾਮ", "ਸਦਾ ਬੋਲਦਾ ਹੈ")) >= 5)
+        assertEquals(0, echoLyricEvidence(lyrics, listOf("ਇਹ ਦਿਲ ਤੇਰਾ ਨਾਮ", "ਕਿਸੇ ਹੋਰ ਨੂੰ ਯਾਦ ਹੈ")))
+        assertEquals(0, echoLyricEvidence("i came home today", listOf("i came home today")))
     }
 
-    @Test fun historyPersistsWithThreeDistinctMostRecentTracksAndCacheIsRevisionBound() = runBlocking {
+    @Test
+    @Config(sdk = [28])
+    fun olderAndroidStillVerifiesExactWordsWithoutTheNewerTransliterator() {
+        val phrase = "this road leads down to the sea"
+        assertTrue(echoLyricEvidence(phrase, listOf(phrase)) >= 5)
+        assertEquals(0, echoLyricEvidence(phrase, listOf("ਇਹ ਦਿਲ ਤੇਰਾ ਨਾਮ ਸਦਾ ਬੋਲਦਾ ਹੈ")))
+    }
+
+    @Test fun threeEntryHistoryPreservesLocalIdsWithoutStoringUrisAndMigratesConsent() = runBlocking {
         val storage = EchoStorage(app)
-        val tracks = (1..4).map { track("yt_0$it", title = "Song $it") }
-        for (track in tracks) storage.confirm(track)
+        File(app.noBackupFilesDir, "echo-consent").writeText("1")
+        assertFalse(storage.hasConsent())
+        storage.saveConsent()
+        assertTrue(EchoStorage(app).hasConsent())
+        val tracks = (1..4).map { track("yt_0$it", name = "Song $it") }
+        for (item in tracks) storage.confirm(item)
         assertEquals(tracks.reversed().take(3).map { it.id }, EchoStorage(app).history().map { it.id })
-        storage.confirm(tracks[1])
-        val restored = storage.history()
-        assertEquals(listOf("yt_02", "yt_04", "yt_03"), restored.map { it.id })
-        assertTrue(restored.all { it.audioUrl.isEmpty() })
-        assertFalse(app.noBackupFilesDir.resolve("echo-history.json").readText().contains("ephemeral"))
-        val cache = EchoMatchCache()
-        cache.put("a", "clip", tracks[0])
-        assertEquals(tracks[0], cache.get("a", "clip"))
-        assertNull(cache.get("b", "clip"))
-        cache.clear()
-        assertNull(cache.get("a", "clip"))
-    }
-
-    @Test fun configurationRequiresVerifiedEnabledCredentialsAndAudioPayloadIsInlineWave() {
-        val valid = AssistantConnection("fixture-key", "fixture-revision", enabled = true, verified = true)
-        assertTrue(valid.available)
-        assertFalse(valid.copy(verified = false).available)
-        assertFalse(valid.copy(enabled = false).available)
-        assertFalse(valid.copy(key = "").available)
-        val wav = echoWave(ShortArray(1024), 1024)
-        val part = geminiWavePart(wav).getJSONObject("inlineData")
-        assertEquals("audio/wav", part.getString("mimeType"))
-        assertArrayEquals(wav, Base64.decode(part.getString("data"), Base64.NO_WRAP))
+        val local = track("local-audio-unique").copy(audioUrl = "content://private/item", source = "LOCAL")
+        storage.confirm(local)
+        storage.confirm(tracks[2].copy(isCached = true))
+        assertEquals(listOf("yt_03", "local-audio-unique", "yt_04"), storage.history().map { it.id })
+        assertTrue(storage.history().first().isCached)
+        assertTrue(storage.history().all { it.audioUrl.isEmpty() })
+        val persisted = File(app.noBackupFilesDir, "echo-history.json").readText()
+        assertFalse(persisted.contains("content://"))
+        assertFalse(persisted.contains("ephemeral"))
     }
 }

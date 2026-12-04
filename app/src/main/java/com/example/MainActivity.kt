@@ -312,17 +312,10 @@ class MainActivity : ComponentActivity() {
         handleMediaSearchIntent(intent, mediaSearchRequestId, mediaSearchDispatched)
         dsdIntentDispatched = savedInstanceState?.getBoolean("dsd_document_dispatched") == true
         if (!dsdIntentDispatched) handleDsdOpenIntent(intent)
-        if (intent?.action == com.example.echo.ECHO_IMPORT_ACTION) {
-            com.example.echo.echoSharedText(intent)?.let(echoSession::restoreShare)
-        }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (intent.action == com.example.echo.ECHO_IMPORT_ACTION) {
-            com.example.echo.echoSharedText(intent)?.let(echoSession::restoreShare)
-            return
-        }
         setIntent(intent)
         dsdIntentJob?.cancel()
         dsdIntentDispatched = false
