@@ -41,7 +41,7 @@ import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.LiquidGlass
 import com.example.ui.theme.liquidGlassCard
 import com.example.ui.theme.accentBrush
-import com.example.ui.theme.onAccentGradient
+import com.example.ui.theme.onAccentIconGradient
 
 import com.example.ui.theme.bouncyClickable
 
@@ -111,7 +111,7 @@ fun SettingsCategoryItemRow(
                 modifier = Modifier
                     .size(44.dp)
                     .clip(CircleShape)
-                    .background(appColors.accentBrush())
+                    .background(appColors.accentBrush(iconOnly = true))
                     .border(
                         BorderStroke(1.2.dp, LiquidGlass.specularBorderBrush(appColors, highlightAlpha = 0.55f)),
                         CircleShape
@@ -122,7 +122,7 @@ fun SettingsCategoryItemRow(
                 Icon(
                     imageVector = category.icon,
                     contentDescription = title,
-                    tint = appColors.onAccentGradient,
+                    tint = appColors.onAccentIconGradient,
                     modifier = Modifier.size(22.dp)
                 )
             }

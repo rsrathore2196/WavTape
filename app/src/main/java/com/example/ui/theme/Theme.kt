@@ -55,12 +55,13 @@ fun resolveAppThemeColors(darkTheme: Boolean, custom: CustomThemeState, highCont
 
     val neutralSurfaces = ThemePresets.isBuiltIn(effectiveCustom)
     val tones = ThemePresets.tonalPalette(effectiveCustom)
-    val rawPrimaryAccent = parseColorSafe(
+    val gradient = if (tones != null) MaterialThemePresets.gradient(effectiveCustom.presetId) else null
+    val rawPrimaryAccent = tones?.primary ?: parseColorSafe(
         effectiveCustom.accentColorHex,
         if (isDark) Color(0xFF38BDF8) else Color(0xFF0284C7)
     )
 
-    val rawSecondaryAccent = parseColorSafe(
+    val rawSecondaryAccent = tones?.secondary ?: parseColorSafe(
         effectiveCustom.secondaryAccentHex,
         rawPrimaryAccent
     )
@@ -206,11 +207,10 @@ fun resolveAppThemeColors(darkTheme: Boolean, custom: CustomThemeState, highCont
         neutralSurfaces = neutralSurfaces,
         highContrastTypography = highContrastTypography,
         tonalPalette = tones,
-        glassPalette = when (effectiveCustom.presetId) {
-            MaterialThemePresets.AMOLED_ID -> null
-            MaterialThemePresets.DEFAULT_ID -> if (tones != null) WavTapeGlassPalette else null
-            else -> tones?.let { PresetGlassPalette(it.primary, it.secondary) }
-        }
+        glassPalette = tones?.takeUnless { effectiveCustom.presetId == MaterialThemePresets.AMOLED_ID }
+            ?.let { PresetGlassPalette(it.primary, it.secondary) },
+        presetGradient = gradient,
+        usesDefaultInsetGlass = gradient != null && effectiveCustom.presetId == MaterialThemePresets.DEFAULT_ID
     )
 }
 

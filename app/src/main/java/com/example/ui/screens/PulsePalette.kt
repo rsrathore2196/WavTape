@@ -12,7 +12,6 @@ import com.example.ui.theme.LiquidGlass
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.PresetGlassPalette
 import com.example.ui.theme.WavTapeGlassPalette
-import com.example.ui.theme.isTideglass
 import com.example.ui.theme.tideglassInsetBrush
 import com.example.ui.theme.tideglassInsetColors
 
@@ -50,9 +49,8 @@ internal val AppThemeColors.hasCustomPulseColors: Boolean
 internal fun resolvePulsePalette(colors: AppThemeColors, applyCustomTheme: Boolean = false): PulsePalette {
     val roles = colors.tonalPalette
     val custom = applyCustomTheme && colors.hasCustomPulseColors
-    if (colors.isTideglass || (roles == null && !custom)) return TideglassPulsePalette
-    val accents = colors.glassPalette ?: if (custom) PresetGlassPalette(colors.primaryAccent, colors.secondaryAccent)
-        else PresetGlassPalette(checkNotNull(roles).primary, roles.secondary)
+    if (roles == null && !custom) return TideglassPulsePalette
+    val accents = PresetGlassPalette(colors.primaryAccent, colors.secondaryAccent)
     val blend = if (colors.isDark) .16f else .60f
     val palette = PulsePalette(
         accents = accents,

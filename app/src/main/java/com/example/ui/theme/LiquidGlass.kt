@@ -881,7 +881,7 @@ fun Modifier.bouncyClickable(
 fun liquidGlassSwitchColors(appColors: AppThemeColors): androidx.compose.material3.SwitchColors {
     val isDark = appColors.isDark
     val checkedTrack = appColors.primaryAccent
-    val checkedThumb = appColors.onAccentGradient
+    val checkedThumb = if (appColors.activePresetGradient != null) appColors.onPrimaryAccent else appColors.onAccentGradient
     val tones = appColors.accentRoles
     return androidx.compose.material3.SwitchDefaults.colors(
         checkedThumbColor = checkedThumb,

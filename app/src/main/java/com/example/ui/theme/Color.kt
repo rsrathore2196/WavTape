@@ -73,7 +73,9 @@ data class AppThemeColors(
     val neutralSurfaces: Boolean = false,
     val settingsSurface: Boolean = false,
     val tonalPalette: TonalThemeColors? = null,
-    val glassPalette: PresetGlassPalette? = null
+    val glassPalette: PresetGlassPalette? = null,
+    val presetGradient: PresetAccentGradient? = null,
+    val usesDefaultInsetGlass: Boolean = false
 ) {
     // Copies that explicitly edit an accent must not inherit another palette's roles.
     val accentRoles: TonalThemeColors?
@@ -209,12 +211,7 @@ object XtremeGradients {
 
     val LightBlueGradient: Brush
         @Composable
-        get() = Brush.horizontalGradient(
-            colors = listOf(
-                LocalAppColors.current.primaryAccent,
-                LocalAppColors.current.secondaryAccent
-            )
-        )
+        get() = LocalAppColors.current.accentBrush()
 
     val ScreenBackground: Brush
         @Composable
@@ -260,12 +257,7 @@ object XtremeGradients {
 
     val ButtonGradient: Brush
         @Composable
-        get() = Brush.horizontalGradient(
-            colors = listOf(
-                LocalAppColors.current.primaryAccent,
-                LocalAppColors.current.secondaryAccent
-            )
-        )
+        get() = LocalAppColors.current.accentBrush()
 
     val ChipGradient: Brush
         @Composable

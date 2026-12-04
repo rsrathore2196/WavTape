@@ -2,6 +2,9 @@ package com.example
 
 import android.app.Application
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.core.graphics.ColorUtils
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.material3.surfaceColorAtElevation
@@ -110,7 +113,7 @@ class ThemePaletteTest {
         }
     }
 
-    @Test fun tideglassInsetsBlendBlueAndTealBelowTheParentGlassTone() {
+    @Test fun defaultPresetInsetsBlendBlueAndTealBelowTheParentGlassTone() {
         variants().forEach { preset ->
             val colors = resolveAppThemeColors(preset.isDark, preset.toCustomThemeState())
             val inset = colors.tideglassInsetColors()
@@ -120,7 +123,7 @@ class ThemePaletteTest {
                 assertTrue(teal.green > teal.blue)
                 assertTrue(blue.alpha in .9f..<1f && teal.alpha == blue.alpha)
 
-                val outer = colors.presetGlassTints(WavTapeGlassPalette)
+                val outer = colors.presetGlassTints(checkNotNull(colors.glassPalette))
                 for ((stop, parent) in listOf(blue to outer.primary, teal to outer.secondary)) {
                     val visible = stop.compositeOver(parent)
                     assertTrue("Inset shade for ${preset.isDark} must be darker than its parent", visible.luminance() < parent.luminance())
@@ -135,20 +138,39 @@ class ThemePaletteTest {
         }
     }
 
+    @Test fun accentControlsKeepAtLeastFourPointFiveContrastWithoutChangingExactPresetStops() {
+        variants().forEach { preset ->
+            val colors = resolveAppThemeColors(preset.isDark, preset.toCustomThemeState())
+            val gradient = checkNotNull(colors.presetGradient)
+            val fill = colors.accentBrush()
+            if (fill is SolidColor) {
+                assertTrue(preset.name in setOf("Glacier Blue", "Mystic Aurora"))
+                assertTrue(contrast(colors.onAccentGradient, fill.value) >= 4.5f)
+            } else {
+                for (step in 0..100) {
+                    val sample = Color(ColorUtils.blendARGB(gradient.start.toArgb(), gradient.end.toArgb(), step / 100f))
+                    assertTrue("${preset.name} at step $step", contrast(colors.onAccentGradient, sample) >= 4.5f)
+                }
+            }
+            assertTrue(colors.accentBrush(iconOnly = true) is DiagonalPresetBrush)
+            for (step in 0..100) {
+                val sample = Color(ColorUtils.blendARGB(gradient.start.toArgb(), gradient.end.toArgb(), step / 100f))
+                assertTrue(contrast(colors.onAccentIconGradient, sample) >= 3f)
+            }
+            assertEquals(gradient, resolveAppThemeColors(!preset.isDark, preset.toCustomThemeState()).presetGradient)
+        }
+    }
+
     @Test fun everyPresetSuppliesItsPulsePageAccents() {
         variants().forEach { preset ->
             val colors = resolveAppThemeColors(preset.isDark, preset.toCustomThemeState())
             val palette = resolvePulsePalette(colors)
             val message = "${preset.name} (dark=${preset.isDark})"
             assertEquals(message, palette, resolvePulsePalette(colors, applyCustomTheme = true))
-            if (preset.id == MaterialThemePresets.DEFAULT_ID) {
-                assertEquals(TideglassPulsePalette, palette)
-            } else {
-                assertNotEquals(TideglassPulsePalette, palette)
-                assertEquals(colors.primaryAccent, palette.accents.primary)
-                assertEquals(colors.secondaryAccent, palette.accents.secondary)
-                assertEquals(colors.glassPalette, palette.pageGlow)
-            }
+            assertNotEquals(TideglassPulsePalette, palette)
+            assertEquals(colors.primaryAccent, palette.accents.primary)
+            assertEquals(colors.secondaryAccent, palette.accents.secondary)
+            assertEquals(colors.glassPalette, palette.pageGlow)
         }
     }
 
@@ -212,7 +234,7 @@ class ThemePaletteTest {
         assertEquals(ThemePresets.default(true).toCustomThemeState(), CustomThemeState())
     }
 
-    @Test fun nightInkKeepsNeutralAccentsAndTrueBlackSurfacesOnlyInDarkMode() {
+    @Test fun obsidianSilverKeepsNeutralAccentsAndTrueBlackSurfacesOnlyInDarkMode() {
         val canonical = checkNotNull(ThemePresets.findById(MaterialThemePresets.AMOLED_ID))
         for (dark in listOf(false, true)) {
             val state = ThemePresets.forMode(canonical, dark).toCustomThemeState()
@@ -235,16 +257,6 @@ class ThemePaletteTest {
         }
         assertEquals(listOf(MaterialThemePresets.AMOLED_ID),
             ThemePresets.allPresets.filter { it.isAmoled }.map { it.id })
-    }
-
-    @Test fun gradientContentRemainsReadableAcrossEveryBuiltInAccentPair() {
-        variants().forEach { preset ->
-            val colors = resolveAppThemeColors(preset.isDark, preset.toCustomThemeState())
-            for (step in 0..10) {
-                val surface = androidx.compose.ui.graphics.lerp(colors.primaryAccent, colors.secondaryAccent, step / 10f)
-                assertTrue("${preset.name} gradient content contrast", contrast(colors.onAccentGradient, surface) >= 4.5f)
-            }
-        }
     }
 
     @Test fun editingEitherResolvedAccentDiscardsPresetRolesWithoutLosingTheCopiedColors() {

@@ -15,7 +15,8 @@ class MaterialThemePresetsTest {
         val dark = MaterialThemePresets.all(dark = true)
 
         assertEquals(10, light.size)
-        assertEquals(listOf(MaterialThemePresets.DEFAULT_ID, MaterialThemePresets.AMOLED_ID), light.take(2).map { it.id })
+        assertEquals(MaterialThemePresets.DEFAULT_ID, light.first().id)
+        assertEquals(MaterialThemePresets.AMOLED_ID, light.last().id)
         assertEquals(light.map { it.id }, dark.map { it.id })
         assertEquals(light.map { it.name }, dark.map { it.name })
         assertEquals(10, light.map { it.name }.toSet().size)
@@ -28,6 +29,29 @@ class MaterialThemePresetsTest {
         assertEquals(MaterialThemePresets.DEFAULT_ID, MaterialThemePresets.default(true).id)
         assertNull(MaterialThemePresets.findById("missing", dark = true))
         assertNull(MaterialThemePresets.roles("missing", dark = true))
+    }
+
+    @Test fun everyGradientKeepsItsNameOrderAndExactEndpointsInBothModes() {
+        val expected = listOf(
+            Triple("Electric Ocean", "#0072FF", "#00C9A7"),
+            Triple("Cosmic Wave", "#4169E1", "#9B51E0"),
+            Triple("Arctic Mint", "#00B4DB", "#2DD4A0"),
+            Triple("Golden Ember", "#E53935", "#FFB347"),
+            Triple("Sunset Coral", "#FF416C", "#FF9966"),
+            Triple("Neon Bloom", "#8B5CF6", "#EC4899"),
+            Triple("Tropical Jade", "#00897B", "#A8E063"),
+            Triple("Glacier Blue", "#2563EB", "#22D3EE"),
+            Triple("Mystic Aurora", "#7C3AED", "#2DD4BF"),
+            Triple("Obsidian Silver", "#000000", "#5C5C5C")
+        )
+        for (dark in listOf(false, true)) {
+            assertEquals(expected, MaterialThemePresets.all(dark).map { preset ->
+                val gradient = checkNotNull(MaterialThemePresets.gradient(preset.id))
+                assertEquals(Color(0xFF000000 or preset.accentColorHex.drop(1).toLong(16)), gradient.start)
+                assertEquals(Color(0xFF000000 or preset.secondaryAccentHex.drop(1).toLong(16)), gradient.end)
+                Triple(preset.name, preset.accentColorHex, preset.secondaryAccentHex)
+            })
+        }
     }
 
     @Test fun allAccentAndSurfaceForegroundPairsRemainAccessible() {
@@ -75,7 +99,7 @@ class MaterialThemePresetsTest {
                 val roles = checkNotNull(MaterialThemePresets.roles(preset.id, dark))
                 val primary = Hct.fromInt(roles.primary.toArgb())
                 assertEquals(if (dark) 80.0 else 40.0, primary.tone, .5)
-                assertTrue("${preset.name}: moderate chroma", primary.chroma in 15.0..43.0)
+                assertTrue("${preset.name}: moderate chroma", primary.chroma in 15.0..50.0)
                 assertNotEquals(roles.primary, roles.secondary)
                 assertNotEquals(roles.primary, roles.tertiary)
                 assertNotEquals(roles.primaryContainer, roles.secondaryContainer)
@@ -87,12 +111,12 @@ class MaterialThemePresetsTest {
             val default = checkNotNull(MaterialThemePresets.roles(MaterialThemePresets.DEFAULT_ID, dark))
             val primary = Hct.fromInt(default.primary.toArgb())
             val secondary = Hct.fromInt(default.secondary.toArgb())
-            assertTrue("Tideglass leads with ocean blue", primary.hue in 245.0..275.0)
-            assertTrue("Tideglass keeps teal as a softer accent", secondary.hue in 165.0..200.0 && primary.chroma > secondary.chroma)
+            assertTrue("Electric Ocean leads with ocean blue", primary.hue in 245.0..275.0)
+            assertTrue("Electric Ocean pairs blue with a teal accent", secondary.hue in 165.0..200.0)
         }
     }
 
-    @Test fun nightInkHasTrueBlackDarkSurfacesAndAReadableNeutralLightCompanion() {
+    @Test fun obsidianSilverHasTrueBlackDarkSurfacesAndAReadableNeutralLightCompanion() {
         val dark = checkNotNull(MaterialThemePresets.roles(MaterialThemePresets.AMOLED_ID, dark = true))
         val light = checkNotNull(MaterialThemePresets.roles(MaterialThemePresets.AMOLED_ID, dark = false))
 

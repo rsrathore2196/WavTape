@@ -63,6 +63,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.theme.AppThemeColors
 import com.example.ui.theme.accentBrush
+import com.example.ui.theme.activePresetGradient
+import com.example.ui.theme.inPresetBrushBounds
 import com.example.ui.theme.onAccentGradient
 import com.example.ui.theme.LocalAppColors
 import com.example.performance.BackgroundWorkCoordinator
@@ -485,7 +487,7 @@ internal class DockSelectionPill(
     val shadow: Color
 ) {
     fun draw(scope: DrawScope, topLeft: Offset, bounds: Size, borderStyle: Stroke) = with(scope) {
-        drawRect(fill, topLeft, bounds)
+        inPresetBrushBounds(fill, topLeft, bounds) { offset, extent -> drawRect(fill, offset, extent) }
         if (sheen != null) drawRect(sheen, topLeft, bounds)
         val stroke = borderStyle.width
         val innerHeight = (bounds.height - stroke).coerceAtLeast(0f)
@@ -497,11 +499,12 @@ internal class DockSelectionPill(
 
 @Composable
 internal fun rememberDockSelectionPill(colors: AppThemeColors): DockSelectionPill =
-    remember(colors.primaryAccent, colors.secondaryAccent, colors.isDark, colors.dynamicGlassEnabled, colors.cardBorder) {
+    remember(colors.primaryAccent, colors.secondaryAccent, colors.activePresetGradient,
+        colors.isDark, colors.dynamicGlassEnabled, colors.cardBorder) {
         val glass = colors.dynamicGlassEnabled
         DockSelectionPill(
             fill = colors.accentBrush(),
-            sheen = if (glass) Brush.verticalGradient(
+            sheen = if (glass && colors.activePresetGradient == null) Brush.verticalGradient(
                 listOf(Color.White.copy(alpha = if (colors.isDark) 0.10f else 0.26f), Color.Transparent),
                 startY = 0f, endY = 22f) else null,
             border = if (glass) Color.White.copy(alpha = if (colors.isDark) 0.10f else 0.40f) else colors.cardBorder,

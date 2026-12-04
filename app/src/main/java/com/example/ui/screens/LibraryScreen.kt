@@ -140,6 +140,9 @@ import com.example.ui.theme.XtremeGradients
 import com.example.ui.theme.XtremeGreen
 import com.example.ui.theme.XtremeLightBlue
 import com.example.ui.theme.onAccentGradient
+import com.example.ui.theme.accentBrush
+import com.example.ui.theme.activePresetGradient
+import com.example.ui.theme.inPresetBrushBounds
 import com.example.ui.theme.XtremePurple
 import com.example.ui.theme.XtremeRose
 
@@ -283,13 +286,15 @@ internal fun LibraryScreen(
                             val gap = 4.dp.toPx()
                             val lastTab = tabs.lastIndex.toFloat()
                             val tabWidth = (size.width - gap * lastTab) / tabs.size
-                            val fill = Brush.horizontalGradient(listOf(appColors.primaryAccent, appColors.secondaryAccent),
-                                endX = tabWidth)
+                            val fill = if (appColors.activePresetGradient != null) appColors.accentBrush()
+                                else Brush.horizontalGradient(listOf(appColors.primaryAccent, appColors.secondaryAccent), endX = tabWidth)
                             onDrawBehind {
                                 val progress = tabPosition.value.coerceIn(0f, lastTab)
                                 val position = if (layoutDirection == LayoutDirection.Rtl) lastTab - progress else progress
                                 translate(left = (tabWidth + gap) * position) {
-                                    drawRoundRect(fill, size = Size(tabWidth, size.height), cornerRadius = CornerRadius(12.dp.toPx()))
+                                    inPresetBrushBounds(fill, Offset.Zero, Size(tabWidth, size.height)) { offset, bounds ->
+                                        drawRoundRect(fill, topLeft = offset, size = bounds, cornerRadius = CornerRadius(12.dp.toPx()))
+                                    }
                                 }
                             }
                         },

@@ -61,27 +61,12 @@ internal object ListeningStatsImage {
     private const val LIGHT_PRIMARY_TEXT = 0xFF0F172A.toInt()
     private const val LIGHT_SECONDARY_TEXT = 0xFF233149.toInt()
 
-    private val darkTideglassColors by lazy {
-        com.example.ui.theme.resolveAppThemeColors(
-            darkTheme = true,
-            custom = com.example.data.local.ThemePresets.default(dark = true).toCustomThemeState()
-        )
-    }
-    private val lightTideglassColors by lazy {
-        com.example.ui.theme.resolveAppThemeColors(
-            darkTheme = false,
-            custom = com.example.data.local.ThemePresets.default(dark = false).toCustomThemeState()
-        )
-    }
-
     /** Exported listening stats always use Tideglass colors, adapting only between dark and light mode. */
     internal fun tideglassPalette(isDark: Boolean): Pair<Int, Int> {
-        val tideglass = if (isDark) darkTideglassColors else lightTideglassColors
-        val surface = if (isDark) DARK_POSTER_SURFACE else {
-            val saved = if (tideglass.neutralSurfaces) tideglass.cardBackgroundElevated else tideglass.cardBackground
-            statsCardBase(tideglass.primaryAccent, saved).toArgb()
-        }
-        return tideglass.primaryAccent.toArgb() to surface
+        val tideglass = com.example.data.local.MaterialThemePresets.fixedTideglassRoles(isDark)
+        val surface = if (isDark) DARK_POSTER_SURFACE
+            else statsCardBase(tideglass.primary, tideglass.surfaceContainerHighest).toArgb()
+        return tideglass.primary.toArgb() to surface
     }
 
     internal fun requestForMode(

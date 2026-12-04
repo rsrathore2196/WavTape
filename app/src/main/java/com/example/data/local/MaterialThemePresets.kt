@@ -2,6 +2,7 @@ package com.example.data.local
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import com.example.ui.theme.PresetAccentGradient
 import com.example.ui.theme.TonalThemeColors
 import com.example.ui.theme.WavTapeOcean
 import com.example.ui.theme.WavTapeTeal
@@ -13,9 +14,8 @@ import java.util.Locale
  * The selectable Material 3 themes. A theme has one identity and two tonal schemes;
  * changing the appearance mode never selects a different named preset.
  *
- * The softly coloured accents have independent primary, secondary and tertiary HCT
- * palettes. Neutrals retain a little of the primary hue, while standard Material tones
- * provide the surface hierarchy and readable foregrounds in both modes.
+ * Exact gradient stops are shared between modes. Derived Material tones supply
+ * readable controls and surface roles.
  */
 object MaterialThemePresets {
     const val DEFAULT_ID = "material_tideglass"
@@ -33,7 +33,8 @@ object MaterialThemePresets {
         val tertiaryHue: Double,
         val tertiaryChroma: Double,
         val amoled: Boolean = false,
-        val tideglass: Boolean = false
+        val tideglass: Boolean = false,
+        val gradient: PresetAccentGradient? = null
     )
 
     private data class Resolved(val preset: AppThemePreset, val roles: TonalThemeColors)
@@ -63,10 +64,7 @@ object MaterialThemePresets {
         ))
     )
 
-    internal fun previousTideglass(dark: Boolean): List<AppThemePreset> =
-        retiredTideglass.map { it.resolve(dark).preset }
-
-    private val themes = listOf(
+    private val previousThemes = listOf(
         PairedTheme(Recipe(
             DEFAULT_ID, "Tideglass", "Ocean blue with a soft teal accent", "Ocean Blue",
             Hct.fromInt(WavTapeOcean.toArgb()).hue, 42.0,
@@ -110,6 +108,51 @@ object MaterialThemePresets {
             342.0, 36.0, 315.0, 24.0, 12.0, 26.0
         ))
     )
+    private val previousById = previousThemes.associateBy { it.recipe.id }
+
+    internal fun previousTideglass(dark: Boolean): List<AppThemePreset> =
+        retiredTideglass.map { it.resolve(dark).preset } + previousById.getValue(DEFAULT_ID).resolve(dark).preset
+
+    internal fun fixedTideglassRoles(dark: Boolean): TonalThemeColors =
+        previousById.getValue(DEFAULT_ID).resolve(dark).roles
+
+    internal fun previousPreset(id: String, name: String, dark: Boolean): AppThemePreset? =
+        (previousById[id] ?: previousThemes.find { it.recipe.name.equals(name, ignoreCase = true) })
+            ?.resolve(dark)?.preset
+
+    internal fun matchesPrevious(state: CustomThemeState): Boolean =
+        previousById[state.presetId]?.resolve(state.isPresetDark)?.preset?.toCustomThemeState() == state ||
+            (state.presetId == DEFAULT_ID && retiredTideglass.any {
+                it.resolve(state.isPresetDark).preset.toCustomThemeState() == state
+            })
+
+    private fun paired(id: String, name: String, subtitle: String, start: Color, end: Color): PairedTheme {
+        val first = Hct.fromInt(start.toArgb())
+        val last = Hct.fromInt(end.toArgb())
+        val amoled = id == AMOLED_ID
+        val hueDistance = (last.hue - first.hue + 540.0) % 360.0 - 180.0
+        val tertiaryHue = (first.hue + hueDistance / 2.0 + 360.0) % 360.0
+        return PairedTheme(Recipe(
+            id, name, subtitle, name, first.hue, if (amoled) 0.0 else first.chroma.coerceAtMost(48.0),
+            last.hue, if (amoled) 0.0 else last.chroma.coerceAtMost(38.0),
+            tertiaryHue, if (amoled) 0.0 else last.chroma.coerceAtMost(22.0),
+            amoled = amoled, gradient = PresetAccentGradient(start, end)
+        ))
+    }
+
+    // Keep the published IDs so saved selections and backups resolve to the corresponding preset.
+    private val themes = listOf(
+        paired(DEFAULT_ID, "Electric Ocean", "Electric blue and ocean teal", Color(0xFF0072FF), Color(0xFF00C9A7)),
+        paired("material_lilac_loom", "Cosmic Wave", "Royal blue and cosmic violet", Color(0xFF4169E1), Color(0xFF9B51E0)),
+        paired("material_mosslight", "Arctic Mint", "Glacial cyan and fresh mint", Color(0xFF00B4DB), Color(0xFF2DD4A0)),
+        paired("material_saffron_haze", "Golden Ember", "Ember red and warm gold", Color(0xFFE53935), Color(0xFFFFB347)),
+        paired("material_apricot_veil", "Sunset Coral", "Coral pink and sunset peach", Color(0xFFFF416C), Color(0xFFFF9966)),
+        paired("material_petal_drift", "Neon Bloom", "Vivid violet and neon pink", Color(0xFF8B5CF6), Color(0xFFEC4899)),
+        paired("material_olive_muse", "Tropical Jade", "Deep jade and tropical lime", Color(0xFF00897B), Color(0xFFA8E063)),
+        paired("material_lagoon_mist", "Glacier Blue", "Glacier blue and ice cyan", Color(0xFF2563EB), Color(0xFF22D3EE)),
+        paired("material_mulberry_silk", "Mystic Aurora", "Mystic purple and aurora teal", Color(0xFF7C3AED), Color(0xFF2DD4BF)),
+        paired(AMOLED_ID, "Obsidian Silver", "Pure black and silver grey", Color.Black, Color(0xFF5C5C5C))
+    )
     private val byId = themes.associateBy { it.recipe.id }
     private val lightPresets: List<AppThemePreset> by lazy { themes.map { it.light.preset } }
     private val darkPresets: List<AppThemePreset> by lazy { themes.map { it.dark.preset } }
@@ -122,6 +165,8 @@ object MaterialThemePresets {
     fun default(dark: Boolean): AppThemePreset = checkNotNull(findById(DEFAULT_ID, dark))
 
     fun roles(id: String, dark: Boolean): TonalThemeColors? = byId[id]?.resolve(dark)?.roles
+
+    internal fun gradient(id: String): PresetAccentGradient? = byId[id]?.recipe?.gradient
 
     private fun resolve(recipe: Recipe, dark: Boolean): Resolved {
         val primary = TonalPalette.fromHueAndChroma(recipe.primaryHue, recipe.primaryChroma)
@@ -168,9 +213,9 @@ object MaterialThemePresets {
                 subtitle = recipe.subtitle,
                 isDark = dark,
                 accentName = recipe.accentName,
-                accentShade = "Material 3",
-                accentColorHex = roles.primary.hex(),
-                secondaryAccentHex = roles.secondary.hex(),
+                accentShade = if (recipe.gradient == null) "Material 3" else "Gradient",
+                accentColorHex = (recipe.gradient?.start ?: roles.primary).hex(),
+                secondaryAccentHex = (recipe.gradient?.end ?: roles.secondary).hex(),
                 canvasColorName = "${recipe.name} canvas",
                 canvasColorHex = roles.background.hex(),
                 cardColorName = "${recipe.name} surface",
@@ -179,7 +224,7 @@ object MaterialThemePresets {
                 textPrimaryHex = roles.onSurface.hex(),
                 textSecondaryHex = roles.onSurfaceVariant.hex(),
                 // Remains readable even on the highest surface container in either mode.
-                textMutedHex = variant.at(40, 80).hex(),
+                textMutedHex = variant.at(if (recipe.gradient == null) 40 else 36, 80).hex(),
                 bgGradientColorsHex = listOf(
                     roles.surfaceContainerLow.hex(), roles.background.hex(), roles.surfaceContainerLowest.hex()
                 ),

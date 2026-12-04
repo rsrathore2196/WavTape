@@ -15,19 +15,42 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.dp
 
-/** One palette supplies every accent fill; no hue rotation or independent color generation. */
-fun AppThemeColors.accentBrush(alpha: Float = 1f, over: Color? = null): Brush = Brush.horizontalGradient(
-    listOf(primaryAccent, secondaryAccent).map { color ->
-        color.copy(alpha = alpha).let { if (over == null) it else it.compositeOver(over) }
-    })
+internal val AppThemeColors.activePresetGradient: PresetAccentGradient?
+    get() = presetGradient?.takeIf { accentRoles != null }
+
+internal val AppThemeColors.accentControlStops: List<Color>
+    get() = activePresetGradient?.let { preset ->
+        if (preset.foreground == null) listOf(primaryAccent, primaryAccent) else listOf(preset.start, preset.end)
+    } ?: listOf(primaryAccent, secondaryAccent)
+
+internal fun AppThemeColors.animatedAccentBrush(start: Color, end: Color): Brush =
+    if (activePresetGradient == null) Brush.horizontalGradient(listOf(start, end))
+    else DiagonalPresetBrush(listOf(start, end))
+
+/** Controls keep their existing shape and take the exact stops when the full fill supports legible content. */
+fun AppThemeColors.accentBrush(alpha: Float = 1f, over: Color? = null, iconOnly: Boolean = false): Brush {
+    fun fill(color: Color): Color = color.copy(alpha = alpha).let { if (over == null) it else it.compositeOver(over) }
+    val preset = activePresetGradient
+    return when {
+        preset == null -> Brush.horizontalGradient(listOf(fill(primaryAccent), fill(secondaryAccent)))
+        alpha != 1f || (if (iconOnly) preset.iconForeground else preset.foreground) != null -> preset.brush(alpha, over)
+        // Some hue pairs cross both readable ranges. Use the Material action role on those controls.
+        else -> SolidColor(fill(primaryAccent))
+    }
+}
 
 val AppThemeColors.onAccentGradient: Color
-    get() = LiquidGlass.contrastColor(onPrimaryAccent,
-        (0..4).map { lerp(primaryAccent, secondaryAccent, it / 4f) }, 4.5f)
+    get() = activePresetGradient?.let { it.foreground ?: onPrimaryAccent }
+        ?: LiquidGlass.contrastColor(onPrimaryAccent,
+            (0..4).map { lerp(primaryAccent, secondaryAccent, it / 4f) }, 4.5f)
+
+internal val AppThemeColors.onAccentIconGradient: Color
+    get() = activePresetGradient?.iconForeground ?: onAccentGradient
 
 /** Retains Material interaction, shape, disabled appearance and accessibility semantics. */
 @Composable
@@ -60,7 +83,9 @@ fun AccentSwitch(
         val track = Size(52.dp.toPx(), 32.dp.toPx())
         val origin = Offset((size.width - track.width) / 2f, (size.height - track.height) / 2f)
         onDrawBehind {
-            if (enabled) drawRoundRect(brush, origin, track, CornerRadius(track.height / 2f))
+            if (enabled) inPresetBrushBounds(brush, origin, track) { offset, extent ->
+                drawRoundRect(brush, offset, extent, CornerRadius(extent.height / 2f))
+            }
         }
     }, thumbContent, enabled,
         // Material animates the opaque off color over the gradient. Its existing

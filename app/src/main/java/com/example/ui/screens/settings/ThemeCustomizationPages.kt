@@ -55,7 +55,9 @@ import com.example.ui.components.AppSlider
 import com.example.data.local.CustomThemeState
 import com.example.data.local.ThemePresets
 import com.example.ui.theme.AppThemeColors
+import com.example.ui.theme.accentBrush
 import com.example.ui.theme.onAccentGradient
+import com.example.ui.theme.onAccentIconGradient
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.liquidGlassCard
 import com.example.ui.theme.liquidGlassPill
@@ -88,7 +90,7 @@ fun ThemePresetsPage(state: CustomThemeState, onApplyPreset: (AppThemePreset) ->
         ThemePresets.allPresets.map { ThemePresets.forMode(it, colors.isDark) }
     }
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        LazyVerticalGrid(columns = GridCells.Adaptive(156.dp), modifier = Modifier.weight(1f),
+        LazyVerticalGrid(columns = GridCells.Adaptive(156.dp), modifier = Modifier.weight(1f).testTag("theme_presets_grid"),
             contentPadding = PaddingValues(top = 8.dp, bottom = 32.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             items(presets, key = { it.id }, contentType = { "theme_preset" }) { preset ->
@@ -100,7 +102,8 @@ fun ThemePresetsPage(state: CustomThemeState, onApplyPreset: (AppThemePreset) ->
                 val foreground = preview.textPrimary
                 Column(Modifier.fillMaxWidth().liquidGlassCard(colors, shape = RoundedCornerShape(20.dp))
                     .border(if (selected) 2.dp else 1.dp, if (selected) colors.primaryAccent else colors.cardBorder,
-                        RoundedCornerShape(20.dp)).clickable { onApplyPreset(preset) }.padding(12.dp)) {
+                        RoundedCornerShape(20.dp)).clickable { onApplyPreset(preset) }.padding(12.dp)
+                    .testTag("theme_tile_${preset.id}")) {
                     Box(Modifier.fillMaxWidth().height(138.dp).clip(RoundedCornerShape(14.dp)).background(canvas)
                         .testTag("theme_preview_${preset.id}")) {
                         Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -110,7 +113,8 @@ fun ThemePresetsPage(state: CustomThemeState, onApplyPreset: (AppThemePreset) ->
                             Row(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(12.dp)).background(card).padding(10.dp),
                                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Box(Modifier.size(38.dp).clip(RoundedCornerShape(10.dp))
-                                    .background(Brush.linearGradient(listOf(accent, preview.secondaryAccent))))
+                                    .background(checkNotNull(preview.presetGradient).brush())
+                                    .testTag("theme_gradient_${preset.id}"))
                                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Box(Modifier.fillMaxWidth(0.9f).height(5.dp).clip(CircleShape).background(foreground.copy(alpha = 0.8f)))
                                     Box(Modifier.fillMaxWidth(0.6f).height(4.dp).clip(CircleShape).background(foreground.copy(alpha = 0.3f)))
@@ -121,8 +125,8 @@ fun ThemePresetsPage(state: CustomThemeState, onApplyPreset: (AppThemePreset) ->
                             }
                         }
                         if (selected) Icon(Icons.Default.Check, contentDescription = "Selected theme",
-                            tint = colors.onAccentGradient, modifier = Modifier.align(Alignment.TopEnd).padding(6.dp)
-                                .size(22.dp).clip(CircleShape).background(colors.heroGradient).padding(3.dp))
+                            tint = colors.onAccentIconGradient, modifier = Modifier.align(Alignment.TopEnd).padding(6.dp)
+                                .size(22.dp).clip(CircleShape).background(colors.accentBrush(iconOnly = true)).padding(3.dp))
                     }
                     Text(preset.name, color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(top = 12.dp), maxLines = 2, overflow = TextOverflow.Ellipsis)

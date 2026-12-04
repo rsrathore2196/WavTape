@@ -131,7 +131,9 @@ import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.XtremeBorder
 import com.example.ui.theme.XtremeCard
 import com.example.ui.theme.XtremeCyan
-import com.example.ui.theme.XtremeGradients
+import com.example.ui.theme.activePresetGradient
+import com.example.ui.theme.onAccentIconGradient
+import com.example.ui.theme.accentBrush
 import com.example.ui.theme.XtremeGreen
 import com.example.ui.theme.XtremeLightBlue
 import com.example.ui.theme.XtremePurple
@@ -1353,20 +1355,22 @@ fun SearchScreen(
                                         modifier = Modifier
                                             .size(46.dp)
                                             .clip(CircleShape)
-                                            .background(XtremeGradients.ButtonGradient),
+                                            .background(appColors.accentBrush(iconOnly = true)),
                                         contentAlignment = Alignment.Center
                                     ) {
+                                        val foreground = if (appColors.activePresetGradient != null) appColors.onAccentIconGradient
+                                            else appColors.onPrimaryAccent
                                         if (isTopLoading) {
                                             VisibleCircularProgressIndicator(
                                                 modifier = Modifier.size(24.dp),
                                                 strokeWidth = 2.5.dp,
-                                                color = appColors.onPrimaryAccent
+                                                color = foreground
                                             )
                                         } else {
                                             Icon(
                                                 imageVector = if (top.id == currentPlayingId && isCurrentlyPlaying) Icons.Default.Equalizer else Icons.Default.PlayArrow,
                                                 contentDescription = if (top.id == currentPlayingId && isCurrentlyPlaying) "Playing" else "Play",
-                                                tint = appColors.onPrimaryAccent,
+                                                tint = foreground,
                                                 modifier = Modifier.size(28.dp)
                                             )
                                         }

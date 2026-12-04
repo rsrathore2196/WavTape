@@ -4,7 +4,7 @@ import com.example.ui.theme.TonalThemeColors
 
 /** One catalog of ten identities; brightness is a variant of the selected identity. */
 object ThemePresets {
-    const val PALETTE_VERSION = 8
+    const val PALETTE_VERSION = 9
     val allPresets: List<AppThemePreset> by lazy { MaterialThemePresets.all(true) }
     fun default(dark: Boolean): AppThemePreset = MaterialThemePresets.default(dark)
     fun forMode(preset: AppThemePreset, dark: Boolean): AppThemePreset =
@@ -23,16 +23,15 @@ object ThemePresets {
         if (isBuiltIn(state)) MaterialThemePresets.roles(state.presetId, state.isPresetDark) else null
 
     /** Old palettes are retained only as read-only migration fixtures, never selectable choices. */
-    internal fun legacyPreset(id: String, name: String, version: Int = 1): AppThemePreset? =
-        if (version >= HistoricalThemePresets.PALETTE_VERSION)
-            HistoricalThemePresets.findById(id) ?: HistoricalThemePresets.findByName(name)
-        else HistoricalThemePresets.legacyPreset(id, name, version)
+    internal fun legacyPreset(id: String, name: String, version: Int = 1, dark: Boolean = true): AppThemePreset? =
+        if (version < HistoricalThemePresets.PALETTE_VERSION) HistoricalThemePresets.legacyPreset(id, name, version)
+        else MaterialThemePresets.previousPreset(id, name, dark)
+            ?: HistoricalThemePresets.findById(id) ?: HistoricalThemePresets.findByName(name)
 
     internal fun upgradeLegacy(state: CustomThemeState): CustomThemeState {
         if (isBuiltIn(state)) return state
-        if (state.presetId == MaterialThemePresets.DEFAULT_ID &&
-            MaterialThemePresets.previousTideglass(state.isPresetDark).any { it.toCustomThemeState() == state }) {
-            return default(state.isPresetDark).toCustomThemeState()
+        if (MaterialThemePresets.matchesPrevious(state)) {
+            return checkNotNull(MaterialThemePresets.findById(state.presetId, state.isPresetDark)).toCustomThemeState()
         }
         val old = HistoricalThemePresets.upgradeLegacy(state)
         if (!HistoricalThemePresets.isBuiltIn(old)) return state

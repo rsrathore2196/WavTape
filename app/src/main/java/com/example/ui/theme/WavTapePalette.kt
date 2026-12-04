@@ -21,17 +21,15 @@ internal val WavTapeTeal = Color(0xFF1DD1AB)
 
 internal val WavTapeGlassPalette = PresetGlassPalette(WavTapeOcean, WavTapeTeal)
 
-internal val AppThemeColors.isTideglass: Boolean get() = glassPalette == WavTapeGlassPalette
-
 internal fun AppThemeColors.presetGlassTints(palette: PresetGlassPalette) = PresetGlassPalette(
-    lerp(cardBackground, palette.primary, if (isDark) .17f else .11f),
+    lerp(cardBackground, palette.primary, if (isDark) .095f else .10f),
     lerp(cardBackground, palette.secondary, if (isDark) .06f else .035f)
 )
 
 /** Lower the two parent-glass tones while retaining the blue and teal hues in the recess. */
 internal fun AppThemeColors.tideglassInsetColors(): List<Color>? {
-    if (!isTideglass) return null
-    val outer = presetGlassTints(WavTapeGlassPalette)
+    val palette = glassPalette?.takeIf { usesDefaultInsetGlass } ?: return null
+    val outer = presetGlassTints(palette)
     val depth = if (isDark) 3.25 else 1.5
     val opacity = if (dynamicGlassEnabled) .97f else 1f
     fun shade(hue: Color, parent: Color, chroma: Double): Color {
@@ -39,8 +37,8 @@ internal fun AppThemeColors.tideglassInsetColors(): List<Color>? {
         return Color(Hct.from(Hct.fromInt(hue.toArgb()).hue, chroma, tone).toInt()).copy(alpha = opacity)
     }
     return listOf(
-        shade(WavTapeOcean, outer.primary, if (isDark) 26.0 else 21.0),
-        shade(WavTapeTeal, outer.secondary, if (isDark) 20.0 else 16.0)
+        shade(palette.primary, outer.primary, if (isDark) 26.0 else 21.0),
+        shade(palette.secondary, outer.secondary, if (isDark) 20.0 else 16.0)
     )
 }
 

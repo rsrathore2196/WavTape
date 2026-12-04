@@ -961,10 +961,10 @@ object ThemePreferences {
         val name = prefs.getString(prefix + KEY_CURRENT_THEME, null)
         val id = prefs.getString(prefix + KEY_PRESET_ID, null)
         val version = prefs.getInt(prefix + KEY_PALETTE_VERSION, 1)
+        val dark = prefs.getBoolean(prefix + KEY_PRESET_DARK, fallback.isDark)
         val original = if (version < ThemePresets.PALETTE_VERSION)
-            ThemePresets.legacyPreset(id.orEmpty(), name.orEmpty(), version) else null
-        val preset = original ?: MaterialThemePresets.findById(id.orEmpty(),
-            prefs.getBoolean(prefix + KEY_PRESET_DARK, fallback.isDark)) ?: fallback
+            ThemePresets.legacyPreset(id.orEmpty(), name.orEmpty(), version, dark) else null
+        val preset = original ?: MaterialThemePresets.findById(id.orEmpty(), dark) ?: fallback
         fun text(key: String, default: String) = prefs.getString(prefix + key, default) ?: default
         fun gradient(key: String, default: List<String>): List<String> =
             prefs.getString(prefix + key, null)?.split(",")?.filter { it.isNotBlank() }?.takeIf { it.isNotEmpty() } ?: default

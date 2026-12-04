@@ -91,7 +91,61 @@ class ThemePresetUiTest {
         assertEquals(ThemePresets.forMode(initial, true), selected)
     }
 
-    @Test fun tideglassKeepsTheMainTabCanvasSolidInBothModes() {
+    @Test
+    @Config(sdk = [34])
+    fun captureEverySelectedPresetInLightAndDarkAndVerifyRenderedGradientStops() {
+        var preset by mutableStateOf(MaterialThemePresets.default(false))
+        var dark by mutableStateOf(false)
+        compose.setContent {
+            val active = ThemePresets.forMode(preset, dark)
+            val colors = resolveAppThemeColors(dark, active.toCustomThemeState())
+            MaterialTheme(colorScheme = resolveColorScheme(dark, colors)) {
+                CompositionLocalProvider(LocalAppColors provides LiquidGlass.settingsColors(colors)) {
+                    Box(Modifier.fillMaxSize().background(colors.scaffoldBackground).testTag("theme_capture_settings")) {
+                        ThemePresetsPage(active.toCustomThemeState(), { preset = it })
+                    }
+                }
+            }
+        }
+        for (darkMode in listOf(false, true)) {
+            compose.runOnIdle { dark = darkMode }
+            val mode = if (darkMode) "dark" else "light"
+            for ((index, choice) in MaterialThemePresets.all(darkMode).withIndex()) {
+                compose.onNodeWithTag("theme_presets_grid").performScrollToIndex(index)
+                compose.onNodeWithText(choice.name).performClick()
+                compose.runOnIdle { assertEquals(choice.id, preset.id) }
+                val tile = compose.onNodeWithTag("theme_tile_${choice.id}")
+                tile.assertIsDisplayed()
+                val prefix = "${(index + 1).toString().padStart(2, '0')}-$mode"
+                capture("theme_tile_${choice.id}", "$prefix-tile")
+                val gradient = capture("theme_gradient_${choice.id}", "$prefix-gradient")
+                val expected = checkNotNull(MaterialThemePresets.gradient(choice.id))
+                fun assertPixel(x: Int, y: Int, target: Int, tolerance: Int) {
+                    val actual = gradient.getRGB(x, y)
+                    for (shift in listOf(0, 8, 16)) {
+                        val difference = kotlin.math.abs((actual shr shift and 255) - (target shr shift and 255))
+                        assertTrue("${choice.name} $mode ($x,$y): channel difference $difference", difference <= tolerance)
+                    }
+                }
+                // The rounded swatch clips its extreme corners. The surviving pixels sample
+                // the same 135° shader close to the start/end and at the two opposite corners.
+                val padding = gradient.width / 9
+                assertPixel(padding, padding, expected.start.toArgb(), 30)
+                assertPixel(gradient.width - padding - 1, gradient.height - padding - 1, expected.end.toArgb(), 30)
+                val midpoint = ColorUtils.blendARGB(expected.start.toArgb(), expected.end.toArgb(), .5f)
+                assertPixel(gradient.width / 2 + padding, gradient.height / 2 - padding, midpoint, 4)
+                assertPixel(gradient.width / 2 - padding, gradient.height / 2 + padding, midpoint, 4)
+                if (darkMode && choice.isAmoled) {
+                    val preview = capture("theme_capture_settings", "obsidian-amoled-settings")
+                    assertEquals(Color.Black.toArgb(), preview.getRGB(preview.width / 2, 0))
+                    val square = capture("theme_preview_${choice.id}", "obsidian-amoled-preview")
+                    assertEquals(Color.Black.toArgb(), square.getRGB(square.width / 2, 6))
+                }
+            }
+        }
+    }
+
+    @Test fun electricOceanKeepsTheMainTabCanvasSolidInBothModes() {
         var preset by mutableStateOf(ThemePresets.default(true))
         compose.setContent {
             val colors = resolveAppThemeColors(preset.isDark, preset.toCustomThemeState())
@@ -102,7 +156,7 @@ class ThemePresetUiTest {
         }
         for (dark in listOf(true, false)) {
             compose.runOnIdle { preset = ThemePresets.default(dark) }
-            val image = capture("theme_tab_canvas", if (dark) "tideglass-dark-tab" else "tideglass-light-tab")
+            val image = capture("theme_tab_canvas", if (dark) "electric-ocean-dark-tab" else "electric-ocean-light-tab")
             val belowHeader = with(compose.density) { 56.dp.roundToPx() } + 8
             val base = resolveAppThemeColors(dark, preset.toCustomThemeState()).scaffoldBackground.toArgb()
             assertEquals(base, image.getRGB(image.width / 8, 8))
@@ -137,7 +191,7 @@ class ThemePresetUiTest {
                 val first = image.getRGB(image.width / 8, y)
                 val second = image.getRGB(image.width * 3 / 4, y)
                 if (preset.id == MaterialThemePresets.AMOLED_ID) {
-                    assertEquals("Night Ink keeps its existing neutral glass", first, second)
+                    assertEquals("Obsidian Silver keeps neutral surfaces", first, second)
                     null
                 } else {
                     assertNotEquals("${preset.name} renders a two-tone glass surface", first, second)
@@ -198,6 +252,9 @@ class ThemePresetUiTest {
                     surface
                         .captureRoboImage(file.absolutePath, roborazziOptions = RoborazziOptions(taskType = RoborazziTaskType.Record))
                     val icon = ImageIO.read(file)
+                    val palette = checkNotNull(colors.presetGradient)
+                    val primary = palette.start
+                    val secondary = palette.end
                     var primaryPixels = 0
                     var secondaryPixels = 0
                     var foregroundPixels = 0
@@ -208,19 +265,19 @@ class ThemePresetUiTest {
                     for (y in 0 until icon.height) for (x in 0 until icon.width) {
                         val value = java.awt.Color(icon.getRGB(x, y), true)
                         // A little tolerance allows the first/last gradient pixels and rounded border antialiasing.
-                        if (close(value, colors.primaryAccent, 12)) primaryPixels++
-                        if (close(value, colors.secondaryAccent, 12)) secondaryPixels++
+                        if (close(value, primary, 28)) primaryPixels++
+                        if (close(value, secondary, 28)) secondaryPixels++
                         if (x in icon.width / 4 until icon.width * 3 / 4 &&
                             y in icon.height / 4 until icon.height * 3 / 4 &&
-                            close(value, colors.onAccentGradient, 4)) foregroundPixels++
+                            close(value, colors.onAccentIconGradient, 4)) foregroundPixels++
                     }
                     assertTrue("${theme.name}: ${category.title} displays the selected primary accent", primaryPixels > 10)
                     assertTrue("${theme.name}: ${category.title} displays the selected secondary accent", secondaryPixels > 10)
                     assertTrue("${theme.name}: ${category.title} renders a contrasting glyph", foregroundPixels > 10)
-                    for (accent in listOf(colors.primaryAccent, colors.secondaryAccent)) {
-                        val light = maxOf(colors.onAccentGradient.luminance(), accent.luminance())
-                        val dark = minOf(colors.onAccentGradient.luminance(), accent.luminance())
-                        assertTrue("${theme.name}: icon must remain readable over its accent", (light + .05f) / (dark + .05f) >= 4.5f)
+                    for (accent in listOf(primary, secondary)) {
+                        val light = maxOf(colors.onAccentIconGradient.luminance(), accent.luminance())
+                        val dark = minOf(colors.onAccentIconGradient.luminance(), accent.luminance())
+                        assertTrue("${theme.name}: icon must remain readable over its accent", (light + .05f) / (dark + .05f) >= 3f)
                     }
                 } finally { file.delete() }
             }

@@ -110,6 +110,42 @@ class ThemePreferencesTest {
         }
     }
 
+    @Test fun everyVersionEightChoiceMigratesByStableIdentityAndRemainsSelectedAfterRestart() = runBlocking {
+        val presets = MaterialThemePresets.all(true)
+        ReactiveSettingsRepository(app).use { repository ->
+            repository.preload()
+            val context = client(repository)
+            val preferences = repository.preferences("xtreme_theme_prefs")
+            for (current in presets) for (dark in listOf(false, true)) {
+                val previous = checkNotNull(MaterialThemePresets.previousPreset(current.id, "", dark)).toCustomThemeState()
+                val expected = ThemePresets.forMode(current, dark).toCustomThemeState()
+                ThemePreferences.saveThemeSelection(context, AppThemeMode.SYSTEM, previous)
+                preferences.edit().putInt("palette_version", 8).apply()
+                assertEquals(expected, ThemePreferences.getThemeForDarkMode(context, dark))
+                assertEquals(ThemePresets.forMode(current, !dark).toCustomThemeState(),
+                    ThemePreferences.getThemeForDarkMode(context, !dark))
+
+                val edited = previous.copy(accentColorHex = "#123456")
+                ThemePreferences.saveThemeSelection(context, if (dark) AppThemeMode.DARK else AppThemeMode.LIGHT, edited)
+                preferences.edit().putInt("palette_version", 8).apply()
+                assertEquals(edited, ThemePreferences.getCustomThemeState(context))
+            }
+            // A partial version-eight row only stored the selected ID.
+            preferences.edit().clear()
+                .putInt("palette_version", 8)
+                .putString("selected_theme_mode", AppThemeMode.SYSTEM.storageKey)
+                .putString("custom_preset_id", presets.last().id)
+                .apply()
+            repository.awaitPendingWrites()
+        }
+        ReactiveSettingsRepository(app).use { reopened ->
+            reopened.preload()
+            assertEquals(presets.last().toCustomThemeState(), ThemePreferences.getCustomThemeState(client(reopened, true)))
+            assertEquals(ThemePresets.forMode(presets.last(), false).toCustomThemeState(),
+                ThemePreferences.getCustomThemeState(client(reopened, false)))
+        }
+    }
+
     @Test fun partialCurrentVersionLightSelectionUsesTheLightVariantDefaults() = runBlocking {
         ReactiveSettingsRepository(app).use { repository ->
             repository.preload()

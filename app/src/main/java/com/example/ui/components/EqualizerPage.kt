@@ -84,6 +84,7 @@ import com.example.ui.theme.LiquidGlass
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.bouncyClickable
 import com.example.ui.theme.onAccentGradient
+import com.example.ui.theme.activePresetGradient
 import com.example.ui.util.landscapeSafeHorizontalPadding
 import kotlinx.coroutines.launch
 
@@ -660,7 +661,8 @@ private fun LandscapeEqualizerLayout(
                         modifier = Modifier
                             .heightIn(min = 40.dp)
                             .clip(RoundedCornerShape(16.dp))
-                            .background(Brush.horizontalGradient(listOf(actionColors.primaryAccent, actionColors.secondaryAccent)))
+                            .background(if (actionColors.activePresetGradient != null) actionColors.heroGradient
+                                else Brush.horizontalGradient(listOf(actionColors.primaryAccent, actionColors.secondaryAccent)))
                             .bouncyClickable(onClick = onDismiss)
                             .testTag("equalizer_apply_close")
                     ) {
