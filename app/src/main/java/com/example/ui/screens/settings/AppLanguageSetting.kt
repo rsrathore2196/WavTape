@@ -64,6 +64,7 @@ import com.example.data.local.AppLanguage
 import com.example.performance.AppDispatchers
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.accentBrush
+import com.example.ui.theme.popupOutline
 import com.example.ui.theme.bouncyClickable
 import com.example.ui.theme.brandGradientMask
 import com.example.ui.theme.rememberAccentLabel
@@ -118,7 +119,8 @@ internal fun AppLanguageSetting() {
                 contentAlignment = Alignment.Center) {
                 Surface(Modifier.widthIn(max = 380.dp).fillMaxWidth()
                     .pointerInput(Unit) { detectTapGestures(onTap = {}) },
-                    shape = RoundedCornerShape(26.dp), color = colors.scaffoldBackground, shadowElevation = 16.dp) {
+                    shape = RoundedCornerShape(26.dp), color = colors.scaffoldBackground, shadowElevation = 16.dp,
+                    border = colors.popupOutline()) {
                     Column(Modifier.heightIn(max = 470.dp).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(title, style = MaterialTheme.typography.titleLarge, color = colors.textPrimary, fontWeight = FontWeight.Bold)
                         OutlinedTextField(

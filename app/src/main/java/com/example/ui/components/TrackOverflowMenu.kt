@@ -48,6 +48,7 @@ import com.example.downloads.observeStatus
 import com.example.ui.theme.AppThemeColors
 import com.example.ui.theme.LiquidGlass
 import com.example.ui.theme.LocalAppColors
+import com.example.ui.theme.popupOutline
 import com.example.ui.theme.PresetAccentGradient
 import com.example.ui.theme.activePresetGradient
 import com.example.ui.theme.brandGradientMask
@@ -137,6 +138,7 @@ fun TrackOverflowMenuButton(
             containerColor = appColors.scaffoldBackground,
             tonalElevation = 0.dp,
             shadowElevation = 6.dp,
+            border = appColors.popupOutline(),
             modifier = Modifier
                 .widthIn(min = 196.dp)
                 .testTag("track_menu_popup_${track.id}")

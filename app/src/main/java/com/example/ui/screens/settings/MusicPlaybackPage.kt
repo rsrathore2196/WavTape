@@ -3,10 +3,12 @@ package com.example.ui.screens.settings
 import androidx.compose.ui.graphics.SolidColor
 import com.example.ui.theme.AccentRadioButton
 import com.example.ui.theme.accentBrush
+import com.example.ui.theme.popupOutline
 import androidx.compose.ui.draw.alpha
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -403,6 +405,7 @@ fun MusicPlaybackPage(
 private fun DsdOutputModeSetting(selected: DsdOutputMode, onSelect: (DsdOutputMode) -> Unit) {
     val colors = LocalAppColors.current
     var open by remember { mutableStateOf(false) }
+    val dialogShape = RoundedCornerShape(28.dp)
     Row(
         Modifier.fillMaxWidth().testTag("dsd_output_mode").clickable { open = true }.padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -415,9 +418,10 @@ private fun DsdOutputModeSetting(selected: DsdOutputMode, onSelect: (DsdOutputMo
     }
     if (open) AlertDialog(
         onDismissRequest = { open = false },
+        modifier = Modifier.border(colors.popupOutline(), dialogShape),
         containerColor = colors.scaffoldBackground,
         tonalElevation = 0.dp,
-        shape = RoundedCornerShape(28.dp),
+        shape = dialogShape,
         title = { Text("DSD Output Mode", color = colors.textPrimary, fontWeight = FontWeight.Bold) },
         text = {
             Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()).selectableGroup(),

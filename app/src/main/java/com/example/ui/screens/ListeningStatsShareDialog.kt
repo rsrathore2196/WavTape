@@ -34,6 +34,7 @@ import coil.request.ImageRequest
 import com.example.data.local.UserProfilePreferences
 import com.example.performance.AppDispatchers
 import com.example.ui.theme.LocalAppColors
+import com.example.ui.theme.popupOutline
 import com.example.ui.util.ListeningStatsImage
 import com.example.ui.util.ListeningStatsImageRequest
 import kotlinx.coroutines.CancellationException
@@ -46,6 +47,7 @@ internal fun ListeningStatsShareDialog(request: ListeningStatsImageRequest, onDi
     val context = LocalContext.current
     val app = context.applicationContext
     val colors = LocalAppColors.current
+    val outline = colors.popupOutline()
     val foreground = if (colors.isDark) Color.White else Color.Black
     val scope = rememberCoroutineScope()
     var image by remember(request) { mutableStateOf<File?>(null) }
@@ -117,6 +119,7 @@ internal fun ListeningStatsShareDialog(request: ListeningStatsImageRequest, onDi
             Surface(
                 shape = RoundedCornerShape(28.dp),
                 color = colors.scaffoldBackground,
+                border = outline,
                 modifier = Modifier
                     .padding(horizontal = 24.dp, vertical = 12.dp)
                     .widthIn(max = 580.dp)
@@ -188,7 +191,7 @@ internal fun ListeningStatsShareDialog(request: ListeningStatsImageRequest, onDi
         }
     } else {
         Dialog(onDismissRequest = { if (!saving) onDismiss() }) {
-            Surface(shape = RoundedCornerShape(28.dp), color = colors.scaffoldBackground,
+            Surface(shape = RoundedCornerShape(28.dp), color = colors.scaffoldBackground, border = outline,
                 modifier = Modifier.fillMaxWidth().testTag("listening_stats_share_popup")) {
                 Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp),
                     horizontalAlignment = Alignment.CenterHorizontally) {

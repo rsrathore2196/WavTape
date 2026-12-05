@@ -19,6 +19,7 @@ import com.example.downloads.*
 import com.example.ui.theme.accentTextStyle
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.SettingsGlassInset
+import com.example.ui.theme.popupOutline
 import kotlinx.coroutines.launch
 
 @Composable
@@ -82,7 +83,8 @@ fun DownloadsPage(modifier: Modifier = Modifier, store: OfflineDownloads = Offli
                             Icon(Icons.Default.ExpandMore, null, tint = colors.textSecondary)
                         }
                         DropdownMenu(qualityMenu, { qualityMenu = false },
-                            containerColor = colors.scaffoldBackground, tonalElevation = 0.dp) {
+                            containerColor = colors.scaffoldBackground, tonalElevation = 0.dp,
+                            border = colors.popupOutline()) {
                             DownloadQuality.entries.forEach { quality -> DropdownMenuItem(text = { Text(quality.label) }, onClick = {
                                 qualityMenu = false; action { store.updatePreferences { it.copy(quality = quality) } }
                             }) }

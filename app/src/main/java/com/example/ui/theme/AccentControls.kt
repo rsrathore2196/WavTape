@@ -35,6 +35,8 @@ fun AppThemeColors.accentBrush(alpha: Float = 1f, over: Color? = null, iconOnly:
     else Brush.horizontalGradient(listOf(fill(stops.start), fill(stops.end)))
 }
 
+internal fun AppThemeColors.popupOutline(): BorderStroke = BorderStroke(1.2.dp, accentBrush(alpha = 0.44f))
+
 val AppThemeColors.onAccentGradient: Color
     get() = accentStops.textFill.foreground ?: onPrimaryAccent
 

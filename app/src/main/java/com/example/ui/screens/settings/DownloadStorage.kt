@@ -14,8 +14,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.inset
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -29,6 +30,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.example.ui.theme.LocalAppColors
+import com.example.ui.theme.accentBrush
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.withContext
@@ -94,6 +96,8 @@ internal fun DownloadStorageCard(
             }
         }
         if (usage != null) {
+            val audioFill = remember(colors) { colors.accentBrush() }
+            val usedFill = remember(colors) { colors.accentBrush(alpha = .72f, over = colors.scaffoldBackground) }
             val description = "Device storage: ${formatDownloadBytes(usage.totalBytes)} total, " +
                 "${formatDownloadBytes(downloadedBytes)} downloads, ${formatDownloadBytes(usage.availableBytes)} available"
             Canvas(Modifier.fillMaxWidth().height(10.dp).clip(CircleShape).testTag("download_storage_bar")
@@ -102,8 +106,12 @@ internal fun DownloadStorageCard(
                     progressBarRangeInfo = ProgressBarRangeInfo(usage.usedFraction, 0f..1f)
                 }) {
                 drawRect(availableColor)
-                drawRect(otherColor, size = Size(size.width * usage.usedFraction, size.height))
-                drawRect(audioColor, size = Size(size.width * usage.audioFraction, size.height))
+                val usedWidth = size.width * usage.usedFraction
+                val audioWidth = size.width * usage.audioFraction
+                if (usedWidth > 0f) inset(0f, 0f, size.width - usedWidth, 0f) {
+                    drawRect(usedFill)
+                    if (audioWidth > 0f) clipRect(right = audioWidth) { drawRect(audioFill) }
+                }
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

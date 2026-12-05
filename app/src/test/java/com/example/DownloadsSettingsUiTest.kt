@@ -9,8 +9,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -98,13 +96,35 @@ class DownloadsSettingsUiTest {
             val file = File("build/reports/download-settings-review/$name-bar.png").apply { parentFile?.mkdirs() }
             bar.captureRoboImage(file.absolutePath, roborazziOptions = RoborazziOptions(taskType = RoborazziTaskType.Record))
             val bitmap = ImageIO.read(file)
-            assertEquals("Offline audio uses the theme accent", theme.primaryAccent.toArgb(), bitmap.getRGB(bitmap.width / 8, bitmap.height / 2))
-            val otherAccent = lerp(theme.scaffoldBackground, theme.secondaryAccent, .72f)
-            assertEquals("Other used space uses the softer accent", otherAccent.toArgb(),
-                bitmap.getRGB(bitmap.width / 2, bitmap.height / 2))
+            fun sample(fraction: Float) = bitmap.getRGB((bitmap.width * fraction).toInt(), bitmap.height / 2)
+            assertNotEquals("Offline audio uses the theme gradient", sample(.06f), sample(.20f))
+            assertNotEquals("Other used space uses the softer theme gradient", sample(.32f), sample(.68f))
+            assertNotEquals("The available segment has a separate fill", sample(.68f), sample(.84f))
+            assertEquals("Available storage stays neutral", sample(.84f), sample(.94f))
             compose.onNodeWithTag("downloads_page").captureRoboImage("build/reports/download-settings-review/$name.png",
                 roborazziOptions = RoborazziOptions(taskType = RoborazziTaskType.Record))
         }
+    }
+
+    @Test fun storageUsesBothAccentsWithNoDownloads() {
+        var colors by mutableStateOf(DarkAppColors.copy(primaryAccent = Color.Blue, secondaryAccent = Color.Green))
+        compose.setContent { MaterialTheme { CompositionLocalProvider(LocalAppColors provides colors) {
+            Box(Modifier.fillMaxSize().background(colors.scaffoldBackground)) { DownloadsPage(store = store) }
+        } } }
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("download_storage_bar").fetchSemanticsNodes().isNotEmpty() }
+        fun sampleBar(): Pair<Int, Int> {
+            val file = File.createTempFile("empty-download-storage-", ".png")
+            return try {
+                compose.onNodeWithTag("download_storage_bar").captureRoboImage(file.absolutePath,
+                    roborazziOptions = RoborazziOptions(taskType = RoborazziTaskType.Record))
+                val image = ImageIO.read(file)
+                image.getRGB(image.width / 8, image.height / 2) to image.getRGB(image.width * 2 / 3, image.height / 2)
+            } finally { file.delete() }
+        }
+        val (start, end) = sampleBar()
+        assertNotEquals(start, end)
+        compose.runOnIdle { colors = colors.copy(secondaryAccent = Color.Red) }
+        assertNotEquals("The second accent repaints the storage bar with zero downloads", end, sampleBar().second)
     }
 
     @Test fun storageRefreshesWithoutScrollingWhenDownloadsChangeOrTheAppResumes() {

@@ -105,6 +105,7 @@ import com.example.ui.screens.settings.SettingsOptionIcon
 import com.example.ui.screens.settings.SettingsPickerIconSize
 import com.example.ui.theme.LiquidGlass
 import com.example.ui.theme.LocalAppColors
+import com.example.ui.theme.popupOutline
 import com.example.ui.util.landscapeSafeHorizontalPadding
 import com.example.ui.util.rememberOptimizedImageRequest
 import kotlinx.coroutines.Job
@@ -363,7 +364,8 @@ internal fun LocalLibraryScreen(
                         onClick = { playCollection(false, track.id) }, onToggleFavorite = { onFavorite(track) },
                         onMoreClick = { menu = track.id })
                     DropdownMenu(expanded = menu == track.id, onDismissRequest = { menu = null },
-                        containerColor = colors.scaffoldBackground, tonalElevation = 0.dp) {
+                        containerColor = colors.scaffoldBackground, tonalElevation = 0.dp,
+                        border = colors.popupOutline()) {
                         DropdownMenuItem(text = { Text("Play next") }, onClick = { onQueue(track, true); menu = null })
                         DropdownMenuItem(text = { Text("Add to queue") }, onClick = { onQueue(track, false); menu = null })
                         DropdownMenuItem(text = { Text("Add to playlist") }, onClick = { addSong = track; menu = null })
@@ -452,6 +454,7 @@ private fun LocalLibraryActionsMenu(
     var expanded by remember { mutableStateOf(false) }
     var page by remember { mutableStateOf(LocalLibraryMenuPage.Actions) }
     val foreground = LocalContentColor.current
+    val colors = LocalAppColors.current
     Box {
         IconButton(onClick = { page = LocalLibraryMenuPage.Actions; expanded = true }, modifier = Modifier.size(46.dp)
             .clip(CircleShape).background(foreground.copy(alpha = .12f)).testTag("local_library_menu")) {
@@ -459,7 +462,8 @@ private fun LocalLibraryActionsMenu(
                 modifier = Modifier.size(26.dp))
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false },
-            shape = RoundedCornerShape(18.dp), containerColor = LocalAppColors.current.scaffoldBackground, tonalElevation = 0.dp) {
+            shape = RoundedCornerShape(18.dp), containerColor = colors.scaffoldBackground, tonalElevation = 0.dp,
+            border = colors.popupOutline()) {
             if (page != LocalLibraryMenuPage.Actions) {
                 LocalLibraryMenuItem("Back to actions", Icons.AutoMirrored.Filled.ArrowBack) { page = LocalLibraryMenuPage.Actions }
             }

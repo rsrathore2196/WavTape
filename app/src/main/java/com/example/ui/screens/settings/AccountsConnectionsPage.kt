@@ -5,6 +5,7 @@ package com.example.ui.screens.settings
 import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.*
@@ -226,9 +227,11 @@ internal fun RecommendationProviderRow(provider: RecommendationProvider, enabled
 internal fun RecommendationProviderDialog(selected: RecommendationProvider, spotifyConnected: Boolean,
     onDismiss: () -> Unit, onSelect: (RecommendationProvider) -> Unit, assistantAvailable: Boolean = false) {
     val colors = LocalAppColors.current
+    val dialogShape = RoundedCornerShape(24.dp)
     AlertDialog(
         onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(24.dp),
+        modifier = Modifier.border(selected.service().popupOutline(), dialogShape).testTag("recommendation_provider_dialog"),
+        shape = dialogShape,
         containerColor = colors.scaffoldBackground,
         tonalElevation = 0.dp,
         title = { Text(stringResource(R.string.recommendation_provider), color = colors.textPrimary) },
@@ -346,13 +349,15 @@ internal fun LastFmConnectDialog(initial: LastFmConnection, onDismiss: () -> Uni
     CompositionLocalProvider(LocalConnectionService provides ConnectionService.LastFm) {
         val service = LocalConnectionService.current
         val colors = LocalAppColors.current
+        val dialogShape = RoundedCornerShape(24.dp)
         val fields = OutlinedTextFieldDefaults.colors(focusedTextColor = colors.textPrimary,
             unfocusedTextColor = colors.textPrimary, focusedBorderColor = service.accent,
             unfocusedBorderColor = service.accent.copy(alpha = .45f), focusedLabelColor = service.accent,
             unfocusedLabelColor = colors.textSecondary, cursorColor = service.accent)
         AlertDialog(
             onDismissRequest = { if (!busy) { password = ""; onDismiss() } },
-            shape = RoundedCornerShape(24.dp),
+            modifier = Modifier.border(service.popupOutline(), dialogShape),
+            shape = dialogShape,
             containerColor = colors.scaffoldBackground,
             tonalElevation = 0.dp,
             titleContentColor = colors.textPrimary, textContentColor = colors.textSecondary,

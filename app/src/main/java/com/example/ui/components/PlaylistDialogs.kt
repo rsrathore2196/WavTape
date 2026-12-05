@@ -59,6 +59,7 @@ import com.example.data.model.MusicTrack
 import com.example.ui.theme.CanvasDialogSurface
 import com.example.ui.theme.LiquidGlass
 import com.example.ui.theme.LocalAppColors
+import com.example.ui.theme.popupOutline
 import com.example.ui.theme.clearGlassFrame
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
@@ -95,10 +96,10 @@ fun CreatePlaylistDialog(
         properties = if (landscape) DialogProperties(usePlatformDefaultWidth = false) else DialogProperties()
     ) {
         androidx.compose.runtime.CompositionLocalProvider(LocalAppColors provides appColors) {
-            val dialogBorderStroke = if (appColors.isAmoled) {
-                BorderStroke(1.2.dp, Color(0xFF222222))
-            } else {
-                BorderStroke(
+            val dialogBorderStroke = when {
+                !fromPlayer -> appColors.popupOutline()
+                appColors.isAmoled -> BorderStroke(1.2.dp, Color(0xFF222222))
+                else -> BorderStroke(
                     1.2.dp,
                     appColors.cardBorder.copy(alpha = if (isDark) 0.60f else 0.75f)
                 )

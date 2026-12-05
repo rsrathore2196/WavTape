@@ -7,6 +7,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -24,6 +25,9 @@ internal enum class ConnectionService(val title: String, val accent: Color, val 
 }
 
 internal val LocalConnectionService = staticCompositionLocalOf { ConnectionService.YouTube }
+
+internal fun ConnectionService.popupOutline(): BorderStroke = BorderStroke(1.2.dp,
+    Brush.horizontalGradient(listOf(accent.copy(alpha = 0.60f), button.copy(alpha = 0.44f))))
 
 @Composable
 internal fun ConnectionServiceIcon(service: ConnectionService, modifier: Modifier = Modifier, size: Dp = SettingsOptionIconSize) {

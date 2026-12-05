@@ -1,6 +1,7 @@
 package com.example.ui.screens.settings
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -92,10 +93,12 @@ internal fun WavTapeAiSettings(store: ConnectionStore, state: AssistantConnectio
     if (open) {
         var key by remember { mutableStateOf("") }
         var adult by remember { mutableStateOf(false) }
+        val dialogShape = RoundedCornerShape(26.dp)
         AlertDialog(
             tonalElevation = 0.dp,
             onDismissRequest = { if (!busy) open = false },
-            shape = RoundedCornerShape(26.dp),
+            modifier = Modifier.border(service.popupOutline(), dialogShape),
+            shape = dialogShape,
             containerColor = LocalAppColors.current.scaffoldBackground,
             title = { Text(stringResource(R.string.assistant_configure), color = colors.textPrimary) },
             text = {

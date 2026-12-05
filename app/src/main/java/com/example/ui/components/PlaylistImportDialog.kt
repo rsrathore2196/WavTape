@@ -108,6 +108,7 @@ import com.example.ui.theme.accentIconTint
 import com.example.ui.theme.accentTextStyle
 import com.example.ui.theme.clearGlassBrush
 import com.example.ui.theme.onAccentGradient
+import com.example.ui.theme.popupOutline
 import com.example.ui.viewmodel.PlaylistImportStep
 import com.example.ui.viewmodel.PlaylistImportUiState
 
@@ -140,15 +141,10 @@ fun PlaylistImportDialog(
     ) {
         androidx.compose.runtime.CompositionLocalProvider(LocalAppColors provides appColors) {
             val dialogShape = RoundedCornerShape(22.dp)
-            val dialogBorderStroke = if (appColors.isAmoled) {
-                BorderStroke(1.2.dp, Color(0xFF222222))
-            } else {
-                BorderStroke(1.2.dp, appColors.cardBorder.copy(alpha = if (isDark) 0.60f else 0.75f))
-            }
 
             CanvasDialogSurface(
                 shape = dialogShape,
-                border = dialogBorderStroke,
+                border = appColors.popupOutline(),
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 480.dp)

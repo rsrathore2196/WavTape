@@ -3,6 +3,7 @@ package com.example.ui.screens.settings
 import androidx.compose.ui.graphics.SolidColor
 import com.example.ui.theme.AccentRadioButton
 import com.example.ui.theme.accentBrush
+import com.example.ui.theme.popupOutline
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -118,11 +119,13 @@ internal fun NetworkStreamingQualitySection() {
 
     editingWifi?.let { wifi ->
         val selected = if (wifi) prefs.wifiQualityCeiling else prefs.cellularQualityCeiling
+        val dialogShape = RoundedCornerShape(30.dp)
         AlertDialog(
             onDismissRequest = { editingWifi = null },
+            modifier = Modifier.border(colors.popupOutline(), dialogShape),
             containerColor = colors.scaffoldBackground,
             tonalElevation = 0.dp,
-            shape = RoundedCornerShape(30.dp),
+            shape = dialogShape,
             icon = {
                 SettingsOptionIcon(if (wifi) Icons.Default.Wifi else Icons.Default.SignalCellularAlt)
             },
@@ -167,12 +170,14 @@ internal fun PlaybackModeSetting() {
     val initialMode = remember(context) { AudioQualityPreferences.playbackMode(context) }
     val selected by modes.collectAsStateWithLifecycle(initialValue = initialMode)
     var open by remember { mutableStateOf(false) }
+    val dialogShape = RoundedCornerShape(28.dp)
     NetworkQualityRow("Playback Mode", selected.title) { open = true }
     if (open) AlertDialog(
         onDismissRequest = { open = false },
+        modifier = Modifier.border(colors.popupOutline(), dialogShape),
         containerColor = colors.scaffoldBackground,
         tonalElevation = 0.dp,
-        shape = RoundedCornerShape(28.dp),
+        shape = dialogShape,
         title = { Text("Playback Mode", color = colors.textPrimary, fontSize = 21.sp, fontWeight = FontWeight.Bold) },
         text = {
             Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()).selectableGroup(),
