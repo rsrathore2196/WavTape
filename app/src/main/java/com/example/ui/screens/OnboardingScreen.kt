@@ -96,6 +96,7 @@ import androidx.compose.ui.zIndex
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
@@ -419,6 +420,9 @@ private fun OnboardingContent(
 
                                 Spacer(modifier = Modifier.height(12.dp))
 
+                                val nameFieldShape = RoundedCornerShape(14.dp)
+                                val nameInteractionSource = remember { MutableInteractionSource() }
+                                val nameFocused by nameInteractionSource.collectIsFocusedAsState()
                                 OutlinedTextField(
                                     value = nameInput,
                                     onValueChange = { if (it.length <= 40) nameInput = it },
@@ -447,9 +451,10 @@ private fun OnboardingContent(
                                         imeAction = ImeAction.Done
                                     ),
                                     keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
-                                    shape = RoundedCornerShape(14.dp),
+                                    shape = nameFieldShape,
+                                    interactionSource = nameInteractionSource,
                                     colors = OutlinedTextFieldDefaults.colors(
-                                        focusedBorderColor = primaryAccent,
+                                        focusedBorderColor = Color.Transparent,
                                         unfocusedBorderColor = detailsOutline,
                                         focusedTextColor = textPrimary,
                                         unfocusedTextColor = textPrimary,
@@ -459,6 +464,7 @@ private fun OnboardingContent(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(56.dp)
+                                        .onboardingFocusOutline(nameFocused, appColors, nameFieldShape)
                                         .testTag("onboarding_name_input")
                                 )
                             }
@@ -1442,9 +1448,9 @@ private fun PickerSearchField(
             focusedContainerColor = colors.cardBackgroundElevated.copy(alpha = 0.5f),
             unfocusedContainerColor = colors.cardBackgroundElevated.copy(alpha = 0.25f)
         ),
-        modifier = Modifier.fillMaxWidth().then(
-            if (useGradient && focused) Modifier.border(2.dp, colors.accentBrush(alpha = 0.9f), shape)
-            else Modifier
-        )
+        modifier = Modifier.fillMaxWidth().onboardingFocusOutline(useGradient && focused, colors, shape)
     )
 }
+
+private fun Modifier.onboardingFocusOutline(focused: Boolean, colors: AppThemeColors, shape: Shape): Modifier =
+    if (focused) border(2.dp, colors.accentBrush(alpha = 0.9f), shape) else this

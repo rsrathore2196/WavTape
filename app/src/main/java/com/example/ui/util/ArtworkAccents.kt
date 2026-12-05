@@ -7,7 +7,6 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.graphics.ColorUtils
 import androidx.palette.graphics.Palette
-import kotlin.math.abs
 
 @Immutable
 data class ArtworkAccents(val primary: Color, val secondary: Color?)
@@ -29,49 +28,38 @@ internal fun extractArtworkAccents(
         }
         Bitmap.createBitmap(visible, visibleCount, 1, Bitmap.Config.ARGB_8888)
     }
-    // Both consumers use the same visible-pixel population, including neutral areas.
-    val palette = try {
-        Palette.from(sample).clearFilters().maximumColorCount(24).generate()
+    // The caller already bounds the sample. Count all its visible pixels, including
+    // neutrals and similar hues, then rank the quantized colors by coverage.
+    val ranked = try {
+        Palette.from(sample).clearFilters().maximumColorCount(24).resizeBitmapArea(pixels.size)
+            .generate().swatches
+            .sortedWith(compareByDescending<Palette.Swatch> { it.population }.thenBy { it.rgb })
     } finally {
         if (sample !== bitmap) sample.recycle()
     }
-    val dominant = palette.dominantSwatch ?: return null
-    val population = palette.swatches.sumOf { it.population }.toFloat()
-    val chromatic = palette.swatches.filter { it.hsl[1] >= 0.2f && it.hsl[2] in 0.12f..0.88f }
-    val ranked = if (chromatic.sumOf { it.population } >= population * 0.10f) {
-        chromatic.filter { it.population >= population * 0.03f }
-            .sortedByDescending { it.population * (0.5f + it.hsl[1]) }
-    } else emptyList()
-    val primary = ranked.firstOrNull()
-    if (primary == null) {
-        val grey = ColorUtils.HSLToColor(floatArrayOf(0f, 0f, dominant.hsl[2]))
-        return ArtworkAccents(Color(grey), null)
-    }
-    val secondary = ranked.drop(1).firstOrNull {
-        val delta = abs(primary.hsl[0] - it.hsl[0])
-        minOf(delta, 360f - delta) >= 30f
-    }
+    val primary = ranked.firstOrNull() ?: return null
+    val secondary = ranked.getOrNull(1)
     return ArtworkAccents(Color(primary.rgb), secondary?.let { Color(it.rgb) })
 }
 
 /** Lift dark seek swatches without changing their hue or the cached cover palette. */
 internal fun readableArtworkProgressColor(color: Color): Color {
     val minimumLuminance = 0.38f
-    if (color.luminance() >= minimumLuminance) return color
+    val liftCutoff = 0.46f
+    val luminance = color.luminance()
+    if (luminance >= liftCutoff) return color
 
+    // Compress the dark range so two shades of a hue can both remain visible.
+    val target = minimumLuminance + (liftCutoff - minimumLuminance) * (luminance / liftCutoff)
     val hsl = FloatArray(3)
     ColorUtils.colorToHSL(color.toArgb(), hsl)
-    if (hsl[1] < 0.12f) {
-        hsl[2] = maxOf(hsl[2], 0.82f)
-    } else {
-        var dark = hsl[2]
-        var light = 0.92f
-        repeat(8) {
-            hsl[2] = (dark + light) / 2f
-            if (ColorUtils.calculateLuminance(ColorUtils.HSLToColor(hsl)) < minimumLuminance) dark = hsl[2]
-            else light = hsl[2]
-        }
-        hsl[2] = light
+    var dark = hsl[2]
+    var light = 0.92f
+    repeat(8) {
+        hsl[2] = (dark + light) / 2f
+        if (ColorUtils.calculateLuminance(ColorUtils.HSLToColor(hsl)) < target) dark = hsl[2]
+        else light = hsl[2]
     }
+    hsl[2] = light
     return Color(ColorUtils.HSLToColor(hsl))
 }

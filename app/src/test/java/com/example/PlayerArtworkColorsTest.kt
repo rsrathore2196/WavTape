@@ -14,6 +14,7 @@ import coil.size.Size
 import com.example.data.model.MusicTrack
 import com.example.performance.AppDispatchers
 import com.example.ui.theme.DarkAppColors
+import com.example.ui.theme.LightAppColors
 import com.example.ui.theme.applyAlbumArtAccent
 import com.example.ui.util.*
 import kotlinx.coroutines.runBlocking
@@ -43,12 +44,12 @@ class PlayerArtworkColorsTest {
         }
     }
 
-    @Test fun sharedAccentFollowsTheVibrantSubjectAcrossBackdropProfiles() = sample(0xff101010.toInt()) { bitmap ->
+    @Test fun sharedAccentRanksTheNeutralBackgroundAheadOfTheVibrantSubject() = sample(0xff101010.toInt()) { bitmap ->
         for (y in 30 until 90) for (x in 30 until 90) bitmap.setPixel(x, y, 0xff00b8e0.toInt())
         val full = extractPlayerArtworkColors(bitmap, dark = true)!!
         val simple = extractPlayerArtworkColors(bitmap, dark = true, includeBackdrop = false)!!
         assertEquals(full.artworkAccents, simple.artworkAccents)
-        assertEquals(Color(0xff00b8e0), full.artworkAccents!!.primary)
+        assertEquals(ArtworkAccents(Color(0xff101010), Color(0xff00b8e0)), full.artworkAccents)
         assertTrue(full.dominantColor.luminance() < 0.05f)
     }
 
@@ -65,11 +66,30 @@ class PlayerArtworkColorsTest {
         }
     }
 
-    @Test fun mostlyNeutralCoverKeepsTheThemeMonochromeDespiteColoredLogo() = sample(0xff909090.toInt()) { bitmap ->
-        for (y in 0 until 4) for (x in 0 until 120) bitmap.setPixel(x, y, 0xffe00050.toInt())
+    @Test fun nearbyHuesWinOverASmallerMoreSaturatedColor() = sample(0xff6078a0.toInt()) { bitmap ->
+        for (y in 72 until 120) for (x in 0 until 120) {
+            bitmap.setPixel(x, y, if (y < 108) 0xff284878.toInt() else 0xfff85800.toInt())
+        }
+        assertEquals(ArtworkAccents(Color(0xff6078a0), Color(0xff284878)), extractArtworkAccents(bitmap))
+    }
+
+    @Test fun twoDominantGreysStayDistinctInAppearanceAndInTheScrubber() = sample(0xff202020.toInt()) { bitmap ->
+        for (y in 80 until 120) for (x in 0 until 120) bitmap.setPixel(x, y, 0xff686868.toInt())
+        for (x in 0 until 120) bitmap.setPixel(x, 0, 0xffe00050.toInt())
         val accents = extractArtworkAccents(bitmap)!!
-        assertEquals(Color(0xff909090), accents.primary)
-        assertNull(accents.secondary)
+        val second = accents.secondary!!
+        assertEquals(ArtworkAccents(Color(0xff202020), Color(0xff686868)), accents)
+        for (base in listOf(DarkAppColors, LightAppColors)) {
+            val theme = applyAlbumArtAccent(base, accents.primary, second)
+            assertTrue(theme.primaryAccent.luminance() < theme.secondaryAccent.luminance())
+            assertEquals(0f, hsl(theme.primaryAccent)[1], .01f)
+            assertEquals(0f, hsl(theme.secondaryAccent)[1], .01f)
+        }
+        assertTrue(readableArtworkProgressColor(accents.primary).luminance() < readableArtworkProgressColor(second).luminance())
+    }
+
+    @Test fun singleColorCoverHasNoInventedSecondSwatch() = sample(0xff909090.toInt()) { bitmap ->
+        assertEquals(ArtworkAccents(Color(0xff909090), null), extractArtworkAccents(bitmap))
     }
 
     @Test fun transparentPaddingDoesNotDiluteVisibleCoverSwatches() = sample(0) { bitmap ->

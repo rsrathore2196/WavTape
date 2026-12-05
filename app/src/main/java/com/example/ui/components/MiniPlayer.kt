@@ -75,6 +75,7 @@ import com.example.playback.PlayerUiState
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.LocalPlayerEffect
 import com.example.ui.theme.onAccentGradient
+import com.example.ui.theme.rememberAccentLabel
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
@@ -274,7 +275,8 @@ fun MiniPlayer(
                         if (uiState.isPlaying) {
                             Spacer(modifier = Modifier.width(6.dp))
                             MiniAnimatedEqualizerBars(
-                                modifier = Modifier.playerMorphMiniControls(PlayerMorphPart.EQUALIZER, track.id),
+                                modifier = Modifier.playerMorphMiniControls(PlayerMorphPart.EQUALIZER, track.id)
+                                    .testTag("mini_player_playing_bars"),
                                 active = uiState.isPlaying
                             )
                         }
@@ -436,7 +438,8 @@ fun MiniAnimatedEqualizerBars(
         active = active
     )
 
-    val eqColor = LocalAppColors.current.primaryAccent
+    val accent = rememberAccentLabel()
+    val barsBrush = remember(accent) { accent.brush() }
 
     Canvas(
         modifier = modifier
@@ -450,7 +453,7 @@ fun MiniAnimatedEqualizerBars(
 
         val h1 = (totalH * fraction1.value).coerceIn(3f, totalH)
         drawRoundRect(
-            color = eqColor,
+            brush = barsBrush,
             topLeft = androidx.compose.ui.geometry.Offset(0f, totalH - h1),
             size = androidx.compose.ui.geometry.Size(barW, h1),
             cornerRadius = corner
@@ -458,7 +461,7 @@ fun MiniAnimatedEqualizerBars(
 
         val h2 = (totalH * fraction2.value).coerceIn(3f, totalH)
         drawRoundRect(
-            color = eqColor,
+            brush = barsBrush,
             topLeft = androidx.compose.ui.geometry.Offset(barW + space, totalH - h2),
             size = androidx.compose.ui.geometry.Size(barW, h2),
             cornerRadius = corner
@@ -466,7 +469,7 @@ fun MiniAnimatedEqualizerBars(
 
         val h3 = (totalH * fraction3.value).coerceIn(3f, totalH)
         drawRoundRect(
-            color = eqColor,
+            brush = barsBrush,
             topLeft = androidx.compose.ui.geometry.Offset((barW + space) * 2f, totalH - h3),
             size = androidx.compose.ui.geometry.Size(barW, h3),
             cornerRadius = corner

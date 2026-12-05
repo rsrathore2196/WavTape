@@ -38,6 +38,31 @@ class OnboardingAppearanceUiTest {
     @Test fun glossyOnboardingUsesTheDarkThemesAccentsAndKeepsProfileChoices() = verify(false)
     @Test fun glossyOnboardingUsesTheLightThemesAccentsAndKeepsProfileChoices() = verify(true)
 
+    @Test fun focusedNameOutlineUsesBothAccentStops() {
+        val colors = DarkAppColors.copy(primaryAccent = Color(0xfff87040), secondaryAccent = Color(0xff40b8e8))
+        compose.setContent { MaterialTheme {
+            CompositionLocalProvider(LocalAppColors provides colors) {
+                OnboardingScreen(onComplete = { _, _, _, _, _ -> })
+            }
+        } }
+        compose.onNodeWithTag("start_listening_button").performScrollTo().performClick()
+        val field = compose.onNodeWithTag("onboarding_name_input").performScrollTo()
+        val file = File.createTempFile("onboarding-name-outline-", ".png")
+        try {
+            fun captureOutline(): Pair<Color, Color> {
+                field.captureRoboImage(file.absolutePath, RoborazziOptions(taskType = RoborazziTaskType.Record))
+                val image = ImageIO.read(file)
+                return Color(image.getRGB(image.width / 5, 1)) to Color(image.getRGB(image.width * 4 / 5, 1))
+            }
+            val (idleLeft, idleRight) = captureOutline()
+            assertEquals(idleLeft, idleRight)
+            field.performClick().assertIsFocused()
+            val (left, right) = captureOutline()
+            assertTrue(left.red > right.red + .2f)
+            assertTrue(right.blue > left.blue + .2f)
+        } finally { file.delete() }
+    }
+
     @Test fun bothLogosKeepTheSuppliedCyanBlueBrandAcrossThemeChanges() {
         val purple = DarkAppColors.copy(primaryAccent = Color(0xFFDD44EE), secondaryAccent = Color(0xFFB52CD1))
         val green = DarkAppColors.copy(primaryAccent = Color(0xFF33DD77), secondaryAccent = Color(0xFF22BB66))

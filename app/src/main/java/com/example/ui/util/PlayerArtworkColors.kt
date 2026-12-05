@@ -270,11 +270,10 @@ internal fun adaptAlbumArtAccentForTheme(artworkColor: Color, isDark: Boolean): 
     val minC = minOf(artworkColor.red, artworkColor.green, artworkColor.blue)
     val delta = maxC - minC
     if (delta < 1e-3f) {
-        return if (isDark) {
-            Color(0xFFD8D8DC) to Color(0xFFF5F5F8)
-        } else {
-            Color(0xFF474747) to Color(0xFF646464)
-        }
+        val tone = (if (isDark) 0.54f else 0.18f) + maxC * 0.30f
+        val primary = Color(tone, tone, tone)
+        val secondary = androidx.compose.ui.graphics.lerp(primary, Color.White, if (isDark) 0.46f else 0.32f)
+        return primary to secondary
     }
     val l = (maxC + minC) * 0.5f
     val h = when (maxC) {

@@ -57,6 +57,34 @@ class MiniPlayerPresentationUiTest {
 
     private fun pixels(image: BufferedImage) = image.getRGB(0, 0, image.width, image.height, null, 0, image.width)
 
+    @Test fun playingBarsDrawBothAccentStopsAndFollowThemeChanges() {
+        val warm = Color(0xfff87040)
+        val cool = Color(0xff40b8e8)
+        var colors by mutableStateOf(DarkAppColors.copy(primaryAccent = warm, secondaryAccent = cool))
+        var playing by mutableStateOf(true)
+        compose.setContent { MaterialTheme {
+            CompositionLocalProvider(LocalAppColors provides colors,
+                LocalDynamicGlassEnabled provides false, LocalVisualEffectsActive provides false,
+                LocalArtworkRequestsActive provides false) {
+                MiniPlayer(PlayerUiState(currentTrack = song, isPlaying = playing), {}, {}, {}, {})
+            }
+        } }
+        fun barColors(): Pair<Color, Color> {
+            val image = capture("mini_player_playing_bars")
+            val y = image.height * 6 / 7
+            return Color(image.getRGB(image.width / 10, y)) to Color(image.getRGB(image.width * 3 / 4, y))
+        }
+        val (left, right) = barColors()
+        assertTrue(left.red > right.red + .15f)
+        assertTrue(right.blue > left.blue + .15f)
+        compose.runOnIdle { colors = colors.copy(primaryAccent = cool, secondaryAccent = warm) }
+        val (newLeft, newRight) = barColors()
+        assertTrue(newRight.red > newLeft.red + .15f)
+        assertTrue(newLeft.blue > newRight.blue + .15f)
+        compose.runOnIdle { playing = false }
+        compose.onNodeWithTag("mini_player_playing_bars", useUnmergedTree = true).assertDoesNotExist()
+    }
+
     @Test fun playbackButtonsMatchTheSelectedDockPillAndKeepTheirClickActions() {
         var colors by mutableStateOf(DarkAppColors)
         var playing by mutableStateOf(false)

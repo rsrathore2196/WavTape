@@ -38,8 +38,12 @@ class ArtworkPaletteCacheTest {
             .put("previous-cover", JSONArray(List(6) { restored.toArgb() }))
             .put("new-cover", JSONArray(listOf(restored.toArgb(), restored.toArgb(), restored.toArgb())))
             .put("stale-accent", JSONArray(List(5) { restored.toArgb() }).put(JSONArray(unversionedAccents)))
-            .put("restored-accent", JSONArray(List(5) { restored.toArgb() }).put(
+            .put("v1-accent", JSONArray(List(5) { restored.toArgb() }).put(
                 JSONArray(unversionedAccents).put(1)))
+            .put("v2-accent", JSONArray(List(5) { restored.toArgb() }).put(
+                JSONArray(listOf(restored.toArgb(), fresh.toArgb(), 2))))
+            .put("restored-accent", JSONArray(List(5) { restored.toArgb() }).put(
+                JSONArray(listOf(restored.toArgb(), fresh.toArgb(), 3))))
             .toString())
         val palette = async(start = CoroutineStart.UNDISPATCHED) {
             TrackPaletteCache.observeArtwork("previous-cover").filterNotNull().first()
@@ -48,15 +52,17 @@ class ArtworkPaletteCacheTest {
         TrackPaletteCache.initialize(context)
         assertEquals(restored, withTimeout(5_000) { palette.await() }.dominantColor)
         assertNull(TrackPaletteCache.accentsForArtwork("previous-cover"))
-        assertEquals(restored, TrackPaletteCache.colorsForArtwork("stale-accent")?.dominantColor)
-        assertNull(TrackPaletteCache.accentsForArtwork("stale-accent"))
+        for (key in listOf("stale-accent", "v1-accent", "v2-accent")) {
+            assertEquals(restored, TrackPaletteCache.colorsForArtwork(key)?.dominantColor)
+            assertNull(TrackPaletteCache.accentsForArtwork(key))
+        }
         assertEquals(savedAccents, TrackPaletteCache.accentsForArtwork("restored-accent"))
         TrackPaletteCache.putCoverAccents("previous-cover", ExtractedTrackColors(fresh, fresh, artworkAccents = savedAccents))
         withTimeout(5_000) {
             while (runCatching {
                     val stored = JSONObject(file.readText())
                     stored.getJSONArray("new-cover").getInt(0) != fresh.toArgb() ||
-                        stored.getJSONArray("previous-cover").getJSONArray(5).getInt(2) != 2
+                        stored.getJSONArray("previous-cover").getJSONArray(5).getInt(2) != 3
                 }.getOrDefault(true)) delay(10)
         }
         assertEquals(restored.toArgb(), JSONObject(file.readText()).getJSONArray("previous-cover").getInt(0))
