@@ -5,6 +5,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
@@ -134,32 +135,39 @@ class HomeRadioUiTest {
         val second = MostListenedArtist("Artist Two", 2,
             listOf(song.copy(id = "local_song", title = "Local song", artist = "Artist Two")))
         var radioSelection: MostListenedArtist? = null
-        var openedArtist: String? = null
+        val openedArtists = mutableListOf<String>()
         compose.setContent { MaterialTheme {
             CompositionLocalProvider(LocalDynamicGlassEnabled provides false,
                 LocalVisualEffectsActive provides false, LocalArtworkRequestsActive provides false) {
                 HomeScreenContent(mostListenedArtists = listOf(first, second),
                     onTrackClick = { _, _ -> }, onToggleFavorite = {},
-                    onPlayArtistRadio = { radioSelection = it }, onOpenArtist = { openedArtist = it.name })
+                    onPlayArtistRadio = { radioSelection = it }, onOpenArtist = { openedArtists += it.name })
             }
         } }
         compose.onNodeWithTag("home_screen").performScrollToKey("most_listened_artists")
         compose.onNodeWithText("Artists you play most often").assertIsDisplayed()
         val frame = compose.onNodeWithTag("home_most_listened_artists").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        val card = compose.onNodeWithTag("most_listened_artist_card_Artist One").assertIsDisplayed()
-            .fetchSemanticsNode().boundsInRoot
+        val artistCard = compose.onNodeWithTag("most_listened_artist_card_Artist One").assertIsDisplayed()
+            .assertHasNoClickAction().assertHeightIsEqualTo(196.dp)
+        val card = artistCard.fetchSemanticsNode().boundsInRoot
         assertTrue(card.left > frame.left && card.right < frame.right)
         assertTrue(card.top > frame.top && card.bottom <= frame.bottom)
-        compose.onNodeWithTag("view_artist_Artist One").assertIsDisplayed().performClick()
-        assertEquals(first.name, openedArtist)
-        compose.onNodeWithTag("artist_radio_play_Artist One").assertIsDisplayed().performClick()
+        artistCard.performTouchInput { click(Offset(width * .5f, 4f)) }
+        compose.onNodeWithContentDescription(first.name).performTouchInput { click() }
+        compose.onNodeWithText(first.name).performTouchInput { click() }
+        assertTrue(openedArtists.isEmpty())
+        compose.onNodeWithTag("artist_radio_play_Artist One").assertIsDisplayed().assertHeightIsEqualTo(48.dp).performClick()
         assertEquals(first, radioSelection)
+        assertTrue(openedArtists.isEmpty())
+        compose.onNodeWithTag("view_artist_Artist One").assertIsDisplayed().assertHeightIsEqualTo(48.dp).performClick()
+        assertEquals(listOf(first.name), openedArtists)
 
         compose.onNodeWithTag("most_listened_artist_row").performScrollToIndex(1)
         compose.onNodeWithTag("artist_radio_play_Artist Two").assertIsDisplayed().performClick()
         assertEquals(second, radioSelection)
+        assertEquals(listOf(first.name), openedArtists)
         compose.onNodeWithTag("view_artist_Artist Two").assertIsDisplayed().performClick()
-        assertEquals(second.name, openedArtist)
+        assertEquals(listOf(first.name, second.name), openedArtists)
         compose.onNodeWithText("Artist Spotlight", ignoreCase = true).assertDoesNotExist()
         compose.onNodeWithTag("artist_radio_shelf").assertDoesNotExist()
     }

@@ -23,7 +23,6 @@ import com.example.ui.components.awaitContentDraw
 import com.example.ui.viewmodel.HomeShelfPresentation
 import com.example.ui.viewmodel.RECENTLY_PLAYED_CARD_LIMIT
 import com.example.ui.viewmodel.ShelfLoadStatus
-import com.example.data.repository.ArtistPhotoRepository
 import com.example.data.repository.CatalogArtist
 import com.example.data.repository.CatalogDestination
 import androidx.compose.ui.platform.LocalConfiguration
@@ -51,7 +50,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -70,16 +68,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Equalizer
-import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Shuffle
-import com.example.ui.components.ArtistPortrait
 import com.example.ui.components.xtremeLiquidGlassBackground
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -125,7 +119,6 @@ import com.example.ui.components.HomeAppHeader
 import com.example.ui.components.InfiniteRadioHeroCard
 import com.example.ui.components.LocalVisualEffectsActive
 import com.example.ui.theme.LocalAppColors
-import com.example.ui.theme.onAccentGradient
 import com.example.ui.util.LocalArtworkRequestsActive
 import com.example.ui.util.rememberOptimizedImageRequest
 import com.example.ui.viewmodel.MostListenedArtist
@@ -650,93 +643,6 @@ private fun rememberHomeRevealModifier(state: LazyListState, reveal: () -> Unit)
         }
     }
     return Modifier.nestedScroll(connection)
-}
-
-@Composable
-private fun MostListenedArtistCard(
-    artist: MostListenedArtist,
-    portraitsReady: Boolean,
-    onPlayRadio: ((MostListenedArtist) -> Unit)?,
-    onOpenArtist: (CatalogArtist) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val colors = LocalAppColors.current
-    val catalogArtist = remember(artist.name) { ArtistPhotoRepository.cachedArtist(artist.name) }
-    val radioFill = remember(colors) { colors.accentStops.textFill.brush() }
-    val portraitSize = 88.dp
-    val artworkSize = with(LocalDensity.current) { (portraitSize * 2).roundToPx() }
-    val viewArtist = stringResource(R.string.view_artist)
-    val openArtist = { onOpenArtist(ArtistPhotoRepository.cachedArtist(artist.name)) }
-    val effectsActive = com.example.ui.components.LocalVisualEffectsActive.current
-    val marqueeMode = if (effectsActive) androidx.compose.foundation.MarqueeAnimationMode.Immediately
-        else androidx.compose.foundation.MarqueeAnimationMode.WhileFocused
-
-    Box(modifier.clip(RoundedCornerShape(28.dp)).background(colors.cardBackground)
-        .clickable(onClickLabel = viewArtist, onClick = openArtist)
-        .testTag("most_listened_artist_card_${artist.name}")) {
-        if (LocalArtworkRequestsActive.current) {
-            val photo by remember(catalogArtist) { ArtistPhotoRepository.observePhoto(catalogArtist) }
-                .collectAsStateWithLifecycle(initialValue = ArtistPhotoRepository.initialPhoto(catalogArtist))
-            photo?.let { url ->
-                Box(Modifier.matchParentSize()) {
-                    AsyncImage(
-                        model = rememberOptimizedImageRequest(url, artworkSize, crossfadeEnabled = false,
-                            preferStableArtwork = true),
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        alpha = if (colors.isDark) 0.28f else 0.18f,
-                        modifier = Modifier.fillMaxWidth().fillMaxHeight(0.68f)
-                    )
-                    Box(Modifier.fillMaxWidth().fillMaxHeight(0.68f).background(Brush.verticalGradient(
-                        0f to Color.Transparent, 1f to colors.cardBackground
-                    )))
-                }
-            }
-        }
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                ArtistPortrait(artist = catalogArtist, deferEnrichment = true, enrichmentAllowed = portraitsReady,
-                    targetSize = artworkSize, modifier = Modifier.size(portraitSize).clip(CircleShape))
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(localizedCatalogText(artist.name),
-                        modifier = Modifier.fillMaxWidth().basicMarquee(iterations = Int.MAX_VALUE, animationMode = marqueeMode),
-                        style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
-                        color = colors.textPrimary, maxLines = 1, softWrap = false)
-                    artist.tracks.firstOrNull()?.let { track ->
-                        Row(verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Icon(Icons.Default.MusicNote, contentDescription = null, tint = colors.textMuted,
-                                modifier = Modifier.size(16.dp))
-                            Text(localizedCatalogText(track.title), style = MaterialTheme.typography.bodyMedium,
-                                color = colors.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-                }
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (onPlayRadio != null) {
-                    Surface(onClick = { onPlayRadio(artist) }, shape = CircleShape,
-                        color = Color.Transparent, contentColor = colors.onAccentGradient,
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).background(radioFill, CircleShape)
-                            .testTag("artist_radio_play_${artist.name}")) {
-                        Row(Modifier.padding(horizontal = 8.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
-                            Text(stringResource(R.string.play_radio), style = MaterialTheme.typography.labelLarge)
-                        }
-                    }
-                }
-                Surface(onClick = openArtist, shape = CircleShape,
-                    color = colors.cardBackgroundElevated, contentColor = colors.textPrimary,
-                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("view_artist_${artist.name}")) {
-                    Box(Modifier.padding(horizontal = 8.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
-                        Text(viewArtist, style = MaterialTheme.typography.labelLarge)
-                    }
-                }
-            }
-        }
-    }
 }
 
 @Composable

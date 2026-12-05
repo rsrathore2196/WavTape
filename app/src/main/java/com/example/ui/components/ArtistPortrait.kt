@@ -1,5 +1,7 @@
 package com.example.ui.components
 
+import android.graphics.Bitmap
+import android.graphics.drawable.BitmapDrawable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,6 +20,8 @@ import com.example.data.repository.CatalogArtist
 import com.example.ui.theme.PresetAccentGradient
 import com.example.ui.theme.XtremeLightBlue
 import com.example.ui.theme.brandGradientMask
+import com.example.ui.util.ARTWORK_METADATA_PARAMETER
+import com.example.ui.util.ArtworkRequestMetadata
 import com.example.ui.util.LocalArtworkRequestsActive
 import com.example.ui.util.rememberOptimizedImageRequest
 import kotlinx.coroutines.coroutineScope
@@ -30,7 +34,8 @@ import kotlinx.coroutines.flow.first
 fun ArtistPortrait(artist: CatalogArtist, modifier: Modifier = Modifier,
     deferEnrichment: Boolean = false, targetSize: Int = 400,
     backgroundColor: Color = Color(0xFF163255), enrichmentAllowed: Boolean = true,
-    placeholderGradient: PresetAccentGradient? = null) {
+    placeholderGradient: PresetAccentGradient? = null,
+    onArtwork: ((source: String, bitmap: Bitmap?) -> Unit)? = null) {
     val context = LocalContext.current.applicationContext
     val active = LocalArtworkRequestsActive.current
     val mayEnrich by rememberUpdatedState(enrichmentAllowed)
@@ -66,21 +71,36 @@ fun ArtistPortrait(artist: CatalogArtist, modifier: Modifier = Modifier,
     }
     val displayed = photo?.takeUnless { it in failedUrls }
     var photoReady by remember(displayed) { mutableStateOf(false) }
+    val request = rememberOptimizedImageRequest(url = displayed.orEmpty(), targetSize = targetSize,
+        crossfadeEnabled = false, preferStableArtwork = deferEnrichment)
+    val readPixels = onArtwork != null
+    val portraitRequest = remember(request, readPixels) {
+        // The shelf blurs the same decoded portrait. A software decode avoids a GPU readback.
+        if (readPixels) request.newBuilder().allowHardware(false).bitmapConfig(Bitmap.Config.ARGB_8888).build()
+        else request
+    }
     Box(modifier.background(backgroundColor), contentAlignment = Alignment.Center) {
         if (placeholderGradient == null || !photoReady) {
             Icon(Icons.Default.Person, contentDescription = null,
                 tint = if (placeholderGradient == null) XtremeLightBlue else Color.White,
                 modifier = Modifier.fillMaxSize(0.55f).brandGradientMask(placeholderGradient))
         }
-        AsyncImage(model = rememberOptimizedImageRequest(url = displayed.orEmpty(), targetSize = targetSize,
-            crossfadeEnabled = false, preferStableArtwork = deferEnrichment),
+        AsyncImage(model = portraitRequest,
             contentDescription = artist.name, contentScale = ContentScale.Crop,
-            onSuccess = {
+            onSuccess = { state ->
                 if (placeholderGradient != null) photoReady = true
+                onArtwork?.let { receive ->
+                    val source = state.result.request.parameters.value<ArtworkRequestMetadata>(ARTWORK_METADATA_PARAMETER)?.providerUrl
+                    if (source != null && source == displayed) receive(source, (state.result.drawable as? BitmapDrawable)?.bitmap)
+                }
                 android.util.Log.d("ArtistPortrait", "coil-ready key=${artist.name.hashCode()} elapsedMs=${android.os.SystemClock.elapsedRealtime() - started}")
             },
-            onError = {
+            onError = { state ->
                 if (displayed != null) {
+                    onArtwork?.let { receive ->
+                        val source = state.result.request.parameters.value<ArtworkRequestMetadata>(ARTWORK_METADATA_PARAMETER)?.providerUrl
+                        if (source == displayed) receive(displayed, null)
+                    }
                     failedUrls = failedUrls + displayed
                     if (displayed == ArtistPhotoRepository.cachedPhoto(artist)) {
                         ArtistPhotoRepository.rejectPhoto(displayed)
