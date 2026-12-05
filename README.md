@@ -57,62 +57,79 @@
 ## 📸 App Interface
 
 <div align="center">
-  <table>
+  <table align="left">
     <tr>
-      <td align="center" width="25%">
-        <img src="assets/home_screen.png" width="100%" alt="Home Screen" /><br />
+      <td align="center" valign="top" width="50%">
+        <img src="assets/home_screen.png" width="180" alt="Home Screen" /><br />
         <b>Home View</b>
       </td>
-      <td align="center" width="25%">
-        <img src="assets/player_screen.png" width="100%" alt="Player View" /><br />
+      <td align="center" valign="top" width="50%">
+        <img src="assets/player_screen.png" width="180" alt="Player View" /><br />
         <b>Now Playing</b>
       </td>
-      <td align="center" width="25%">
-        <img src="assets/lyrics_screen.png" width="100%" alt="Synced Lyrics View" /><br />
+    </tr>
+  </table>
+  <table align="left">
+    <tr>
+      <td align="center" valign="top" width="50%">
+        <img src="assets/lyrics_screen.png" width="180" alt="Synced Lyrics View" /><br />
         <b>Synced Lyrics</b>
       </td>
-      <td align="center" width="25%">
-        <img src="assets/search_screen.png" width="100%" alt="Search Engine" /><br />
+      <td align="center" valign="top" width="50%">
+        <img src="assets/search_screen.png" width="180" alt="Search Engine" /><br />
         <b>Music Search</b>
       </td>
     </tr>
+  </table>
+  <table align="left">
     <tr>
-      <td align="center" width="25%">
-        <img src="assets/library_screen.png" width="100%" alt="Library View" /><br />
+      <td align="center" valign="top" width="50%">
+        <img src="assets/library_screen.png" width="180" alt="Library View" /><br />
         <b>Your Library</b>
       </td>
-      <td align="center" width="25%">
-        <img src="assets/settings_screen.png" width="100%" alt="Settings Hub" /><br />
+      <td align="center" valign="top" width="50%">
+        <img src="assets/settings_screen.png" width="180" alt="Settings Hub" /><br />
         <b>Settings Hub</b>
       </td>
-      <td align="center" width="25%">
-        <img src="assets/themes_screen.png" width="100%" alt="Themes & App UI" /><br />
+    </tr>
+  </table>
+  <table align="left">
+    <tr>
+      <td align="center" valign="top" width="50%">
+        <img src="assets/themes_screen.png" width="180" alt="Themes & App UI" /><br />
         <b>Themes & UI</b>
       </td>
-      <td align="center" width="25%">
-        <img src="assets/audio_quality_screen.png" width="100%" alt="Audio Quality & DSP" /><br />
+      <td align="center" valign="top" width="50%">
+        <img src="assets/audio_quality_screen.png" width="180" alt="Audio Quality & DSP" /><br />
         <b>Audio & DSP</b>
       </td>
     </tr>
+  </table>
+  <table align="left">
     <tr>
-      <td align="center" width="25%">
-        <img src="assets/recap_screen.png" width="100%" alt="Recap Page" /><br />
+      <td align="center" valign="top" width="50%">
+        <img src="assets/recap_screen.png" width="180" alt="Recap Page" /><br />
         <b>Recap</b>
       </td>
-      <td align="center" width="25%">
-        <img src="assets/equalizer_screen.png" width="100%" alt="Equalizer Page" /><br />
+      <td align="center" valign="top" width="50%">
+        <img src="assets/equalizer_screen.png" width="180" alt="Equalizer Page" /><br />
         <b>Equalizer</b>
       </td>
-      <td align="center" width="25%">
-        <img src="assets/accounts_connections_screen.png" width="100%" alt="Accounts &amp; Connections Page" /><br />
-        <b>Accounts &amp; Connections</b>
+    </tr>
+  </table>
+  <table align="left">
+    <tr>
+      <td align="center" valign="top" width="50%">
+        <img src="assets/accounts_connections_screen.png" width="180" alt="Accounts &amp; Connections Page" /><br />
+        <b>Accounts &amp;<br />Connections</b>
       </td>
-      <td align="center" width="25%">
-        <img src="assets/other_settings_screen.png" width="100%" alt="Other Settings Page" /><br />
+      <td align="center" valign="top" width="50%">
+        <img src="assets/other_settings_screen.png" width="180" alt="Other Settings Page" /><br />
         <b>Other Settings</b>
       </td>
     </tr>
   </table>
+  <br clear="all" />
 </div>
 
 ---
