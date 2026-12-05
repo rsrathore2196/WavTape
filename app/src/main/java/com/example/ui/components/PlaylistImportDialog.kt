@@ -60,8 +60,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -76,8 +74,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import com.example.ui.theme.liquidGlassPill
-import com.example.ui.theme.onAccentGradient
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -106,6 +102,12 @@ import com.example.ui.theme.XtremeGradients
 import com.example.ui.theme.XtremeGreen
 import com.example.ui.theme.XtremePurple
 import com.example.ui.theme.XtremeRose
+import com.example.ui.theme.accentBrush
+import com.example.ui.theme.accentContentMask
+import com.example.ui.theme.accentIconTint
+import com.example.ui.theme.accentTextStyle
+import com.example.ui.theme.clearGlassBrush
+import com.example.ui.theme.onAccentGradient
 import com.example.ui.viewmodel.PlaylistImportStep
 import com.example.ui.viewmodel.PlaylistImportUiState
 
@@ -325,6 +327,11 @@ internal fun ImportSetupContent(
 
     val appColors = LocalAppColors.current
     val isDark = appColors.isDark
+    val pillShape = RoundedCornerShape(20.dp)
+    val glassFill = remember(appColors) { clearGlassBrush(appColors) }
+    val selectedFill = remember(appColors) { clearGlassBrush(appColors, selected = true) }
+    val glassRim = remember(appColors) { appColors.accentBrush(alpha = 0.55f) }
+    val selectedRim = remember(appColors) { appColors.accentBrush(alpha = 0.90f) }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -342,19 +349,15 @@ internal fun ImportSetupContent(
                 val isSelected = state.selectedPlatform == platform
                 Box(
                     modifier = Modifier
-                        .liquidGlassPill(
-                            colors = appColors,
-                            shape = RoundedCornerShape(20.dp),
-                            isActive = isSelected,
-                            elevation = if (isSelected) 4.dp else 1.dp
-                        )
+                        .clip(pillShape)
+                        .background(if (isSelected) selectedFill else glassFill)
+                        .border(if (isSelected) 1.3.dp else 1.dp, if (isSelected) selectedRim else glassRim, pillShape)
                         .clickable { onPlatformChanged(platform) }
                         .padding(horizontal = 14.dp, vertical = 8.dp)
                         .testTag("platform_chip_$platform")
                 ) {
                     Text(
                         text = platform,
-                        // Glass pills use a translucent tint, rather than a solid accent fill.
                         color = LiquidGlass.lightContentColor(appColors, appColors.textPrimary),
                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
                         fontSize = 13.sp
@@ -376,24 +379,14 @@ internal fun ImportSetupContent(
             else -> "Paste playlist link from Spotify, YouTube, Apple Music, Amazon Music or CSV..."
         }
 
-        OutlinedTextField(
+        PlaylistDialogTextField(
             value = state.inputUrlOrText,
             onValueChange = onInputChanged,
+            glass = true,
             label = { Text(if (isCsv) "Track List / CSV" else "Playlist URL or Link", color = appColors.textMuted) },
             placeholder = { Text(placeholder, color = appColors.textMuted, fontSize = 13.sp) },
             singleLine = !isCsv,
             maxLines = if (isCsv) 6 else 1,
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = appColors.primaryAccent,
-                unfocusedBorderColor = appColors.cardBorder,
-                focusedTextColor = appColors.textPrimary,
-                unfocusedTextColor = appColors.textPrimary,
-                cursorColor = appColors.primaryAccent,
-                focusedLabelColor = appColors.primaryAccent,
-                unfocusedLabelColor = appColors.textMuted,
-                focusedContainerColor = appColors.inputBackground,
-                unfocusedContainerColor = appColors.inputBackground
-            ),
             trailingIcon = {
                 if (state.inputUrlOrText.isNotBlank()) {
                     IconButton(onClick = { onInputChanged("") }) {
@@ -418,26 +411,24 @@ internal fun ImportSetupContent(
             OutlinedButton(
                 onClick = onPasteFromClipboard,
                 colors = ButtonDefaults.outlinedButtonColors(
-                    contentColor = appColors.primaryAccent
+                    contentColor = accentIconTint()
                 ),
-                border = BorderStroke(
-                    1.dp,
-                    appColors.primaryAccent.copy(alpha = 0.5f)
-                ),
+                border = BorderStroke(1.dp, glassRim),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                 modifier = Modifier.testTag("paste_clipboard_button")
             ) {
-                Icon(Icons.Default.ContentPaste, contentDescription = null, modifier = Modifier.size(16.dp))
+                Icon(Icons.Default.ContentPaste, contentDescription = null,
+                    tint = Color.White, modifier = Modifier.size(16.dp).accentContentMask())
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("Paste Link", fontSize = 12.sp)
+                Text("Paste Link", fontSize = 12.sp, style = accentTextStyle())
             }
 
             // Sample tester
             Text(
                 text = "Load Sample",
-                color = appColors.primaryAccent,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
+                style = accentTextStyle(),
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
                     .clickable {
@@ -454,15 +445,11 @@ internal fun ImportSetupContent(
         // Advanced Direct API Credentials Dropdown (Optional)
         Card(
             shape = RoundedCornerShape(12.dp),
-            colors = CardDefaults.cardColors(
-                containerColor = if (isDark) appColors.cardBackgroundElevated else Color(0xFFF8FAFC)
-            ),
-            border = BorderStroke(
-                1.dp,
-                appColors.cardBorder
-            ),
+            colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+            border = BorderStroke(1.dp, glassRim),
             modifier = Modifier
                 .fillMaxWidth()
+                .background(glassFill, RoundedCornerShape(12.dp))
                 .clickable { onToggleAdvanced() }
         ) {
             Column(modifier = Modifier.padding(12.dp)) {
@@ -498,21 +485,12 @@ internal fun ImportSetupContent(
                         lineHeight = 15.sp
                     )
                     Spacer(modifier = Modifier.height(8.dp))
-                    OutlinedTextField(
+                    PlaylistDialogTextField(
                         value = state.directApiKeyOrToken,
                         onValueChange = onTokenChanged,
+                        glass = true,
                         placeholder = { Text("Bearer token / API key...", color = appColors.textMuted, fontSize = 12.sp) },
-                        singleLine = true,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = appColors.primaryAccent,
-                            unfocusedBorderColor = appColors.cardBorder,
-                            focusedTextColor = appColors.textPrimary,
-                            unfocusedTextColor = appColors.textPrimary,
-                            cursorColor = appColors.primaryAccent,
-                            focusedContainerColor = if (isDark) appColors.inputBackground else Color(0xFFFFFFFF),
-                            unfocusedContainerColor = if (isDark) appColors.inputBackground else Color(0xFFFFFFFF)
-                        ),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().testTag("playlist_api_token_field")
                     )
                 }
             }

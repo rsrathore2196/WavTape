@@ -44,8 +44,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import kotlinx.coroutines.launch
@@ -64,6 +62,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import com.example.ui.components.PlaylistDialogTextField
 import com.example.ui.components.TrackListItem
 import com.example.ui.components.TrackOverflowMenuButton
 import com.example.ui.components.TrackRowMenuMode
@@ -270,17 +269,9 @@ fun PlaylistDetailScreen(
                         color = appColors.textMuted
                     )
                     Spacer(modifier = Modifier.height(10.dp))
-                    OutlinedTextField(
+                    PlaylistDialogTextField(
                         value = newTitleInput,
                         onValueChange = { newTitleInput = it },
-                        singleLine = true,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = appColors.primaryAccent,
-                            unfocusedBorderColor = appColors.cardBorder,
-                            focusedTextColor = appColors.textPrimary,
-                            unfocusedTextColor = appColors.textPrimary,
-                            cursorColor = appColors.primaryAccent
-                        ),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("edit_playlist_name_input")
@@ -792,8 +783,8 @@ private fun PlaylistTitleActions(onRename: () -> Unit, onDelete: () -> Unit) {
             .liquidGlassButton(appColors, shape = CircleShape, elevation = 3.dp)
             .bouncyClickable(onClick = onRename).testTag("edit_playlist_name_button"),
             contentAlignment = Alignment.Center) {
-            Icon(Icons.Default.Edit, "Edit Playlist Name", tint = appColors.primaryAccent,
-                modifier = Modifier.size(18.dp))
+            Icon(Icons.Default.Edit, "Edit Playlist Name", tint = Color.White,
+                modifier = Modifier.size(18.dp).accentContentMask(appColors.cardBackground))
         }
         Box(Modifier.size(38.dp)
             .liquidGlassButton(appColors, shape = CircleShape, elevation = 3.dp)

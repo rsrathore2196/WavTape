@@ -926,6 +926,61 @@ class PlayerPopupThemeUiTest {
         settle()
         assertLabel()
     }
+
+    @Test @Config(sdk = [34])
+    fun libraryImportKeepsGlassNeutralWhileBothThemeAccentsReachTheControls() {
+        var colors by mutableStateOf(DarkAppColors)
+        var input by mutableStateOf("")
+        var token by mutableStateOf("")
+        var advanced by mutableStateOf(false)
+        var samplePlatform: String? = null
+        compose.setContent { MaterialTheme {
+            CompositionLocalProvider(LocalAppColors provides colors) {
+                Box(Modifier.background(colors.scaffoldBackground)) {
+                    ImportSetupContent(PlaylistImportUiState(inputUrlOrText = input, directApiKeyOrToken = token),
+                        advanced, { advanced = !advanced }, onInputChanged = { input = it }, onPlatformChanged = {},
+                        onTokenChanged = { token = it }, onLoadSample = { samplePlatform = it },
+                        onPasteFromClipboard = { input = "https://example.test/playlist" }, onStartImport = {})
+                }
+            }
+        } }
+        compose.onNodeWithTag("paste_clipboard_button").performClick()
+        compose.onNodeWithTag("playlist_input_field").assertTextContains("https://example.test/playlist")
+        compose.onNodeWithTag("load_sample_button").performClick()
+        assertEquals("Spotify", samplePlatform)
+        compose.onNodeWithText("Direct API Token (Optional)").performClick()
+        compose.onNodeWithTag("playlist_api_token_field").performTextInput("test-token")
+        compose.runOnIdle { assertEquals("test-token", token) }
+
+        fun textBrush(text: String): Brush? {
+            val layouts = mutableListOf<TextLayoutResult>()
+            compose.onNodeWithText(text, useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            return layouts.single().layoutInput.style.brush
+        }
+
+        val tags = listOf("platform_chip_Link", "playlist_input_field", "playlist_api_token_field")
+        for (appearance in listOf(DarkAppColors, LightAppColors)) {
+            compose.runOnIdle { colors = appearance.copy(primaryAccent = Color(0xFF2889CC), secondaryAccent = Color(0xFF18B999)) }
+            captureSuffix = "-before-${colors.isDark}"
+            val before = tags.map { capture(it) }
+            val beforeText = listOf(textBrush("Paste Link"), textBrush("Load Sample"))
+            assertTrue("Both action labels use a gradient brush", beforeText.all { it != null })
+            compose.runOnIdle { colors = colors.copy(secondaryAccent = Color(0xFFC14B91)) }
+            captureSuffix = "-after-${colors.isDark}"
+            val after = tags.map { capture(it) }
+            for ((index, tag) in tags.withIndex()) {
+                val initial = before[index]
+                val updated = after[index]
+                val midY = initial.height / 2
+                assertNotEquals("$tag outline uses the second accent", initial.getRGB(initial.width - 1, midY),
+                    updated.getRGB(updated.width - 1, midY))
+                assertEquals("$tag glass stays neutral", initial.getRGB(6, midY), updated.getRGB(6, midY))
+            }
+            assertNotEquals(beforeText[0], textBrush("Paste Link"))
+            assertNotEquals(beforeText[1], textBrush("Load Sample"))
+        }
+    }
 }
 
 // Robolectric's default window copy redraws the View on the caller thread. Model the platform's
