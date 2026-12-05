@@ -91,7 +91,7 @@
       </td>
       <td align="center" valign="top" width="25%">
         <img src="assets/audio_quality_screen.png" width="180" alt="Audio Quality & DSP" /><br />
-        <sub>Audio & DSP</sub>
+        <sub>Audio</sub>
       </td>
     </tr>
     <tr>
