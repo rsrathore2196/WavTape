@@ -65,29 +65,29 @@
       </td>
       <td align="center" valign="top" width="25%">
         <img src="assets/player_screen.png" width="180" alt="Player View" /><br />
-        <sub>Now Play&shy;ing</sub>
+        <sub>Player</sub>
       </td>
       <td align="center" valign="top" width="25%">
         <img src="assets/lyrics_screen.png" width="180" alt="Synced Lyrics View" /><br />
-        <sub>Syn&#8203;ced Lyrics</sub>
+        <sub>Lyrics</sub>
       </td>
       <td align="center" valign="top" width="25%">
         <img src="assets/search_screen.png" width="180" alt="Search Engine" /><br />
-        <sub>Music Sea&#8203;rch</sub>
+        <sub>Search</sub>
       </td>
     </tr>
     <tr>
       <td align="center" valign="top" width="25%">
         <img src="assets/library_screen.png" width="180" alt="Library View" /><br />
-        <sub>Your Li&shy;brary</sub>
+        <sub>Library</sub>
       </td>
       <td align="center" valign="top" width="25%">
         <img src="assets/settings_screen.png" width="180" alt="Settings Hub" /><br />
-        <sub>Set&shy;tings Hub</sub>
+        <sub>Settings</sub>
       </td>
       <td align="center" valign="top" width="25%">
         <img src="assets/themes_screen.png" width="180" alt="Themes & App UI" /><br />
-        <sub>The&#8203;mes & UI</sub>
+        <sub>Appearance</sub>
       </td>
       <td align="center" valign="top" width="25%">
         <img src="assets/audio_quality_screen.png" width="180" alt="Audio Quality & DSP" /><br />
@@ -101,15 +101,15 @@
       </td>
       <td align="center" valign="top" width="25%">
         <img src="assets/equalizer_screen.png" width="180" alt="Equalizer Page" /><br />
-        <sub>Equal&shy;izer</sub>
+        <sub>Equalizer</sub>
       </td>
       <td align="center" valign="top" width="25%">
         <img src="assets/accounts_connections_screen.png" width="180" alt="Accounts &amp; Connections Page" /><br />
-        <sub>Acc&#8203;ounts &amp; Con&shy;nec&shy;tions</sub>
+        <sub>Connections</sub>
       </td>
       <td align="center" valign="top" width="25%">
         <img src="assets/other_settings_screen.png" width="180" alt="Other Settings Page" /><br />
-        <sub>Other Set&shy;tings</sub>
+        <sub>Others</sub>
       </td>
     </tr>
   </table>
