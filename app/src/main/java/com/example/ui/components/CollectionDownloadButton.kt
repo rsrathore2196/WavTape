@@ -11,6 +11,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
@@ -18,6 +19,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.MusicTrack
 import com.example.downloads.*
 import com.example.ui.theme.LocalAppColors
+import com.example.ui.theme.accentContentMask
 import com.example.ui.theme.liquidGlassButton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -88,18 +90,19 @@ internal fun CollectionDownloadButton(action: CollectionDownloadAction, modifier
                 val progress = action.progress
                 val showRing = action.loading || progress.active || progress.complete || (progress.fraction ?: 0f) > 0f
                 if (showRing) {
-                    val ring = Modifier.matchParentSize().padding(2.4.dp).testTag("collection_download_progress")
+                    val ring = Modifier.matchParentSize().padding(2.4.dp).accentContentMask(colors.cardBackground)
+                        .testTag("collection_download_progress")
                     if (action.loading || progress.fraction == null) {
-                        VisibleCircularProgressIndicator(modifier = ring, color = colors.primaryAccent, strokeWidth = 2.4.dp)
+                        VisibleCircularProgressIndicator(modifier = ring, color = Color.White, strokeWidth = 2.4.dp)
                     } else {
                         CircularProgressIndicator(progress = { progress.fraction }, modifier = ring,
-                            color = colors.primaryAccent, strokeWidth = 2.4.dp,
-                            trackColor = colors.primaryAccent.copy(alpha = .18f), gapSize = 0.dp)
+                            color = Color.White, strokeWidth = 2.4.dp,
+                            trackColor = Color.White.copy(alpha = .18f), gapSize = 0.dp)
                     }
                 }
                 Icon(when { progress.complete -> Icons.Default.DownloadDone; action.error -> Icons.Default.Refresh
                     else -> Icons.Default.Download }, contentDescription = action.description,
-                    tint = colors.primaryAccent, modifier = Modifier.size(24.dp))
+                    tint = Color.White, modifier = Modifier.size(24.dp).accentContentMask(colors.cardBackground))
             }
         }
     }

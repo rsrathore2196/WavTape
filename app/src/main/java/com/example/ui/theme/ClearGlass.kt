@@ -81,14 +81,21 @@ internal fun clearGlassLabelBrush(colors: AppThemeColors): Brush = remember(colo
     colors.brandGradient(colors.clearGlassSurfaces()).brush()
 }
 
-/** Preserve the period controls' existing color transition with the neutral fills. */
+/** Keep the period controls' color transition between glass and the selected theme fill. */
 @Composable
-internal fun Modifier.animatedClearGlassFrame(colors: AppThemeColors, shape: Shape, selected: Boolean): Modifier {
-    val stops = remember(colors.isDark, selected) { clearGlassStops(colors.isDark, selected) }
+internal fun Modifier.animatedAccentGlassFrame(colors: AppThemeColors, shape: Shape, selected: Boolean): Modifier {
+    val stops = remember(colors, selected) {
+        if (selected) colors.accentStops.textFill.let { listOf(it.start, it.end) }
+        else clearGlassStops(colors.isDark, false)
+    }
     val start = animateColorAsState(stops.first(), label = "period_glass_start")
     val end = animateColorAsState(stops.last(), label = "period_glass_end")
     val rim = remember(colors, selected) { clearGlassRim(colors, selected) }
-    val fill = if (colors.dynamicGlassEnabled) Brush.verticalGradient(listOf(start.value, end.value))
-        else SolidColor(start.value.compositeOver(colors.scaffoldBackground))
+    val fill = when {
+        selected && colors.activePresetGradient != null -> DiagonalPresetBrush(listOf(start.value, end.value))
+        selected -> Brush.horizontalGradient(listOf(start.value, end.value))
+        colors.dynamicGlassEnabled -> Brush.verticalGradient(listOf(start.value, end.value))
+        else -> SolidColor(start.value.compositeOver(colors.scaffoldBackground))
+    }
     return clip(shape).background(fill).border(if (selected) 1.2.dp else .8.dp, rim, shape)
 }

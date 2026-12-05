@@ -48,7 +48,9 @@ import com.example.data.repository.*
 import com.example.ui.components.ArtistPortrait
 import com.example.ui.components.AppDynamicLogo
 import com.example.ui.theme.LocalAppColors
-import com.example.ui.theme.animatedClearGlassFrame
+import com.example.ui.theme.accentBrush
+import com.example.ui.theme.animatedAccentGlassFrame
+import com.example.ui.theme.onAccentGradient
 import com.example.ui.theme.rememberBrandGradient
 import com.example.ui.theme.LiquidGlass
 import com.example.ui.util.landscapeSafeHorizontalPadding
@@ -152,10 +154,10 @@ internal fun ListeningStatsContent(summary: ListeningSummary?, period: Listening
         } }
         item(key = "stats_periods") { Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             ListeningPeriod.entries.forEach { choice ->
-                Box(Modifier.weight(1f).animatedClearGlassFrame(colors, RoundedCornerShape(14.dp), choice == period)
+                Box(Modifier.weight(1f).animatedAccentGlassFrame(colors, RoundedCornerShape(14.dp), choice == period)
                     .selectable(choice == period, role = Role.Tab, onClick = { onPeriod(choice) }).padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
                     Text(choice.label, style = MaterialTheme.typography.labelMedium, maxLines = 1,
-                        color = if (choice == period) colors.textPrimary else colors.textSecondary)
+                        color = if (choice == period) colors.onAccentGradient else colors.textSecondary)
                 }
             }
         } }
@@ -189,13 +191,8 @@ internal fun ListeningStatsContent(summary: ListeningSummary?, period: Listening
             StatsRankingRow(index, row, true) { onArtist(statsArtist(row)) }
         }
         item(key = "share_stats") {
-            OutlinedButton(onClick = { summary?.let { onShare(it, period) } }, enabled = summary != null,
-                modifier = Modifier.fillMaxWidth().testTag("share_listening_stats"),
-                shape = RoundedCornerShape(18.dp), border = BorderStroke(1.dp, colors.primaryAccent.copy(alpha = .55f)),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.textPrimary)) {
-                Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(10.dp))
-                Text("Share the stats", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(vertical = 8.dp))
+            ShareStatsButton(enabled = summary != null, modifier = Modifier.fillMaxWidth()) {
+                summary?.let { onShare(it, period) }
             }
         }
     }
@@ -433,24 +430,32 @@ private fun LandscapeListeningStatsContent(
 
             item(key = "share_stats") {
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    OutlinedButton(
-                        onClick = { summary?.let { onShare(it, period) } },
+                    ShareStatsButton(
                         enabled = summary != null,
-                        modifier = Modifier
-                            .widthIn(max = 360.dp)
-                            .fillMaxWidth()
-                            .testTag("share_listening_stats"),
-                        shape = RoundedCornerShape(18.dp),
-                        border = BorderStroke(1.dp, colors.primaryAccent.copy(alpha = .55f)),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.textPrimary)
-                    ) {
-                        Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(10.dp))
-                        Text("Share the stats", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(vertical = 8.dp))
-                    }
+                        modifier = Modifier.widthIn(max = 360.dp).fillMaxWidth()
+                    ) { summary?.let { onShare(it, period) } }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ShareStatsButton(enabled: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val colors = LocalAppColors.current
+    val shape = RoundedCornerShape(18.dp)
+    OutlinedButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.then(if (enabled) Modifier.background(colors.accentBrush(), shape) else Modifier)
+            .testTag("share_listening_stats"),
+        shape = shape,
+        border = if (enabled) null else BorderStroke(1.dp, colors.primaryAccent.copy(alpha = .55f)),
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.onAccentGradient)
+    ) {
+        Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(10.dp))
+        Text("Share the stats", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(vertical = 8.dp))
     }
 }
 
@@ -467,7 +472,7 @@ private fun LandscapePeriodSelector(
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .animatedClearGlassFrame(colors, RoundedCornerShape(14.dp), choice == period)
+                    .animatedAccentGlassFrame(colors, RoundedCornerShape(14.dp), choice == period)
                     .selectable(choice == period, role = Role.Tab, onClick = { onPeriod(choice) })
                     .padding(horizontal = 6.dp, vertical = verticalPadding),
                 contentAlignment = Alignment.Center
@@ -478,7 +483,7 @@ private fun LandscapePeriodSelector(
                     fontWeight = if (choice == period) FontWeight.Bold else FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    color = if (choice == period) colors.textPrimary else colors.textSecondary
+                    color = if (choice == period) colors.onAccentGradient else colors.textSecondary
                 )
             }
         }

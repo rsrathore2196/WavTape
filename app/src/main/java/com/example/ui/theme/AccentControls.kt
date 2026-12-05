@@ -52,8 +52,12 @@ internal fun accentTextStyle(surface: Color? = null, style: TextStyle = LocalTex
 internal fun accentIconTint(surface: Color? = null): Color = rememberAccentLabel(surface).start
 
 @Composable
-internal fun rememberAccentLabel(surface: Color? = null): PresetAccentGradient {
-    val colors = LocalAppColors.current
+internal fun Modifier.accentContentMask(
+    surface: Color? = null, enabled: Boolean = true, colors: AppThemeColors = LocalAppColors.current
+): Modifier = if (enabled) brandGradientMask(rememberAccentLabel(surface, colors)) else this
+
+@Composable
+internal fun rememberAccentLabel(surface: Color? = null, colors: AppThemeColors = LocalAppColors.current): PresetAccentGradient {
     return remember(colors, surface) {
         val surfaces = when {
             surface != null -> listOf(surface)

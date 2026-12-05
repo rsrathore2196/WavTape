@@ -1,7 +1,7 @@
 package com.example.ui.screens.settings
 
 import com.example.ui.theme.accentTextStyle
-import com.example.ui.theme.accentIconTint
+import com.example.ui.theme.accentContentMask
 
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.ui.graphics.compositeOver
@@ -290,9 +290,9 @@ fun AboutPage(
                         if (isChecking) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
+                                    modifier = Modifier.size(16.dp).accentContentMask(),
                                     strokeWidth = 2.dp,
-                                    color = accentColor
+                                    color = Color.White
                                 )
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Text(
@@ -377,8 +377,8 @@ fun AboutPage(
                                 Icon(
                                     imageVector = Icons.Default.Refresh,
                                     contentDescription = null,
-                                    tint = accentIconTint(),
-                                    modifier = Modifier.size(18.dp)
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp).accentContentMask()
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(

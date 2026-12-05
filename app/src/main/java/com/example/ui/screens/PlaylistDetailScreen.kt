@@ -87,6 +87,7 @@ import com.example.data.model.MusicTrack
 import com.example.data.model.queueIdentity
 import com.example.playback.PlayerUiState
 import com.example.ui.theme.accentTextStyle
+import com.example.ui.theme.accentContentMask
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
@@ -441,8 +442,7 @@ fun PlaylistDetailScreen(
                                     }
                                     Text(
                                         text = trackSummary,
-                                        color = appColors.primaryAccent,
-                                        style = MaterialTheme.typography.labelMedium,
+                                        style = accentTextStyle(appColors.cardBackgroundElevated, MaterialTheme.typography.labelMedium),
                                         fontWeight = FontWeight.SemiBold,
                                         modifier = Modifier.padding(top = 4.dp, bottom = 6.dp)
                                     )
@@ -710,8 +710,7 @@ fun PlaylistDetailScreen(
                         }
                         Text(
                             text = trackSummary,
-                            color = appColors.primaryAccent,
-                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                            style = accentTextStyle(style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold)),
                             modifier = Modifier.padding(top = 4.dp)
                         )
                     }
@@ -828,8 +827,8 @@ internal fun CollectionPlaybackButtons(tracks: List<MusicTrack>, onPlay: (MusicT
         }, enabled = tracks.isNotEmpty(), modifier = Modifier.size(CollectionActionSize).testTag("${tagPrefix}_shuffle")) {
             Box(Modifier.size(CollectionActionSurfaceSize).liquidGlassButton(colors, shape = CircleShape, elevation = 3.dp),
                 contentAlignment = Alignment.Center) {
-                Icon(Icons.Default.Shuffle, "Shuffle", tint = if (tracks.isNotEmpty()) colors.primaryAccent else colors.textMuted,
-                    modifier = Modifier.size(24.dp))
+                Icon(Icons.Default.Shuffle, "Shuffle", tint = if (tracks.isNotEmpty()) Color.White else colors.textMuted,
+                    modifier = Modifier.size(24.dp).accentContentMask(colors.cardBackground, enabled = tracks.isNotEmpty()))
             }
         }
         val playButtonScale = 1.15f * 1.08f

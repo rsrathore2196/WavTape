@@ -40,6 +40,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.theme.LocalAppColors
+import com.example.ui.theme.accentContentMask
 import com.example.ui.theme.rememberBrandGradient
 import com.example.ui.util.landscapeSafeHorizontalPadding
 
@@ -147,7 +148,6 @@ private fun HomeHeaderContent(onOpenSettings: (() -> Unit)?) {
 @Composable
 private fun HomeHeaderAction(icon: ImageVector, label: String, tag: String, onClick: () -> Unit) {
     val colors = LocalAppColors.current
-    val tint = if (colors.isDark) Color.White else Color(0xFF0E1117)
     Box(
         Modifier
             .size(48.dp)
@@ -166,8 +166,8 @@ private fun HomeHeaderAction(icon: ImageVector, label: String, tag: String, onCl
             Icon(
                 icon,
                 label,
-                tint = tint,
-                modifier = Modifier.size(21.dp)
+                tint = Color.White,
+                modifier = Modifier.size(21.dp).accentContentMask(colors.cardBackground)
             )
         }
     }

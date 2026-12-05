@@ -90,10 +90,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.drawscope.inset
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -130,8 +129,10 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import com.example.playback.PlayerUiState
 import com.example.ui.theme.LocalAppColors
+import com.example.ui.theme.accentBrush
+import com.example.ui.theme.accentContentMask
+import com.example.ui.theme.onAccentGradient
 import com.example.ui.theme.clearGlassFrame
-import com.example.ui.theme.clearGlassBrush
 import com.example.ui.theme.clearGlassRim
 import com.example.ui.theme.clearGlassLabelBrush
 import com.example.ui.theme.TextMuted
@@ -245,7 +246,7 @@ internal fun LibraryScreen(
     val tabPosition = animateFloatAsState(selectedTab.toFloat(),
         animationSpec = spring(dampingRatio = 1f, stiffness = 220f), label = "library_tab_position")
     val tabLabelColors = tabs.indices.map { index ->
-        animateColorAsState(if (selectedTab == index) appColors.textPrimary
+        animateColorAsState(if (selectedTab == index) appColors.onAccentGradient
             else appColors.textMuted, animationSpec = tween(220), label = "library_tab_label_$index")
     }
     val layoutDirection = LocalLayoutDirection.current
@@ -285,16 +286,16 @@ internal fun LibraryScreen(
                             val gap = 4.dp.toPx()
                             val lastTab = tabs.lastIndex.toFloat()
                             val tabWidth = (size.width - gap * lastTab) / tabs.size
-                            val fill = clearGlassBrush(appColors, selected = true)
+                            val fill = appColors.accentBrush()
                             val rim = clearGlassRim(appColors, selected = true)
                             onDrawBehind {
                                 val progress = tabPosition.value.coerceIn(0f, lastTab)
                                 val position = if (layoutDirection == LayoutDirection.Rtl) lastTab - progress else progress
-                                translate(left = (tabWidth + gap) * position) {
-                                    val bounds = Size(tabWidth, size.height)
+                                val left = (tabWidth + gap) * position
+                                inset(left, 0f, size.width - left - tabWidth, 0f) {
                                     val radius = CornerRadius(12.dp.toPx())
-                                    drawRoundRect(fill, size = bounds, cornerRadius = radius)
-                                    drawRoundRect(rim, size = bounds, cornerRadius = radius,
+                                    drawRoundRect(fill, cornerRadius = radius)
+                                    drawRoundRect(rim, cornerRadius = radius,
                                         style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
                                 }
                             }
@@ -447,7 +448,7 @@ internal fun LibraryScreen(
                                             appColors.secondaryAccent.copy(alpha = if (isDark) 0.22f else 0.14f)
                                         )
                                     ),
-                                    iconTint = appColors.primaryAccent,
+                                    iconTint = Color.White,
                                     height = tileHeight,
                                     cardTag = "import_playlist_banner_card",
                                     isImport = true,
@@ -472,7 +473,7 @@ internal fun LibraryScreen(
                                             appColors.secondaryAccent.copy(alpha = if (isDark) 0.22f else 0.14f)
                                         )
                                     ),
-                                    iconTint = appColors.primaryAccent,
+                                    iconTint = Color.White,
                                     height = 66.dp,
                                     cardTag = "import_playlist_banner_card",
                                     isImport = true,
@@ -543,8 +544,8 @@ internal fun LibraryScreen(
                                     Icon(
                                         imageVector = Icons.Default.CloudDownload,
                                         contentDescription = null,
-                                        tint = appColors.primaryAccent,
-                                        modifier = Modifier.size(20.dp)
+                                        tint = Color.White,
+                                        modifier = Modifier.size(20.dp).accentContentMask(appColors.cardBackground)
                                     )
                                 }
 
@@ -668,7 +669,8 @@ internal fun LibraryScreen(
                                             colors = ButtonDefaults.outlinedButtonColors(contentColor = appColors.primaryAccent),
                                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
                                         ) {
-                                            Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(15.dp))
+                                            Icon(Icons.Default.CloudDownload, contentDescription = null, tint = Color.White,
+                                                modifier = Modifier.size(15.dp).accentContentMask())
                                             Spacer(modifier = Modifier.width(4.dp))
                                             Text("Import", fontWeight = FontWeight.SemiBold, fontSize = 12.sp, maxLines = 1)
                                         }
@@ -735,7 +737,8 @@ internal fun LibraryScreen(
                                         Icon(
                                             imageVector = Icons.Default.CloudDownload,
                                             contentDescription = null,
-                                            modifier = Modifier.size(15.dp)
+                                            tint = Color.White,
+                                            modifier = Modifier.size(15.dp).accentContentMask()
                                         )
                                         Spacer(modifier = Modifier.width(4.dp))
                                         Text(
@@ -964,7 +967,7 @@ private fun LandscapeCollectionQuickTile(
                     imageVector = icon,
                     contentDescription = null,
                     tint = iconTint,
-                    modifier = Modifier.size(24.dp)
+                    modifier = Modifier.size(24.dp).accentContentMask(appColors.cardBackground, enabled = isImport)
                 )
             }
             Column(modifier = Modifier.weight(1f)) {

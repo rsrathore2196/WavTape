@@ -58,6 +58,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import com.example.ui.theme.accentTextStyle
+import com.example.ui.theme.accentContentMask
 import com.example.ui.theme.LiquidGlass
 import com.example.ui.theme.rememberLiquidGlassPill
 import com.example.ui.theme.bouncyClickable
@@ -134,6 +135,7 @@ import com.example.ui.theme.XtremeCard
 import com.example.ui.theme.XtremeCyan
 import com.example.ui.theme.activePresetGradient
 import com.example.ui.theme.onAccentIconGradient
+import com.example.ui.theme.onAccentGradient
 import com.example.ui.theme.accentBrush
 import com.example.ui.theme.XtremeGreen
 import com.example.ui.theme.XtremeLightBlue
@@ -959,15 +961,10 @@ fun SearchScreen(
                             val isSearchActive = hasQuery
 
                             val searchButtonBrush = remember(appColors, isSearchActive) {
-                                if (!appColors.dynamicGlassEnabled) {
+                                if (isSearchActive) {
+                                    appColors.accentBrush()
+                                } else if (!appColors.dynamicGlassEnabled) {
                                     Brush.verticalGradient(listOf(appColors.cardBackground, appColors.cardBackground))
-                                } else if (isSearchActive) {
-                                    Brush.verticalGradient(
-                                        listOf(
-                                            appColors.primaryAccent.copy(alpha = 0.32f),
-                                            appColors.primaryAccent.copy(alpha = 0.18f)
-                                        )
-                                    )
                                 } else {
                                     LiquidGlass.miniPlayerAndBottomBarBrush(appColors)
                                 }
@@ -976,15 +973,10 @@ fun SearchScreen(
                             val searchButtonBorder = remember(appColors, isSearchActive) {
                                 BorderStroke(
                                     1.2.dp,
-                                    if (!appColors.dynamicGlassEnabled) {
+                                    if (isSearchActive) {
+                                        appColors.accentBrush(alpha = 0.45f)
+                                    } else if (!appColors.dynamicGlassEnabled) {
                                         Brush.verticalGradient(listOf(appColors.cardBorder, appColors.cardBorder))
-                                    } else if (isSearchActive) {
-                                        Brush.verticalGradient(
-                                            listOf(
-                                                Color.White.copy(alpha = 0.40f),
-                                                appColors.primaryAccent.copy(alpha = 0.45f)
-                                            )
-                                        )
                                     } else {
                                         LiquidGlass.specularBorderBrush(appColors, highlightAlpha = if (appColors.isDark) 0.38f else 0.45f)
                                     }
@@ -1012,12 +1004,9 @@ fun SearchScreen(
                                 Icon(
                                     imageVector = Icons.Default.Search,
                                     contentDescription = stringResource(R.string.nav_search),
-                                    tint = if (isSearchActive) {
-                                        if (appColors.isDark) Color.White else appColors.primaryAccent
-                                    } else {
-                                        if (appColors.isDark) Color.White.copy(alpha = 0.75f) else appColors.textMuted
-                                    },
+                                    tint = if (isSearchActive) appColors.onAccentGradient else Color.White,
                                     modifier = Modifier.size(20.dp)
+                                        .accentContentMask(appColors.cardBackground, enabled = !isSearchActive)
                                 )
                             }
                         }
@@ -1041,14 +1030,14 @@ fun SearchScreen(
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedContainerColor = Color.Transparent,
                         unfocusedContainerColor = Color.Transparent,
-                        focusedBorderColor = appColors.primaryAccent,
+                        focusedBorderColor = Color.Transparent,
                         unfocusedBorderColor = Color.Transparent,
                         focusedTextColor = appColors.textPrimary,
                         unfocusedTextColor = appColors.textPrimary
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .searchFieldFrame(appColors)
+                        .searchFieldFrame(appColors, searchFocused)
                         .onPreInterceptKeyBeforeSoftKeyboard { event ->
                             if (searchFocused &&
                                 event.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_BACK &&

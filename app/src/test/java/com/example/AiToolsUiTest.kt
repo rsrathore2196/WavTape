@@ -57,14 +57,15 @@ class AiToolsUiTest {
         compose.runOnIdle { state.value = state.value.copy(assistant = valid.copy(enabled = false)) }
         compose.onNodeWithTag("adaptive_sound_panel").assertDoesNotExist()
         compose.runOnIdle { state.value = state.value.copy(assistant = valid) }
-        compose.onNodeWithText("WavTape AI Adaptive Sound").assertIsDisplayed()
+        compose.onNodeWithText("WavTape Adaptive Sound").assertIsDisplayed()
         val toggle = compose.onNodeWithTag("adaptive_sound_switch").assertIsOff()
         toggle.performClick()
         toggle.assertIsOn()
         compose.onNodeWithTag("equalizer_master_switch").assertIsNotEnabled()
         compose.onNodeWithTag("equalizer_reset_button").assertIsNotEnabled()
-        compose.onNodeWithTag("adaptive_sound_expand").performClick()
-        compose.onNodeWithTag("adaptive_sound_view_curve").performScrollTo().assertExists()
+        compose.onNodeWithText("Sound details").assertDoesNotExist()
+        compose.onNodeWithTag("adaptive_sound_expand").assertDoesNotExist()
+        compose.onNodeWithTag("equalizer_curve").performScrollTo().assertExists()
         compose.onNodeWithText("Sound profile").assertDoesNotExist()
         compose.onNodeWithText("Fine-tune your preference").assertDoesNotExist()
         compose.onNodeWithTag("adaptive_sound_compare").assertDoesNotExist()

@@ -29,8 +29,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -45,6 +43,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -52,7 +51,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -83,10 +81,13 @@ import com.example.ui.theme.AppThemeColors
 import com.example.ui.theme.LiquidGlass
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.bouncyClickable
+import com.example.ui.theme.accentBrush
+import com.example.ui.theme.accentContentMask
+import com.example.ui.theme.accentTextStyle
+import com.example.ui.theme.rememberAccentLabel
 import com.example.ui.theme.onAccentGradient
 import com.example.ui.theme.activePresetGradient
 import com.example.ui.util.landscapeSafeHorizontalPadding
-import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
@@ -116,10 +117,17 @@ internal fun EqualizerPage(
     val manualEnabled = !effectsState.smartAdjustActive
     val bandsEnabled = effectsState.isEnabled && manualEnabled
     val actionColors = LocalAppColors.current
-    val appColors = rememberPlayerPopupColors()
+    val popupColors = rememberPlayerPopupColors()
+    val appColors = remember(popupColors, actionColors) {
+        popupColors.copy(
+            primaryAccent = actionColors.primaryAccent,
+            secondaryAccent = actionColors.secondaryAccent,
+            tonalPalette = actionColors.tonalPalette,
+            presetGradient = actionColors.presetGradient,
+            albumArtAccentApplied = actionColors.albumArtAccentApplied
+        )
+    }
     val haptic = LocalHapticFeedback.current
-    val curve = remember { BringIntoViewRequester() }
-    val scope = rememberCoroutineScope()
     val bass = effectsState.bassBoostStrength
     val width = effectsState.virtualizerStrength
 
@@ -165,7 +173,6 @@ internal fun EqualizerPage(
                     statusCaption = statusCaption,
                     appColors = appColors,
                     actionColors = actionColors,
-                    curve = curve,
                     adaptiveActions = adaptiveActions,
                     adaptiveState = adaptiveState,
                     onEnableChanged = onEnableChanged,
@@ -181,8 +188,7 @@ internal fun EqualizerPage(
                     onDismiss = onDismiss,
                     onSaveNewPreset = { nameDialogFor = "" },
                     onRenameCurrentPreset = { nameDialogFor = effectsState.selectedPreset },
-                    onDeleteCurrentPreset = { deleteConfirmFor = effectsState.selectedPreset },
-                    onViewCurve = { scope.launch { curve.bringIntoView() } }
+                    onDeleteCurrentPreset = { deleteConfirmFor = effectsState.selectedPreset }
                 )
             } else {
                 EqualizerPageLayout(appColors.textPrimary, footer = {
@@ -190,7 +196,7 @@ internal fun EqualizerPage(
                         actionColors, onDismiss, Modifier.testTag("equalizer_apply_close"))
                 }) {
                     if (adaptiveActions != null) {
-                        AdaptiveSoundPanel(adaptiveState, adaptiveActions, actionColors) { scope.launch { curve.bringIntoView() } }
+                        AdaptiveSoundPanel(adaptiveState, adaptiveActions, actionColors)
                     }
                     // HEADER
                     Row(
@@ -211,10 +217,9 @@ internal fun EqualizerPage(
                                 )
                                 Text(
                                     text = if (effectsState.isEnabled) "ISO 2/3-octave real-time DSP" else "Original audio passes through",
-                                    style = MaterialTheme.typography.bodySmall.copy(
-                                        color = if (effectsState.isEnabled) appColors.primaryAccent else appColors.textMuted,
-                                        fontSize = 11.5.sp
-                                    )
+                                    style = if (effectsState.isEnabled) accentTextStyle(appColors.cardBackground,
+                                        MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp))
+                                    else MaterialTheme.typography.bodySmall.copy(color = appColors.textMuted, fontSize = 11.5.sp)
                                 )
                             }
                         }
@@ -259,7 +264,7 @@ internal fun EqualizerPage(
                     EqualizerCurveGraph(
                         gains = gains,
                         enabled = effectsState.isEnabled,
-                        modifier = Modifier.bringIntoViewRequester(curve).testTag("equalizer_curve")
+                        modifier = Modifier.testTag("equalizer_curve")
                     )
 
                     // 15-BAND HARDWARE ACOUSTIC FADER BOARD
@@ -286,7 +291,7 @@ internal fun EqualizerPage(
                                     text = "+8 dB (Boost)",
                                     fontSize = 10.5.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = appColors.primaryAccent
+                                    style = accentTextStyle(appColors.cardBackgroundElevated)
                                 )
                                 Text(
                                     text = "Swipe across 15 bands",
@@ -298,7 +303,7 @@ internal fun EqualizerPage(
                                     text = "-8 dB (Cut)",
                                     fontSize = 10.5.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = appColors.secondaryAccent
+                                    style = accentTextStyle(appColors.cardBackgroundElevated)
                                 )
                             }
 
@@ -391,7 +396,9 @@ internal fun EqualizerPage(
                         if (activeIsUserPreset) {
                             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 TextButton(onClick = { nameDialogFor = effectsState.selectedPreset }, enabled = manualEnabled) {
-                                    Text("Rename", fontSize = 11.5.sp, color = appColors.primaryAccent, fontWeight = FontWeight.SemiBold)
+                                    Text("Rename", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold,
+                                        color = if (manualEnabled) Color.Unspecified else appColors.textMuted,
+                                        style = if (manualEnabled) accentTextStyle(appColors.cardBackground) else LocalTextStyle.current)
                                 }
                                 TextButton(onClick = { deleteConfirmFor = effectsState.selectedPreset }, enabled = manualEnabled) {
                                     Text("Delete", fontSize = 11.5.sp, color = Color(0xFFEF4444), fontWeight = FontWeight.SemiBold)
@@ -419,34 +426,7 @@ internal fun EqualizerPage(
                                 }
                             )
                         }
-                        Surface(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(16.dp))
-                                .bouncyClickable(enabled = canSaveMore) { nameDialogFor = "" }
-                                .testTag("equalizer_save_preset_chip"),
-                            color = appColors.cardBackgroundElevated.copy(alpha = if (canSaveMore) 0.9f else 0.45f),
-                            border = BorderStroke(1.dp, appColors.primaryAccent.copy(alpha = if (canSaveMore) 0.5f else 0.2f)),
-                            shape = RoundedCornerShape(16.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Add,
-                                    contentDescription = null,
-                                    tint = if (canSaveMore) appColors.primaryAccent else appColors.textMuted,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                Text(
-                                    text = "Save Current",
-                                    color = if (canSaveMore) appColors.primaryAccent else appColors.textMuted,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 12.sp
-                                )
-                            }
-                        }
+                        EqSaveCurrentChip(canSaveMore) { nameDialogFor = "" }
                     }
 
                     // ACOUSTIC ENHANCERS (BASS BOOST & 3D VIRTUALIZER)
@@ -525,7 +505,6 @@ private fun LandscapeEqualizerLayout(
     statusCaption: String,
     appColors: AppThemeColors,
     actionColors: AppThemeColors,
-    curve: BringIntoViewRequester,
     adaptiveActions: AdaptiveSoundActions?,
     adaptiveState: AdaptiveSoundState,
     onEnableChanged: (Boolean) -> Unit,
@@ -538,8 +517,7 @@ private fun LandscapeEqualizerLayout(
     onDismiss: () -> Unit,
     onSaveNewPreset: () -> Unit,
     onRenameCurrentPreset: () -> Unit,
-    onDeleteCurrentPreset: () -> Unit,
-    onViewCurve: () -> Unit
+    onDeleteCurrentPreset: () -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
     BoxWithConstraints(
@@ -606,10 +584,9 @@ private fun LandscapeEqualizerLayout(
                         if (availWidth >= 520.dp) {
                             Text(
                                 text = if (effectsState.isEnabled) "ISO 2/3-octave real-time DSP" else "Original audio passes through",
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    color = if (effectsState.isEnabled) appColors.primaryAccent else appColors.textMuted,
-                                    fontSize = 11.sp
-                                ),
+                                style = if (effectsState.isEnabled) accentTextStyle(appColors.cardBackground,
+                                    MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp))
+                                else MaterialTheme.typography.bodySmall.copy(color = appColors.textMuted, fontSize = 11.sp),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -711,7 +688,7 @@ private fun LandscapeEqualizerLayout(
                             gains = gains,
                             enabled = effectsState.isEnabled,
                             graphHeight = curveHeight,
-                            modifier = Modifier.bringIntoViewRequester(curve).testTag("equalizer_curve")
+                            modifier = Modifier.testTag("equalizer_curve")
                         )
 
                         LandscapeFaderBoardCard(
@@ -743,7 +720,7 @@ private fun LandscapeEqualizerLayout(
                         verticalArrangement = Arrangement.spacedBy(if (isShortScreen) 10.dp else 14.dp)
                     ) {
                         if (adaptiveActions != null) {
-                            AdaptiveSoundPanel(adaptiveState, adaptiveActions, actionColors, onViewCurve)
+                            AdaptiveSoundPanel(adaptiveState, adaptiveActions, actionColors)
                         }
 
                         LandscapeEnhancersSection(
@@ -780,14 +757,14 @@ private fun LandscapeEqualizerLayout(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     if (adaptiveActions != null) {
-                        AdaptiveSoundPanel(adaptiveState, adaptiveActions, actionColors, onViewCurve)
+                        AdaptiveSoundPanel(adaptiveState, adaptiveActions, actionColors)
                     }
 
                     EqualizerCurveGraph(
                         gains = gains,
                         enabled = effectsState.isEnabled,
                         graphHeight = curveHeight,
-                        modifier = Modifier.bringIntoViewRequester(curve).testTag("equalizer_curve")
+                        modifier = Modifier.testTag("equalizer_curve")
                     )
 
                     LandscapeFaderBoardCard(
@@ -869,7 +846,7 @@ private fun LandscapeFaderBoardCard(
                         text = "+8 dB (Boost)",
                         fontSize = 10.5.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = appColors.primaryAccent
+                        style = accentTextStyle(appColors.cardBackgroundElevated)
                     )
                     Text(
                         text = if (allBandsFit) "15-Band Graphic EQ" else "Swipe across 15 bands",
@@ -881,7 +858,7 @@ private fun LandscapeFaderBoardCard(
                         text = "-8 dB (Cut)",
                         fontSize = 10.5.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = appColors.secondaryAccent
+                        style = accentTextStyle(appColors.cardBackgroundElevated)
                     )
                 }
 
@@ -1013,7 +990,7 @@ private fun EnhancerSliderCard(
                 Spacer(Modifier.width(6.dp))
                 Text(
                     text = "$percent%",
-                    color = accent,
+                    style = accentTextStyle(appColors.cardBackgroundElevated),
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1
@@ -1024,6 +1001,7 @@ private fun EnhancerSliderCard(
                 onValueChange = onValueChange,
                 enabled = enabled,
                 accent = accent,
+                gradient = rememberAccentLabel(appColors.cardBackgroundElevated),
                 modifier = Modifier.fillMaxWidth()
             )
         }
@@ -1112,7 +1090,9 @@ private fun LandscapePresetsSection(
                 if (activeIsUserPreset) {
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         TextButton(onClick = onRenameCurrentPreset, enabled = manualEnabled) {
-                            Text("Rename", fontSize = 11.5.sp, color = appColors.primaryAccent, fontWeight = FontWeight.SemiBold)
+                            Text("Rename", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold,
+                                color = if (manualEnabled) Color.Unspecified else appColors.textMuted,
+                                style = if (manualEnabled) accentTextStyle(appColors.cardBackground) else LocalTextStyle.current)
                         }
                         TextButton(onClick = onDeleteCurrentPreset, enabled = manualEnabled) {
                             Text("Delete", fontSize = 11.5.sp, color = Color(0xFFEF4444), fontWeight = FontWeight.SemiBold)
@@ -1140,34 +1120,7 @@ private fun LandscapePresetsSection(
                         }
                     )
                 }
-                Surface(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(16.dp))
-                        .bouncyClickable(enabled = canSaveMore, onClick = onSaveNewPreset)
-                        .testTag("equalizer_save_preset_chip"),
-                    color = appColors.cardBackgroundElevated.copy(alpha = if (canSaveMore) 0.9f else 0.45f),
-                    border = BorderStroke(1.dp, appColors.primaryAccent.copy(alpha = if (canSaveMore) 0.5f else 0.2f)),
-                    shape = RoundedCornerShape(16.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Add,
-                            contentDescription = null,
-                            tint = if (canSaveMore) appColors.primaryAccent else appColors.textMuted,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = "Save Current",
-                            color = if (canSaveMore) appColors.primaryAccent else appColors.textMuted,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 12.sp
-                        )
-                    }
-                }
+                EqSaveCurrentChip(canSaveMore, onSaveNewPreset)
             }
         }
     }
@@ -1192,6 +1145,28 @@ private fun EqualizerPageLayout(titleColor: Color, footer: @Composable () -> Uni
 }
 
 @Composable
+private fun EqSaveCurrentChip(enabled: Boolean, onClick: () -> Unit) {
+    val colors = LocalAppColors.current
+    val shape = RoundedCornerShape(16.dp)
+    Surface(
+        modifier = Modifier.clip(shape).bouncyClickable(enabled = enabled, onClick = onClick)
+            .testTag("equalizer_save_preset_chip"),
+        color = colors.cardBackgroundElevated.copy(alpha = if (enabled) 0.9f else 0.45f),
+        border = BorderStroke(1.dp, colors.accentBrush(alpha = if (enabled) 0.5f else 0.2f)),
+        shape = shape
+    ) {
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Default.Add, contentDescription = null, tint = if (enabled) Color.White else colors.textMuted,
+                modifier = Modifier.size(14.dp).accentContentMask(colors.cardBackgroundElevated, enabled = enabled))
+            Spacer(Modifier.width(4.dp))
+            Text("Save Current", color = if (enabled) Color.Unspecified else colors.textMuted,
+                style = if (enabled) accentTextStyle(colors.cardBackgroundElevated) else LocalTextStyle.current,
+                fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+        }
+    }
+}
+
+@Composable
 private fun EqPresetChip(
     label: String,
     selected: Boolean,
@@ -1199,27 +1174,30 @@ private fun EqPresetChip(
     enabled: Boolean,
     onClick: () -> Unit
 ) {
-    val appColors = com.example.ui.theme.LocalAppColors.current
+    val appColors = LocalAppColors.current
+    val shape = RoundedCornerShape(16.dp)
+    val fill = when {
+        selected && eqEnabled -> Modifier.background(appColors.accentBrush(), shape)
+        selected -> Modifier.background(appColors.accentBrush(alpha = 0.22f), shape)
+        else -> Modifier
+    }
     Surface(
         modifier = Modifier
-            .clip(RoundedCornerShape(16.dp))
+            .clip(shape)
             .alpha(if (enabled) 1f else .45f)
-            .bouncyClickable(enabled = enabled, onClick = onClick),
-        color = when {
-            selected && eqEnabled -> appColors.primaryAccent
-            selected -> appColors.primaryAccent.copy(alpha = 0.22f)
-            else -> appColors.cardBackgroundElevated.copy(alpha = 0.88f)
-        },
+            .bouncyClickable(enabled = enabled, onClick = onClick)
+            .then(fill),
+        color = if (selected) Color.Transparent else appColors.cardBackgroundElevated.copy(alpha = 0.88f),
         border = if (selected && eqEnabled) {
-            BorderStroke(1.dp, appColors.primaryAccent)
+            BorderStroke(1.dp, appColors.accentBrush())
         } else {
             LiquidGlass.border(appColors, 1.dp, 0.35f)
         },
-        shape = RoundedCornerShape(16.dp)
+        shape = shape
     ) {
         Text(
             text = label,
-            color = if (selected && eqEnabled) appColors.onPrimaryAccent else appColors.textSecondary,
+            color = if (selected && eqEnabled) appColors.onAccentGradient else appColors.textSecondary,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
             fontSize = 12.sp,
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
@@ -1229,9 +1207,10 @@ private fun EqPresetChip(
 
 @Composable
 private fun EqualizerOptionIcon(icon: ImageVector, enabled: Boolean, colors: AppThemeColors, size: Dp = 42.dp) {
-    val background = if (enabled) colors.primaryAccent.copy(alpha = .2f) else colors.cardBackgroundElevated
-    Box(Modifier.size(size).clip(CircleShape).background(background), contentAlignment = Alignment.Center) {
-        Icon(icon, contentDescription = null, tint = if (enabled) colors.primaryAccent else colors.textMuted,
-            modifier = Modifier.size(size * 0.52f))
+    val fill = if (enabled) Modifier.background(colors.accentBrush(alpha = .2f))
+        else Modifier.background(colors.cardBackgroundElevated)
+    Box(Modifier.size(size).clip(CircleShape).then(fill), contentAlignment = Alignment.Center) {
+        Icon(icon, contentDescription = null, tint = if (enabled) Color.White else colors.textMuted,
+            modifier = Modifier.size(size * 0.52f).accentContentMask(colors.cardBackground, enabled = enabled))
     }
 }

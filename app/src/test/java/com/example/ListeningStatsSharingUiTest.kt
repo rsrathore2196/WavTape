@@ -66,9 +66,21 @@ class ListeningStatsSharingUiTest {
                     onShare = { snapshot, period -> shared = snapshot to period })
             }
         } }
-        compose.onNodeWithText("Monthly").performClick()
+        val monthly = compose.onNodeWithText("Monthly").performClick().assertIsSelected()
+        fun assertGradientFill(node: SemanticsNodeInteraction) {
+            val file = File.createTempFile("recap-gradient-", ".png")
+            try {
+                node.captureRoboImage(file.absolutePath, RoborazziOptions(taskType = RoborazziTaskType.Record))
+                val image = ImageIO.read(file)
+                val y = image.height / 4
+                assertNotEquals(image.getRGB(image.width / 5, y), image.getRGB(image.width * 4 / 5, y))
+            } finally { file.delete() }
+        }
+        assertGradientFill(monthly)
         compose.onNodeWithTag("listening_stats_page").performScrollToNode(hasTestTag("share_listening_stats"))
-        compose.onNodeWithTag("share_listening_stats").assertIsDisplayed().performClick()
+        val shareButton = compose.onNodeWithTag("share_listening_stats").assertIsDisplayed()
+        assertGradientFill(shareButton)
+        shareButton.performClick()
         assertEquals(summary to ListeningPeriod.MONTHLY, shared)
     }
 

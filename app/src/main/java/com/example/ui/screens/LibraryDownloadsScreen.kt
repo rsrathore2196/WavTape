@@ -44,6 +44,7 @@ import com.example.ui.components.CollectionActionSize
 import com.example.ui.components.CollectionActionSurfaceSize
 import com.example.ui.components.TrackRowMenuMode
 import com.example.ui.theme.LocalAppColors
+import com.example.ui.theme.accentContentMask
 import com.example.ui.theme.liquidGlassButton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -163,10 +164,11 @@ fun LibraryDownloadsScreen(
                         Box(Modifier.size(CollectionActionSurfaceSize)
                             .liquidGlassButton(colors, shape = CircleShape, elevation = 3.dp),
                             contentAlignment = Alignment.Center) {
-                            if (deleting) CircularProgressIndicator(Modifier.size(22.dp), color = colors.primaryAccent, strokeWidth = 2.dp)
+                            if (deleting) CircularProgressIndicator(Modifier.size(22.dp).accentContentMask(colors.cardBackground),
+                                color = Color.White, strokeWidth = 2.dp)
                             else Icon(Icons.Default.DeleteOutline, "Delete downloaded tracks",
-                                tint = if (canDelete) colors.primaryAccent else colors.textMuted,
-                                modifier = Modifier.size(24.dp))
+                                tint = if (canDelete) Color.White else colors.textMuted,
+                                modifier = Modifier.size(24.dp).accentContentMask(colors.cardBackground, enabled = canDelete))
                         }
                     }
                 })

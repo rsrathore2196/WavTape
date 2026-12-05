@@ -71,6 +71,7 @@ import com.example.ui.components.CollectionTitleRow
 import com.example.ui.components.rememberCollectionDownloadAction
 import com.example.ui.util.CollectionPageMetadata
 import com.example.ui.theme.accentTextStyle
+import com.example.ui.theme.accentContentMask
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.accentBrush
 import com.example.ui.theme.liquidGlassButton
@@ -462,8 +463,8 @@ private fun ArtistPlaybackButtons(
                 Icon(
                     imageVector = Icons.Default.Shuffle,
                     contentDescription = stringResource(R.string.artist_shuffle),
-                    tint = if (canPlay) colors.primaryAccent else colors.textMuted,
-                    modifier = Modifier.size(24.dp)
+                    tint = if (canPlay) Color.White else colors.textMuted,
+                    modifier = Modifier.size(24.dp).accentContentMask(colors.cardBackground, enabled = canPlay)
                 )
             }
         }
@@ -507,16 +508,16 @@ private fun ArtistPlaybackButtons(
             ) {
                 if (resolvingYouTube) {
                     CircularProgressIndicator(
-                        color = colors.primaryAccent,
+                        color = Color.White,
                         strokeWidth = 2.dp,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(20.dp).accentContentMask(colors.cardBackground)
                     )
                 } else {
                     Icon(
                         painter = painterResource(id = R.drawable.ic_youtube_logo),
                         contentDescription = stringResource(R.string.artist_open_youtube),
-                        tint = if (canOpenYouTube) colors.primaryAccent else colors.textMuted,
-                        modifier = Modifier.size(24.dp)
+                        tint = if (canOpenYouTube) Color.White else colors.textMuted,
+                        modifier = Modifier.size(24.dp).accentContentMask(colors.cardBackground, enabled = canOpenYouTube)
                     )
                 }
             }
@@ -582,8 +583,7 @@ private fun AlbumProfileHeader(album: CatalogAlbum,
                 }
                 Text(
                     summary,
-                    color = colors.primaryAccent,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = accentTextStyle(style = MaterialTheme.typography.bodySmall),
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.padding(top = 4.dp)
                 )
@@ -753,8 +753,7 @@ private fun LandscapeAlbumDetailLayout(
                                 }
                                 Text(
                                     text = summary,
-                                    color = colors.primaryAccent,
-                                    style = MaterialTheme.typography.labelMedium,
+                                    style = accentTextStyle(colors.cardBackgroundElevated, MaterialTheme.typography.labelMedium),
                                     fontWeight = FontWeight.SemiBold,
                                     modifier = Modifier.padding(top = 4.dp, bottom = 6.dp)
                                 )

@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -37,6 +38,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -44,6 +46,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -57,6 +60,11 @@ import com.example.playback.eqBandLabel
 import com.example.playback.eqPresetNameProblem
 import com.example.playback.nextEqPresetName
 import com.example.ui.theme.LocalAppColors
+import com.example.ui.theme.accentBrush
+import com.example.ui.theme.accentIconTint
+import com.example.ui.theme.accentTextStyle
+import com.example.ui.theme.onAccentIconGradient
+import com.example.ui.theme.rememberAccentLabel
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -75,8 +83,12 @@ internal fun EqualizerCurveGraph(
     graphHeight: Dp = 126.dp
 ) {
     val appColors = LocalAppColors.current
-    val primaryColor = appColors.primaryAccent
+    val curveGradient = rememberAccentLabel(appColors.inputBackground)
+    val curveBrush = remember(curveGradient) { curveGradient.brush() }
+    val mutedPointBrush = remember(curveGradient) { curveGradient.brush(alpha = 0.65f) }
     val mutedColor = appColors.textMuted
+    val disabledCurveBrush = remember(mutedColor) { SolidColor(mutedColor.copy(alpha = 0.45f)) }
+    val disabledPointBrush = remember(mutedColor) { SolidColor(mutedColor.copy(alpha = 0.35f)) }
     val outlineColor = appColors.cardBorder.copy(alpha = 0.65f)
     val gridColor = appColors.dividerColor.copy(alpha = 0.55f)
 
@@ -156,8 +168,8 @@ internal fun EqualizerCurveGraph(
                     path = fillPath,
                     brush = Brush.verticalGradient(
                         colors = listOf(
-                            primaryColor.copy(alpha = 0.34f),
-                            primaryColor.copy(alpha = 0.06f),
+                            curveGradient.start.copy(alpha = 0.34f),
+                            curveGradient.end.copy(alpha = 0.06f),
                             Color.Transparent
                         ),
                         startY = topY,
@@ -168,7 +180,7 @@ internal fun EqualizerCurveGraph(
 
             drawPath(
                 path = path,
-                color = if (enabled) primaryColor else mutedColor.copy(alpha = 0.45f),
+                brush = if (enabled) curveBrush else disabledCurveBrush,
                 style = Stroke(
                     width = 2.8.dp.toPx(),
                     cap = StrokeCap.Round,
@@ -179,10 +191,10 @@ internal fun EqualizerCurveGraph(
             for (p in points) {
                 val moved = abs(p.y - baselineY) > 2f && enabled
                 drawCircle(
-                    color = when {
-                        moved -> primaryColor
-                        enabled -> primaryColor.copy(alpha = 0.65f)
-                        else -> mutedColor.copy(alpha = 0.35f)
+                    brush = when {
+                        moved -> curveBrush
+                        enabled -> mutedPointBrush
+                        else -> disabledPointBrush
                     },
                     radius = if (moved) 4.dp.toPx() else 2.6.dp.toPx(),
                     center = p
@@ -205,7 +217,7 @@ internal fun EqualizerCurveGraph(
             verticalArrangement = Arrangement.SpaceBetween,
             horizontalAlignment = Alignment.End
         ) {
-            Text("+8dB", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = primaryColor)
+            Text("+8dB", fontSize = 9.sp, fontWeight = FontWeight.Bold, style = accentTextStyle(appColors.inputBackground))
             Text("0dB", fontSize = 9.sp, fontWeight = FontWeight.Medium, color = mutedColor.copy(alpha = 0.7f))
             Text("-8dB", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = mutedColor.copy(alpha = 0.7f))
         }
@@ -235,8 +247,13 @@ internal fun EqHardwareFader(
     val currentOnGainChange by rememberUpdatedState(onGainChange)
     val currentOnChangeFinished by rememberUpdatedState(onChangeFinished)
 
-    val boostColor = appColors.primaryAccent
-    val cutColor = appColors.secondaryAccent
+    val boostColor = appColors.accentStops.start
+    val cutColor = appColors.accentStops.end
+    val hasGain = enabled && gainDb != 0f
+    val gainStyle = if (hasGain) accentTextStyle(appColors.inputBackground) else LocalTextStyle.current
+    val thumbBrush = remember(appColors, enabled) {
+        if (enabled) appColors.accentBrush(iconOnly = true) else SolidColor(appColors.cardBackgroundElevated)
+    }
 
     Column(
         modifier = modifier,
@@ -263,10 +280,10 @@ internal fun EqHardwareFader(
                 fontWeight = if (gainDb != 0f) FontWeight.Bold else FontWeight.Medium,
                 color = when {
                     !enabled -> appColors.textMuted.copy(alpha = 0.55f)
-                    gainDb > 0f -> boostColor
-                    gainDb < 0f -> cutColor
+                    hasGain -> Color.Unspecified
                     else -> appColors.textSecondary
                 },
+                style = gainStyle,
                 maxLines = 1,
                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
             )
@@ -341,9 +358,9 @@ internal fun EqHardwareFader(
                         .clip(RoundedCornerShape(6.dp))
                         .background(
                             if (gainDb > 0f) {
-                                Brush.verticalGradient(listOf(boostColor, boostColor.copy(alpha = 0.25f)))
+                                Brush.verticalGradient(listOf(boostColor, cutColor.copy(alpha = 0.25f)))
                             } else {
-                                Brush.verticalGradient(listOf(cutColor.copy(alpha = 0.25f), cutColor))
+                                Brush.verticalGradient(listOf(boostColor.copy(alpha = 0.25f), cutColor))
                             }
                         )
                 )
@@ -360,16 +377,15 @@ internal fun EqHardwareFader(
                     }
                     .shadow(if (isDragging) 8.dp else 3.dp, RoundedCornerShape(11.dp))
                     .clip(RoundedCornerShape(11.dp))
-                    .background(
-                        if (enabled) boostColor else appColors.cardBackgroundElevated
-                    ),
+                    .background(thumbBrush)
+                    .testTag("equalizer_fader_thumb_$hz"),
                 contentAlignment = Alignment.Center
             ) {
                 Column(
                     verticalArrangement = Arrangement.spacedBy(3.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    val ridgeColor = if (enabled) appColors.onPrimaryAccent else appColors.textMuted.copy(alpha = 0.55f)
+                    val ridgeColor = if (enabled) appColors.onAccentIconGradient else appColors.textMuted.copy(alpha = 0.55f)
                     Box(
                         modifier = Modifier
                             .size(width = 14.dp, height = 2.dp)
@@ -392,7 +408,8 @@ internal fun EqHardwareFader(
             text = eqBandLabel(hz),
             fontSize = 11.5.sp,
             fontWeight = FontWeight.Bold,
-            color = if (gainDb != 0f && enabled) boostColor else appColors.textPrimary,
+            color = if (hasGain) Color.Unspecified else appColors.textPrimary,
+            style = gainStyle,
             maxLines = 1
         )
         Text(
@@ -436,9 +453,9 @@ internal fun EqPresetNameDialog(
                 isError = problem != null,
                 supportingText = { problem?.let { Text(it) } },
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = appColors.primaryAccent,
+                    focusedBorderColor = accentIconTint(appColors.scaffoldBackground),
                     unfocusedBorderColor = appColors.cardBorder,
-                    focusedLabelColor = appColors.primaryAccent,
+                    focusedLabelColor = accentIconTint(appColors.scaffoldBackground),
                     unfocusedLabelColor = appColors.textSecondary,
                     focusedTextColor = appColors.textPrimary,
                     unfocusedTextColor = appColors.textPrimary
@@ -452,7 +469,8 @@ internal fun EqPresetNameDialog(
             ) {
                 Text(
                     text = if (renaming == null) "Save" else "Rename",
-                    color = if (problem == null) appColors.primaryAccent else appColors.textMuted,
+                    color = if (problem == null) Color.Unspecified else appColors.textMuted,
+                    style = if (problem == null) accentTextStyle() else LocalTextStyle.current,
                     fontWeight = FontWeight.Bold
                 )
             }

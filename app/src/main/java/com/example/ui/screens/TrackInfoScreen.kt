@@ -75,6 +75,7 @@ import com.example.ui.components.ArtistPortrait
 import com.example.ui.components.bouncyOverscroll
 import com.example.ui.components.headerArtworkEdgeBlend
 import com.example.ui.theme.accentTextStyle
+import com.example.ui.theme.accentContentMask
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.util.ImageConfig
 import com.example.ui.util.buildOptimizedImageRequest
@@ -237,21 +238,18 @@ fun TrackInfoScreen(
                         if (summaryLine.isNotBlank()) {
                             Text(
                                 text = summaryLine,
-                                color = colors.primaryAccent,
-                                style = MaterialTheme.typography.bodySmall,
+                                style = accentTextStyle(style = MaterialTheme.typography.bodySmall),
                                 fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier.padding(top = 6.dp)
                             )
                         }
                         if (resolveRemoteMetadata && !metadata.isEnriched) {
-                            LinearProgressIndicator(
+                            TrackMetadataProgress(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(top = 10.dp)
                                     .height(2.dp)
-                                    .clip(CircleShape),
-                                color = colors.primaryAccent,
-                                trackColor = colors.cardBorder.copy(alpha = 0.3f)
+                                    .clip(CircleShape)
                             )
                         }
                     }
@@ -305,21 +303,18 @@ fun TrackInfoScreen(
                         if (summaryLine.isNotBlank()) {
                             Text(
                                 text = summaryLine,
-                                color = colors.primaryAccent,
-                                style = MaterialTheme.typography.bodySmall,
+                                style = accentTextStyle(style = MaterialTheme.typography.bodySmall),
                                 fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier.padding(top = 6.dp)
                             )
                         }
                         if (resolveRemoteMetadata && !metadata.isEnriched) {
-                            LinearProgressIndicator(
+                            TrackMetadataProgress(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(top = 10.dp)
                                     .height(2.dp)
-                                    .clip(CircleShape),
-                                color = colors.primaryAccent,
-                                trackColor = colors.cardBorder.copy(alpha = 0.3f)
+                                    .clip(CircleShape)
                             )
                         }
                     }
@@ -625,6 +620,15 @@ private fun RoundMetadataCard(
     }
 }
 
+@Composable
+private fun TrackMetadataProgress(modifier: Modifier) {
+    LinearProgressIndicator(
+        modifier = modifier.accentContentMask(),
+        color = Color.White,
+        trackColor = Color.White.copy(alpha = 0.3f)
+    )
+}
+
 private fun formatTrackDuration(durationMs: Long): String {
     val totalSeconds = (durationMs / 1000L).coerceAtLeast(0L)
     val minutes = totalSeconds / 60L
@@ -830,10 +834,8 @@ private fun LandscapeTrackInfoLayout(
                                             fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 4.dp))
                                     }
                                     if (resolveRemoteMetadata && !metadata.isEnriched) {
-                                        LinearProgressIndicator(
-                                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp).height(2.dp).clip(CircleShape),
-                                            color = colors.primaryAccent,
-                                            trackColor = colors.cardBorder.copy(alpha = 0.3f)
+                                        TrackMetadataProgress(
+                                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp).height(2.dp).clip(CircleShape)
                                         )
                                     }
                                 }
@@ -1131,22 +1133,19 @@ private fun LandscapeTrackInfoLayout(
                             if (summaryLine.isNotBlank()) {
                                 Text(
                                     text = summaryLine,
-                                    color = colors.primaryAccent,
-                                    style = MaterialTheme.typography.labelMedium,
+                                    style = accentTextStyle(style = MaterialTheme.typography.labelMedium),
                                     fontWeight = FontWeight.SemiBold,
                                     textAlign = TextAlign.Center,
                                     modifier = Modifier.padding(top = 6.dp)
                                 )
                             }
                             if (resolveRemoteMetadata && !metadata.isEnriched) {
-                                LinearProgressIndicator(
+                                TrackMetadataProgress(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(top = 10.dp)
                                         .height(2.dp)
-                                        .clip(CircleShape),
-                                    color = colors.primaryAccent,
-                                    trackColor = colors.cardBorder.copy(alpha = 0.3f)
+                                        .clip(CircleShape)
                                 )
                             }
                         }

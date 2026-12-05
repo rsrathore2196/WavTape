@@ -69,6 +69,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -170,6 +171,7 @@ internal fun LocalLibraryScreen(
     }
 
     var query by rememberSaveable { mutableStateOf("") }
+    var searchFocused by remember { mutableStateOf(false) }
     var category by rememberSaveable { mutableStateOf("Tracks") }
     var group by rememberSaveable { mutableStateOf<String?>(null) }
     var sort by rememberSaveable { mutableStateOf("Auto") }
@@ -296,12 +298,13 @@ internal fun LocalLibraryScreen(
             colors = OutlinedTextFieldDefaults.colors(
                 focusedContainerColor = Color.Transparent,
                 unfocusedContainerColor = Color.Transparent,
-                focusedBorderColor = colors.primaryAccent,
+                focusedBorderColor = Color.Transparent,
                 unfocusedBorderColor = Color.Transparent,
                 focusedTextColor = colors.textPrimary,
                 unfocusedTextColor = colors.textPrimary
             ),
-            modifier = Modifier.fillMaxWidth().searchFieldFrame(colors).testTag("local_search_query")
+            modifier = Modifier.fillMaxWidth().searchFieldFrame(colors, searchFocused)
+                .onFocusChanged { searchFocused = it.isFocused }.testTag("local_search_query")
         )
         Row(Modifier.fillMaxWidth().padding(top = 10.dp).selectableGroup().testTag("local_category_pills"),
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -126,7 +126,7 @@ Connect your own Google AI Studio API key under **Accounts & Connections → Con
 - **AI Pulse.** Explore listening highlights, Sonic DNA, and changes in your taste from Listening Stats. Discover verified tracks you can play, shuffle, or save to a playlist.
 - **Monthly Pulse Replay.** Revisit the current month’s top tracks, artists, albums, and peak listening times in an interactive story with a shareable recap.
 - **Gemini Lyrics Translation.** Translate synced lyrics into your chosen language while preserving line timing.
-- **AI Adaptive Sound.** Use the Equalizer’s live audio analysis and Gemini tuning to adapt EQ, bass boost, and stereo widening during playback. The Equalizer shows the applied curve, and Bit-Perfect Mode pauses adaptive processing.
+- **WavTape Adaptive Sound.** Use the Equalizer’s live audio analysis and Gemini tuning to adapt EQ, bass boost, and stereo widening during playback. The Equalizer shows the applied curve, and Bit-Perfect Mode pauses adaptive processing.
 
 ### 🎨 Material You Interface & Customization
 - **Modern Material 3 UI:** Clean, glass-inspired layouts with dynamic AMOLED dark mode, light mode, or system theme matching.

@@ -6,7 +6,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -110,8 +109,9 @@ class ListeningStatsUiTest {
     }
 
     @Test @OptIn(ExperimentalRoborazziApi::class)
-    fun libraryTabsUseNeutralGlassAndKeepTheIndicatorMovingAcrossContentChanges() {
-        var colors by mutableStateOf(DarkAppColors.copy(primaryAccent = Color(0xFF7651D0), dynamicGlassEnabled = false))
+    fun libraryTabsUseTheAccentGradientAndKeepTheIndicatorMovingAcrossContentChanges() {
+        var colors by mutableStateOf(DarkAppColors.copy(primaryAccent = Color(0xFF7651D0),
+            secondaryAccent = Color(0xFFAB3887), dynamicGlassEnabled = false))
         compose.mainClock.autoAdvance = false
         compose.setContent { MaterialTheme {
             CompositionLocalProvider(LocalAppColors provides colors, LocalDynamicGlassEnabled provides false,
@@ -129,14 +129,30 @@ class ListeningStatsUiTest {
                 compose.onNodeWithTag("library_tabs").captureRoboImage(file.absolutePath,
                     roborazziOptions = RoborazziOptions(taskType = RoborazziTaskType.Record))
                 val image = javax.imageio.ImageIO.read(file)
-                val glass = if (colors.isDark) Color.White.copy(alpha = .23f) else Color.Black.copy(alpha = .055f)
-                val expected = glass.compositeOver(colors.scaffoldBackground).toArgb()
+                val fill = colors.accentStops.textFill
+                val stops = (0..24).map { step ->
+                    val t = step / 24f
+                    Color(
+                        fill.start.red + (fill.end.red - fill.start.red) * t,
+                        fill.start.green + (fill.end.green - fill.start.green) * t,
+                        fill.start.blue + (fill.end.blue - fill.start.blue) * t
+                    ).toArgb()
+                }
+                fun channelDistance(pixel: Int, expected: Int, shift: Int): Int =
+                    kotlin.math.abs(((pixel shr shift) and 255) - ((expected shr shift) and 255))
+                fun isFill(pixel: Int): Boolean = stops.any { expected ->
+                    channelDistance(pixel, expected, 16) <= 5 && channelDistance(pixel, expected, 8) <= 5 &&
+                        channelDistance(pixel, expected, 0) <= 5
+                }
                 // Ignore isolated pixels in the outer glass rim with the same shade.
                 val filledColumns = (0 until image.width).filter { x ->
-                    (0 until image.height).count { y -> image.getRGB(x, y) == expected } >= tab.height * .55f
+                    (0 until image.height).count { y -> isFill(image.getRGB(x, y)) } >= tab.height * .55f
                 }
                 // The indicator occupies one tab, with pixels lost to corners and label text.
-                assertTrue("The neutral indicator covers the selected tab", filledColumns.size >= tab.width * .8f)
+                assertTrue("The accent indicator covers the selected tab", filledColumns.size >= tab.width * .8f)
+                val y = (image.height * .25f).toInt()
+                assertNotEquals(image.getRGB(filledColumns[filledColumns.size / 4], y),
+                    image.getRGB(filledColumns[filledColumns.size * 3 / 4], y))
                 return (filledColumns.first() + filledColumns.last()) / 2f
             } finally { file.delete() }
         }
@@ -154,7 +170,8 @@ class ListeningStatsUiTest {
         assertTrue("The indicator should slide from $start to $end, sampled $intermediatePositions",
             intermediatePositions.any { it > start + 2 && it < end - 2 })
         compose.runOnIdle {
-            colors = LightAppColors.copy(primaryAccent = Color(0xFFB8E9E7), dynamicGlassEnabled = false)
+            colors = LightAppColors.copy(primaryAccent = Color(0xFFB8E9E7),
+                secondaryAccent = Color(0xFF79CBC4), dynamicGlassEnabled = false)
         }
         compose.mainClock.advanceTimeByFrame()
         compose.waitForIdle()
