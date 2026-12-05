@@ -38,6 +38,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -48,6 +49,9 @@ import coil.compose.AsyncImage
 import com.example.data.model.MusicTrack
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.XtremeRose
+import com.example.ui.theme.accentBrush
+import com.example.ui.theme.accentContentMask
+import com.example.ui.theme.brandGradient
 import com.example.ui.util.ImageConfig
 import com.example.ui.util.rememberOptimizedImageRequest
 
@@ -65,21 +69,38 @@ fun TrackListItem(
     onToggleFavorite: (() -> Unit)? = null,
     onRemoveClick: (() -> Unit)? = null,
     onMoreClick: (() -> Unit)? = null,
+    gradientPlayingAccent: Boolean = false,
     trailingContent: (@Composable () -> Unit)? = null
 ) {
     val appColors = LocalAppColors.current
     val isDark = appColors.isDark
-    val cardBg = if (isPlaying) {
-        appColors.primaryAccent.copy(alpha = if (isDark) 0.16f else 0.10f)
+    val washAlpha = if (isDark) 0.16f else 0.10f
+    val playingGradient = isPlaying && gradientPlayingAccent
+    val rowBackground = if (playingGradient) {
+        Modifier.background(appColors.accentBrush(alpha = washAlpha))
     } else {
-        Color.Transparent
+        Modifier.background(if (isPlaying) appColors.primaryAccent.copy(alpha = washAlpha) else Color.Transparent)
+    }
+    val titleBrush = if (playingGradient) remember(appColors, washAlpha) {
+        val stops = appColors.accentStops
+        val surfaces = listOf(stops.start, stops.end).map {
+            it.copy(alpha = washAlpha).compositeOver(appColors.scaffoldBackground)
+        }
+        appColors.brandGradient(surfaces).brush()
+    } else null
+    val titleStyle = MaterialTheme.typography.bodyLarge.copy(
+        fontWeight = if (isPlaying) FontWeight.Bold else FontWeight.SemiBold,
+        fontSize = 15.sp,
+        color = if (isPlaying) appColors.primaryAccent else appColors.textPrimary
+    ).let { style ->
+        if (titleBrush != null) style.copy(brush = titleBrush) else style
     }
 
     Row(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .background(cardBg)
+            .then(rowBackground)
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 8.dp)
             .testTag("track_item_${track.id}"),
@@ -123,8 +144,8 @@ fun TrackListItem(
                     Icon(
                         imageVector = Icons.Default.Equalizer,
                         contentDescription = "Playing",
-                        tint = appColors.primaryAccent,
-                        modifier = Modifier.size(22.dp)
+                        tint = if (playingGradient) Color.White else appColors.primaryAccent,
+                        modifier = Modifier.size(22.dp).accentContentMask(Color.Black, enabled = playingGradient)
                     )
                 }
             }
@@ -138,11 +159,7 @@ fun TrackListItem(
         ) {
             Text(
                 text = localizedCatalogText(track.title),
-                style = MaterialTheme.typography.bodyLarge.copy(
-                    fontWeight = if (isPlaying) FontWeight.Bold else FontWeight.SemiBold,
-                    fontSize = 15.sp,
-                    color = if (isPlaying) appColors.primaryAccent else appColors.textPrimary
-                ),
+                style = titleStyle,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )

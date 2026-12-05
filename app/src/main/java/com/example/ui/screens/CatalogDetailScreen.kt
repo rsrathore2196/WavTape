@@ -41,6 +41,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -331,7 +332,7 @@ fun CatalogDetailScreen(state: CatalogDetailState, player: PlayerUiState, onBack
                 LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     items(profile.relatedArtists, key = { it.id }, contentType = { "related_artist" }) { artist ->
                         Column(Modifier.width(112.dp).clickable { onOpenArtist(artist) }, horizontalAlignment = Alignment.CenterHorizontally) {
-                            ArtistPortrait(artist, Modifier.size(112.dp).clip(CircleShape))
+                            RelatedArtistPortrait(artist, 112.dp)
                             Text(localizedCatalogText(artist.name), color = colors.textPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.padding(top = 8.dp))
                         }
@@ -343,6 +344,7 @@ fun CatalogDetailScreen(state: CatalogDetailState, player: PlayerUiState, onBack
         items(state.tracks, key = { it.id }, contentType = { "track" }) { song ->
             TrackListItem(
                 track = song,
+                gradientPlayingAccent = true,
                 isPlaying = player.currentTrack?.id == song.id && player.isPlaying,
                 isLoading = player.currentTrack?.id == song.id && player.isLoading,
                 onClick = { onPlay(song, state.tracks) },
@@ -378,8 +380,17 @@ fun CatalogDetailScreen(state: CatalogDetailState, player: PlayerUiState, onBack
     }
 }
 
-/** Full-bleed official artist photography; alpha edges reveal the same page canvas.
- * The small Home/related portraits retain their existing size, shape and requests. */
+@Composable
+private fun RelatedArtistPortrait(artist: CatalogArtist, size: Dp) {
+    val background = LocalAppColors.current.cardBackground
+    ArtistPortrait(
+        artist, Modifier.size(size).clip(CircleShape),
+        backgroundColor = background,
+        placeholderGradient = rememberAccentLabel(background)
+    )
+}
+
+/** Full-bleed official artist photography; alpha edges reveal the same page canvas. */
 @Composable
 private fun ArtistProfileHeader(artist: CatalogArtist) {
     val colors = LocalAppColors.current
@@ -807,6 +818,7 @@ private fun LandscapeAlbumDetailLayout(
                         items(state.tracks, key = { it.id }, contentType = { "track" }) { song ->
                             TrackListItem(
                                 track = song,
+                                gradientPlayingAccent = true,
                                 isPlaying = player.currentTrack?.id == song.id && player.isPlaying,
                                 isLoading = player.currentTrack?.id == song.id && player.isLoading,
                                 onClick = { onPlay(song, state.tracks) },
@@ -863,6 +875,7 @@ private fun LandscapeAlbumDetailLayout(
                     items(state.tracks, key = { it.id }, contentType = { "track" }) { song ->
                         TrackListItem(
                             track = song,
+                            gradientPlayingAccent = true,
                             isPlaying = player.currentTrack?.id == song.id && player.isPlaying,
                             isLoading = player.currentTrack?.id == song.id && player.isLoading,
                             onClick = { onPlay(song, state.tracks) },
@@ -1253,7 +1266,7 @@ private fun LandscapeArtistDetailLayout(
                                                 .clickable { onOpenArtist(artist) },
                                             horizontalAlignment = Alignment.CenterHorizontally
                                         ) {
-                                            ArtistPortrait(artist, Modifier.size(relatedAvatarSize).clip(CircleShape))
+                                            RelatedArtistPortrait(artist, relatedAvatarSize)
                                             Text(
                                                 text = localizedCatalogText(artist.name),
                                                 color = colors.textPrimary,
@@ -1311,6 +1324,7 @@ private fun LandscapeArtistDetailLayout(
                                 pair.forEach { song ->
                                     TrackListItem(
                                         track = song,
+                                        gradientPlayingAccent = true,
                                         isPlaying = player.currentTrack?.id == song.id && player.isPlaying,
                                         isLoading = player.currentTrack?.id == song.id && player.isLoading,
                                         onClick = { onPlay(song, state.tracks) },
@@ -1329,6 +1343,7 @@ private fun LandscapeArtistDetailLayout(
                         BoundedRow {
                             TrackListItem(
                                 track = song,
+                                gradientPlayingAccent = true,
                                 isPlaying = player.currentTrack?.id == song.id && player.isPlaying,
                                 isLoading = player.currentTrack?.id == song.id && player.isLoading,
                                 onClick = { onPlay(song, state.tracks) },

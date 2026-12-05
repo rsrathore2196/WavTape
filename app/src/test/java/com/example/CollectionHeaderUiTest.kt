@@ -6,9 +6,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.*
 import com.example.data.model.MusicTrack
@@ -113,6 +116,45 @@ class CollectionHeaderUiTest {
         compose.onNodeWithTag("album_shuffle").performScrollTo().assertIsEnabled().performClick()
         compose.waitUntil(5_000) { played == queue.firstOrNull() && queue.isNotEmpty() }
         assertEquals(tracks.toSet(), queue.toSet())
+    }
+
+    @Test fun activeAlbumTrackShowsBothThemeStopsInTheTitleIconAndHighlight() {
+        val album = CatalogAlbum("gradient", "Album", emptyList(), "", "2026")
+        val colors = DarkAppColors.copy(primaryAccent = Color(0xffef6d44), secondaryAccent = Color(0xff46bafa))
+        compose.setContent { MaterialTheme {
+            CompositionLocalProvider(LocalAppColors provides colors, LocalArtworkRequestsActive provides false,
+                LocalVisualEffectsActive provides false, LocalDynamicGlassEnabled provides false) {
+                CatalogDetailScreen(CatalogDetailState(CatalogDestination.Album(album), tracks = tracks),
+                    PlayerUiState(currentTrack = tracks.first(), isPlaying = true),
+                    onBack = {}, onMore = {}, onPlay = { _, _ -> }, onFavorite = {}, onScroll = { _, _ -> })
+            }
+        } }
+        val rowTag = "track_item_${tracks.first().id}"
+        compose.onNodeWithTag("catalog_detail_list").performScrollToNode(hasTestTag(rowTag))
+        fun titleBrush(title: String): androidx.compose.ui.graphics.Brush? {
+            val layouts = mutableListOf<TextLayoutResult>()
+            compose.onNodeWithText(title, useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            return layouts.single().layoutInput.style.brush
+        }
+        assertNotNull(titleBrush(tracks.first().title))
+        compose.onNodeWithTag("catalog_detail_list").performScrollToNode(hasTestTag("track_item_${tracks.last().id}"))
+        assertNull(titleBrush(tracks.last().title))
+        compose.onNodeWithTag("catalog_detail_list").performScrollToNode(hasTestTag(rowTag))
+        val row = ImageIO.read(capture(rowTag, "active-album-track"))
+        val left = Color(row.getRGB(5, row.height / 2))
+        val right = Color(row.getRGB(row.width - 6, row.height / 2))
+        assertTrue(left.red > right.red + .04f && right.blue > left.blue + .04f)
+
+        val file = File.createTempFile("playing-artwork-icon-", ".png")
+        try {
+            compose.onNodeWithContentDescription("Playing", useUnmergedTree = true).captureRoboImage(file.absolutePath,
+                roborazziOptions = RoborazziOptions(taskType = RoborazziTaskType.Record))
+            val icon = ImageIO.read(file)
+            val pixels = icon.getRGB(0, 0, icon.width, icon.height, null, 0, icon.width).map { Color(it) }
+            assertTrue(pixels.any { it.red > .4f && it.red > it.blue + .04f })
+            assertTrue(pixels.any { it.blue > .4f && it.blue > it.red + .04f })
+        } finally { file.delete() }
     }
 
     @Test @Config(qualifiers = "w740dp-h400dp-land")

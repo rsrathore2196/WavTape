@@ -87,6 +87,7 @@ import com.example.ui.theme.accentTextStyle
 import com.example.ui.theme.rememberAccentLabel
 import com.example.ui.theme.onAccentGradient
 import com.example.ui.theme.activePresetGradient
+import com.example.ui.theme.settingsCanvas
 import com.example.ui.util.landscapeSafeHorizontalPadding
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
@@ -110,7 +111,8 @@ internal fun EqualizerPage(
     onRenamePreset: (String, String) -> Unit = { _, _ -> },
     onDeletePreset: (String) -> Unit = {},
     adaptiveActions: AdaptiveSoundActions? = null,
-    adaptiveState: AdaptiveSoundState = AdaptiveSoundState()
+    adaptiveState: AdaptiveSoundState = AdaptiveSoundState(),
+    useSettingsCanvas: Boolean = false
 ) {
     BackHandler(onBack = onDismiss)
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -159,7 +161,9 @@ internal fun EqualizerPage(
         else -> "${effectsState.selectedPreset} selected • drag any band to fine-tune"
     }
 
-    Surface(Modifier.fillMaxSize().testTag("equalizer_page"), color = appColors.cardBackground) {
+    val canvas = if (useSettingsCanvas) Modifier.settingsCanvas(actionColors) else Modifier
+    Surface(Modifier.fillMaxSize().then(canvas).testTag("equalizer_page"),
+        color = if (useSettingsCanvas) Color.Transparent else appColors.cardBackground) {
         PlayerPopupTheme(appColors) {
             if (landscape) {
                 LandscapeEqualizerLayout(

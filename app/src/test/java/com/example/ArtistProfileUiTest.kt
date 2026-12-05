@@ -54,11 +54,13 @@ class ArtistProfileUiTest {
     private fun details(statsKey: String = "artist_stats") {
         val artist = CatalogArtist("UCmain", "Main Artist")
         val release = CatalogAlbum("MPRErelease", "Release", listOf(artist), "", "2026", CatalogProvider.YOUTUBE_MUSIC)
+        val related = CatalogArtist("UCrelated", "Related Artist")
         val profile = CatalogArtistProfile(artist, "Official biography", "1.2M subscribers", "3.4M monthly listeners",
-            releases = listOf(ArtistReleaseSection("Albums", listOf(release))))
+            releases = listOf(ArtistReleaseSection("Albums", listOf(release))), relatedArtists = listOf(related))
+        val colors = DarkAppColors.copy(primaryAccent = Color(0xffef6d44), secondaryAccent = Color(0xff46bafa))
         var opened: CatalogAlbum? = null
         compose.setContent { MaterialTheme {
-            CompositionLocalProvider(LocalAppColors provides DarkAppColors, LocalArtworkRequestsActive provides false,
+            CompositionLocalProvider(LocalAppColors provides colors, LocalArtworkRequestsActive provides false,
                 LocalVisualEffectsActive provides false) {
                 CatalogDetailScreen(CatalogDetailState(CatalogDestination.Artist(artist), artistProfile = profile),
                     PlayerUiState(), {}, {}, { _, _ -> }, {}, { _, _ -> }, onOpenAlbum = { opened = it })
@@ -79,6 +81,16 @@ class ArtistProfileUiTest {
         compose.onNodeWithTag("catalog_detail_list").performScrollToKey("artist_releases_0")
         compose.onNodeWithTag("artist_release_MPRErelease").assertIsDisplayed().performClick()
         compose.runOnIdle { assertEquals(release, opened) }
+        compose.onNodeWithTag("catalog_detail_list").performScrollToKey("related_artists")
+        val file = java.io.File.createTempFile("related-artist-placeholder-", ".png")
+        try {
+            compose.onNodeWithContentDescription(related.name, useUnmergedTree = true).assertIsDisplayed()
+                .captureRoboImage(file.absolutePath, roborazziOptions = RoborazziOptions(taskType = RoborazziTaskType.Record))
+            val icon = javax.imageio.ImageIO.read(file)
+            val pixels = icon.getRGB(0, 0, icon.width, icon.height, null, 0, icon.width).map { Color(it) }
+            assertTrue(pixels.any { it.red > .4f && it.red > it.blue + .04f })
+            assertTrue(pixels.any { it.blue > .4f && it.blue > it.red + .04f })
+        } finally { file.delete() }
     }
 
     @Test fun artistActionButtonsMatchCatalogProportionsAndTriggerRadioShuffleAndYouTube() {

@@ -515,6 +515,7 @@ fun PlaylistDetailScreen(
                                 ) { _, track ->
                                     TrackListItem(
                                         track = track,
+                                        gradientPlayingAccent = true,
                                         isPlaying = track.id == currentPlayingId,
                                         onClick = { playback.play(track, tracks) },
                                         onToggleFavorite = null,
@@ -613,6 +614,7 @@ fun PlaylistDetailScreen(
                                 ) { _, track ->
                                     TrackListItem(
                                         track = track,
+                                        gradientPlayingAccent = true,
                                         isPlaying = track.id == currentPlayingId,
                                         onClick = { playback.play(track, tracks) },
                                         onToggleFavorite = null,
@@ -740,6 +742,7 @@ fun PlaylistDetailScreen(
                 itemsIndexed(tracks, key = { index, track -> if (track.playlistEntryId > 0L) "pl_entry_${track.playlistEntryId}" else "pl_track_${track.id}_$index" }) { _, track ->
                     TrackListItem(
                         track = track,
+                        gradientPlayingAccent = true,
                         isPlaying = track.id == currentPlayingId,
                         onClick = { playback.play(track, tracks) },
                         onToggleFavorite = null,

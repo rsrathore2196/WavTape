@@ -22,7 +22,6 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -95,9 +94,8 @@ import com.example.ui.screens.settings.SettingsCategory
 import com.example.ui.screens.settings.SettingsCategoryCardGroup
 import com.example.ui.screens.settings.ThemesAppUiPage
 import com.example.ui.theme.LocalAppColors
-import com.example.ui.theme.PresetGlassPalette
 import com.example.ui.theme.XtremeLightBlue
-import com.example.ui.theme.presetGlassGlow
+import com.example.ui.theme.settingsCanvas
 import com.example.util.AppHaptics
 
 @Composable
@@ -138,13 +136,9 @@ internal fun SettingsScreen(
     val themeColors = LocalAppColors.current
     val settingsColors = remember(themeColors) { LiquidGlass.settingsColors(themeColors) }
     val accentColor = settingsColors.primaryAccent
-    val pageGlow = settingsColors.presetGradient?.let { PresetGlassPalette(it.start, it.end) }
-        ?: settingsColors.glassPalette
-    val pageSurface = if (pageGlow != null) Color.Transparent else settingsColors.scaffoldBackground
     val pageState = rememberSaveableStateHolder()
     val pageFrame = Modifier.fillMaxSize()
-        .background(settingsColors.scaffoldBackground)
-        .then(pageGlow?.let { Modifier.presetGlassGlow(settingsColors.isDark, it) } ?: Modifier)
+        .settingsCanvas(settingsColors)
         .landscapeContentBounds(LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE, maxWidthDp = null)
         .statusBarsPadding()
 
@@ -209,7 +203,7 @@ internal fun SettingsScreen(
                     userProfile = userProfile,
                     isDarkMode = isDarkMode,
                     onEditDetailsClick = { showEditProfileSheet = true },
-                    modifier = Modifier.weight(1f).navigationBarsPadding().background(pageSurface)
+                    modifier = Modifier.weight(1f).navigationBarsPadding()
                 )
             }
         } else {
@@ -247,7 +241,7 @@ internal fun SettingsScreen(
                 label = "SettingsCategoryTransition"
             ) { category ->
                 pageState.SaveableStateProvider(category?.name ?: "overview") {
-                    Box(Modifier.fillMaxSize().background(pageSurface).testTag("settings_page_${category?.name ?: "overview"}")) {
+                    Box(Modifier.fillMaxSize().testTag("settings_page_${category?.name ?: "overview"}")) {
                         if (category == null) {
                             // Categorized Overview (Matching screenshot structure)
                             SettingsOverviewList(

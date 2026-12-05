@@ -212,7 +212,8 @@ fun resolveAppThemeColors(darkTheme: Boolean, custom: CustomThemeState, highCont
         glassPalette = tones?.takeUnless { effectiveCustom.presetId == MaterialThemePresets.AMOLED_ID }
             ?.let { PresetGlassPalette(it.primary, it.secondary) },
         presetGradient = gradient,
-        brandingGradient = if (tones != null) MaterialThemePresets.gradient(effectiveCustom.presetId) else null,
+        brandingGradient = if (tones != null) MaterialThemePresets.gradient(effectiveCustom.presetId)
+            else vibrantBrandingGradient(rawPrimaryAccent, rawSecondaryAccent),
         usesDefaultInsetGlass = gradient != null && effectiveCustom.presetId == MaterialThemePresets.DEFAULT_ID
     )
 }
@@ -274,6 +275,7 @@ internal fun applyAlbumArtAccent(baseColors: AppThemeColors, albumAccent: Color,
         secondaryAccent = adaptedSecondary,
         bottomBarIndicator = adaptedPrimary.copy(alpha = if (baseColors.isDark) 0.22f else 0.15f),
         bottomBarSelectedIcon = adaptedPrimary,
+        brandingGradient = vibrantBrandingGradient(albumAccent, companionAccent ?: fallbackSecondary),
         albumArtAccentApplied = true
     )
 }

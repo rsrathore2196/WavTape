@@ -90,6 +90,32 @@ class TabHeaderGlassUiTest {
         }
     }
 
+    @Test fun allThreeHeadersHaveMatchingBottomCornerCurves() {
+        glass = false
+        show()
+        val file = File.createTempFile("tab-header-symmetry-", ".png")
+        try {
+            for (tab in 0..2) {
+                compose.runOnIdle { page = tab }
+                compose.onNodeWithTag("header_scene").captureRoboImage(file.absolutePath,
+                    roborazziOptions = RoborazziOptions(taskType = RoborazziTaskType.Record))
+                val image = ImageIO.read(file)
+                val header = compose.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
+                val left = header.left.toInt()
+                val right = header.right.toInt() - 1
+                val bottom = header.bottom.toInt()
+                for (depth in listOf(3, 9, 15)) {
+                    fun isGlass(x: Int) = Color(image.getRGB(x, bottom - depth)).luminance() < .5f
+                    val leftInset = (0..60).first { isGlass(left + it) }
+                    val rightInset = (0..60).first { isGlass(right - it) }
+                    assertTrue("Both bottom corners should be rounded", leftInset > 0 && rightInset > 0)
+                    assertEquals("Matched silhouette for $tag at depth $depth",
+                        leftInset.toFloat(), rightInset.toFloat(), 1f)
+                }
+            }
+        } finally { file.delete() }
+    }
+
     @Test fun artworkUpdatesReachTheHeaderWithoutFeedbackOrAnIdleDrawLoop() {
         background = Color.Red
         show()

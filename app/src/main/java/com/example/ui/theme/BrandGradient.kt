@@ -8,9 +8,22 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.toArgb
+import androidx.core.graphics.ColorUtils
 
-internal fun AppThemeColors.brandingStops(): PresetAccentGradient =
-    if (albumArtAccentApplied) accentStops else brandingGradient ?: accentStops
+internal fun AppThemeColors.brandingStops(): PresetAccentGradient = brandingGradient ?: accentStops
+
+internal fun vibrantBrandingGradient(primary: Color, secondary: Color): PresetAccentGradient {
+    fun vibrant(color: Color): Color {
+        val hsl = FloatArray(3)
+        ColorUtils.colorToHSL(color.toArgb(), hsl)
+        if (hsl[1] < .01f) return color
+        hsl[1] += (1f - hsl[1]) * .40f
+        hsl[2] = .38f + hsl[2] * .30f
+        return Color(ColorUtils.HSLToColor(hsl))
+    }
+    return PresetAccentGradient(vibrant(primary), vibrant(secondary))
+}
 
 internal fun AppThemeColors.brandGradient(surface: Color): PresetAccentGradient = brandGradient(listOf(surface))
 

@@ -3,7 +3,12 @@ package com.example
 import android.app.Application
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
+import androidx.core.graphics.ColorUtils
 import com.example.data.local.ThemePresets
+import com.example.ui.theme.DarkAppColors
+import com.example.ui.theme.applyAlbumArtAccent
+import com.example.ui.theme.brandingStops
 import com.example.ui.theme.resolveAppThemeColors
 import org.junit.Assert.*
 import org.junit.Test
@@ -63,6 +68,22 @@ class CustomThemeContrastTest {
                 assertEquals(preset.name, Color(android.graphics.Color.parseColor(hex)), actual)
                 assertTrue(contrast(actual, colors.scaffoldBackground) >= 4.5)
                 assertTrue(contrast(actual, colors.cardBackground) >= 4.5)
+            }
+        }
+    }
+
+    @Test fun customAndAlbumArtAccentsHaveMoreVibrantBrandingWithTheSameHues() {
+        val custom = resolveAppThemeColors(true, ThemePresets.StudioNight.toCustomThemeState().copy(
+            presetId = "", currentThemeName = "Custom",
+            accentColorHex = "#934F38", secondaryAccentHex = "#418D96"
+        ))
+        val artwork = applyAlbumArtAccent(DarkAppColors, custom.primaryAccent, custom.secondaryAccent)
+        fun hsl(color: Color) = FloatArray(3).also { ColorUtils.colorToHSL(color.toArgb(), it) }
+        for (colors in listOf(custom, artwork)) {
+            val branding = colors.brandingStops()
+            for ((accent, brand) in listOf(colors.primaryAccent to branding.start, colors.secondaryAccent to branding.end)) {
+                assertEquals(hsl(accent)[0], hsl(brand)[0], 2f)
+                assertTrue(hsl(brand)[1] > hsl(accent)[1] + .1f)
             }
         }
     }

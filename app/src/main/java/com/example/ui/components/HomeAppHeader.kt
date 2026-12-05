@@ -91,7 +91,7 @@ private fun GlassHeaderSurface(modifier: Modifier = Modifier, headerTag: String,
     Box(modifier.fillMaxWidth().testTag(headerTag), contentAlignment = Alignment.TopCenter) {
         Box(Modifier.matchParentSize().testTag("${headerTag}_glass")
             .xtremeLiquidGlassBackground(
-                shape = AbsoluteRoundedCornerShape(bottomLeft = 32.dp, bottomRight = 48.dp),
+                shape = AbsoluteRoundedCornerShape(bottomLeft = 40.dp, bottomRight = 40.dp),
                 floatingDock = true,
                 headerGlass = true,
                 surfaceTintAlpha = 0f,

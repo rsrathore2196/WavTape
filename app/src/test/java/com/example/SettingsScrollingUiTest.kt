@@ -9,7 +9,9 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
@@ -19,11 +21,20 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.AppThemeMode
+import com.example.data.local.ThemePresets
 import com.example.playback.AudioEffectsState
 import com.example.ui.components.*
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.settings.SettingsCategory
+import com.example.ui.theme.AppThemeColors
 import com.example.ui.theme.DarkAppColors
 import com.example.ui.theme.LocalAppColors
+import com.example.ui.theme.applyAlbumArtAccent
+import com.example.ui.theme.resolveAppThemeColors
+import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
+import com.github.takahirom.roborazzi.RoborazziOptions
+import com.github.takahirom.roborazzi.RoborazziTaskType
+import com.github.takahirom.roborazzi.captureRoboImage
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -31,6 +42,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.io.File
+import javax.imageio.ImageIO
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class, qualifiers = "w400dp-h850dp-port")
@@ -38,9 +51,9 @@ import org.robolectric.annotation.GraphicsMode
 class SettingsScrollingUiTest {
     @get:Rule val compose = createComposeRule()
 
-    private fun showSettings() {
+    private fun showSettings(colors: () -> AppThemeColors = { DarkAppColors.copy(dynamicGlassEnabled = false) }) {
         compose.setContent { MaterialTheme {
-            CompositionLocalProvider(LocalAppColors provides DarkAppColors.copy(dynamicGlassEnabled = false),
+            CompositionLocalProvider(LocalAppColors provides colors(),
                 LocalDynamicGlassEnabled provides false, LocalVisualEffectsActive provides false) {
                 val pager = rememberPagerState(pageCount = { 3 })
                 val transition = updateTransition(3, label = "settings_scroll_test")
@@ -56,6 +69,59 @@ class SettingsScrollingUiTest {
             }
         } }
         compose.waitForIdle()
+    }
+
+    @OptIn(ExperimentalRoborazziApi::class)
+    @Test fun settingsPagesAndStreamingAddonsShareTheLiveCanvasAccent() {
+        val custom = resolveAppThemeColors(true, ThemePresets.StudioNight.toCustomThemeState().copy(
+            presetId = "", currentThemeName = "Custom",
+            accentColorHex = "#EF7438", secondaryAccentHex = "#28BAC8"
+        )).copy(dynamicGlassEnabled = false)
+        val palette = mutableStateOf(custom)
+        showSettings { palette.value }
+        val file = File.createTempFile("settings-accent-canvas-", ".png")
+        fun canvasStops(): Pair<Color, Color> {
+            compose.onNodeWithTag("settings_screen").captureRoboImage(
+                file.absolutePath, roborazziOptions = RoborazziOptions(taskType = RoborazziTaskType.Record)
+            )
+            val image = ImageIO.read(file)
+            val y = with(compose.density) { 108.dp.roundToPx() }
+            return Color(image.getRGB(5, y)) to Color(image.getRGB(image.width - 6, y))
+        }
+        fun assertWarmAndCool(stops: Pair<Color, Color>) {
+            val (left, right) = stops
+            assertTrue("The canvas uses warm and cool accents: $stops",
+                left.red > right.red + .025f && right.blue > left.blue + .025f)
+        }
+        try {
+            val overview = canvasStops()
+            assertWarmAndCool(overview)
+            for (category in SettingsCategory.entries) {
+                compose.onNodeWithTag(category.tag).performScrollTo().performClick()
+                compose.onNodeWithTag("settings_page_${category.name}").assertIsDisplayed()
+                assertEquals("Same canvas on ${category.name}", overview, canvasStops())
+                androidx.test.espresso.Espresso.pressBack()
+            }
+            compose.onNodeWithTag("main_profile_preview_bar").performScrollTo().performClick()
+            compose.onNodeWithText("Account attributes & languages").assertIsDisplayed()
+            assertEquals(overview, canvasStops())
+            androidx.test.espresso.Espresso.pressBack()
+
+            compose.onNodeWithTag("settings_cat_others").performScrollTo().performClick()
+            compose.onNodeWithTag("row_streaming_addons").performScrollTo().performClick()
+            compose.onNodeWithTag("streaming_sources_page").assertIsDisplayed()
+            assertEquals(overview, canvasStops())
+            compose.runOnIdle {
+                palette.value = applyAlbumArtAccent(DarkAppColors.copy(dynamicGlassEnabled = false),
+                    Color(0xffe85844), Color(0xff418cca))
+            }
+            val artwork = canvasStops()
+            assertWarmAndCool(artwork)
+            assertNotEquals(overview, artwork)
+            androidx.test.espresso.Espresso.pressBack()
+            compose.onNodeWithTag("settings_page_OTHER_SETTINGS").assertIsDisplayed()
+            assertEquals(artwork, canvasStops())
+        } finally { file.delete() }
     }
 
     private fun SemanticsNodeInteraction.scrollOffset() = fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()

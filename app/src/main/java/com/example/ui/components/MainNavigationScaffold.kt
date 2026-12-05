@@ -811,7 +811,8 @@ internal fun MainNavigationScaffold(
                 adaptiveActions = remember(adaptive) { adaptive?.let {
                     AdaptiveSoundActions(it::setEnabled)
                 } },
-                adaptiveState = adaptive?.state?.collectAsStateWithLifecycle()?.value ?: AdaptiveSoundState()
+                adaptiveState = adaptive?.state?.collectAsStateWithLifecycle()?.value ?: AdaptiveSoundState(),
+                useSettingsCanvas = selectedTabIndex == 3 && !isPlayerExpanded
             )
         }
 

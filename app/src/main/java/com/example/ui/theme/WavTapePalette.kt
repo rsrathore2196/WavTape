@@ -1,5 +1,6 @@
 package com.example.ui.theme
 
+import androidx.compose.foundation.background
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
@@ -37,6 +38,13 @@ internal fun AppThemeColors.tideglassInsetColors(): List<Color>? {
 
 internal fun AppThemeColors.tideglassInsetBrush(): Brush? = tideglassInsetColors()?.let {
     Brush.linearGradient(0f to it[0], .47f to lerp(it[0], it[1], .29f), 1f to it[1])
+}
+
+internal fun Modifier.settingsCanvas(colors: AppThemeColors): Modifier {
+    val preset = if (colors.albumArtAccentApplied) null
+    else colors.presetGradient?.let { PresetGlassPalette(it.start, it.end) } ?: colors.glassPalette
+    val palette = preset ?: PresetGlassPalette(colors.primaryAccent, colors.secondaryAccent)
+    return background(colors.scaffoldBackground).presetGlassGlow(colors.isDark, palette)
 }
 
 internal fun Modifier.presetGlassGlow(dark: Boolean, palette: PresetGlassPalette): Modifier = drawWithCache {

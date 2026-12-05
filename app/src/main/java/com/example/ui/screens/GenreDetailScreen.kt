@@ -329,6 +329,7 @@ fun GenreDetailScreen(
             items(state.tracks, key = { "gt_${it.id}" }) { song ->
                 TrackListItem(
                     track = song,
+                    gradientPlayingAccent = true,
                     isPlaying = player.currentTrack?.id == song.id && player.isPlaying,
                     isLoading = player.currentTrack?.id == song.id && player.isLoading,
                     onClick = { onPlay(song, state.tracks) },
@@ -664,6 +665,7 @@ private fun LandscapeGenreDetailLayout(
                                 pair.forEach { song ->
                                     TrackListItem(
                                         track = song,
+                                        gradientPlayingAccent = true,
                                         isPlaying = player.currentTrack?.id == song.id && player.isPlaying,
                                         isLoading = player.currentTrack?.id == song.id && player.isLoading,
                                         onClick = { onPlay(song, state.tracks) },
@@ -686,6 +688,7 @@ private fun LandscapeGenreDetailLayout(
                         items(state.tracks, key = { "gt_${it.id}" }) { song ->
                             TrackListItem(
                                 track = song,
+                                gradientPlayingAccent = true,
                                 isPlaying = player.currentTrack?.id == song.id && player.isPlaying,
                                 isLoading = player.currentTrack?.id == song.id && player.isLoading,
                                 onClick = { onPlay(song, state.tracks) },
