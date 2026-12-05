@@ -94,6 +94,25 @@ class EqualizerSignalTest {
         assertFalse(eq.isProcessingFor(off))
     }
 
+    @Test fun clarityFullyBypassesAfterItsLimiterEngages() {
+        val off = base()
+        val on = off.copy(crystalClarityEnabled = true)
+        for (rate in listOf(48_000, 192_000)) for (channels in 1..2) {
+            val eq = processor(rate, channels)
+            eq.queueInputFor(tone(15_300.0, rate, rate / 20, channels, amplitude = .99), on)
+            eq.output
+            assertTrue(eq.isProcessingFor(off))
+            repeat(6) {
+                eq.queueInputFor(tone(330.0, rate, rate / 2, channels), off)
+                eq.output
+            }
+            assertFalse("Limiter release must finish at $rate Hz with $channels channels", eq.isProcessingFor(off))
+            val dry = tone(330.0, rate, 128, channels)
+            eq.queueInputFor(dry.duplicate(), off)
+            assertArrayEquals(bytes(dry), bytes(eq.output))
+        }
+    }
+
     @Test fun surroundBypassesClarityWithoutDisablingOtherEqualizerBands() {
         val channels = 6
         val input = clarityInput(0, 128, channels)

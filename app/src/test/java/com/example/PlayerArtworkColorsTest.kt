@@ -65,6 +65,15 @@ class PlayerArtworkColorsTest {
         assertNull(accents.secondary)
     }
 
+    @Test fun transparentPaddingDoesNotDiluteVisibleCoverSwatches() = sample(0) { bitmap ->
+        for (y in 40 until 60) for (x in 40 until 70) {
+            bitmap.setPixel(x, y, if (x < 60) 0xff2850b8.toInt() else 0xffd86818.toInt())
+        }
+        val palette = extractPlayerArtworkColors(bitmap, dark = true)!!.artworkAccents!!
+        assertEquals(Color(0xff2850b8), palette.primary)
+        assertEquals(Color(0xffd86818), palette.secondary)
+    }
+
     @Test fun darkPlayerLiftsDarkSeekColorsWithoutAlteringHueOrBrightColors() {
         val deepBlue = Color(0xff102ba0)
         val brightTeal = Color(0xff00d0c0)

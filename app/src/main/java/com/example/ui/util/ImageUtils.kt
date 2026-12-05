@@ -121,6 +121,7 @@ data class ExtractedTrackColors(
 
 object TrackPaletteCache {
     private const val MAX_ENTRIES = 128
+    private const val ARTWORK_ACCENT_VERSION = 1
     private val memoryCache = android.util.LruCache<String, ExtractedTrackColors>(MAX_ENTRIES)
     private val revision = MutableStateFlow(0L)
     private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + AppDispatchers.Io)
@@ -148,7 +149,7 @@ object TrackPaletteCache {
                                     Color(item.getInt(2)),
                                     Color(item.optInt(3, item.getInt(0))),
                                     Color(item.optInt(4, item.getInt(0))),
-                                    item.optJSONArray(5)?.let { accent ->
+                                    item.optJSONArray(5)?.takeIf { it.optInt(3) == ARTWORK_ACCENT_VERSION }?.let { accent ->
                                         ArtworkAccents(Color(accent.getInt(0)), Color(accent.getInt(1)),
                                             if (accent.isNull(2)) null else Color(accent.getInt(2)))
                                     }
@@ -178,6 +179,7 @@ object TrackPaletteCache {
                         .put(c.topEdgeColor.toArgb()).put(c.bottomEdgeColor.toArgb())
                         .put(c.artworkAccents?.let { accent -> org.json.JSONArray()
                             .put(accent.progress.toArgb()).put(accent.primary.toArgb()).put(accent.secondary?.toArgb())
+                            .put(ARTWORK_ACCENT_VERSION)
                         } ?: org.json.JSONObject.NULL)) }
                     json.toString().toByteArray()
                     }

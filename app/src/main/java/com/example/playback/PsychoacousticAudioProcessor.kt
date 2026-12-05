@@ -601,10 +601,7 @@ class PsychoacousticAudioProcessor : BaseAudioProcessor() {
                     // 5. Linked envelope limiter + analog soft-knee saturator
                     val peak = max(abs(left), abs(right))
                     val requiredGain = if (peak > LIMITER_ENGAGE_THRESHOLD) LIMITER_ENGAGE_THRESHOLD / peak else 1f
-                    limiterGain = if (requiredGain < limiterGain) requiredGain
-                    else (limiterGain + (1f - limiterGain) * limiterRelease).let {
-                        if (1f - it < 1e-5f) 1f else it
-                    }
+                    limiterGain = nextLimiterGain(requiredGain, snapNearUnity = true)
                     val finalGain = limiterGain * startupGain
                     left = softSaturate(left * finalGain)
                     right = softSaturate(right * finalGain)
@@ -650,8 +647,7 @@ class PsychoacousticAudioProcessor : BaseAudioProcessor() {
                         val a = abs(sample)
                         if (a > peak) peak = a
                         val req = if (peak > LIMITER_ENGAGE_THRESHOLD) LIMITER_ENGAGE_THRESHOLD / peak else 1f
-                        limiterGain = if (req < limiterGain) req else limiterGain + (1f - limiterGain) * limiterRelease
-                        if (clarityChainActive && 1f - limiterGain < 1e-5f) limiterGain = 1f
+                        limiterGain = nextLimiterGain(req, snapNearUnity = clarityChainActive)
                         sample = softSaturate(sample * (limiterGain * startupGain))
                     } else {
                         sample = softSaturate(sample)
@@ -688,6 +684,15 @@ class PsychoacousticAudioProcessor : BaseAudioProcessor() {
         }
 
         output.flip()
+    }
+
+    private fun nextLimiterGain(required: Float, snapNearUnity: Boolean): Float {
+        if (required < limiterGain) return required
+        val released = limiterGain + (1f - limiterGain) * limiterRelease
+        // At normal PCM rates, Float rounding can stall before the near-unity threshold.
+        // Finish the clarity bypass only when the signal no longer needs limiting.
+        return if ((snapNearUnity && 1f - released < 1e-5f) ||
+            (releasingOnlyClarity && required == 1f && released == limiterGain)) 1f else released
     }
 
     /** Analog soft-knee saturation: transparent below -1.5 dBFS, smooth tanh ceiling at -0.5 dBFS. */

@@ -12,12 +12,34 @@ import kotlin.math.abs
 @Immutable
 data class ArtworkAccents(val progress: Color, val primary: Color, val secondary: Color?)
 
-internal fun extractArtworkAccents(bitmap: Bitmap): ArtworkAccents? {
+internal fun extractArtworkAccents(
+    bitmap: Bitmap,
+    pixels: IntArray = IntArray(bitmap.width * bitmap.height).also {
+        bitmap.getPixels(it, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+    }
+): ArtworkAccents? {
+    val visibleCount = pixels.count { (it ushr 24) >= 128 }
+    if (visibleCount == 0) return null
+    // Palette quantizes RGB only. Use the same visible-pixel cutoff as the backdrop.
+    val sample = if (visibleCount == pixels.size) bitmap else {
+        val visible = IntArray(visibleCount)
+        var index = 0
+        for (pixel in pixels) {
+            if ((pixel ushr 24) >= 128) visible[index++] = pixel
+        }
+        Bitmap.createBitmap(visible, visibleCount, 1, Bitmap.Config.ARGB_8888)
+    }
     // Seek colors use the cover's vibrant swatch. The theme also needs accurate
     // population estimates, including the black, white and grey parts of the image.
-    val seekPalette = Palette.from(bitmap).clearFilters().generate()
+    val seekPalette: Palette
+    val themePalette: Palette
+    try {
+        seekPalette = Palette.from(sample).clearFilters().generate()
+        themePalette = Palette.from(sample).clearFilters().maximumColorCount(24).generate()
+    } finally {
+        if (sample !== bitmap) sample.recycle()
+    }
     val progress = seekPalette.vibrantSwatch ?: seekPalette.dominantSwatch ?: seekPalette.mutedSwatch ?: return null
-    val themePalette = Palette.from(bitmap).clearFilters().maximumColorCount(24).generate()
     val dominant = themePalette.dominantSwatch ?: return null
     val pixels = themePalette.swatches.sumOf { it.population }.toFloat()
     val chromatic = themePalette.swatches.filter { it.hsl[1] >= 0.2f && it.hsl[2] in 0.12f..0.88f }

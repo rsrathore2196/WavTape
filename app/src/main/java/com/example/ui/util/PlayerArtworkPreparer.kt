@@ -461,5 +461,5 @@ internal fun extractPlayerArtworkColors(bitmap: Bitmap, dark: Boolean,
     val pixels = IntArray(w * h)
     bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
     return extractPlayerArtworkColors(pixels, w, h, effect, includeBackdrop)
-        ?.copy(artworkAccents = extractArtworkAccents(bitmap))
+        ?.copy(artworkAccents = extractArtworkAccents(bitmap, pixels))
 }
