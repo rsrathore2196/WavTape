@@ -94,6 +94,24 @@
         <b>Audio & DSP</b>
       </td>
     </tr>
+    <tr>
+      <td align="center" width="25%">
+        <img src="assets/recap_screen.png" width="100%" alt="Recap Page" /><br />
+        <b>Recap</b>
+      </td>
+      <td align="center" width="25%">
+        <img src="assets/equalizer_screen.png" width="100%" alt="Equalizer Page" /><br />
+        <b>Equalizer</b>
+      </td>
+      <td align="center" width="25%">
+        <img src="assets/accounts_connections_screen.png" width="100%" alt="Accounts &amp; Connections Page" /><br />
+        <b>Accounts &amp; Connections</b>
+      </td>
+      <td align="center" width="25%">
+        <img src="assets/other_settings_screen.png" width="100%" alt="Other Settings Page" /><br />
+        <b>Other Settings</b>
+      </td>
+    </tr>
   </table>
 </div>
 
