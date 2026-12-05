@@ -61,55 +61,55 @@
     <tr>
       <td align="center" valign="top" width="25%">
         <img src="assets/home_screen.png" width="180" alt="Home Screen" /><br />
-        <sub>Home View</sub>
+        <sub><strong>HO&#8203;ME VIEW</strong></sub>
       </td>
       <td align="center" valign="top" width="25%">
         <img src="assets/player_screen.png" width="180" alt="Player View" /><br />
-        <sub>Player</sub>
+        <sub><strong>PLAY&#8203;ER</strong></sub>
       </td>
       <td align="center" valign="top" width="25%">
         <img src="assets/lyrics_screen.png" width="180" alt="Synced Lyrics View" /><br />
-        <sub>Lyrics</sub>
+        <sub><strong>LYR&shy;ICS</strong></sub>
       </td>
       <td align="center" valign="top" width="25%">
         <img src="assets/search_screen.png" width="180" alt="Search Engine" /><br />
-        <sub>Search</sub>
+        <sub><strong>SEA&#8203;RCH</strong></sub>
       </td>
     </tr>
     <tr>
       <td align="center" valign="top" width="25%">
         <img src="assets/library_screen.png" width="180" alt="Library View" /><br />
-        <sub>Library</sub>
+        <sub><strong>LIB&#8203;RARY</strong></sub>
       </td>
       <td align="center" valign="top" width="25%">
         <img src="assets/settings_screen.png" width="180" alt="Settings Hub" /><br />
-        <sub>Settings</sub>
+        <sub><strong>SET&shy;TIN&#8203;GS</strong></sub>
       </td>
       <td align="center" valign="top" width="25%">
         <img src="assets/themes_screen.png" width="180" alt="Themes & App UI" /><br />
-        <sub>Appearance</sub>
+        <sub><strong>AP&shy;PEAR&shy;ANCE</strong></sub>
       </td>
       <td align="center" valign="top" width="25%">
         <img src="assets/audio_quality_screen.png" width="180" alt="Audio Quality & DSP" /><br />
-        <sub>Audio</sub>
+        <sub><strong>AU&shy;DIO</strong></sub>
       </td>
     </tr>
     <tr>
       <td align="center" valign="top" width="25%">
         <img src="assets/recap_screen.png" width="180" alt="Recap Page" /><br />
-        <sub>Recap</sub>
+        <sub><strong>RE&shy;CAP</strong></sub>
       </td>
       <td align="center" valign="top" width="25%">
         <img src="assets/equalizer_screen.png" width="180" alt="Equalizer Page" /><br />
-        <sub>Equalizer</sub>
+        <sub><strong>EQU&#8203;AL&shy;IZER</strong></sub>
       </td>
       <td align="center" valign="top" width="25%">
         <img src="assets/accounts_connections_screen.png" width="180" alt="Accounts &amp; Connections Page" /><br />
-        <sub>Connections</sub>
+        <sub><strong>CON&shy;NEC&shy;TIO&#8203;NS</strong></sub>
       </td>
       <td align="center" valign="top" width="25%">
         <img src="assets/other_settings_screen.png" width="180" alt="Other Settings Page" /><br />
-        <sub>Others</sub>
+        <sub><strong>OTH&shy;ERS</strong></sub>
       </td>
     </tr>
   </table>
