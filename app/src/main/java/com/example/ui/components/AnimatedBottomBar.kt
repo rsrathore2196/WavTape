@@ -77,8 +77,7 @@ internal val CompactDockHorizontalPadding = 12.dp
 internal val CompactPrimaryDockWidth = CompactDockTabWidth * 2 + CompactDockHorizontalPadding * 2
 // A single spatial spring owns both tabs and their enclosing viewport, tuned
 // for fluid, bouncy elasticity without jitter or lag.
-private val DockSpatialMotion = spring<Float>(dampingRatio = .52f, stiffness = 340f, visibilityThreshold = .001f)
-private val DockEffectMotion = spring<Float>(dampingRatio = .50f, stiffness = 320f, visibilityThreshold = .001f)
+private val DockSpatialMotion = spring<Float>(dampingRatio = .50f, stiffness = 340f, visibilityThreshold = .001f)
 
 /**
  * Data model for AnimatedBottomBar tabs.
@@ -102,7 +101,7 @@ data class AnimatedBottomBarItem(
  * 3. Smooth Spring Transition: One selection transition coordinates capsule width and layer
  *    translations while keeping all measurements independent of animation frames.
  * 4. Scale & Alpha Feedback: Smooth fade-in/fade-out and horizontal expansion/contraction for the text
- *    label, with restrained, non-overshooting icon emphasis and colour changes.
+ *    label, with icon emphasis synchronized to the pill and a separate colour fade.
  * 5. 3D Liquid Glass UI: 15% visibility translucent background with frosted blur, specular edge highlight,
  *    and curvature sheen.
  */
@@ -138,15 +137,12 @@ fun AnimatedBottomBar(
             transitionSpec = { DockSpatialMotion },
             label = "tab_expansion_${item.index}"
         ) { selected -> if (selected == item.index) 1f else 0f }
-        // Width, reveal and opacity follow the same retargetable spring in both
-        // directions; an outgoing label must not vanish before its pill contracts.
-        val labelAlpha = expansion
-        val indicatorAlpha = selectionTransition.animateFloat(transitionSpec = { DockEffectMotion },
-            label = "tab_indicator_${item.index}") { selected -> if (selected == item.index) 1f else 0f }
+        // Width, reveal and icon emphasis share one retargetable spring so
+        // neither the outgoing nor the incoming content settles out of step.
         val foreground = selectionTransition.animateColor(
             transitionSpec = { spring(dampingRatio = 0.85f, stiffness = 450f) },
             label = "tab_foreground_${item.index}") { selected -> if (selected == item.index) selectedContent else unselectedContent }
-        remember(expansion, labelAlpha, indicatorAlpha, foreground) { DockTabMotion(expansion, labelAlpha, indicatorAlpha, foreground) }
+        remember(expansion, foreground) { DockTabMotion(expansion, foreground) }
     }
     val selectedPosition = rememberUpdatedState(items.indexOfFirst { it.index == compactTabIndex }.coerceAtLeast(0))
     val companionPosition = items.indexOfFirst { it.index == compactCompanionTabIndex }
@@ -227,12 +223,6 @@ fun AnimatedBottomBar(
                     val expansion = remember(motion, compactProgress) {
                         derivedStateOf { motion.expansion.value * (1f - (compactProgress?.value ?: 0f).coerceIn(0f, 1f)) }
                     }
-                    val labelAlpha = remember(motion, compactProgress) {
-                        derivedStateOf { motion.labelAlpha.value * (1f - (compactProgress?.value ?: 0f).coerceIn(0f, 1f)) }
-                    }
-                    val selectionEffect = remember(motion, compactProgress) {
-                        derivedStateOf { motion.indicatorAlpha.value * (1f - (compactProgress?.value ?: 0f).coerceIn(0f, 1f)) }
-                    }
                     val onClick = remember(item.index, onTabSelected) {
                         {
                             // Pointer-down/drag selection already navigated. A normal
@@ -279,7 +269,7 @@ fun AnimatedBottomBar(
                                     activePill.draw(this, Offset(left, top), Size(width, pillHeight), borderStyle)
                                 }
                             })
-                            BottomBarTabContent(expansion, labelAlpha, selectionEffect, item, selected, motion.foreground,
+                            BottomBarTabContent(expansion, item, selected, motion.foreground,
                                 modifier = Modifier.align(Alignment.Center), hideLabel = compact,
                                 compactProgress = compactProgress)
                         }
@@ -313,8 +303,7 @@ fun AnimatedBottomBar(
 }
 
 @Stable
-private class DockTabMotion(val expansion: State<Float>, val labelAlpha: State<Float>,
-    val indicatorAlpha: State<Float>, val foreground: State<Color>)
+private class DockTabMotion(val expansion: State<Float>, val foreground: State<Color>)
 
 @Stable
 private class DockGeometry(
@@ -406,8 +395,6 @@ internal class DockViewportShape(private val horizontalScale: () -> Float,
 @Composable
 private fun BottomBarTabContent(
     expansion: State<Float>,
-    labelAlpha: State<Float>,
-    selectionEffect: State<Float>,
     item: AnimatedBottomBarItem,
     isSelected: Boolean,
     contentColor: State<Color>,
@@ -426,11 +413,10 @@ private fun BottomBarTabContent(
                 modifier = Modifier
                     .size(24.dp)
                     .graphicsLayer {
-                        // Keep the original selected size, without a second
-                        // spatial bounce on top of the pill's width motion.
+                        // The same spring that opens the pill emphasizes its icon.
                         translationX = (insetDelta * expansion.value - compactInsetDelta * (compactProgress?.value ?: 0f)) *
                             if (labelDirection == LayoutDirection.Ltr) 1f else -1f
-                        scaleX = 1f + 0.14f * selectionEffect.value
+                        scaleX = 1f + 0.14f * expansion.value
                         scaleY = scaleX
                     }
             )
@@ -439,7 +425,7 @@ private fun BottomBarTabContent(
             DockTabLabel(item.title, contentColor,
                 modifier = (if (isSelected && !hideLabel) Modifier else Modifier.clearAndSetSemantics { })
                     .graphicsLayer {
-                        alpha = labelAlpha.value.coerceIn(0f, 1f)
+                        alpha = expansion.value.coerceIn(0f, 1f)
                         translationX = insetDelta * expansion.value * if (labelDirection == LayoutDirection.Ltr) 1f else -1f
                     }
                     .drawWithContent {

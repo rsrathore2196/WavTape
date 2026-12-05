@@ -34,8 +34,8 @@ import kotlinx.coroutines.launch
 @Stable
 class DockGlassInteraction internal constructor(private val scope: CoroutineScope) {
     private val progress = Animatable(0f, 0.001f)
-    private val pressSpring = spring<Float>(dampingRatio = 0.48f, stiffness = 400f, visibilityThreshold = 0.001f)
-    private val releaseSpring = spring<Float>(dampingRatio = 0.42f, stiffness = 320f, visibilityThreshold = 0.001f)
+    private val pressSpring = spring<Float>(dampingRatio = 0.46f, stiffness = 400f, visibilityThreshold = 0.001f)
+    private val releaseSpring = spring<Float>(dampingRatio = 0.40f, stiffness = 320f, visibilityThreshold = 0.001f)
     private var animation: Job? = null
     private var generation = 0
     private var motionLease: AutoCloseable? = null

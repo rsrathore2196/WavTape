@@ -143,8 +143,9 @@ class ScrollResponsiveDockUiTest {
             compose.onNodeWithTag("nav_tab_home_active").captureRoboImage(indicator.absolutePath,
                 roborazziOptions = RoborazziOptions(taskType = RoborazziTaskType.Record))
             val image = javax.imageio.ImageIO.read(indicator)
-            val primary = DarkAppColors.primaryAccent
-            val secondary = DarkAppColors.secondaryAccent
+            val fill = DarkAppColors.accentStops.textFill
+            val primary = fill.start
+            val secondary = fill.end
             val start = listOf(primary.red, primary.green, primary.blue).map { it * 255 }
             val delta = listOf(secondary.red, secondary.green, secondary.blue).mapIndexed { index, value ->
                 value * 255 - start[index]
