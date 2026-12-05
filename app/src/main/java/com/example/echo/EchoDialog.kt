@@ -99,11 +99,15 @@ internal fun EchoDialog(
     var startWhenResumed by remember { mutableStateOf(false) }
     val melodyLibrary = remember(context) { EchoMelodyLibrary(context) }
     var melodyVersion by remember { mutableStateOf<String?>(null) }
+    var melodyPublisher by remember { mutableStateOf(false) }
     var melodyProgress by remember { mutableStateOf<Int?>(null) }
     var melodyImporting by remember { mutableStateOf(false) }
     var melodyFailed by remember { mutableStateOf(false) }
     LaunchedEffect(state.historyOpen) {
-        if (state.historyOpen) melodyVersion = melodyLibrary.installedVersion()
+        if (state.historyOpen) {
+            melodyVersion = melodyLibrary.installedVersion()
+            melodyPublisher = melodyLibrary.hasPublisher()
+        }
     }
     val melodyPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null && state.open) {
@@ -120,6 +124,7 @@ internal fun EchoDialog(
                     melodyImporting = false
                     melodyProgress = null
                 }
+                melodyPublisher = melodyLibrary.hasPublisher()
             }
         }
     }
@@ -216,11 +221,15 @@ internal fun EchoDialog(
                                     }
                                     if (melodyFailed) Text(stringResource(R.string.echo_melody_import_failed), color = colors.textSecondary)
                                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        TextButton(onClick = { melodyPicker.launch(arrayOf("application/octet-stream", "application/vnd.wavtape.melody-index")) }) {
+                                        TextButton(onClick = { melodyPicker.launch(arrayOf("application/octet-stream", "application/vnd.wavtape.melody-index", "application/json")) }) {
                                             Text(stringResource(R.string.echo_melody_import))
                                         }
-                                        if (melodyVersion != null) TextButton(onClick = {
-                                            scope.launch { melodyLibrary.remove(); melodyVersion = null }
+                                        if (melodyVersion != null || melodyPublisher) TextButton(onClick = {
+                                            scope.launch {
+                                                melodyLibrary.remove()
+                                                melodyVersion = null
+                                                melodyPublisher = false
+                                            }
                                         }) { Text(stringResource(R.string.echo_melody_remove)) }
                                     }
                                 }

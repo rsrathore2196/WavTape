@@ -212,13 +212,27 @@ internal class EchoSignal {
         }
         val tonal = pitch > 0f && peak > total * .43
         if (tonal) singleToneFrames++
-        if (!tonal && rms < .02) noiseFloor = (noiseFloor * .95 + rms * .05).coerceAtMost(.01)
-        val usable = rms >= maxOf(.006, noiseFloor * 1.7) || tonal
+        // Quiet voiced input can spread its energy across harmonics, unlike a whistle.
+        val aboveNoise = rms >= maxOf(.006, noiseFloor * 1.7)
+        val quietVoice = !aboveNoise && !tonal && pitch > 0f && harmonicEnergy(pitch) > total * .62
+        if (!tonal && !quietVoice && rms < .02) noiseFloor = (noiseFloor * .95 + rms * .05).coerceAtMost(.01)
+        val usable = aboveNoise || tonal || quietVoice
         val wave = FloatArray(ECHO_WAVE_POINTS) { point ->
             (signal[point * (WINDOW / ECHO_WAVE_POINTS)] / maxOf(.07, rms * 2.5)).toFloat().coerceIn(-1f, 1f)
         }
         return EchoFrame(EchoVisual((sqrt(rms * 2.5) - .08).toFloat().coerceIn(0f, 1f), bands, pitch, wave),
             usable, clipped > WINDOW / 40, upper > total * .48 && pitch == 0f)
+    }
+
+    private fun harmonicEnergy(pitch: Float): Double {
+        val fundamentalBin = pitch * WINDOW / ECHO_RATE
+        var energy = 0.0
+        for (harmonic in 1..4) {
+            val center = (fundamentalBin * harmonic).roundToInt()
+            if (center + 1 >= WINDOW / 2) break
+            for (bin in center - 1..center + 1) energy += real[bin] * real[bin] + imaginary[bin] * imaginary[bin]
+        }
+        return energy
     }
 
     private fun fft() {

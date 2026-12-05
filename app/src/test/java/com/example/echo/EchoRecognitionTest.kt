@@ -4,7 +4,12 @@ import android.app.Application
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.model.MusicTrack
 import com.example.data.remote.AudioRoutingService
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -60,6 +65,41 @@ class EchoRecognitionTest {
         }, lyrics = { if (it == candidate) listOf(phrase) else emptyList() })
         assertEquals(listOf(false, true), requested)
         assertEquals(EchoCatalogueResult.Found(listOf(candidate)), result)
+    }
+
+    @Test fun corroborationRanksTheSameRecordingWithoutHidingOtherVersions() {
+        val local = track("local-audio-a").copy(source = "LOCAL")
+        val equivalent = track("yt_equivalent")
+        val alternate = track("yt_live", name = "A Song (Live)")
+        val unrelated = track("online_other", name = "Another Song")
+        val result = combineEchoEvidence(listOf(unrelated, local), listOf(equivalent, alternate), listOf(equivalent))
+        assertEquals(listOf(local, unrelated, alternate), result)
+    }
+
+    @Test fun melodyAndLyricsRunTogetherAndCancellationEndsBoth() = runBlocking {
+        val melodyStarted = CompletableDeferred<Unit>()
+        val lyricsStarted = CompletableDeferred<Unit>()
+        val melodyStopped = CompletableDeferred<Unit>()
+        val lyricsStopped = CompletableDeferred<Unit>()
+        val job = launch {
+            echoFallbacks(
+                melody = {
+                    melodyStarted.complete(Unit)
+                    try { awaitCancellation() } finally { melodyStopped.complete(Unit) }
+                },
+                lyrics = {
+                    lyricsStarted.complete(Unit)
+                    try { awaitCancellation() } finally { lyricsStopped.complete(Unit) }
+                }
+            )
+        }
+        withTimeout(1_000L) {
+            melodyStarted.await()
+            lyricsStarted.await()
+        }
+        job.cancelAndJoin()
+        assertTrue(melodyStopped.isCompleted)
+        assertTrue(lyricsStopped.isCompleted)
     }
 
     @Test fun matchingHandlesIndicWordsWithoutFuzzyTitleOnlyAcceptance() {

@@ -19,6 +19,7 @@ import com.example.performance.AppDispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -155,6 +156,7 @@ internal class EchoSession(
         val indexing = launch {
             try {
                 index.schedule()
+                melodyLibrary.schedule()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -233,61 +235,24 @@ internal class EchoSession(
                 showResults(acoustic.matches.tracks, reliable = true)
                 return@coroutineScope
             }
-            val melody = if (EchoNative.available && acoustic.matches.tracks.isEmpty()) {
-                withContext(AppDispatchers.CpuBounded) { EchoNative.melody(clip.pcm) }
-            } else null
-            val localTracks = acoustic.matches.tracks.ifEmpty {
-                melody?.takeIf { it.isNotEmpty() }?.let { localMatch(clip.pcm, it, searchAcoustic = false).matches.tracks }.orEmpty()
-            }
-            val imported = if (melody != null && melody.isNotEmpty() && localTracks.isEmpty()) {
-                withTimeoutOrNull(8_000L) { melodyLibrary.recognize(melody) } ?: EchoCatalogueResult.Failed
-            } else EchoCatalogueResult.Empty
+            val (melodies, lyrics) = echoFallbacks(
+                melody = { recognizeMelody(clip.pcm) },
+                lyrics = { recognizeLyrics(token, clip) }
+            )
             if (!current(token)) return@coroutineScope
-            if (imported is EchoCatalogueResult.Found) {
-                showResults(imported.tracks, reliable = false)
-                return@coroutineScope
-            }
-
-            val device = if (clip.speechCandidate && acoustic.matches.tracks.isEmpty())
-                deviceSpeech.transcribe(clip.pcm) else emptyList()
-            val transcribing = AtomicBoolean(true)
-            val transcript = if (clip.speechCandidate && device.isEmpty() && localTracks.isEmpty()) {
-                withTimeoutOrNull(18_000L) {
-                    speech.transcribeAutomatically(clip.pcm) { percent ->
-                        scope.launch {
-                            if (transcribing.get() && current(token)) notice(R.string.echo_model_progress, percent)
-                        }
-                    }
-                } ?: EchoTranscript.Unavailable
-            } else EchoTranscript.Empty
-            transcribing.set(false)
-            if (!current(token)) return@coroutineScope
-            notice(R.string.echo_identifying)
-            val phrases = device + listOfNotNull((transcript as? EchoTranscript.Ready)?.words)
-            val catalogue = if (phrases.isNotEmpty())
-                withTimeoutOrNull(15_000L) {
-                    var outcome: EchoCatalogueResult = EchoCatalogueResult.Empty
-                    for (phrase in phrases.distinct().take(2)) {
-                        when (val candidate = EchoRecognition.fromLyrics(phrase)) {
-                            is EchoCatalogueResult.Found -> return@withTimeoutOrNull candidate
-                            EchoCatalogueResult.Failed -> outcome = candidate
-                            else -> Unit
-                        }
-                    }
-                    outcome
-                } ?: EchoCatalogueResult.Failed else EchoCatalogueResult.Empty
-            if (!current(token)) return@coroutineScope
+            val matches = combineEchoEvidence(acoustic.matches.tracks + melodies.local,
+                (melodies.imported as? EchoCatalogueResult.Found)?.tracks.orEmpty(),
+                (lyrics.catalogue as? EchoCatalogueResult.Found)?.tracks.orEmpty())
             when {
-                catalogue is EchoCatalogueResult.Found ->
-                    showResults(mergeEvidence(localTracks, catalogue.tracks), reliable = false)
-                localTracks.isNotEmpty() -> showResults(localTracks, reliable = false)
-                catalogue == EchoCatalogueResult.Failed || imported == EchoCatalogueResult.Failed -> retry(R.string.echo_catalogue)
-                transcript == EchoTranscript.Network -> retry(R.string.echo_network)
-                transcript == EchoTranscript.NeedsUnmetered -> retry(R.string.echo_model_wifi)
+                matches.isNotEmpty() -> showResults(matches, reliable = false)
+                lyrics.catalogue == EchoCatalogueResult.Failed || melodies.imported == EchoCatalogueResult.Failed ->
+                    retry(R.string.echo_catalogue)
+                lyrics.transcript == EchoTranscript.Network -> retry(R.string.echo_network)
+                lyrics.transcript == EchoTranscript.NeedsUnmetered -> retry(R.string.echo_model_wifi)
                 clip.noisy -> retry(R.string.echo_noise)
                 !acoustic.complete -> retry(R.string.echo_index_pending)
                 !acoustic.covered -> retry(R.string.echo_index_empty)
-                clip.speechCandidate && transcript == EchoTranscript.Unavailable -> retry(R.string.echo_speech_unavailable)
+                clip.speechCandidate && lyrics.transcript == EchoTranscript.Unavailable -> retry(R.string.echo_speech_unavailable)
                 else -> retry(R.string.echo_no_match)
             }
         } catch (cancelled: CancellationException) {
@@ -297,6 +262,83 @@ internal class EchoSession(
         } finally {
             clip.pcm.fill(0)
         }
+    }
+
+    private data class MelodyResults(val local: List<MusicTrack> = emptyList(),
+        val imported: EchoCatalogueResult = EchoCatalogueResult.Empty)
+
+    private suspend fun recognizeMelody(pcm: ShortArray): MelodyResults {
+        if (!EchoNative.available) return MelodyResults()
+        val contour = withContext(AppDispatchers.CpuBounded) { EchoNative.melody(pcm) }
+            ?.takeIf { it.isNotEmpty() } ?: return MelodyResults()
+        val local = localMatch(pcm, contour, searchAcoustic = false).matches.tracks
+        val imported = try {
+            withTimeoutOrNull(10_000L) { melodyLibrary.recognize(contour) } ?: EchoCatalogueResult.Failed
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            EchoCatalogueResult.Failed
+        }
+        return MelodyResults(local, imported)
+    }
+
+    private data class LyricResults(val catalogue: EchoCatalogueResult = EchoCatalogueResult.Empty,
+        val transcript: EchoTranscript = EchoTranscript.Empty)
+
+    private suspend fun recognizeLyrics(token: Long, clip: EchoAudio): LyricResults {
+        if (!clip.speechCandidate) return LyricResults()
+        val device = try {
+            deviceSpeech.transcribe(clip.pcm)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: RuntimeException) {
+            emptyList()
+        }
+        val primary = lookupEchoPhrases(device)
+        if (primary is EchoCatalogueResult.Found) return LyricResults(primary)
+
+        val transcribing = AtomicBoolean(true)
+        val transcript = try {
+            withTimeoutOrNull(18_000L) {
+                speech.transcribeAutomatically(clip.pcm) { percent ->
+                    scope.launch {
+                        if (transcribing.get() && current(token)) notice(R.string.echo_model_progress, percent)
+                    }
+                }
+            } ?: EchoTranscript.Unavailable
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: RuntimeException) {
+            EchoTranscript.Unavailable
+        } finally {
+            transcribing.set(false)
+            if (current(token)) notice(R.string.echo_identifying)
+        }
+        val fallback = (transcript as? EchoTranscript.Ready)?.words?.takeUnless(device::contains)
+            ?.let { lookupEchoPhrases(listOf(it)) } ?: EchoCatalogueResult.Empty
+        return LyricResults(
+            when {
+                fallback is EchoCatalogueResult.Found -> fallback
+                primary == EchoCatalogueResult.Failed -> primary
+                else -> fallback
+            },
+            transcript
+        )
+    }
+
+    private suspend fun lookupEchoPhrases(phrases: List<String>): EchoCatalogueResult {
+        if (phrases.isEmpty()) return EchoCatalogueResult.Empty
+        return withTimeoutOrNull(15_000L) {
+            var outcome: EchoCatalogueResult = EchoCatalogueResult.Empty
+            for (phrase in phrases.distinct().take(2)) {
+                when (val candidate = EchoRecognition.fromLyrics(phrase)) {
+                    is EchoCatalogueResult.Found -> return@withTimeoutOrNull candidate
+                    EchoCatalogueResult.Failed -> outcome = candidate
+                    else -> Unit
+                }
+            }
+            outcome
+        } ?: EchoCatalogueResult.Failed
     }
 
     private suspend fun localMatch(pcm: ShortArray, melody: FloatArray? = null,
@@ -316,13 +358,6 @@ internal class EchoSession(
         } catch (_: Exception) {
             null
         }
-    }
-
-    private fun mergeEvidence(local: List<MusicTrack>, lyrics: List<MusicTrack>): List<MusicTrack> {
-        val agreed = local.filter { file ->
-            lyrics.any { RecordingIdentity.same(file, it, requireAlbum = true) }
-        }
-        return uniqueEchoTracks(agreed + lyrics + local).take(4)
     }
 
     fun finishListening() {
@@ -402,6 +437,29 @@ internal class EchoSession(
             @Suppress("DEPRECATION")
             audio?.abandonAudioFocus(focusListener)
             legacyFocus = false
+        }
+    }
+}
+
+// Both routes can strengthen or disambiguate a provisional local match. They share the
+// released microphone buffer, and cancellation of the popup cancels both children.
+internal suspend fun <M, L> echoFallbacks(melody: suspend () -> M, lyrics: suspend () -> L): Pair<M, L> = coroutineScope {
+    val melodies = async { melody() }
+    val words = async { lyrics() }
+    melodies.await() to words.await()
+}
+
+internal fun combineEchoEvidence(local: List<MusicTrack>, melody: List<MusicTrack>, lyrics: List<MusicTrack>): List<MusicTrack> {
+    fun equivalent(a: MusicTrack, b: MusicTrack) =
+        a.id == b.id || RecordingIdentity.same(a, b, requireAlbum = true)
+    val engines = listOf(local, melody, lyrics)
+    val ranked = (local + melody + lyrics).sortedByDescending { track ->
+        engines.count { candidates -> candidates.any { equivalent(track, it) } }
+    }
+    return buildList {
+        for (track in ranked) {
+            if (none { equivalent(it, track) || echoSameTrack(it, track) }) add(track)
+            if (size == 4) break
         }
     }
 }

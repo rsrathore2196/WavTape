@@ -18,7 +18,7 @@
     <string name="echo_melody_version">Melody library · %1$s</string>
     <string name="echo_melody_import_progress">Importing melody library… %1$d%%</string>
     <string name="echo_melody_import_pending">Importing melody library…</string>
-    <string name="echo_melody_import_failed">Couldn’t import this library. Choose an authorized MFMELODY format 2 file.</string>
+    <string name="echo_melody_import_failed">Couldn’t install the melody library. Choose an authorized MFMELODY format 2 file or a compatible publisher manifest.</string>
     <string name="echo_track_unavailable">This recording is no longer available.</string>
     <string name="echo_model_wifi">Connect to an unmetered network to prepare sung-lyrics recognition.</string>
     <string name="echo_model_progress">Preparing offline speech model… %1$d%%</string>

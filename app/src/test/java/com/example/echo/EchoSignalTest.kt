@@ -31,6 +31,20 @@ class EchoSignalTest {
         assertEquals(250f, result.visual.pitch, 3f)
     }
 
+    @Test fun quietHarmonicVoiceRemainsUsableWithoutAcceptingQuietBroadbandNoise() {
+        val signal = EchoSignal()
+        val fundamental = 156.25
+        val hum = ShortArray(ECHO_FRAME) { i ->
+            (65 * (1..4).sumOf { sin(2 * PI * fundamental * it * i / ECHO_RATE) }).toInt().toShort()
+        }
+        val result = signal.analyze(hum)
+        assertTrue(result.usable)
+        assertEquals(fundamental.toFloat(), result.visual.pitch, 3f)
+        val source = kotlin.random.Random(123)
+        val noise = ShortArray(ECHO_FRAME) { source.nextInt(-133, 134).toShort() }
+        assertFalse(signal.analyze(noise).usable)
+    }
+
     @Test fun clippingSettlesWhenTheMicrophoneGoesSilent() {
         val signal = EchoSignal()
         val clipped = signal.analyze(ShortArray(ECHO_FRAME) { if (it % 20 < 10) 32767 else -32768 })

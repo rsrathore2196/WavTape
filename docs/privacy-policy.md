@@ -20,6 +20,8 @@ Opening Echo prompts for consent and microphone permission on first use. Echo ca
 
 Echo builds a private index of fingerprints and pitch patterns from accessible local files and compatible completed downloads. It only reads your recordings. If you import a melody library, Echo keeps a private copy and uses it on the device. Echo can feed the in-memory clip to the device's on-device Android speech recognition service, or download an English or Hindi fallback model from Alpha Cephei over an unmetered connection. If it finds a usable phrase, Echo can send a short text query to the music catalogue and look up lyrics to verify the result. Echo sends only track metadata when resolving an imported melody result. It does not send microphone audio or acoustic fingerprints to the catalogue or to a web recognition service. Network requests reveal ordinary connection information such as your IP address.
 
+If you import a publisher manifest, Echo contacts GitHub to download that publisher's melody library. Automatic updates use an unmetered connection and send only normal download headers, which can include the cached download validator and byte range. The publisher does not receive microphone audio or fingerprints. Removing the melody library also disables updates.
+
 Echo stores its index, imported melody library, speech models and three most recent confirmed tracks outside Android and WavTape backups. You can revoke microphone access in Android settings. Clearing WavTape's app data removes its local Echo data.
 
 ## Other network services
