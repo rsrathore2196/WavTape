@@ -1,11 +1,14 @@
 package com.example
 
 import android.app.Application
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.*
@@ -27,6 +30,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.io.File
 
 @OptIn(ExperimentalRoborazziApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -127,5 +131,43 @@ class PlayerLyricsMotionUiTest {
         compose.waitForIdle()
         assertTrue(reads > stopped)
         compose.onNodeWithText("Vocal line 14").assertIsDisplayed()
+    }
+
+    @Test fun theFirstLyricEntranceRisesToTheCenteredVocalWithoutASecondJump() {
+        var visible by mutableStateOf(false)
+        compose.mainClock.autoAdvance = false
+        compose.setContent { MaterialTheme {
+            Box(Modifier.size(360.dp, 540.dp).background(Color.Black)) {
+                SyncedLyricsView(lyrics, currentPositionMs = 61_500L, isPlaying = false,
+                    active = visible, onSeekTo = {}, entryVisible = visible, isDark = true)
+            }
+        } }
+        compose.mainClock.advanceTimeBy(60)
+        compose.runOnIdle { visible = true }
+        val vocal = compose.onNodeWithText("Vocal line 12")
+        fun vocalY() = vocal.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.center.y
+        val snapshot = File.createTempFile("lyrics-entrance-", ".png")
+        val duringEntrance = try {
+            (1..16).firstNotNullOfOrNull {
+                compose.mainClock.advanceTimeByFrame()
+                compose.waitForIdle()
+                // The measured line has semantics even while its entire layer is transparent.
+                vocal.captureRoboImage(snapshot.absolutePath, RoborazziOptions(taskType = RoborazziTaskType.Record))
+                val pixels = checkNotNull(BitmapFactory.decodeFile(snapshot.absolutePath))
+                val textVisible = try {
+                    (0 until pixels.height).any { y ->
+                        (0 until pixels.width).any { x -> android.graphics.Color.red(pixels.getPixel(x, y)) > 13 }
+                    }
+                } finally { pixels.recycle() }
+                if (textVisible) vocalY() else null
+            } ?: error("The vocal never rendered during the entrance")
+        } finally { snapshot.delete() }
+        compose.mainClock.advanceTimeBy(420)
+        val settled = vocalY()
+        val maxRise = with(compose.density) { 8.dp.toPx() }
+        assertTrue("The first visible vocal should only move by the entrance offset ($duringEntrance to $settled)",
+            duringEntrance - settled in -1f..(maxRise + 1f))
+        compose.mainClock.advanceTimeBy(500)
+        assertEquals("Entrance must not schedule another recenter", settled, vocalY(), 1f)
     }
 }

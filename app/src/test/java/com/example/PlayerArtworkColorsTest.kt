@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.graphics.Bitmap
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.graphics.ColorUtils
 import androidx.test.core.app.ApplicationProvider
@@ -38,6 +39,42 @@ class PlayerArtworkColorsTest {
         for (color in listOf(colors.dominantColor, colors.accentColor, colors.vibrantColor)) {
             assertEquals("A small red logo must not recolor the blue cover", expectedHue, hsl(color)[0], 5f)
         }
+    }
+
+    @Test fun seekColorFollowsTheVibrantSubjectAcrossBackdropProfiles() = sample(0xff101010.toInt()) { bitmap ->
+        for (y in 30 until 90) for (x in 30 until 90) bitmap.setPixel(x, y, 0xff00b8e0.toInt())
+        val full = extractPlayerArtworkColors(bitmap, dark = true)!!
+        val simple = extractPlayerArtworkColors(bitmap, dark = true, includeBackdrop = false)!!
+        assertEquals(full.artworkAccents, simple.artworkAccents)
+        assertEquals(Color(0xff00b8e0), full.artworkAccents!!.progress)
+        assertTrue(full.dominantColor.luminance() < 0.05f)
+    }
+
+    @Test fun themeAccentUsesCoverPopulationAndASecondDistinctHue() = sample(0xff2850b8.toInt()) { bitmap ->
+        for (y in 95 until 120) for (x in 0 until 120) bitmap.setPixel(x, y, 0xffd86818.toInt())
+        for (x in 0 until 120) bitmap.setPixel(x, 0, 0xffe00050.toInt())
+        val accents = extractArtworkAccents(bitmap)!!
+        assertEquals(Color(0xff2850b8), accents.primary)
+        assertEquals(Color(0xffd86818), accents.secondary)
+    }
+
+    @Test fun mostlyNeutralCoverKeepsTheThemeMonochromeDespiteColoredLogo() = sample(0xff909090.toInt()) { bitmap ->
+        for (y in 0 until 4) for (x in 0 until 120) bitmap.setPixel(x, y, 0xffe00050.toInt())
+        val accents = extractArtworkAccents(bitmap)!!
+        assertEquals(Color(0xff909090), accents.primary)
+        assertNull(accents.secondary)
+    }
+
+    @Test fun darkPlayerLiftsDarkSeekColorsWithoutAlteringHueOrBrightColors() {
+        val deepBlue = Color(0xff102ba0)
+        val brightTeal = Color(0xff00d0c0)
+        val adjustedBlue = readableArtworkProgressColor(deepBlue)
+        val adjustedBlack = readableArtworkProgressColor(Color.Black)
+        assertTrue(adjustedBlue.luminance() >= 0.38f)
+        assertEquals(hsl(deepBlue)[0], hsl(adjustedBlue)[0], 1f)
+        assertEquals(brightTeal, readableArtworkProgressColor(brightTeal))
+        assertTrue(adjustedBlack.luminance() >= 0.38f)
+        assertEquals(adjustedBlack.red, adjustedBlack.blue, 0f)
     }
 
     @Test fun playerAdaptsOnlyAlbumArtBackgroundColorNotCenterSubject() = sample(0xffb81424.toInt()) { bitmap ->

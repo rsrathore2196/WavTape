@@ -312,7 +312,7 @@ fun Modifier.playerLiquidGlassButton(
         shape = shape,
         floatingDock = true,
         neutralFinish = true,
-        elevation = elevation.coerceAtLeast(3.dp),
+        elevation = if (elevation == 0.dp) 0.dp else elevation.coerceAtLeast(3.dp),
         appColors = com.example.ui.util.playerAppearanceColors(colors),
         enabled = colors.dynamicGlassEnabled,
         tintColor = Color.Transparent,

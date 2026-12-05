@@ -5,6 +5,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.test.core.app.ApplicationProvider
 import com.example.ui.util.ExtractedTrackColors
+import com.example.ui.util.ArtworkAccents
 import com.example.ui.util.TrackPaletteCache
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
@@ -16,6 +17,7 @@ import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -30,9 +32,12 @@ class ArtworkPaletteCacheTest {
         val file = File(context.filesDir, "track_palettes_v2.json")
         val restored = Color(0xff2350c0)
         val fresh = Color(0xffd98f28)
+        val savedAccents = ArtworkAccents(fresh, restored, fresh)
         file.writeText(JSONObject()
-            .put("previous-cover", JSONArray(listOf(restored.toArgb(), restored.toArgb(), restored.toArgb())))
+            .put("previous-cover", JSONArray(List(6) { restored.toArgb() }))
             .put("new-cover", JSONArray(listOf(restored.toArgb(), restored.toArgb(), restored.toArgb())))
+            .put("restored-accent", JSONArray(List(5) { restored.toArgb() }).put(
+                JSONArray(listOf(fresh.toArgb(), restored.toArgb(), fresh.toArgb()))))
             .toString())
         val palette = async(start = CoroutineStart.UNDISPATCHED) {
             TrackPaletteCache.observeArtwork("previous-cover").filterNotNull().first()
@@ -40,11 +45,15 @@ class ArtworkPaletteCacheTest {
         TrackPaletteCache.put("new-cover", ExtractedTrackColors(fresh, fresh))
         TrackPaletteCache.initialize(context)
         assertEquals(restored, withTimeout(5_000) { palette.await() }.dominantColor)
+        assertNull(TrackPaletteCache.accentsForArtwork("previous-cover"))
+        assertEquals(savedAccents, TrackPaletteCache.accentsForArtwork("restored-accent"))
+        TrackPaletteCache.putCoverAccents("previous-cover", ExtractedTrackColors(fresh, fresh, artworkAccents = savedAccents))
         withTimeout(5_000) {
             while (runCatching {
                     JSONObject(file.readText()).getJSONArray("new-cover").getInt(0) != fresh.toArgb()
                 }.getOrDefault(true)) delay(10)
         }
         assertEquals(restored.toArgb(), JSONObject(file.readText()).getJSONArray("previous-cover").getInt(0))
+        assertEquals(savedAccents, TrackPaletteCache.accentsForArtwork("previous-cover"))
     }
 }

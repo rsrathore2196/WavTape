@@ -258,7 +258,7 @@ dependencies {
   implementation(libs.media3.okhttp)
   // Google's HCT numerics for the connected Material palettes are vendored
   // under ui/theme/colorutilities with their Apache-2.0 license.
-  // implementation(libs.androidx.palette.ktx)
+  implementation(libs.androidx.palette.ktx)
   implementation("androidx.profileinstaller:profileinstaller:1.4.0")
   implementation("androidx.emoji2:emoji2:1.3.0") // Explicit API for deferred initialization (already present at runtime).
   implementation(libs.okhttp)

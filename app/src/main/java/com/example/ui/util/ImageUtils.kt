@@ -111,7 +111,7 @@ data class ExtractedTrackColors(
     val vibrantColor: Color = accentColor,
     val topEdgeColor: Color = dominantColor,
     val bottomEdgeColor: Color = dominantColor,
-    val scrubberColor: Color = accentColor,
+    val artworkAccents: ArtworkAccents? = null,
     val colorField: ArtworkColorField? = null,
     val legacyColorField: LegacyArtworkColorField? = null,
     internal val popupSample: PlayerArtworkSample? = null
@@ -148,7 +148,10 @@ object TrackPaletteCache {
                                     Color(item.getInt(2)),
                                     Color(item.optInt(3, item.getInt(0))),
                                     Color(item.optInt(4, item.getInt(0))),
-                                    Color(item.optInt(5, item.getInt(1)))
+                                    item.optJSONArray(5)?.let { accent ->
+                                        ArtworkAccents(Color(accent.getInt(0)), Color(accent.getInt(1)),
+                                            if (accent.isNull(2)) null else Color(accent.getInt(2)))
+                                    }
                                 )
                             }.getOrNull()
                         }.toList()
@@ -173,7 +176,9 @@ object TrackPaletteCache {
                     snapshot.forEach { (key, c) -> json.put(key, org.json.JSONArray().put(c.dominantColor.toArgb())
                         .put(c.accentColor.toArgb()).put(c.vibrantColor.toArgb())
                         .put(c.topEdgeColor.toArgb()).put(c.bottomEdgeColor.toArgb())
-                        .put(c.scrubberColor.toArgb())) }
+                        .put(c.artworkAccents?.let { accent -> org.json.JSONArray()
+                            .put(accent.progress.toArgb()).put(accent.primary.toArgb()).put(accent.secondary?.toArgb())
+                        } ?: org.json.JSONObject.NULL)) }
                     json.toString().toByteArray()
                     }
                     val stream = storage.startWrite()
@@ -197,6 +202,19 @@ object TrackPaletteCache {
     }
 
     internal fun observeArtwork(vararg keys: String) = revision.map { colorsForArtwork(*keys) }.distinctUntilChanged()
+
+    internal fun accentsForArtwork(vararg keys: String): ArtworkAccents? = synchronized(memoryCache) {
+        keys.firstNotNullOfOrNull { memoryCache.get(it)?.artworkAccents }
+    }
+
+    internal fun observeArtworkAccents(vararg keys: String) =
+        revision.map { accentsForArtwork(*keys) }.distinctUntilChanged()
+
+    internal fun putCoverAccents(key: String, decoded: ExtractedTrackColors) = synchronized(memoryCache) {
+        val accents = decoded.artworkAccents ?: return@synchronized
+        val previous = memoryCache.get(key)
+        if (previous?.artworkAccents != accents) put(key, (previous ?: decoded).copy(artworkAccents = accents))
+    }
 
     fun put(trackId: String, colors: ExtractedTrackColors) {
         if (trackId.isNotBlank()) {

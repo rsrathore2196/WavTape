@@ -3,16 +3,16 @@ package com.example.ui.components
 import com.example.ui.theme.AccentRadioButton
 import com.example.ui.theme.accentBrush
 import com.example.ui.theme.brandGradient
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
-import com.example.ui.components.playerLiquidGlassButton
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -36,7 +36,7 @@ import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
@@ -52,6 +52,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import android.content.res.Configuration
 import androidx.compose.ui.platform.LocalConfiguration
@@ -61,17 +63,42 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.local.OtherSettingsPreferences
 import com.example.ui.theme.AppThemeColors
 import com.example.ui.theme.LocalAppColors
+import com.example.ui.theme.LiquidGlass
 import kotlin.math.roundToInt
 
-/**
- * Compact round button for changing lyrics text size.
- * Matches the exact liquid glass effect, method, 36dp disk, and 48dp touch target of the lyrics maximize button.
- */
+@Composable
+private fun Modifier.lyricsControlPressScale(interaction: MutableInteractionSource): Modifier {
+    val pressed by interaction.collectIsPressedAsState()
+    val scale = animateFloatAsState(if (pressed) 0.93f else 1f, LiquidGlass.BouncySpring, label = "lyrics_control_press")
+    return graphicsLayer { scaleX = scale.value; scaleY = scale.value }
+}
+
+/** The 48dp touch bounds stay fixed. Press feedback is drawn on the offset glass face. */
+@Composable
+internal fun LyricsCompactButton(
+    onClick: () -> Unit,
+    offset: Dp,
+    face: Modifier,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    content: @Composable BoxScope.() -> Unit
+) {
+    val interaction = remember { MutableInteractionSource() }
+    Box(modifier.size(48.dp).clickable(interaction, indication = null, enabled = enabled,
+        role = Role.Button, onClick = onClick), contentAlignment = Alignment.Center) {
+        Box(Modifier.offset(x = offset).size(36.dp).lyricsControlPressScale(interaction).then(face)
+            .clip(CircleShape).indication(interaction, playerControlRipple), contentAlignment = Alignment.Center,
+            content = content)
+    }
+}
+
 @Composable
 fun LyricsTextSizeButton(
     onClick: (Rect?) -> Unit,
@@ -79,27 +106,10 @@ fun LyricsTextSizeButton(
 ) {
     val colors = LocalAppColors.current
     val pill = remember { PlayerPopupAnchor() }
-    Box(modifier.size(48.dp), contentAlignment = Alignment.Center) {
-        Box(
-            Modifier
-                .size(36.dp)
-                .offset(x = (-4).dp)
-                .playerLiquidGlassButton(colors, shape = CircleShape, elevation = 3.dp)
-                .onGloballyPositioned(pill::update)
-        )
-        IconButton(
-            onClick = { onClick(pill.capture()) },
-            modifier = Modifier
-                .fillMaxSize()
-                .testTag("player_lyrics_text_size_button")
-        ) {
-            Icon(
-                imageVector = Icons.Default.FormatSize,
-                contentDescription = "Change lyrics text size",
-                tint = colors.textPrimary,
-                modifier = Modifier.size(20.dp).offset(x = (-4).dp)
-            )
-        }
+    LyricsCompactButton(onClick = { onClick(pill.capture()) }, offset = (-4).dp,
+        face = Modifier.playerLiquidGlassButton(colors, elevation = 0.dp).onGloballyPositioned(pill::update),
+        modifier = modifier.testTag("player_lyrics_text_size_button")) {
+        Icon(Icons.Default.FormatSize, "Change lyrics text size", Modifier.size(20.dp), tint = colors.textPrimary)
     }
 }
 
@@ -115,15 +125,18 @@ internal fun LyricsTextTransformButton(
     val colors = LocalAppColors.current
     val action = if (romanize) "Romanize lyrics" else "Translate lyrics"
     val offset = if (romanize) (-4).dp else 4.dp
-    Box(modifier.size(48.dp), contentAlignment = Alignment.Center) {
-        Box(Modifier.size(36.dp).offset(x = offset).playerLiquidGlassButton(colors, shape = CircleShape, elevation = 3.dp))
-        IconButton(onClick = onClick, enabled = enabled,
-            modifier = Modifier.fillMaxSize().testTag(if (romanize) "lyrics_romanize_button" else "lyrics_translate_button")
-                .semantics { contentDescription = action; stateDescription = if (loading) "Loading" else if (active) "On" else "Off" }) {
-            if (loading) CircularProgressIndicator(Modifier.size(18.dp).offset(x = offset), color = colors.primaryAccent, strokeWidth = 2.dp)
-            else Icon(if (romanize) Icons.Default.Language else Icons.Default.Translate,
-                contentDescription = null, modifier = Modifier.size(20.dp).offset(x = offset),
-                tint = if (active) colors.primaryAccent else colors.textPrimary.copy(alpha = if (enabled) 1f else 0.4f))
+    LyricsCompactButton(onClick, offset, Modifier.playerLiquidGlassButton(colors, elevation = 0.dp, isActive = active),
+        modifier.testTag(if (romanize) "lyrics_romanize_button" else "lyrics_translate_button").semantics {
+            contentDescription = action
+            stateDescription = if (loading) "Loading" else if (active) "On" else "Off"
+        }, enabled = enabled) {
+        if (loading) CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+        else Icon(if (romanize) Icons.Default.Language else Icons.Default.Translate,
+            contentDescription = null, modifier = Modifier.size(20.dp),
+            tint = Color.White.copy(alpha = if (enabled) 1f else 0.4f))
+        if (active && !loading) {
+            Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp).size(3.dp)
+                .background(Color.White, CircleShape).testTag("lyrics_transform_active_mark"))
         }
     }
 }
@@ -140,22 +153,27 @@ fun LyricsProviderPill(
     val shape = RoundedCornerShape(13.dp)
     val pill = remember { PlayerPopupAnchor() }
 
-    Surface(
-        onClick = { onClick(pill.capture()) },
-        color = Color.Transparent,
-        shape = shape,
+    val interaction = remember { MutableInteractionSource() }
+    Box(
+        contentAlignment = Alignment.Center,
+        propagateMinConstraints = true,
         modifier = modifier
             .padding(horizontal = 6.dp)
             .wrapContentWidth()
             .widthIn(max = 160.dp)
             .fillMaxWidth()
             .testTag("lyrics_provider_pill")
+            .minimumInteractiveComponentSize()
+            .clickable(interaction, indication = null, role = Role.Button) { onClick(pill.capture()) }
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center,
             modifier = Modifier
-                .playerLiquidGlassButton(LocalAppColors.current, shape)
+                .lyricsControlPressScale(interaction)
+                .playerLiquidGlassButton(LocalAppColors.current, shape, elevation = 0.dp)
+                .clip(shape)
+                .indication(interaction, playerControlRipple)
                 .testTag("lyrics_provider_pill_face")
                 .onGloballyPositioned(pill::update)
                 .padding(horizontal = 5.dp, vertical = 6.dp)

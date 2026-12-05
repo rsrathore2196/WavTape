@@ -223,9 +223,13 @@ private suspend fun cachePlayerBackdrop(context: Context, track: MusicTrack, art
             selectedKey, bitmap, urgent, effect, includeBackdrop = prepareBackdrop
         ) ?: return
         currentCoroutineContext().ensureActive()
+        // Associate the decoded rendition with its requested cover for the global theme.
+        TrackPaletteCache.putCoverAccents(key(track.coverUrl), colors)
         // An early sample supplies a fallback until the actual full-size source is known.
         for (alias in setOfNotNull(key(track.coverUrl), fullRequest?.let { key(it.data.toString()) })) {
-            if (alias != selectedKey && TrackPaletteCache.get(alias) !== colors) TrackPaletteCache.put(alias, colors)
+            if (alias != selectedKey && TrackPaletteCache.get(alias)?.artworkAccents == null) {
+                TrackPaletteCache.put(alias, colors.copy(artworkAccents = null))
+            }
         }
     } catch (cancelled: CancellationException) { throw cancelled }
     catch (_: Exception) { /* Reflection preparation must not delay the cover load after a failure. */ }
@@ -264,9 +268,12 @@ internal suspend fun preparePlayerArtworkColors(
     key: String,
     urgent: () -> Boolean = { false },
     requireBackdrop: Boolean = true,
+    requireAccents: Boolean = false,
     prepare: suspend () -> ExtractedTrackColors?
 ): ExtractedTrackColors? {
-    fun prepared() = TrackPaletteCache.get(key)?.takeIf { !requireBackdrop || it.hasBackdrop }
+    fun prepared() = TrackPaletteCache.get(key)?.takeIf {
+        (!requireBackdrop || it.hasBackdrop) && (!requireAccents || it.artworkAccents != null)
+    }
     prepared()?.let { return it }
     BackgroundWorkCoordinator.awaitNavigationIdle(requireForeground = true, bypass = urgent)
     return playerPaletteLocks[(key.hashCode() and Int.MAX_VALUE) % playerPaletteLocks.size].withLock {
@@ -280,7 +287,7 @@ internal suspend fun preparePlayerArtworkColors(
 /** Analyze a bounded sample of the decoded cover without another Coil request. */
 internal suspend fun prepareDecodedPlayerArtworkColors(key: String, bitmap: Bitmap,
     urgent: () -> Boolean = { false }, effect: PlayerEffect = PlayerEffect.DEFAULT,
-    includeBackdrop: Boolean = true): ExtractedTrackColors? = preparePlayerArtworkColors(key, urgent, includeBackdrop) {
+    includeBackdrop: Boolean = true): ExtractedTrackColors? = preparePlayerArtworkColors(key, urgent, includeBackdrop, requireAccents = true) {
     withContext(AppDispatchers.CpuBounded) {
         val width = bitmap.width
         val height = bitmap.height
@@ -300,20 +307,12 @@ internal suspend fun prepareDecodedPlayerArtworkColors(key: String, bitmap: Bitm
 }
 
 /**
- * Observes (and if needed, extracts via a lightweight thumbnail sample) the current track's
- * album art scrubber color for global "Adapt Album Art Accent" theming.
+ * Observes the rendered cover palette for "Adapt Album Art Accent". A small cached
+ * image request supplies a sample when the player has not decoded this cover yet.
  */
 @Composable
-internal fun rememberAdaptedAlbumArtAccent(track: MusicTrack?, enabled: Boolean): Color? {
-    var lastAccent by remember { mutableStateOf<Color?>(null) }
-    if (!enabled) {
-        if (lastAccent != null) lastAccent = null
-        return null
-    }
-    if (track == null) {
-        if (lastAccent != null) lastAccent = null
-        return null
-    }
+internal fun rememberAdaptedAlbumArtAccent(track: MusicTrack?, enabled: Boolean): ArtworkAccents? {
+    if (!enabled || track == null) return null
 
     val context = LocalContext.current
     val resolvedCover by selectedPlayerCover.collectAsState()
@@ -322,28 +321,17 @@ internal fun rememberAdaptedAlbumArtAccent(track: MusicTrack?, enabled: Boolean)
             ?: cachedPlayerCover(track)?.url
             ?: track.coverUrl
     }
-    val keys = remember(track.id, track.title, track.artist, track.album, track.coverUrl, coverUrl) {
+    val keys = remember(track.id, track.title, track.artist, track.album, coverUrl) {
         val primary = playerPaletteKey(track, true, Color.White, Color.Black, coverUrl)
-        val raw = playerPaletteKey(track, true, Color.White, Color.Black, track.coverUrl)
-        val preview = playerPreviewPaletteKey(track)
-        listOf(
-            primary,
-            playerEffectPaletteKey(primary, PlayerEffect.LEGACY),
-            raw,
-            playerEffectPaletteKey(raw, PlayerEffect.LEGACY),
-            "scrubber-v2:$primary",
-            "scrubber-v2:$raw",
-            preview,
-            playerEffectPaletteKey(preview, PlayerEffect.LEGACY)
-        ).distinct().toTypedArray()
+        arrayOf(primary, playerEffectPaletteKey(primary, PlayerEffect.LEGACY))
     }
-    val initial = remember(keys) { TrackPaletteCache.colorsForArtwork(*keys) }
-    val cachedColors by remember(keys) { TrackPaletteCache.observeArtwork(*keys) }.collectAsState(initial)
+    val accents by key(keys.first()) {
+        remember { TrackPaletteCache.observeArtworkAccents(*keys) }
+            .collectAsState(remember { TrackPaletteCache.accentsForArtwork(*keys) })
+    }
 
-    LaunchedEffect(track.id, coverUrl, cachedColors == null) {
-        if (cachedColors != null || coverUrl.isBlank()) return@LaunchedEffect
-        val key = "scrubber-v2:${playerPaletteKey(track, true, Color.White, Color.Black, coverUrl)}"
-        if (TrackPaletteCache.get(key) != null) return@LaunchedEffect
+    LaunchedEffect(keys, accents == null) {
+        if (accents != null || coverUrl.isBlank()) return@LaunchedEffect
         try {
             val request = buildOptimizedImageRequest(
                 context = context,
@@ -361,15 +349,13 @@ internal fun rememberAdaptedAlbumArtAccent(track: MusicTrack?, enabled: Boolean)
                 context.imageLoader.execute(request) as? SuccessResult
             } ?: return@LaunchedEffect
             val bitmap = (result.drawable as? BitmapDrawable)?.bitmap ?: return@LaunchedEffect
-            prepareDecodedPlayerArtworkColors(key, bitmap, urgent = { true }, includeBackdrop = false)
+            prepareDecodedPlayerArtworkColors(keys.first(), bitmap, urgent = { true }, includeBackdrop = false)
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Exception) { /* Leave previous accent intact if extraction fails. */ }
+        } catch (_: Exception) { /* The selected theme still applies if the cover cannot be sampled. */ }
     }
 
-    val extracted = cachedColors?.scrubberColor
-    if (extracted != null) lastAccent = extracted
-    return extracted ?: lastAccent.takeIf { coverUrl.isNotBlank() }
+    return accents
 }
 
 /** Show the native cover immediately; resolve a landscape shelf image to song art while visible. */
@@ -475,4 +461,5 @@ internal fun extractPlayerArtworkColors(bitmap: Bitmap, dark: Boolean,
     val pixels = IntArray(w * h)
     bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
     return extractPlayerArtworkColors(pixels, w, h, effect, includeBackdrop)
+        ?.copy(artworkAccents = extractArtworkAccents(bitmap))
 }

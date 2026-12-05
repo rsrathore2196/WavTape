@@ -3,6 +3,7 @@ package com.example
 import android.app.Application
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
@@ -114,6 +115,31 @@ class LyricsControlsUiTest {
         assertEquals("LRCLIB", lyricsProviderDisplayName("LRCLIB"))
         assertEquals("Auto", lyricsProviderDisplayName(" \n "))
         assertEquals("BetterLyrics Portato", lyrics.provider)
+    }
+
+    @Test fun translationAndRomanizationShowAnActiveMarkWithoutChangingTouchBounds() {
+        val active = mutableStateOf(false)
+        compose.setContent { MaterialTheme {
+            androidx.compose.foundation.layout.Row {
+                for (romanize in listOf(true, false)) {
+                    LyricsTextTransformButton(romanize, active.value, loading = false, enabled = true,
+                        onClick = { active.value = !active.value })
+                }
+            }
+        } }
+        val translate = compose.onNodeWithTag("lyrics_translate_button")
+        val romanize = compose.onNodeWithTag("lyrics_romanize_button")
+        val bounds = translate.fetchSemanticsNode().boundsInRoot
+        compose.onAllNodesWithTag("lyrics_transform_active_mark", useUnmergedTree = true).assertCountEquals(0)
+        translate.performClick()
+        for (node in listOf(translate, romanize)) {
+            node.assert(SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.StateDescription, "On"))
+                .assertTouchHeightIsEqualTo(48.dp)
+        }
+        compose.onAllNodesWithTag("lyrics_transform_active_mark", useUnmergedTree = true).assertCountEquals(2)
+        assertEquals(bounds, translate.fetchSemanticsNode().boundsInRoot)
+        romanize.performClick()
+        compose.onAllNodesWithTag("lyrics_transform_active_mark", useUnmergedTree = true).assertCountEquals(0)
     }
 
     @Test fun translatedAndRomanizedSubtitlesRetainOriginalLinesAndSeekTimestamps() {

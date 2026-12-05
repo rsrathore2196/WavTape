@@ -3,6 +3,8 @@ package com.example.ui.components
 import com.example.performance.AppDispatchers
 
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -167,7 +169,8 @@ fun SyncedLyricsView(
     lyricsOffsetMs: Int = 0,
     accentColorState: State<Color>? = null,
     active: Boolean = true,
-    playerGlassRetry: Boolean = false
+    playerGlassRetry: Boolean = false,
+    entryVisible: Boolean? = null
 ) {
     val appColors = LocalAppColors.current
     val context = LocalContext.current
@@ -179,6 +182,21 @@ fun SyncedLyricsView(
 
     val lines = lyrics?.lines ?: emptyList()
     val isSynced = lyrics?.isSynced == true
+    val hasLines = lines.isNotEmpty()
+    var entryPositioned by remember(entryVisible, lyrics?.trackId, isSynced, hasLines) {
+        mutableStateOf(!isSynced || !hasLines)
+    }
+    val entry = if (entryVisible != null && hasLines) {
+        remember(entryVisible, lyrics?.trackId, isSynced, hasLines) { Animatable(0f) }
+    } else null
+    LaunchedEffect(entry, entryPositioned) {
+        if (entryVisible == true && entryPositioned) {
+            entry?.animateTo(1f, tween(240, easing = LinearOutSlowInEasing))
+        }
+    }
+    if (entryVisible == true && entry != null) {
+        rememberLyricsViewportActivity(entry.asState(), expanded = true, active = active)
+    }
 
     // Always read the latest callback: the default callback captures currentPositionMs.
     // Do not take max(flow, player): a delayed flow emission must not undo a backward seek.
@@ -266,14 +284,20 @@ fun SyncedLyricsView(
         showRomanization, showTranslation) { mutableMapOf<Int, Int>() }
     var hasInitialScrolled by remember(lyrics?.trackId) { mutableStateOf(false) }
     var centeredLineIndex by remember(lyrics?.trackId) { mutableIntStateOf(-1) }
-    LaunchedEffect(lyrics?.trackId, lines, activeLineIndex, isSynced, followPlayback, isDragged, viewportWidth, rowHeights, viewportAnimating, active) {
+    LaunchedEffect(lyrics?.trackId, lines, activeLineIndex, isSynced, followPlayback, isDragged,
+        viewportWidth, rowHeights, viewportAnimating, active, entryVisible) {
+        if (entryVisible == false || !isSynced || !hasLines) return@LaunchedEffect
+        if (!followPlayback || isDragged) {
+            entryPositioned = true
+            return@LaunchedEffect
+        }
         // Center the incoming vocal before revealing it, even if a quick reopen
         // retains this view. Later resizes wait for stable bounds instead of restarting a scroll.
         val targetIndex = activeLineIndex.coerceAtLeast(0)
-        if (viewportAnimating && hasInitialScrolled && centeredLineIndex == targetIndex) return@LaunchedEffect
-        if (!isSynced || lines.isEmpty() || !followPlayback || isDragged) return@LaunchedEffect
+        val positioningEntrance = entryVisible == true && !entryPositioned
+        if (!positioningEntrance && viewportAnimating && hasInitialScrolled && centeredLineIndex == targetIndex) return@LaunchedEffect
         // Before the first vocal, show the first line without marking it active.
-        val animateFollow = hasInitialScrolled && !viewportAnimating && centeredLineIndex != targetIndex
+        val animateFollow = !positioningEntrance && hasInitialScrolled && !viewportAnimating && centeredLineIndex != targetIndex
         snapshotFlow { listState.layoutInfo }.first {
             it.viewportSize.height > 0 && it.totalItemsCount == lines.size
         }
@@ -316,6 +340,7 @@ fun SyncedLyricsView(
         }
         hasInitialScrolled = true
         centeredLineIndex = targetIndex
+        entryPositioned = true
     }
 
     val activeTextColor = if (isDark) Color(0xFFFFFFFF) else Color(0xFF000000)
@@ -414,7 +439,11 @@ fun SyncedLyricsView(
                 state = listState,
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 22.dp),
+                    .padding(horizontal = 22.dp)
+                    .then(if (entry == null) Modifier else Modifier.graphicsLayer {
+                        alpha = entry.value
+                        translationY = (1f - entry.value) * 8.dp.toPx()
+                    }),
                 contentPadding = if (isSynced) centeredPadding else PaddingValues(top = 36.dp, bottom = 48.dp),
                 verticalArrangement = if (isSynced) Arrangement.spacedBy(24.dp) else Arrangement.spacedBy(16.dp)
             ) {

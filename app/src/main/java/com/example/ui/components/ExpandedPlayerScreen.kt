@@ -625,31 +625,32 @@ fun ExpandedPlayerScreen(
     val artworkBlendBounds = remember(track.id) { mutableStateOf<Rect?>(null) }
 
     val prepareArtworkBackdrop = LocalDynamicGlassEnabled.current
-    var scrubberCoverColor by remember(renderedPaletteKey) { mutableStateOf<Color?>(null) }
-    LaunchedEffect(loadedCover, isScreenVisible, prepareArtworkBackdrop, morphAnimating, playerEffect) {
+    val scrubberPaletteKey = renderedPaletteKey ?: rawCoverPaletteKey
+    val scrubberArtworkSwatch by key(scrubberPaletteKey) {
+        val legacyKey = playerEffectPaletteKey(scrubberPaletteKey, PlayerEffect.LEGACY)
+        remember { TrackPaletteCache.observeArtworkAccents(scrubberPaletteKey, legacyKey) }
+            .collectAsState(remember { TrackPaletteCache.accentsForArtwork(scrubberPaletteKey, legacyKey) })
+    }
+    LaunchedEffect(loadedCover, rawCoverPaletteKey, isScreenVisible, prepareArtworkBackdrop, morphAnimating, playerEffect) {
         if (!isScreenVisible || morphAnimating) return@LaunchedEffect
         // Reflect the exact URL that rendered, including any same-track fallback.
         val bitmap = (loadedCover?.drawable as? BitmapDrawable)?.bitmap ?: return@LaunchedEffect
         val resolvedKey = renderedPaletteKey ?: return@LaunchedEffect
         try {
-            if (prepareArtworkBackdrop) {
-                com.example.ui.util.prepareDecodedPlayerArtworkColors(playerEffectPaletteKey(resolvedKey, playerEffect),
-                    bitmap, urgent = { isScreenVisible }, effect = playerEffect)
-            } else {
-                // A palette-only sample gives the scrubber its tint even on the lightest rendering profile.
-                scrubberCoverColor = com.example.ui.util.prepareDecodedPlayerArtworkColors("scrubber-v2:$resolvedKey",
-                    bitmap, urgent = { isScreenVisible }, includeBackdrop = false)?.scrubberColor
-            }
+            val palette = com.example.ui.util.prepareDecodedPlayerArtworkColors(
+                playerEffectPaletteKey(resolvedKey, playerEffect), bitmap, urgent = { isScreenVisible },
+                effect = playerEffect, includeBackdrop = prepareArtworkBackdrop
+            )
+            if (palette != null) TrackPaletteCache.putCoverAccents(rawCoverPaletteKey, palette)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) { /* A failed backdrop sample leaves the foreground cover intact. */ }
     }
-    val rawScrubberArtworkColor = if (prepareArtworkBackdrop) cachedColors?.scrubberColor
-        else scrubberCoverColor ?: cachedColors?.scrubberColor
-    var lastScrubberArtworkColor by remember { mutableStateOf<Color?>(null) }
-    if (rawScrubberArtworkColor != null) lastScrubberArtworkColor = rawScrubberArtworkColor
-    val effectiveScrubberArtworkColor = rawScrubberArtworkColor
-        ?: lastScrubberArtworkColor.takeIf { track.coverUrl.isNotBlank() }
+    val seekSwatch = scrubberArtworkSwatch?.progress
+    val darkPlayer = isDark || appColors.isDark
+    val effectiveScrubberArtworkColor = remember(seekSwatch, darkPlayer) {
+        if (darkPlayer && seekSwatch != null) com.example.ui.util.readableArtworkProgressColor(seekSwatch) else seekSwatch
+    }
     val animatedScrubberColor = animateColorAsState(
         targetValue = effectiveScrubberArtworkColor ?: appColors.primaryAccent,
         animationSpec = tween(480, easing = LinearOutSlowInEasing),
@@ -2662,25 +2663,19 @@ private fun LyricsExpansionButton(
     modifier: Modifier = Modifier
 ) {
     val colors = LocalAppColors.current
-    // A compact 36dp glass disk inside an accessible 48dp touch target.
-    Box(modifier.size(48.dp), contentAlignment = Alignment.Center) {
-        Box(Modifier.size(36.dp).offset(x = 4.dp).liquidGlassButton(colors, elevation = 3.dp))
-        IconButton(
-            onClick = onClick,
-            modifier = Modifier.fillMaxSize().testTag("player_lyrics_expand_button")
-        ) {
-            AnimatedContent(
-                targetState = expanded,
-                transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(180)) },
-                label = "lyrics_expand_icon"
-            ) { isExpanded ->
-                Icon(
-                    if (isExpanded) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
-                    contentDescription = if (isExpanded) "Minimize lyrics" else "Maximize lyrics",
-                    tint = colors.textPrimary,
-                    modifier = Modifier.size(20.dp).offset(x = 4.dp)
-                )
-            }
+    LyricsCompactButton(onClick, 4.dp, Modifier.liquidGlassButton(colors, elevation = 0.dp),
+        modifier.testTag("player_lyrics_expand_button")) {
+        AnimatedContent(
+            targetState = expanded,
+            transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(180)) },
+            label = "lyrics_expand_icon"
+        ) { isExpanded ->
+            Icon(
+                if (isExpanded) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
+                contentDescription = if (isExpanded) "Minimize lyrics" else "Maximize lyrics",
+                tint = colors.textPrimary,
+                modifier = Modifier.size(20.dp)
+            )
         }
     }
 }
@@ -2829,8 +2824,6 @@ private fun PlayerSyncedLyrics(
 ) {
     val shown = visible && !contentAnimating
     var prepared by remember(lyrics?.trackId) { mutableStateOf(false) }
-    val opacity = animateFloatAsState(if (shown) 1f else 0f, tween(180), label = "lyrics_panel_reveal")
-    val revealing = rememberLyricsViewportActivity(opacity, shown, active)
     // Initial text layout lands after the artwork settles. Later visits reuse the
     // same list, line measurements and glyph cache without hidden playback clocks.
     if (!shown && !prepared) return
@@ -2853,10 +2846,11 @@ private fun PlayerSyncedLyrics(
             val child = measurable.measure(constraints)
             val lookahead = isLookingAhead
             layout(child.width, child.height) {
-                if (lookahead || shown && opacity.value > 0f) child.placeRelativeWithLayer(0, 0) { alpha = opacity.value }
+                if (lookahead || shown) child.placeRelative(0, 0)
             }
         },
-        viewportAnimating = viewportAnimating || revealing,
+        viewportAnimating = viewportAnimating,
+        entryVisible = shown,
         lyricsOffsetMs = lyricsOffsetMs,
         active = active && visible,
         playerGlassRetry = true
