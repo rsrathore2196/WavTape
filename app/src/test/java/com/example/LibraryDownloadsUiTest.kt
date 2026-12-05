@@ -50,6 +50,8 @@ import java.io.File
 @Config(sdk = [34], application = Application::class, qualifiers = "w400dp-h1000dp-port")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class LibraryDownloadsUiTest {
+    private enum class ArtworkLayout { PORTRAIT, WIDE_LANDSCAPE, COMPACT_LANDSCAPE }
+
     @get:Rule val compose = createComposeRule()
     private val context get() = ApplicationProvider.getApplicationContext<Context>()
     private lateinit var store: OfflineDownloads
@@ -263,13 +265,14 @@ class LibraryDownloadsUiTest {
     @Test fun likedSongsShowsDefaultArtworkAndKeepsPlaybackWorking() = checkLikedSongsPage()
 
     @Test @Config(qualifiers = "w740dp-h600dp-land")
-    fun landscapeLikedSongsShowsDefaultArtworkAndKeepsPlaybackWorking() = checkLikedSongsPage()
+    fun landscapeLikedSongsShowsDefaultArtworkAndKeepsPlaybackWorking() =
+        checkLikedSongsPage(ArtworkLayout.WIDE_LANDSCAPE)
 
-    private fun checkLikedSongsPage() {
+    private fun checkLikedSongsPage(layout: ArtworkLayout = ArtworkLayout.PORTRAIT) {
         showLibrary()
         compose.onNodeWithTag("open_liked_songs").performClick()
         awaitCollection()
-        assertDefaultArtworkBeforePlaybackActions()
+        assertDefaultArtworkBeforePlaybackActions(layout)
         compose.onNodeWithTag("download_collection").assertExists()
         compose.onNodeWithContentDescription("Play all").performScrollTo().performClick()
         assertEquals(liked.id, play!!.first.id)
@@ -279,14 +282,17 @@ class LibraryDownloadsUiTest {
     @Test fun downloadsShowsDefaultArtwork() = checkDownloadsPage()
 
     @Test @Config(qualifiers = "w740dp-h600dp-land")
-    fun landscapeDownloadsShowsDefaultArtwork() = checkDownloadsPage()
+    fun landscapeDownloadsShowsDefaultArtwork() = checkDownloadsPage(ArtworkLayout.WIDE_LANDSCAPE)
 
-    private fun checkDownloadsPage() {
+    @Test @Config(qualifiers = "w600dp-h500dp-land")
+    fun compactLandscapeDownloadsShowsArtworkBesideTheTitle() = checkDownloadsPage(ArtworkLayout.COMPACT_LANDSCAPE)
+
+    private fun checkDownloadsPage(layout: ArtworkLayout = ArtworkLayout.PORTRAIT) {
         save("downloaded-song", 1)
         showLibrary()
         compose.onNodeWithTag("open_downloads").performClick()
         awaitDownloads()
-        assertDefaultArtworkBeforePlaybackActions()
+        assertDefaultArtworkBeforePlaybackActions(layout)
         compose.onNodeWithTag("download_collection").assertDoesNotExist()
     }
 
@@ -446,16 +452,24 @@ class LibraryDownloadsUiTest {
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("playlist_profile_name").fetchSemanticsNodes().isNotEmpty() }
     }
 
-    private fun assertDefaultArtworkBeforePlaybackActions() {
-        val portrait = compose.onAllNodesWithTag("playlist_profile_artwork").fetchSemanticsNodes().singleOrNull()
-        val artwork = portrait ?: compose.onNodeWithTag("landscape_playlist_artwork").assertIsDisplayed().fetchSemanticsNode()
-        val art = artwork.boundsInRoot
+    private fun assertDefaultArtworkBeforePlaybackActions(layout: ArtworkLayout) {
+        val play = compose.onNodeWithContentDescription("Play all").performScrollTo().assertIsDisplayed()
+            .fetchSemanticsNode().boundsInRoot
+        val artworkTag = if (layout == ArtworkLayout.PORTRAIT) "playlist_profile_artwork" else "landscape_playlist_artwork"
+        val art = compose.onNodeWithTag(artworkTag).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         assertEquals(art.width, art.height, .5f)
         compose.onNodeWithTag("library_collection_symbol", useUnmergedTree = true).assertIsDisplayed()
         val title = compose.onNodeWithTag("playlist_profile_name").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        val play = compose.onNodeWithContentDescription("Play all").performScrollTo().assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        if (portrait != null) assertTrue("Artwork precedes the playlist details", art.bottom <= title.top)
-        else assertTrue("Artwork sits alongside the playlist details", art.right <= title.left)
+        when (layout) {
+            ArtworkLayout.PORTRAIT -> assertTrue("Artwork precedes the playlist details", art.bottom <= title.top)
+            ArtworkLayout.WIDE_LANDSCAPE -> {
+                val summary = compose.onNodeWithTag("playlist_profile_header").assertIsDisplayed()
+                    .fetchSemanticsNode().boundsInRoot
+                assertEquals("Artwork is centered in the wide summary pane", summary.center.x, art.center.x, 1f)
+                assertTrue("Artwork sits above the title in the summary pane", art.bottom <= title.top)
+            }
+            ArtworkLayout.COMPACT_LANDSCAPE -> assertTrue("Artwork sits beside the title", art.right <= title.left)
+        }
         assertTrue("Actions follow artwork and title", play.top >= maxOf(art.bottom, title.bottom))
     }
 

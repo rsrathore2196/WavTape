@@ -416,7 +416,9 @@ private fun GenreResultsPage(
                             )
                             Text(
                                 text = state.selectedGenre,
-                                style = MaterialTheme.typography.headlineSmall,
+                                style = MaterialTheme.typography.headlineSmall.copy(
+                                    fontSize = MaterialTheme.typography.titleLarge.fontSize * 1.2f
+                                ),
                                 fontWeight = FontWeight.ExtraBold,
                                 color = Color.White,
                                 maxLines = 2,
