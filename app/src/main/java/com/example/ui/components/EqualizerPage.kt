@@ -220,7 +220,7 @@ internal fun EqualizerPage(
                                     )
                                 )
                                 Text(
-                                    text = if (effectsState.isEnabled) "ISO 2/3-octave real-time DSP" else "Original audio passes through",
+                                    text = if (effectsState.isEnabled) "ISO 2/3-octave real-time DSP" else "Flat response from the equalizer",
                                     style = if (effectsState.isEnabled) accentTextStyle(appColors.cardBackground,
                                         MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp))
                                     else MaterialTheme.typography.bodySmall.copy(color = appColors.textMuted, fontSize = 11.5.sp)
@@ -239,7 +239,7 @@ internal fun EqualizerPage(
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.RestartAlt,
-                                    contentDescription = "Reset to Studio Master",
+                                    contentDescription = "Reset to Flat",
                                     tint = if (bandsEnabled) appColors.textSecondary else appColors.textMuted.copy(alpha = 0.4f),
                                     modifier = Modifier.size(16.dp)
                                 )
@@ -587,7 +587,7 @@ private fun LandscapeEqualizerLayout(
                         )
                         if (availWidth >= 520.dp) {
                             Text(
-                                text = if (effectsState.isEnabled) "ISO 2/3-octave real-time DSP" else "Original audio passes through",
+                                text = if (effectsState.isEnabled) "ISO 2/3-octave real-time DSP" else "Flat response from the equalizer",
                                 style = if (effectsState.isEnabled) accentTextStyle(appColors.cardBackground,
                                     MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp))
                                 else MaterialTheme.typography.bodySmall.copy(color = appColors.textMuted, fontSize = 11.sp),
@@ -612,7 +612,7 @@ private fun LandscapeEqualizerLayout(
                     ) {
                         Icon(
                             imageVector = Icons.Default.RestartAlt,
-                            contentDescription = "Reset to Studio Master",
+                            contentDescription = "Reset to Flat",
                             tint = if (bandsEnabled) appColors.textSecondary else appColors.textMuted.copy(alpha = 0.4f),
                             modifier = Modifier.size(16.dp)
                         )

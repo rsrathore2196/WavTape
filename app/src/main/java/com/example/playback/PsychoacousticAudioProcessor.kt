@@ -36,13 +36,13 @@ class PsychoacousticAudioProcessor : BaseAudioProcessor() {
         internal fun bandSupported(frequencyHz: Int, sampleRate: Int) =
             frequencyHz > 0 && frequencyHz < sampleRate.coerceAtLeast(8000) * .45
 
-        private fun clarityEnabled(state: AudioEffectsState, channels: Int) =
-            state.isEnabled && state.crystalClarityEnabled && channels in 1..2
+        internal fun hasCrystalClarity(state: AudioEffectsState, channels: Int) =
+            state.crystalClarityEnabled && channels in 1..2
 
         internal fun hasEqualizerEffects(state: AudioEffectsState, sampleRate: Int, channels: Int, spatial: Boolean) =
             state.isEnabled && (
                 state.bands.any { it.levelMb.toInt() != 0 && bandSupported(it.centerFreqHz, sampleRate) } ||
-                    clarityEnabled(state, channels) || state.bassBoostStrength > 0 || state.loudnessGainMb > 0 ||
+                    state.bassBoostStrength > 0 || state.loudnessGainMb > 0 ||
                     state.virtualizerStrength > 0 && !spatial && channels == 2
             )
 
@@ -238,7 +238,8 @@ class PsychoacousticAudioProcessor : BaseAudioProcessor() {
 
     private fun synchronize(requested: AudioEffectsState): Boolean {
         fun hasEffects(state: AudioEffectsState, spatialRequested: Boolean) =
-            hasEqualizerEffects(state, inputAudioFormat.sampleRate, inputAudioFormat.channelCount, spatialRequested)
+            hasCrystalClarity(state, inputAudioFormat.channelCount) ||
+                hasEqualizerEffects(state, inputAudioFormat.sampleRate, inputAudioFormat.channelCount, spatialRequested)
         val previous = lastState
         val requestedSpatial = fullSpatialEnabled(requested)
         val requestedActive = hasEffects(requested, requestedSpatial)
@@ -256,15 +257,17 @@ class PsychoacousticAudioProcessor : BaseAudioProcessor() {
         }
         val fadingOut = !stale && oldOwner != null && newOwner == null && !requestedActive &&
             !requestedSpatial && adaptiveWet > 0f
-        val state = if (fadingOut) requireNotNull(previous) else requested
+        val state = if (fadingOut) requireNotNull(previous).let {
+            if (it.crystalClarityEnabled == requested.crystalClarityEnabled) it
+            else it.copy(crystalClarityEnabled = requested.crystalClarityEnabled)
+        } else requested
         val spatialRequested = fullSpatialEnabled(state)
         spatial.setEnabled(spatialRequested)
         mixTarget = if (fadingOut) 0f else 1f
         adaptiveMixing = fadingOut || newOwner != null || (!stale && adaptiveWet < 1f && requestedActive)
         val hasRequestedEffects = if (state === requested) requestedActive else hasEffects(state, spatialRequested)
-        // Turning off the clarity switch releases its mix and limiter. Turning off
-        // the whole equalizer still bypasses it immediately.
-        releasingOnlyClarity = !hasRequestedEffects && state.isEnabled && clarityChainActive
+        // Crystal can release its own mix and limiter even with the equalizer off.
+        releasingOnlyClarity = !hasRequestedEffects && clarityChainActive
         val active = hasRequestedEffects || releasingOnlyClarity
         if (!active) {
             if (equalizing) {
@@ -324,7 +327,7 @@ class PsychoacousticAudioProcessor : BaseAudioProcessor() {
             }
         }
 
-        targetClarityWet = if (clarityEnabled(state, channels)) 1f else 0f
+        targetClarityWet = if (hasCrystalClarity(state, channels)) 1f else 0f
         if (targetClarityWet > 0f) clarityChainActive = true
         if (freshStream) {
             currentClarityWet = targetClarityWet
@@ -332,7 +335,7 @@ class PsychoacousticAudioProcessor : BaseAudioProcessor() {
 
         targetLoudnessDb = if (state.isEnabled) state.loudnessGainMb.coerceIn(0, 800) / 100f else 0f
 
-        targetWidth = 1f + if (!spatialRequested && channels == 2) {
+        targetWidth = 1f + if (state.isEnabled && !spatialRequested && channels == 2) {
             (state.virtualizerStrength.coerceIn(0, 1000) / 1000f) * EQ_VIRTUALIZER_MAX_WIDTH_INCREASE
         } else 0f
         if (snapImmediately) currentWidth = targetWidth
@@ -483,6 +486,9 @@ class PsychoacousticAudioProcessor : BaseAudioProcessor() {
         inputBuffer.order(order)
         val channels = inputAudioFormat.channelCount
         val rate = inputAudioFormat.sampleRate.coerceAtLeast(8000).toDouble()
+        // An Adaptive Sound ramp may mix its EQ with the dry signal, but must keep Crystal's wet path audible.
+        val mixEqualizerBeforeClarity = adaptiveMixing && clarityChainActive
+        val mixFullOutput = adaptiveMixing && !mixEqualizerBeforeClarity
 
         for (frame in 0 until frames) {
             if (releasingOnlyClarity && currentClarityWet == 0f && limiterGain == 1f) {
@@ -556,6 +562,10 @@ class PsychoacousticAudioProcessor : BaseAudioProcessor() {
                         left = bassBoostFilter.tick(left, 0)
                         right = bassBoostFilter.tick(right, 1)
                     }
+                    if (mixEqualizerBeforeClarity && adaptiveWet < 1f) {
+                        left = dcL.toFloat() + (left - dcL.toFloat()) * adaptiveWet
+                        right = dcR.toFloat() + (right - dcR.toFloat()) * adaptiveWet
+                    }
 
                     // 3. 8-Stage Crystal Clear / Studio Master Clarity Chain
                     if (clarityChainActive && currentClarityWet > 0f) {
@@ -592,8 +602,9 @@ class PsychoacousticAudioProcessor : BaseAudioProcessor() {
 
                     // 4. Optional 3D Virtualizer M/S width
                     if (currentWidth > 1.0001f) {
+                        val width = if (mixEqualizerBeforeClarity) 1f + (currentWidth - 1f) * adaptiveWet else currentWidth
                         val mid = (left + right) * 0.5f
-                        val side = (left - right) * 0.5f * currentWidth
+                        val side = (left - right) * 0.5f * width
                         left = mid + side
                         right = mid - side
                     }
@@ -609,8 +620,8 @@ class PsychoacousticAudioProcessor : BaseAudioProcessor() {
                     left = softSaturate(left)
                     right = softSaturate(right)
                 }
-                write(output, if (adaptiveMixing) inputLeft + (left - inputLeft) * adaptiveWet else left)
-                write(output, if (adaptiveMixing) inputRight + (right - inputRight) * adaptiveWet else right)
+                write(output, if (mixFullOutput) inputLeft + (left - inputLeft) * adaptiveWet else left)
+                write(output, if (mixFullOutput) inputRight + (right - inputRight) * adaptiveWet else right)
             } else {
                 var peak = 0f
                 for (ch in 0 until channels) {
@@ -630,6 +641,9 @@ class PsychoacousticAudioProcessor : BaseAudioProcessor() {
                         }
                         if (currentBassBoostDb >= 0.005f) {
                             sample = bassBoostFilter.tick(sample, ch)
+                        }
+                        if (mixEqualizerBeforeClarity && adaptiveWet < 1f) {
+                            sample = dc.toFloat() + (sample - dc.toFloat()) * adaptiveWet
                         }
                         if (clarityChainActive && currentClarityWet > 0f) {
                             val dry = sample
@@ -652,7 +666,7 @@ class PsychoacousticAudioProcessor : BaseAudioProcessor() {
                     } else {
                         sample = softSaturate(sample)
                     }
-                    write(output, if (adaptiveMixing) input + (sample - input) * adaptiveWet else sample)
+                    write(output, if (mixFullOutput) input + (sample - input) * adaptiveWet else sample)
                 }
             }
         }

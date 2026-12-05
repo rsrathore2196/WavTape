@@ -9,6 +9,8 @@ import com.example.playback.EqPreset
 import com.example.playback.EqualizerPresets
 import com.example.playback.MAX_USER_EQ_PRESETS
 import com.example.playback.cleanEqPresetName
+import com.example.playback.eqPresetNameProblem
+import com.example.playback.nextEqPresetName
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -65,11 +67,21 @@ internal object AudioEffectsPreferences {
             return value
         }
 
-        val userPresets = decodeUserPresets(json.optJSONArray("userPresets"))
+        val savedPresets = decodeUserPresets(json.optJSONArray("userPresets"))
+        // Older builds allowed a custom preset called Flat. Preserve its curve and selection.
+        val oldFlat = savedPresets.firstOrNull { it.name.equals(EqualizerPresets.FLAT_NAME, ignoreCase = true) }
+        val renamedFlat = oldFlat?.let {
+            val name = "Flat (Custom)".takeIf { eqPresetNameProblem(it, savedPresets) == null }
+                ?: nextEqPresetName(savedPresets)
+            it.copy(name = name)
+        }
+        val userPresets = if (renamedFlat == null) savedPresets
+            else savedPresets.map { if (it == oldFlat) renamedFlat else it }
         val preset = json.get("preset")
         require(preset is String) { "Invalid equalizer preset" }
         val knownBuiltIn = EqualizerPresets.byNameOrLegacy(preset)
         val knownUser = userPresets.firstOrNull { it.name.equals(preset, ignoreCase = true) }
+            ?: renamedFlat?.takeIf { preset.equals(oldFlat?.name, ignoreCase = true) }
         require(preset == EqualizerPresets.CUSTOM_NAME || knownBuiltIn != null || knownUser != null) {
             "Invalid equalizer preset"
         }
@@ -110,7 +122,7 @@ internal object AudioEffectsPreferences {
             preset == EqualizerPresets.CUSTOM_NAME -> EqualizerPresets.CUSTOM_NAME
             knownUser != null -> knownUser.name
             knownBuiltIn != null -> knownBuiltIn.name
-            else -> EqualizerPresets.STUDIO_MASTER.name
+            else -> EqualizerPresets.FLAT_NAME
         }
 
         val restored = base.copy(

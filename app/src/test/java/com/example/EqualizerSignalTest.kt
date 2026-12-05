@@ -23,7 +23,11 @@ class EqualizerSignalTest {
     private fun base() = AudioEffectsState(isEnabled = true,
         bands = listOf(60, 230, 910, 3600, 14000).mapIndexed { i, f -> BandState(i.toShort(), f, 0) })
     private fun preset(name: String) = AudioEffectsManager.presetState(AudioEffectsState(isEnabled = true), name)
-    @After fun reset() { PsychoacousticAudioProcessor.settings.set(AudioEffectsState()); PsychoacousticAudioProcessor.spatialEnabled = false }
+    @After fun reset() {
+        AdaptiveAudioInput.select(null, null)
+        PsychoacousticAudioProcessor.settings.set(AudioEffectsState())
+        PsychoacousticAudioProcessor.spatialEnabled = false
+    }
     private fun processor(rate: Int = 48000, channels: Int = 2, encoding: Int = C.ENCODING_PCM_FLOAT) =
         PsychoacousticAudioProcessor().apply { configure(AudioProcessor.AudioFormat(rate, channels, encoding)); flush() }
     private fun tone(frequency: Double, rate: Int = 48000, frames: Int = rate / 2, channels: Int = 2,
@@ -138,7 +142,7 @@ class EqualizerSignalTest {
             C.ENCODING_PCM_16BIT_BIG_ENDIAN to 2, C.ENCODING_PCM_24BIT_BIG_ENDIAN to 3, C.ENCODING_PCM_32BIT_BIG_ENDIAN to 4)
         for ((encoding, size) in formats) for (channels in listOf(1, 2, 6, 8)) {
             val original = ByteArray(64 * channels * size) { ((it * 73 + 19) and 255).toByte() }
-            for (state in listOf(preset("Deep Sub").copy(isEnabled = false, crystalClarityEnabled = true,
+            for (state in listOf(preset("Deep Sub").copy(isEnabled = false,
                 bassBoostStrength = 1000, virtualizerStrength = 1000, loudnessGainMb = 800), base())) {
                 PsychoacousticAudioProcessor.settings.set(state)
                 val eq = processor(channels = channels, encoding = encoding)
@@ -147,6 +151,32 @@ class EqualizerSignalTest {
                 assertArrayEquals("encoding=$encoding channels=$channels", original, bytes(eq.output))
             }
         }
+    }
+
+    @Test fun crystalClarityHasItsOwnPcmEffectAlongsideManualAndAdaptiveEq() {
+        val dry = AudioEffectsState()
+        val crystal = dry.copy(crystalClarityEnabled = true)
+        val rock = preset("Rock")
+        val input = clarityInput(0, 4096, 2)
+        fun render(state: AudioEffectsState) = processor().run {
+            queueInputFor(input.duplicate(), state)
+            bytes(output)
+        }
+        val alone = render(crystal)
+        assertFalse(bytes(input.duplicate()).contentEquals(alone))
+        assertArrayEquals(alone, render(crystal.copy(isEnabled = true)))
+        assertFalse(render(rock).contentEquals(render(rock.copy(crystalClarityEnabled = true))))
+
+        AdaptiveAudioInput.select("crystal-test", "crystal-period")
+        val owner = requireNotNull(AdaptiveAudioInput.current.value)
+        val flat = SmartEqProfile.bounded(List(15) { 0f }, 0, 0, 2, 48000)
+        val adaptive = flat.applyTo(crystal).copy(adaptiveRender = AdaptiveRender(owner, crystal))
+        assertArrayEquals("An Adaptive Sound ramp must keep the independent Crystal signal", alone, render(adaptive))
+        val boosted = SmartEqProfile.bounded(List(15) { if (it == 8) 3f else 0f }, 35, 20, 2, 48000)
+        val boostedCrystal = boosted.applyTo(crystal).copy(adaptiveRender = AdaptiveRender(owner, crystal))
+        val boostedDry = boosted.applyTo(dry).copy(adaptiveRender = AdaptiveRender(owner, dry))
+        assertFalse(render(boostedCrystal).contentEquals(alone))
+        assertFalse(render(boostedCrystal).contentEquals(render(boostedDry)))
     }
 
     @Test fun sinkStyleBypassClearsOldFilterHistoryBeforeTheSamePresetIsReenabled() {

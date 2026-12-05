@@ -108,7 +108,7 @@ class AudioPipelineRegressionTest {
         val processor = processor(C.ENCODING_PCM_16BIT)
         val original = ByteArray(4096) { (it * 5).toByte() }
         processor.queueInput(ByteBuffer.wrap(original)); assertArrayEquals(original, bytes(processor.output))
-        PsychoacousticAudioProcessor.settings.set(AudioEffectsState(isEnabled = true, crystalClarityEnabled = true))
+        PsychoacousticAudioProcessor.settings.set(AudioEffectsManager.presetState(AudioEffectsState(isEnabled = true), "Rock"))
         processor.queueInput(ByteBuffer.wrap(original)); val changed = bytes(processor.output)
         assertEquals(original.size, changed.size); assertFalse(original.contentEquals(changed))
         PsychoacousticAudioProcessor.settings.set(AudioEffectsState(isEnabled = false))
@@ -146,7 +146,7 @@ class AudioPipelineRegressionTest {
             .setChannelCount(2).setPcmEncoding(C.ENCODING_PCM_16BIT).build(), 0, null)
         val first = ByteBuffer.allocateDirect(4096).order(ByteOrder.LITTLE_ENDIAN)
         assertFalse(sink.handleBuffer(first, 0L, 1))
-        PsychoacousticAudioProcessor.settings.set(AudioEffectsState(isEnabled = true, crystalClarityEnabled = true))
+        PsychoacousticAudioProcessor.settings.set(AudioEffectsManager.presetState(AudioEffectsState(isEnabled = true), "Rock"))
         assertTrue(sink.handleBuffer(first, 0L, 1))
         assertSame(first, lastBuffer)
         val second = ByteBuffer.allocateDirect(4096).order(ByteOrder.LITTLE_ENDIAN)
@@ -162,7 +162,7 @@ class AudioPipelineRegressionTest {
     }
     @Test fun bitPerfectBypassesAnEnabledClarityEffectInThePlaybackSink() {
         val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<Application>()
-        val state = AudioEffectsState(isEnabled = true, crystalClarityEnabled = true)
+        val state = AudioEffectsState(crystalClarityEnabled = true)
         PsychoacousticAudioProcessor.settings.set(state)
         val input = ByteArray(4096) { (it * 37).toByte() }
         val shared = Proxy.newProxyInstance(AudioSink::class.java.classLoader, arrayOf(AudioSink::class.java)) { _, method, args ->
@@ -186,6 +186,35 @@ class AudioPipelineRegressionTest {
         } finally {
             sink.release()
         }
+    }
+
+    @Test fun sinkReportsCrystalAsDspWithTheEqualizerOff() {
+        val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<Application>()
+        val crystal = AudioEffectsState(crystalClarityEnabled = true)
+        val input = ByteArray(4096) { (it * 37).toByte() }
+        var output = byteArrayOf()
+        val shared = Proxy.newProxyInstance(AudioSink::class.java.classLoader, arrayOf(AudioSink::class.java)) { _, method, args ->
+            when (method.name) {
+                "handleBuffer" -> { output = bytes(args!![0] as ByteBuffer); true }
+                "hasPendingData", "isEnded" -> false
+                else -> null
+            }
+        } as AudioSink
+        PsychoacousticAudioProcessor.settings.set(crystal)
+        val sink = BitPerfectAudioSink(app, shared, reportSignalPath = true)
+        try {
+            sink.configure(Format.Builder().setSampleMimeType(MimeTypes.AUDIO_RAW).setSampleRate(48000)
+                .setChannelCount(2).setPcmEncoding(C.ENCODING_PCM_16BIT).build(), 0, null)
+            val buffer = ByteBuffer.allocateDirect(input.size).order(ByteOrder.LITTLE_ENDIAN).put(input).apply { flip() }
+            assertTrue(sink.handleBuffer(buffer, 0L, 1))
+            assertEquals(input.size, output.size)
+            assertFalse(input.contentEquals(output))
+            val path = AudioSignalPath.state.value
+            assertTrue(path.clarityEnabled)
+            assertTrue(path.dspActive)
+            assertFalse(path.eqActive)
+            assertEquals("Flat", path.appliedEqualizer?.activePreset)
+        } finally { sink.release() }
     }
     @Test fun badgeUsesActualFormatNeverTheSelectedLosslessPreference() {
         val aac = StreamQualityBadge.from(Format.Builder().setSampleMimeType(MimeTypes.AUDIO_AAC)

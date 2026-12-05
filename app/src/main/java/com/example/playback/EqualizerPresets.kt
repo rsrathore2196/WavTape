@@ -118,6 +118,7 @@ object EqualizerPresets {
     )
 
     val ALL: List<EqPreset> = listOf(
+        FLAT,
         STUDIO_MASTER,
         ACOUSTIC,
         VOCAL_CLARITY,
@@ -137,7 +138,7 @@ object EqualizerPresets {
     fun byNameOrLegacy(name: String): EqPreset? {
         byName(name)?.let { return it }
         return when (name.trim().lowercase()) {
-            "default", "flat" -> STUDIO_MASTER
+            "default" -> FLAT
             "crystal clarity" -> STUDIO_MASTER
             "bass booster", "bass boost", "deep sub" -> DEEP_BASS_CLEAN
             "bass reducer" -> VOCAL_CLARITY

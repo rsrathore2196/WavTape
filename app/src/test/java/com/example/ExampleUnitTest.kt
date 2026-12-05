@@ -19,6 +19,7 @@ class ExampleUnitTest {
 
     @Test
     fun testAudioEffectsPresets() {
+        AudioEffectsManager.setEnabled(true)
         AudioEffectsManager.applyPreset("Bass Boost")
         var state = AudioEffectsManager.effectsState.value
         assertEquals(15, state.bands.size)
@@ -34,13 +35,14 @@ class ExampleUnitTest {
 
         AudioEffectsManager.applyPreset("Flat")
         state = AudioEffectsManager.effectsState.value
-        assertEquals("Studio Master", state.selectedPreset)
+        assertEquals("Flat", state.selectedPreset)
         assertEquals(0, state.bassBoostStrength)
-        assertEquals(EqualizerPresets.STUDIO_MASTER.gainsDb, state.bands.map { it.gainDb })
+        assertEquals(EqualizerPresets.FLAT.gainsDb, state.bands.map { it.gainDb })
     }
 
     @Test
     fun testAudioEffectsBandAdjustment() {
+        AudioEffectsManager.setEnabled(true)
         AudioEffectsManager.applyPreset("Default")
         AudioEffectsManager.setBandLevel(0.toShort(), 600.toShort())
         var state = AudioEffectsManager.effectsState.value
@@ -81,9 +83,15 @@ class ExampleUnitTest {
 
         AudioEffectsManager.setCrystalClarityEnabled(true)
         AudioEffectsManager.setEnabled(false)
-        assertFalse(AudioEffectsManager.effectsState.value.crystalClarityEnabled)
+        assertTrue(AudioEffectsManager.effectsState.value.crystalClarityEnabled)
+        AudioEffectsManager.setCrystalClarityEnabled(false)
+        assertFalse(AudioEffectsManager.effectsState.value.isEnabled)
         AudioEffectsManager.setCrystalClarityEnabled(true)
-        assertTrue(AudioEffectsManager.effectsState.value.isEnabled)
+        assertFalse(AudioEffectsManager.effectsState.value.isEnabled)
+        assertTrue(AudioEffectsManager.effectsState.value.crystalClarityEnabled)
+        AudioEffectsManager.setEnabled(true)
+        AudioEffectsManager.resetAll()
+        assertEquals("Flat", AudioEffectsManager.effectsState.value.activePreset)
         assertTrue(AudioEffectsManager.effectsState.value.crystalClarityEnabled)
         AudioEffectsManager.setCrystalClarityEnabled(false)
     }

@@ -53,7 +53,7 @@ data class AudioEffectsState(
     val virtualizerStrength: Int = 0, // 0..1000
     val loudnessGainMb: Int = 0, // 0..800 mB
     val bands: List<BandState> = defaultEqBands(),
-    val selectedPreset: String = EqualizerPresets.STUDIO_MASTER.name,
+    val selectedPreset: String = EqualizerPresets.FLAT_NAME,
     val availablePresets: List<String> = EqualizerPresets.ALL.map { it.name },
     val userPresets: List<EqPreset> = emptyList(),
     val audioSessionId: Int = 0,
@@ -67,7 +67,6 @@ data class AudioEffectsState(
     internal fun forPlayback(): AudioEffectsState = if (isEnabled) this else copy(
         selectedPreset = EqualizerPresets.FLAT_NAME,
         bands = bands.map { it.copy(levelMb = 0) },
-        crystalClarityEnabled = false,
         bassBoostStrength = 0,
         virtualizerStrength = 0,
         loudnessGainMb = 0
@@ -84,7 +83,7 @@ internal fun defaultEqBands(): List<BandState> = EQ_BAND_FREQS_HZ.mapIndexed { i
     BandState(
         index = index.toShort(),
         centerFreqHz = freq,
-        levelMb = EqualizerPresets.gainDbToMb(EqualizerPresets.STUDIO_MASTER.gainsDb[index]),
+        levelMb = 0,
         minLevelMb = EQ_MIN_GAIN_MB,
         maxLevelMb = EQ_MAX_GAIN_MB
     )
@@ -339,18 +338,12 @@ object AudioEffectsManager {
     }
 
     fun setCrystalClarityEnabled(enabled: Boolean) {
-        updateDesired(allowWhileSmart = true) {
-            if (it.crystalClarityEnabled == enabled && (!enabled || it.isEnabled)) it
-            else it.copy(crystalClarityEnabled = enabled, isEnabled = it.isEnabled || enabled)
-        }
+        updateDesired(allowWhileSmart = true) { it.copy(crystalClarityEnabled = enabled) }
     }
 
     fun resetAll(enabled: Boolean? = null) {
         updateDesired { state ->
-            presetState(state, EqualizerPresets.STUDIO_MASTER.name).copy(
-                isEnabled = enabled ?: state.isEnabled,
-                crystalClarityEnabled = if (enabled == false) false else state.crystalClarityEnabled
-            )
+            presetState(state, EqualizerPresets.FLAT_NAME).copy(isEnabled = enabled ?: state.isEnabled)
         }
     }
 
@@ -369,7 +362,7 @@ object AudioEffectsManager {
 
     internal fun presetState(state: AudioEffectsState, presetName: String): AudioEffectsState {
         val userMatch = state.userPresets.firstOrNull { it.name.equals(presetName.trim(), ignoreCase = true) }
-        val resolvedPreset = userMatch ?: EqualizerPresets.byNameOrLegacy(presetName) ?: EqualizerPresets.STUDIO_MASTER
+        val resolvedPreset = userMatch ?: EqualizerPresets.byNameOrLegacy(presetName) ?: EqualizerPresets.FLAT
         val updatedBands = state.bands.mapIndexed { index, band ->
             val targetDb = if (state.bands.size == EQ_BAND_FREQS_HZ.size &&
                 band.centerFreqHz == EQ_BAND_FREQS_HZ[index]
@@ -387,12 +380,7 @@ object AudioEffectsManager {
             bassBoostStrength = 0,
             virtualizerStrength = 0,
             loudnessGainMb = 0,
-            selectedPreset = resolvedPreset.name,
-            crystalClarityEnabled = if (presetName.trim().equals("Crystal Clarity", ignoreCase = true)) {
-                true
-            } else {
-                state.crystalClarityEnabled
-            }
+            selectedPreset = resolvedPreset.name
         )
     }
 }

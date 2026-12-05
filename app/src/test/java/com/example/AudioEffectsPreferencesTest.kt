@@ -25,7 +25,7 @@ import org.robolectric.annotation.Config
 class AudioEffectsPreferencesTest {
     private val base = AudioEffectsState()
 
-    @Test fun firstRunAppliesFlatAndKeepsStudioMasterReadyForTheFirstToggle() {
+    @Test fun firstRunUsesFlatWhetherTheEqualizerIsOnOrOff() {
         assertFalse(base.isEnabled)
         assertEquals("Flat", base.activePreset)
         for (effective in listOf(AudioEffectsManager.effectsState.value, PsychoacousticAudioProcessor.settings.get())) {
@@ -33,22 +33,37 @@ class AudioEffectsPreferencesTest {
             assertEquals("Flat", effective.selectedPreset)
             assertTrue(effective.bands.all { it.levelMb == 0.toShort() })
         }
-        assertEquals("Studio Master", base.selectedPreset)
-        assertEquals(listOf<Short>(260, 280, 220, 60, -180, -260, -120, 0, 120, 240, 360, 400, 420, 450, 480),
-            base.bands.map { it.levelMb })
+        assertEquals("Flat", base.copy(isEnabled = true).activePreset)
+        assertEquals(EqualizerPresets.FLAT.gainsDb, base.bands.map { it.gainDb })
+        assertEquals("Flat", base.availablePresets.first())
+        assertTrue(base.availablePresets.contains("Studio Master"))
         assertFalse(base.availablePresets.contains("Default"))
     }
 
-    @Test fun legacyFlatConfigurationsSelectStudioMasterAndPreserveTheOffChoice() {
+    @Test fun legacyFlatConfigurationsRestoreFlatAndPreserveTheOffChoice() {
         for (name in listOf("Default", "Flat")) {
             val stored = JSONObject(AudioEffectsPreferences.encode(base)).put("enabled", false)
                 .put("preset", name).put("bands", JSONArray(List(EQ_BAND_FREQS_HZ.size) { 0 }))
             val restored = AudioEffectsPreferences.decode(stored.toString(), base)
             assertFalse(restored.isEnabled)
             assertEquals("Flat", restored.activePreset)
-            assertEquals("Studio Master", restored.selectedPreset)
-            assertEquals(EqualizerPresets.STUDIO_MASTER.gainsDb, restored.bands.map { it.gainDb })
+            assertEquals("Flat", restored.selectedPreset)
+            assertEquals(EqualizerPresets.FLAT.gainsDb, restored.bands.map { it.gainDb })
         }
+    }
+
+    @Test fun previouslySavedStudioMasterAndCustomFlatKeepTheirCurves() {
+        val studio = AudioEffectsManager.presetState(base.copy(isEnabled = true), "Studio Master")
+        assertEquals(studio, AudioEffectsPreferences.decode(AudioEffectsPreferences.encode(studio), base))
+
+        val oldFlat = EqPreset("Flat", List(EQ_BAND_FREQS_HZ.size) { 2f })
+        val saved = studio.copy(selectedPreset = oldFlat.name, userPresets = listOf(oldFlat),
+            bands = studio.bands.map { it.copy(levelMb = 200) })
+        val restored = AudioEffectsPreferences.decode(AudioEffectsPreferences.encode(saved), base)
+        assertEquals("Flat (Custom)", restored.selectedPreset)
+        assertEquals(saved.bands, restored.bands)
+        assertEquals(oldFlat.gainsDb, restored.userPresets.single().gainsDb)
+        assertEquals(EqualizerPresets.FLAT.gainsDb, AudioEffectsManager.presetState(restored, "Flat").bands.map { it.gainDb })
     }
 
     @Test fun olderFactoryPresetsUpgradeButCustomCurvesAndPowerChoicesArePreserved() {

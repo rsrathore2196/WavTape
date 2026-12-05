@@ -103,6 +103,6 @@ class DolbyAtmosAndEqTest {
         AudioEffectsManager.applyPreset("Vocal Enhance")
         assertTrue(AudioEffectsManager.effectsState.value.bands.any { it.levelMb != 0.toShort() })
         AudioEffectsManager.applyPreset("Flat")
-        assertEquals(EqualizerPresets.STUDIO_MASTER.gainsDb, AudioEffectsManager.effectsState.value.bands.map { it.gainDb })
+        assertEquals(EqualizerPresets.FLAT.gainsDb, AudioEffectsManager.effectsState.value.bands.map { it.gainDb })
     }
 }

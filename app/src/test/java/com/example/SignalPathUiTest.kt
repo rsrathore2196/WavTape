@@ -141,7 +141,7 @@ class SignalPathUiTest {
 
     @Test fun dspShowsAppliedValuesForStudioMasterFlatAndAutomaticModes() {
         AudioSignalPath.update { playing().copy(
-            appliedEqualizer = AudioEffectsState(isEnabled = true, loudnessGainMb = 700),
+            appliedEqualizer = AudioEffectsState(isEnabled = true, selectedPreset = "Studio Master"),
             appliedGainTenthsDb = -24, appliedStereoWidthPercent = 118,
             eqActive = true, dspActive = true
         ) }
@@ -150,24 +150,31 @@ class SignalPathUiTest {
         val preset = compose.onNodeWithTag("pipeline_3_EQ Preset")
         val gain = compose.onNodeWithTag("pipeline_3_Gain")
         val width = compose.onNodeWithTag("pipeline_3_Stereo Expand")
+        val crystal = compose.onNodeWithTag("pipeline_3_Crystal Audio")
         preset.performScrollTo().assertTextEquals("EQ Preset: Studio Master")
+        crystal.performScrollTo().assertTextEquals("Crystal Audio: Off")
         gain.performScrollTo().assertTextEquals("Gain: -2.4 dB")
         width.performScrollTo().assertTextEquals("Stereo Expand: 118%")
         compose.runOnIdle { AudioSignalPath.update {
-            it.copy(appliedEqualizer = AudioEffectsState(isEnabled = false), eqActive = false, dspActive = false,
+            it.copy(appliedEqualizer = AudioEffectsState(crystalClarityEnabled = true), eqActive = false,
+                clarityEnabled = true, dspActive = true,
                 appliedGainTenthsDb = 0, appliedStereoWidthPercent = 100)
         } }
         preset.performScrollTo().assertTextEquals("EQ Preset: Flat")
+        crystal.performScrollTo().assertTextEquals("Crystal Audio: Active")
         gain.performScrollTo().assertTextEquals("Gain: 0.0 dB")
         width.performScrollTo().assertTextEquals("Stereo Expand: 100%")
         compose.runOnIdle { AudioSignalPath.update {
-            it.copy(appliedEqualizer = AudioEffectsState(isEnabled = true, smartAdjustActive = true), eqActive = true, dspActive = true)
+            it.copy(appliedEqualizer = AudioEffectsState(isEnabled = true, smartAdjustActive = true, crystalClarityEnabled = true),
+                eqActive = true, dspActive = true)
         } }
         preset.performScrollTo().assertTextEquals("EQ Preset: Automatic (WavTape Ai Managing)")
+        crystal.performScrollTo().assertTextEquals("Crystal Audio: Active")
         compose.runOnIdle { AudioSignalPath.update {
             it.copy(bitPerfectRequested = true, bitPerfectBypassActive = true, appliedEqualizer = null)
         } }
         preset.performScrollTo().assertTextEquals("EQ Preset: Bypassed (Bit Perfect)")
+        crystal.performScrollTo().assertTextEquals("Crystal Audio: Bypassed (Bit Perfect)")
         gain.performScrollTo().assertTextEquals("Gain: Bypassed")
         width.performScrollTo().assertTextEquals("Stereo Expand: Bypassed")
     }

@@ -50,6 +50,8 @@ class AiToolsUiTest {
             }
         } }
         compose.onNodeWithTag("equalizer_page").assertIsDisplayed()
+        compose.onNodeWithText("Flat").assertExists()
+        compose.onNodeWithText("Studio Master").assertExists()
         compose.onNodeWithTag("adaptive_sound_panel").assertDoesNotExist()
         compose.onNodeWithTag("equalizer_master_switch").assertIsEnabled()
         compose.runOnIdle { state.value = state.value.copy(assistant = valid.copy(verified = false)) }

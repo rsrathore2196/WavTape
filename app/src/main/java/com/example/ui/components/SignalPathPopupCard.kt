@@ -281,6 +281,15 @@ fun SignalPathPopupCard(state: SignalPathState, modifier: Modifier = Modifier, o
             effects.smartAdjustActive -> "Automatic (WavTape Ai Managing)"
             else -> effects.activePreset
         },
+        "Crystal Audio" to when {
+            dsdDirect -> "Bypassed (Direct DSD)"
+            state.bitPerfectBypassActive -> "Bypassed (Bit Perfect)"
+            !dspKnown || effects == null -> "—"
+            state.clarityEnabled -> "Active"
+            !effects.crystalClarityEnabled -> "Off"
+            state.decoderChannels > 2 -> "Unavailable (Multichannel)"
+            else -> "Inactive"
+        },
         "Stereo Expand" to when {
             state.bitPerfectBypassActive -> "Bypassed"
             !dspKnown || state.decoderChannels != 2 -> "—"

@@ -182,6 +182,10 @@ class BitPerfectAudioSink private constructor(
             AdaptiveAudioInput.effectOwner == adaptive.input && AdaptiveAudioInput.current.value == adaptive.input) requested
         else adaptive.manual
     }
+
+    private fun requiresSharedDsp(state: AudioEffectsState, channels: Int): Boolean =
+        state.isEnabled || PsychoacousticAudioProcessor.hasCrystalClarity(state, channels) ||
+            PsychoacousticAudioProcessor.fullSpatialEnabled(state)
     private var pcmOwner: PcmPlaybackIdentity? = null
     private var reportedEncoding = C.ENCODING_INVALID
     private var pcmVerificationFailed = false
@@ -441,7 +445,7 @@ class BitPerfectAudioSink private constructor(
             (failedDirectFormat != nativeKey || SystemClock.elapsedRealtime() >= failedDirectUntilMs) &&
             identityChannelMap && !tunneling &&
             volume == 1f && effectiveParameters == PlaybackParameters.DEFAULT && !skipSilence && auxEffect.effectId == 0 &&
-            (bitPerfect || !PsychoacousticAudioProcessor.settings.get().isEnabled && !PsychoacousticAudioProcessor.fullSpatialEnabled()) &&
+            (bitPerfect || !requiresSharedDsp(PsychoacousticAudioProcessor.settings.get(), inputFormat.channelCount)) &&
             inputFormat.encoderDelay == 0 && inputFormat.encoderPadding == 0
         native = if (nativeEligible && NativeOutputOwnership.acquire(nativeOwner)) {
             val opened = runCatching {
@@ -619,8 +623,8 @@ class BitPerfectAudioSink private constructor(
         // Route loss changes only the sink. Drain the already-written native audio,
         // then continue at the next unconsumed PCM buffer without a queue/source reset.
         if (native != null && (!allowDirect() || directUnavailable ||
-            !bitPerfect && renderEffects().let { it.isEnabled ||
-                PsychoacousticAudioProcessor.fullSpatialEnabled(it) || desiredEncoding() != native?.encoding }) && nativeInput == null) {
+            !bitPerfect && (requiresSharedDsp(renderEffects(), format.channelCount) ||
+                desiredEncoding() != native?.encoding)) && nativeInput == null) {
             if (!drainNativeForTransition()) return false
             val position = getCurrentPositionUs(false)
             closeNative(); directUnavailable = false
@@ -1035,11 +1039,10 @@ class BitPerfectAudioSink private constructor(
         lastProcessingEffects = state
         lastGainTenthsDb = gain
         lastStereoWidthPercent = width
-        val eq = !direct && (clarity || clarityRelease || PsychoacousticAudioProcessor.hasEqualizerEffects(
-            state, format.sampleRate, format.channelCount, spatial))
+        val eq = !direct && PsychoacousticAudioProcessor.hasEqualizerEffects(state, format.sampleRate, format.channelCount, spatial)
         publishSignal { it.copy(appliedEqualizer = state, appliedGainTenthsDb = gain, appliedStereoWidthPercent = width,
             eqActive = eq, clarityEnabled = clarity,
-            spatialActive = spatial, skipSilenceActive = silence, dspActive = eq || spatial || silence) }
+            spatialActive = spatial, skipSilenceActive = silence, dspActive = eq || clarity || clarityRelease || spatial || silence) }
     }
     private fun closeNative() {
         cancelIdleRelease()

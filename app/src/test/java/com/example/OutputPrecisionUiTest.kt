@@ -55,7 +55,7 @@ class OutputPrecisionUiTest {
         equalizer.assertIsOff()
         compose.onNodeWithText("ACTIVE PRESET · Flat").assertExists()
         equalizer.performClick().assertIsOn()
-        compose.onNodeWithText("Studio Master").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Flat").performScrollTo().assertIsDisplayed()
         equalizer.performScrollTo().performClick().assertIsOff()
         compose.onNodeWithText("ACTIVE PRESET · Flat").assertExists()
         equalizer.performClick().assertIsOn()

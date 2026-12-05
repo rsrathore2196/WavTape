@@ -134,9 +134,16 @@ class AiToolsTest {
         val profile = SmartEqProfile.decode(JSONObject().put("band_gains_db", JSONArray(gains))
             .put("bass_boost_percent", 12).put("virtualizer_percent", 20))!!
         try {
-            AudioEffectsManager.restoreConfiguration(AudioEffectsState(isEnabled = true))
-            val studio = AudioEffectsManager.manualConfiguration()
+            val studio = AudioEffectsManager.presetState(
+                AudioEffectsState(isEnabled = true, crystalClarityEnabled = true), "Studio Master"
+            )
+            AudioEffectsManager.restoreConfiguration(studio)
             AudioEffectsManager.setSmartAdjustment(true, profile)
+            assertEquals(gains, AudioEffectsManager.effectsState.value.bands.map { it.gainDb })
+            assertTrue(AudioEffectsManager.effectsState.value.crystalClarityEnabled)
+            AudioEffectsManager.setCrystalClarityEnabled(false)
+            assertFalse(AudioEffectsManager.effectsState.value.crystalClarityEnabled)
+            assertTrue(AudioEffectsManager.effectsState.value.smartAdjustActive)
             assertEquals(gains, AudioEffectsManager.effectsState.value.bands.map { it.gainDb })
             assertEquals(studio.bands, AudioEffectsManager.manualConfiguration().bands)
             AudioEffectsManager.setSmartAdjustment(false, null)
@@ -144,11 +151,13 @@ class AiToolsTest {
 
             AudioEffectsManager.setEnabled(false)
             AudioEffectsManager.setSmartAdjustment(true, profile)
+            AudioEffectsManager.setCrystalClarityEnabled(true)
             assertTrue(AudioEffectsManager.effectsState.value.isEnabled)
             assertEquals(gains, AudioEffectsManager.effectsState.value.bands.map { it.gainDb })
             AudioEffectsManager.setSmartAdjustment(false, null)
             val flat = AudioEffectsManager.effectsState.value
             assertFalse(flat.isEnabled)
+            assertTrue(flat.crystalClarityEnabled)
             assertEquals("Flat", flat.selectedPreset)
             assertTrue(flat.bands.all { it.levelMb == 0.toShort() })
             assertEquals(studio.bands, AudioEffectsManager.manualConfiguration().bands)
