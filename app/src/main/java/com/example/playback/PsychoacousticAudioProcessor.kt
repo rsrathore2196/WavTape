@@ -15,7 +15,6 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToInt
-import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.math.tanh
@@ -37,10 +36,13 @@ class PsychoacousticAudioProcessor : BaseAudioProcessor() {
         internal fun bandSupported(frequencyHz: Int, sampleRate: Int) =
             frequencyHz > 0 && frequencyHz < sampleRate.coerceAtLeast(8000) * .45
 
+        private fun clarityEnabled(state: AudioEffectsState, channels: Int) =
+            state.isEnabled && state.crystalClarityEnabled && channels in 1..2
+
         internal fun hasEqualizerEffects(state: AudioEffectsState, sampleRate: Int, channels: Int, spatial: Boolean) =
             state.isEnabled && (
                 state.bands.any { it.levelMb.toInt() != 0 && bandSupported(it.centerFreqHz, sampleRate) } ||
-                    state.crystalClarityEnabled || state.bassBoostStrength > 0 || state.loudnessGainMb > 0 ||
+                    clarityEnabled(state, channels) || state.bassBoostStrength > 0 || state.loudnessGainMb > 0 ||
                     state.virtualizerStrength > 0 && !spatial && channels == 2
             )
 
@@ -101,6 +103,9 @@ class PsychoacousticAudioProcessor : BaseAudioProcessor() {
     private var currentClarityWet = 0f
     private var targetClarityWet = 0f
     private var clarityChainActive = false
+    private var releasingOnlyClarity = false
+    private var startupFadeFrames = 0
+    private var startupFadePosition = 0
 
     // Preamp headroom, stereo width, DC blocker, envelope limiter
     private var currentPreampDb = 0f
@@ -110,6 +115,7 @@ class PsychoacousticAudioProcessor : BaseAudioProcessor() {
     private var targetWidth = 1f
     private var limiterGain = 1f
     private var dcBlockerR = 0.999
+    private var clarityDcBlockerR = 0.999
     private var dcXPrev = DoubleArray(2)
     private var dcYPrev = DoubleArray(2)
 
@@ -129,6 +135,8 @@ class PsychoacousticAudioProcessor : BaseAudioProcessor() {
     // Fixed display precision avoids emitting changes for every step of a coefficient ramp.
     internal val appliedGainTenthsDb: Int get() = if (equalizing) (currentPreampDb * 10).roundToInt() else 0
     internal val appliedStereoWidthPercent: Int get() = if (equalizing) (currentWidth * 100).roundToInt() else 100
+    internal val hasAppliedClarity: Boolean get() = currentClarityWet > 0f
+    internal val isReleasingClarity: Boolean get() = releasingOnlyClarity
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
         if (inputAudioFormat.encoding !in intArrayOf(
@@ -156,7 +164,7 @@ class PsychoacousticAudioProcessor : BaseAudioProcessor() {
         lowMidSeparation = Biquad(channels).apply { setPeaking(rate, 280.0, 0.90, CLARITY_LOW_MID_GAIN_DB) }
         boxinessControl = Biquad(channels).apply { setPeaking(rate, 750.0, 0.85, CLARITY_BOXINESS_GAIN_DB) }
         presenceDetail = Biquad(channels).apply { setPeaking(rate, 3400.0, 0.85, CLARITY_PRESENCE_GAIN_DB) }
-        airDetail = Biquad(channels).apply { setHighShelf(rate, 10500.0, 0.85, CLARITY_AIR_GAIN_DB) }
+        airDetail = Biquad(channels).apply { setHighShelf(rate, min(10500.0, rate * 0.45), 0.85, CLARITY_AIR_GAIN_DB) }
         monoBassSideFilter = Biquad(1).apply { setHighPass(rate, 130.0, 0.7071067811865476) }
         airExciterFilter = Biquad(channels).apply { setHighPass(rate, 6000.0, 0.7071067811865476) }
 
@@ -164,6 +172,9 @@ class PsychoacousticAudioProcessor : BaseAudioProcessor() {
         eqGainSmoothing = (1.0 - exp(-EQ_COEFF_INTERVAL_FRAMES.toDouble() / (rate * 0.010))).toFloat()
         limiterRelease = (1.0 - exp(-1.0 / (rate * 0.150))).toFloat()
         dcBlockerR = exp(-2.0 * PI * 10.0 / rate)
+        clarityDcBlockerR = dcBlockerR.toFloat().toDouble()
+        startupFadeFrames = (rate * 0.002).roundToInt()
+        startupFadePosition = 0
         dcXPrev = DoubleArray(channels)
         dcYPrev = DoubleArray(channels)
 
@@ -237,6 +248,7 @@ class PsychoacousticAudioProcessor : BaseAudioProcessor() {
         // Never carry filter history or a blend from a previous recording/seek into this one.
         if (stale) {
             resetDspState()
+            startupFadePosition = 0
             equalizing = false
             adaptiveWet = if (newOwner == null) 1f else 0f
         } else if (!equalizing && newOwner != null && previous?.adaptiveRender == null) {
@@ -249,13 +261,17 @@ class PsychoacousticAudioProcessor : BaseAudioProcessor() {
         spatial.setEnabled(spatialRequested)
         mixTarget = if (fadingOut) 0f else 1f
         adaptiveMixing = fadingOut || newOwner != null || (!stale && adaptiveWet < 1f && requestedActive)
-        val active = if (state === requested) requestedActive else hasEffects(state, spatialRequested)
+        val hasRequestedEffects = if (state === requested) requestedActive else hasEffects(state, spatialRequested)
+        // Turning off the clarity switch releases its mix and limiter. Turning off
+        // the whole equalizer still bypasses it immediately.
+        releasingOnlyClarity = !hasRequestedEffects && state.isEnabled && clarityChainActive
+        val active = hasRequestedEffects || releasingOnlyClarity
         if (!active) {
             if (equalizing) {
                 resetDspState()
             }
         } else if (!equalizing || lastState != state || lastSpatialEnabled != spatialRequested) {
-            prepareTargets(state, spatialRequested, snapImmediately = !equalizing)
+            prepareTargets(state, spatialRequested, snapImmediately = !equalizing, freshStream = previous == null || stale)
         }
         equalizing = active
         lastState = state
@@ -263,7 +279,12 @@ class PsychoacousticAudioProcessor : BaseAudioProcessor() {
         return active || spatial.active
     }
 
-    private fun prepareTargets(state: AudioEffectsState, spatialRequested: Boolean, snapImmediately: Boolean) {
+    private fun prepareTargets(
+        state: AudioEffectsState,
+        spatialRequested: Boolean,
+        snapImmediately: Boolean,
+        freshStream: Boolean
+    ) {
         val channels = inputAudioFormat.channelCount.coerceAtLeast(1)
         val rate = inputAudioFormat.sampleRate.coerceAtLeast(8000).toDouble()
 
@@ -303,9 +324,9 @@ class PsychoacousticAudioProcessor : BaseAudioProcessor() {
             }
         }
 
-        targetClarityWet = if (state.isEnabled && state.crystalClarityEnabled) 1f else 0f
+        targetClarityWet = if (clarityEnabled(state, channels)) 1f else 0f
         if (targetClarityWet > 0f) clarityChainActive = true
-        if (snapImmediately) {
+        if (freshStream) {
             currentClarityWet = targetClarityWet
         }
 
@@ -463,7 +484,19 @@ class PsychoacousticAudioProcessor : BaseAudioProcessor() {
         val channels = inputAudioFormat.channelCount
         val rate = inputAudioFormat.sampleRate.coerceAtLeast(8000).toDouble()
 
-        repeat(frames) {
+        for (frame in 0 until frames) {
+            if (releasingOnlyClarity && currentClarityWet == 0f && limiterGain == 1f) {
+                resetDspState()
+                equalizing = false
+                releasingOnlyClarity = false
+                if (!spatial.active && !adaptiveMixing) {
+                    val limit = inputBuffer.limit()
+                    inputBuffer.limit(inputBuffer.position() + (frames - frame) * frameBytes)
+                    output.put(inputBuffer)
+                    inputBuffer.limit(limit)
+                    break
+                }
+            }
             if (adaptiveMixing && adaptiveWet != mixTarget) {
                 val step = rampPerFrame * .4f
                 adaptiveWet = if (adaptiveWet < mixTarget) minOf(mixTarget, adaptiveWet + step)
@@ -484,6 +517,14 @@ class PsychoacousticAudioProcessor : BaseAudioProcessor() {
                 }
             }
 
+            var startupGain = 1f
+            if (equalizing && startupFadePosition < startupFadeFrames) {
+                startupFadePosition++
+                if (clarityChainActive) {
+                    startupGain = (0.5 * (1.0 - cos(PI * startupFadePosition / startupFadeFrames))).toFloat()
+                }
+            }
+            val dcFeedback = if (clarityChainActive) clarityDcBlockerR else dcBlockerR
             if (channels == 2) {
                 val inputLeft = read(inputBuffer)
                 val inputRight = read(inputBuffer)
@@ -492,10 +533,10 @@ class PsychoacousticAudioProcessor : BaseAudioProcessor() {
                 var right = spatial.right
                 if (equalizing) {
                     // 1. One-pole 10 Hz DC blocker
-                    val dcL = left.toDouble() - dcXPrev[0] + dcBlockerR * dcYPrev[0]
+                    val dcL = left.toDouble() - dcXPrev[0] + dcFeedback * dcYPrev[0]
                     dcXPrev[0] = left.toDouble()
                     dcYPrev[0] = dcL
-                    val dcR = right.toDouble() - dcXPrev[1] + dcBlockerR * dcYPrev[1]
+                    val dcR = right.toDouble() - dcXPrev[1] + dcFeedback * dcYPrev[1]
                     dcXPrev[1] = right.toDouble()
                     dcYPrev[1] = dcR
 
@@ -564,8 +605,9 @@ class PsychoacousticAudioProcessor : BaseAudioProcessor() {
                     else (limiterGain + (1f - limiterGain) * limiterRelease).let {
                         if (1f - it < 1e-5f) 1f else it
                     }
-                    left = softSaturate(left * limiterGain)
-                    right = softSaturate(right * limiterGain)
+                    val finalGain = limiterGain * startupGain
+                    left = softSaturate(left * finalGain)
+                    right = softSaturate(right * finalGain)
                 } else {
                     left = softSaturate(left)
                     right = softSaturate(right)
@@ -578,7 +620,7 @@ class PsychoacousticAudioProcessor : BaseAudioProcessor() {
                     val input = read(inputBuffer)
                     var sample = input
                     if (equalizing) {
-                        val dc = sample.toDouble() - dcXPrev[ch] + dcBlockerR * dcYPrev[ch]
+                        val dc = sample.toDouble() - dcXPrev[ch] + dcFeedback * dcYPrev[ch]
                         dcXPrev[ch] = sample.toDouble()
                         dcYPrev[ch] = dc
                         sample = dc.toFloat() * currentPreampGain
@@ -609,7 +651,8 @@ class PsychoacousticAudioProcessor : BaseAudioProcessor() {
                         if (a > peak) peak = a
                         val req = if (peak > LIMITER_ENGAGE_THRESHOLD) LIMITER_ENGAGE_THRESHOLD / peak else 1f
                         limiterGain = if (req < limiterGain) req else limiterGain + (1f - limiterGain) * limiterRelease
-                        sample = softSaturate(sample * limiterGain)
+                        if (clarityChainActive && 1f - limiterGain < 1e-5f) limiterGain = 1f
+                        sample = softSaturate(sample * (limiterGain * startupGain))
                     } else {
                         sample = softSaturate(sample)
                     }
@@ -630,7 +673,7 @@ class PsychoacousticAudioProcessor : BaseAudioProcessor() {
                 airDetail.settle()
                 monoBassSideFilter.settle()
                 airExciterFilter.settle()
-                if (targetClarityWet == 0f && currentClarityWet == 0f) {
+                if (targetClarityWet == 0f && currentClarityWet == 0f && (!releasingOnlyClarity || limiterGain == 1f)) {
                     subBassHighPass.clear()
                     bassFoundation.clear()
                     lowMidSeparation.clear()

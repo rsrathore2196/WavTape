@@ -1023,7 +1023,10 @@ class BitPerfectAudioSink private constructor(
         if (!observation.reportSignalPath) return
         val spatial = !direct && PsychoacousticAudioProcessor.fullSpatialEnabled(state) && format.channelCount == 2
         val silence = !direct && sharedSkipSilence
-        val key = (if (spatial) 1 else 0) or (if (silence) 2 else 0)
+        val clarity = !direct && processor.hasAppliedClarity
+        val clarityRelease = !direct && processor.isReleasingClarity
+        val key = (if (spatial) 1 else 0) or (if (silence) 2 else 0) or
+            (if (clarity) 4 else 0) or (if (clarityRelease) 8 else 0)
         val gain = if (direct) 0 else processor.appliedGainTenthsDb
         val width = if (direct) 100 else processor.appliedStereoWidthPercent
         if (lastProcessingState == key && lastProcessingEffects === state &&
@@ -1032,10 +1035,10 @@ class BitPerfectAudioSink private constructor(
         lastProcessingEffects = state
         lastGainTenthsDb = gain
         lastStereoWidthPercent = width
-        val eq = !direct && PsychoacousticAudioProcessor.hasEqualizerEffects(
-            state, format.sampleRate, format.channelCount, spatial)
+        val eq = !direct && (clarity || clarityRelease || PsychoacousticAudioProcessor.hasEqualizerEffects(
+            state, format.sampleRate, format.channelCount, spatial))
         publishSignal { it.copy(appliedEqualizer = state, appliedGainTenthsDb = gain, appliedStereoWidthPercent = width,
-            eqActive = eq, clarityEnabled = eq && state.crystalClarityEnabled,
+            eqActive = eq, clarityEnabled = clarity,
             spatialActive = spatial, skipSilenceActive = silence, dspActive = eq || spatial || silence) }
     }
     private fun closeNative() {

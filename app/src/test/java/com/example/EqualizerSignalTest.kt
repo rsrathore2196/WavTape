@@ -35,6 +35,84 @@ class EqualizerSignalTest {
         }
     private fun bytes(buffer: ByteBuffer) = ByteArray(buffer.remaining()).also(buffer::get)
 
+    private fun clarityInput(start: Int, frames: Int, channels: Int, stressPeaks: Boolean = false) =
+        ByteBuffer.allocateDirect(frames * channels * Float.SIZE_BYTES).order(ByteOrder.LITTLE_ENDIAN).apply {
+            for (frame in start until start + frames) {
+                val divisor = if (stressPeaks && frame in 256 until 512) 128f else 512f
+                repeat(channels) { ch -> putFloat((((frame * 73 + ch * 29) and 255) - 128) / divisor) }
+            }
+            flip()
+        }
+
+    @Test fun clarityMatchesTheReferenceResponseAcrossRatesAndChannelLayouts() {
+        val checkpoints = intArrayOf(0, 15, 47, 95, 255, 300, 600, 4095)
+        val mono = floatArrayOf(-.000760344497f, -.110274181f, -.0633094758f, -.242248103f,
+            .133801475f, .048187498f, -.166331798f, .12683408f)
+        val stereo = floatArrayOf(-.000111399197f, -.0000816810716f, -.0230006929f, .000964671606f,
+            -.0139773488f, .040979363f, -.427179724f, -.317067683f, .234287441f, .244761929f,
+            .184416518f, .444211632f, -.234590456f, -.199813902f, .178368375f, .190034285f)
+        val highRate = floatArrayOf(-.00000808035111f, -.00000590984291f, -.00121051655f, -.000319345359f,
+            -.00434782216f, .000516345608f, -.0649163127f, -.0432456248f, .179201141f, .210428178f,
+            -.012340745f, .373209447f, -.24551554f, -.171040729f, .14805837f, .171921358f)
+        for ((rate, channels, reference) in listOf(Triple(16000, 1, mono), Triple(48000, 2, stereo),
+            Triple(192000, 2, highRate))) {
+            val eq = processor(rate, channels)
+            eq.queueInputFor(clarityInput(0, 4096, channels, stressPeaks = true), base().copy(crystalClarityEnabled = true))
+            val output = eq.output.order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer()
+            checkpoints.forEachIndexed { index, frame ->
+                repeat(channels) { ch ->
+                    assertEquals("$rate Hz, frame $frame, channel $ch", reference[index * channels + ch],
+                        output.get(frame * channels + ch), 2e-6f)
+                }
+            }
+        }
+    }
+
+    @Test fun claritySwitchRampsWithoutFlushingThenReturnsToExactBypass() {
+        val eq = processor(rate = 16000, channels = 1)
+        val off = base()
+        val on = off.copy(crystalClarityEnabled = true)
+        val checkpoints = intArrayOf(0, 15, 31, 199, 399, 599, 798)
+        val engaging = floatArrayOf(-.000602107204f, -.0571973957f, .167651772f, .12242087f,
+            .128118202f, .145617872f, .0389242917f)
+        val releasing = floatArrayOf(-.240810797f, -.194856763f, .188913599f, .122871861f,
+            .128103465f, .150602639f, .0305290222f)
+        val dry = clarityInput(0, 1024, 1)
+        eq.queueInputFor(dry.duplicate(), off)
+        assertArrayEquals(bytes(dry), bytes(eq.output))
+        eq.queueInputFor(clarityInput(1024, 1024, 1), on)
+        val enabled = eq.output.order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer()
+        checkpoints.forEachIndexed { index, frame -> assertEquals(engaging[index], enabled.get(frame), 2e-6f) }
+
+        assertTrue(eq.isProcessingFor(off))
+        eq.queueInputFor(clarityInput(2048, 1024, 1), off)
+        val disabled = eq.output.order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer()
+        checkpoints.forEachIndexed { index, frame -> assertEquals(releasing[index], disabled.get(frame), 2e-6f) }
+        assertEquals(1024, disabled.remaining())
+        val tail = clarityInput(2872, 200, 1).asFloatBuffer()
+        repeat(200) { assertEquals(tail.get(it), disabled.get(824 + it), 0f) }
+        assertFalse(eq.isProcessingFor(off))
+    }
+
+    @Test fun surroundBypassesClarityWithoutDisablingOtherEqualizerBands() {
+        val channels = 6
+        val input = clarityInput(0, 128, channels)
+        val flat = base()
+        val clarity = flat.copy(crystalClarityEnabled = true)
+        val eq = processor(channels = channels)
+        assertFalse(eq.isProcessingFor(clarity))
+        eq.queueInputFor(input.duplicate(), clarity)
+        assertArrayEquals(bytes(input.duplicate()), bytes(eq.output))
+
+        val equalized = preset("Bass Booster")
+        fun render(state: AudioEffectsState) = processor(channels = channels).run {
+            queueInputFor(input.duplicate(), state)
+            bytes(output)
+        }
+        assertFalse(bytes(input.duplicate()).contentEquals(render(equalized)))
+        assertArrayEquals(render(equalized), render(equalized.copy(crystalClarityEnabled = true)))
+    }
+
     @Test fun offAndNeutralFlatAreByteExactForEverySupportedPcmEncodingAndChannelLayout() {
         val formats = listOf(C.ENCODING_PCM_8BIT to 1, C.ENCODING_PCM_16BIT to 2,
             C.ENCODING_PCM_24BIT to 3, C.ENCODING_PCM_32BIT to 4, C.ENCODING_PCM_FLOAT to 4,

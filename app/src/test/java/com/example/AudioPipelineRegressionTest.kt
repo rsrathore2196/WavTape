@@ -160,6 +160,33 @@ class AudioPipelineRegressionTest {
         assertEquals(5, calls)
         sink.release()
     }
+    @Test fun bitPerfectBypassesAnEnabledClarityEffectInThePlaybackSink() {
+        val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<Application>()
+        val state = AudioEffectsState(isEnabled = true, crystalClarityEnabled = true)
+        PsychoacousticAudioProcessor.settings.set(state)
+        val input = ByteArray(4096) { (it * 37).toByte() }
+        val shared = Proxy.newProxyInstance(AudioSink::class.java.classLoader, arrayOf(AudioSink::class.java)) { _, method, args ->
+            when (method.name) {
+                "handleBuffer" -> {
+                    assertArrayEquals(input, bytes(args!![0] as ByteBuffer))
+                    true
+                }
+                "hasPendingData", "isEnded" -> false
+                else -> null
+            }
+        } as AudioSink
+        val sink = BitPerfectAudioSink(app, shared, bitPerfectRequested = { true }, reportSignalPath = true)
+        try {
+            sink.configure(Format.Builder().setSampleMimeType(MimeTypes.AUDIO_RAW).setSampleRate(48000)
+                .setChannelCount(2).setPcmEncoding(C.ENCODING_PCM_16BIT).build(), 0, null)
+            val buffer = ByteBuffer.allocateDirect(input.size).order(ByteOrder.LITTLE_ENDIAN).put(input).apply { flip() }
+            assertTrue(sink.handleBuffer(buffer, 0L, 1))
+            assertFalse(AudioSignalPath.state.value.clarityEnabled)
+            assertTrue(PsychoacousticAudioProcessor.settings.get().crystalClarityEnabled)
+        } finally {
+            sink.release()
+        }
+    }
     @Test fun badgeUsesActualFormatNeverTheSelectedLosslessPreference() {
         val aac = StreamQualityBadge.from(Format.Builder().setSampleMimeType(MimeTypes.AUDIO_AAC)
             .setSampleRate(44100).setAverageBitrate(320000).build())
