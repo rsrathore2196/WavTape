@@ -127,4 +127,26 @@ class OutputPrecisionUiTest {
         compose.waitUntil(5_000L) { !OtherSettingsPreferences.playerExperienceSettings(context).dacCompatibilityConversion }
     }
 
+    @Test
+    @Config(qualifiers = "w360dp-h780dp-port")
+    fun pcmOptionDescriptionIsFullyVisibleAboveDone() {
+        compose.setContent {
+            MyApplicationTheme(customThemeState = ThemePresets.StudioNight.toCustomThemeState()) {
+                MusicPlaybackPage(AudioEffectsState(), true, {}, {}, {}, {})
+            }
+        }
+        compose.onNodeWithTag("dsd_output_mode").performScrollTo().performClick()
+        val description = compose.onNodeWithText("Decode DSD to PCM for ordinary output", useUnmergedTree = true)
+        val visible = description.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val full = description.getUnclippedBoundsInRoot()
+        val fullHeight = with(compose.density) { (full.bottom - full.top).toPx() }
+        val doneTop = compose.onNodeWithText("Done").assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
+        Assert.assertEquals(fullHeight, visible.height, 1f)
+        Assert.assertTrue(visible.bottom < doneTop)
+        compose.onNodeWithTag("dsd_output_CONVERT_TO_PCM").performClick()
+        compose.waitUntil(5_000L) {
+            OtherSettingsPreferences.playerExperienceSettings(context).dsdOutputMode == DsdOutputMode.CONVERT_TO_PCM
+        }
+    }
+
 }

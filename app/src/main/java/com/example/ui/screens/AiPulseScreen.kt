@@ -343,7 +343,8 @@ private fun PulsePeriods(period: ListeningPeriod, onPeriod: (ListeningPeriod) ->
         with(density) { labelWidth.toDp() } + 14.dp
     }
     val shape = RoundedCornerShape(20.dp)
-    BoxWithConstraints(modifier.fillMaxWidth().pulseGlassFrame(shape, palette.panel).padding(4.dp)) {
+    BoxWithConstraints(modifier.fillMaxWidth().clip(shape)
+        .border(.8.dp, palette.accent.brush(alpha = .26f), shape).padding(4.dp)) {
         val fits = maxWidth >= minimum * ListeningPeriod.entries.size + 12.dp
         Row(Modifier.fillMaxWidth().selectableGroup().then(if (fits) Modifier else Modifier.horizontalScroll(rememberScrollState()))
             .testTag("pulse_periods"), horizontalArrangement = Arrangement.spacedBy(4.dp)) {

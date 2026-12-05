@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -37,11 +36,16 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.BasicAlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ProvideTextStyle
+import androidx.compose.material3.Surface
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -400,6 +404,7 @@ fun MusicPlaybackPage(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun DsdOutputModeSetting(selected: DsdOutputMode, onSelect: (DsdOutputMode) -> Unit) {
     val colors = LocalAppColors.current
@@ -415,41 +420,45 @@ private fun DsdOutputModeSetting(selected: DsdOutputMode, onSelect: (DsdOutputMo
         }
         Icon(Icons.Default.ChevronRight, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(18.dp))
     }
-    if (open) AlertDialog(
-        onDismissRequest = { open = false },
-        modifier = Modifier.border(colors.popupOutline(), dialogShape),
-        containerColor = colors.scaffoldBackground,
-        tonalElevation = 0.dp,
-        shape = dialogShape,
-        title = { Text("DSD Output Mode", color = colors.textPrimary, fontWeight = FontWeight.Bold) },
-        text = {
-            Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()).selectableGroup(),
-                verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Native DSD and DoP require Bit-Perfect Mode and a compatible USB DAC.",
-                    color = colors.textMuted, fontSize = 11.sp)
-                DsdOutputMode.entries.forEach { mode ->
-                    val checked = mode == selected
-                    Row(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
-                            .then(if (checked) Modifier.background(colors.accentBrush(alpha = 0.12f)) else Modifier)
-                            .selectable(selected = checked, role = Role.RadioButton, onClick = {
-                                onSelect(mode)
-                                open = false
-                            }).testTag("dsd_output_${mode.name}").padding(horizontal = 10.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        AccentRadioButton(checked, onClick = null, colors = colors)
-                        Column {
-                            Text(mode.displayName, fontSize = 13.sp, color = colors.textPrimary, fontWeight = FontWeight.SemiBold)
-                            Text(mode.description, fontSize = 11.sp, color = colors.textMuted)
+    if (open) BasicAlertDialog(onDismissRequest = { open = false }) {
+        Surface(shape = dialogShape, color = colors.scaffoldBackground, border = colors.popupOutline()) {
+            Column(Modifier.fillMaxWidth().padding(start = 24.dp, top = 24.dp, end = 24.dp, bottom = 8.dp)) {
+                Text("DSD Output Mode", style = MaterialTheme.typography.headlineSmall,
+                    color = colors.textPrimary, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(16.dp))
+                ProvideTextStyle(MaterialTheme.typography.bodyMedium) {
+                    Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).selectableGroup(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Native DSD and DoP require Bit-Perfect Mode and a compatible USB DAC.",
+                            color = colors.textMuted, fontSize = 11.sp)
+                        DsdOutputMode.entries.forEach { mode ->
+                            val checked = mode == selected
+                            Row(
+                                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                                    .then(if (checked) Modifier.background(colors.accentBrush(alpha = 0.12f)) else Modifier)
+                                    .selectable(selected = checked, role = Role.RadioButton, onClick = {
+                                        onSelect(mode)
+                                        open = false
+                                    }).testTag("dsd_output_${mode.name}").padding(horizontal = 10.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                AccentRadioButton(checked, onClick = null, colors = colors)
+                                Column {
+                                    Text(mode.displayName, fontSize = 13.sp, color = colors.textPrimary, fontWeight = FontWeight.SemiBold)
+                                    Text(mode.description, fontSize = 11.sp, color = colors.textMuted)
+                                }
+                            }
                         }
                     }
                 }
+                Spacer(Modifier.height(4.dp))
+                TextButton(onClick = { open = false }, modifier = Modifier.align(Alignment.End)) {
+                    Text("Done", style = accentTextStyle())
+                }
             }
-        },
-        confirmButton = { TextButton(onClick = { open = false }) { Text("Done", style = accentTextStyle()) } }
-    )
+        }
+    }
 }
 
 private val DsdOutputMode.displayName: String
