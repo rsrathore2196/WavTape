@@ -84,7 +84,7 @@ fun DownloadsPage(modifier: Modifier = Modifier, store: OfflineDownloads = Offli
                         }
                         DropdownMenu(qualityMenu, { qualityMenu = false },
                             containerColor = colors.scaffoldBackground, tonalElevation = 0.dp,
-                            border = colors.popupOutline()) {
+                            shape = RoundedCornerShape(22.dp), border = colors.popupOutline()) {
                             DownloadQuality.entries.forEach { quality -> DropdownMenuItem(text = { Text(quality.label) }, onClick = {
                                 qualityMenu = false; action { store.updatePreferences { it.copy(quality = quality) } }
                             }) }

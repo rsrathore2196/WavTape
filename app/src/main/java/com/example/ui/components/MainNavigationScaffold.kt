@@ -216,6 +216,7 @@ internal fun MainNavigationScaffold(
     val tabTransition = updateTransition(if (selectedTabIndex == 3) 3 else 0, label = "settings_navigation_transition")
     var isPlayerExpanded by rememberSaveable { mutableStateOf(false) }
     var isEqualizerOpen by rememberSaveable { mutableStateOf(false) }
+    val equalizerTransition = updateTransition(isEqualizerOpen, label = "equalizer_navigation")
     var createPlaylistFromPlayer by rememberSaveable { mutableStateOf<Boolean?>(null) }
     var trackToAddToPlaylist by remember { mutableStateOf<MusicTrack?>(null) }
     LaunchedEffect(viewModel, selectedTabIndex, catalogDetail != null, isPlayerExpanded) {
@@ -243,7 +244,7 @@ internal fun MainNavigationScaffold(
     val dockProgress = rememberScrollDockProgress(scrollDock)
     SideEffect {
         if (isPlayerExpanded || playerVisibility.currentState || !playerVisibility.isIdle) scrollDock.suspendForPlayer()
-        else scrollDock.enabled = !isSettingsSubpageOpen && !isEqualizerOpen
+        else scrollDock.enabled = !isSettingsSubpageOpen && !equalizerTransition.coversSettingsDetail
     }
     LaunchedEffect(selectedTabIndex, catalogDetail?.destination?.key, selectedPlaylistWithTracks?.playlist?.playlistId,
         isSettingsSubpageOpen) { scrollDock.expand() }
@@ -611,7 +612,7 @@ internal fun MainNavigationScaffold(
                     miniPlayer = {
                     // Retain the mini surface through the handoff, then stop its
                     // hidden marquee/effects while the expanded player is idle.
-                    val isMiniPlayerVisible = playerVisualTrack.value != null && !isSettingsSubpageOpen && !isEqualizerOpen
+                    val isMiniPlayerVisible = playerVisualTrack.value != null && !isSettingsSubpageOpen && !equalizerTransition.coversSettingsDetail
                     val playerHandoff = isPlayerExpanded || playerVisibility.currentState || !playerVisibility.isIdle
 
                     AnimatedVisibility(
@@ -786,7 +787,7 @@ internal fun MainNavigationScaffold(
         }
 
         // A full-page destination above the retained player or settings screen.
-        if (isEqualizerOpen) {
+        SettingsDetailOverlay(equalizerTransition) {
             val effectsState by viewModel.effectsState.collectAsStateWithLifecycle()
             val connection = remember(context) { ConnectionStore.get(context) }
             val aiRevision by remember(connection) { connection.aiToolAvailability() }

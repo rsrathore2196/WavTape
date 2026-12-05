@@ -1,6 +1,5 @@
 package com.example.ui.screens.settings
 
-import androidx.compose.ui.graphics.SolidColor
 import com.example.ui.theme.AccentRadioButton
 import com.example.ui.theme.accentBrush
 import com.example.ui.theme.popupOutline
@@ -141,8 +140,8 @@ internal fun NetworkStreamingQualitySection() {
                         val checked = ceiling == selected
                         val shape = RoundedCornerShape(18.dp)
                         Row(Modifier.fillMaxWidth().clip(shape)
-                            .background(if (checked) colors.accentBrush(alpha = 0.14f) else SolidColor(colors.cardBackground))
-                            .border(1.dp, if (checked) colors.accentBrush(alpha = 0.7f) else SolidColor(colors.cardBorder), shape)
+                            .then(if (checked) Modifier.background(colors.accentBrush(alpha = 0.14f))
+                                .border(1.dp, colors.accentBrush(alpha = 0.7f), shape) else Modifier)
                             .selectable(selected = checked, role = Role.RadioButton, onClick = {
                                 if (wifi) monitor.setWifiCeiling(ceiling) else monitor.setCellularCeiling(ceiling)
                                 editingWifi = null
@@ -186,7 +185,7 @@ internal fun PlaybackModeSetting() {
                     val checked = selected == mode
                     val shape = RoundedCornerShape(16.dp)
                     Row(Modifier.fillMaxWidth().clip(shape)
-                        .background(if (checked) colors.accentBrush(alpha = 0.12f) else SolidColor(colors.cardBackground))
+                        .then(if (checked) Modifier.background(colors.accentBrush(alpha = 0.12f)) else Modifier)
                         .selectable(selected = checked, role = Role.RadioButton, onClick = {
                             AudioQualityPreferences.setPlaybackMode(context, mode)
                             open = false

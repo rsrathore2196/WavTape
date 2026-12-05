@@ -154,6 +154,7 @@ class FontStyleSettingsTest {
 
         composeRule.onNodeWithTag("appearance_font_style_button").performClick()
         composeRule.onNodeWithTag("font_style_picker_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("font_style_preview_card").assertDoesNotExist()
         composeRule.onNodeWithTag("font_option_system").assertIsDisplayed()
         composeRule.onNodeWithTag("font_style_options_list")
             .performScrollToNode(hasTestTag("font_option_outfit"))

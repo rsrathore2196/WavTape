@@ -191,48 +191,6 @@ fun FontStylePickerDialog(
 
                 Spacer(modifier = Modifier.height(10.dp))
 
-                // Compact Live Preview Strip
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = previewSurface,
-                    border = BorderStroke(1.dp, appColors.accentBrush(alpha = if (appColors.isDark) 0.28f else 0.20f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
-                        .testTag("font_style_preview_card")
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        Text(
-                            text = "WavTape • Lossless Sound",
-                            fontFamily = selectedFont.fontFamily,
-                            fontSize = 14.5.sp,
-                            lineHeight = (19f * selectedFont.lineHeightScale).sp,
-                            fontWeight = FontWeight.Bold,
-                            color = appColors.textPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            style = androidx.compose.ui.text.TextStyle(lineHeightStyle = centeredLineStyle)
-                        )
-                        Text(
-                            text = "Aa Bb Cc • Smooth Hi-Fi playback 0123",
-                            fontFamily = selectedFont.fontFamily,
-                            fontSize = 11.5.sp,
-                            lineHeight = (15.5f * selectedFont.lineHeightScale).sp,
-                            fontWeight = FontWeight.Normal,
-                            color = appColors.textSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            style = androidx.compose.ui.text.TextStyle(lineHeightStyle = centeredLineStyle)
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
                 HorizontalDivider(
                     color = appColors.dividerColor,
                     thickness = 0.75.dp,

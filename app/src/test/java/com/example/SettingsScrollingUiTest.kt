@@ -109,6 +109,29 @@ class SettingsScrollingUiTest {
         compose.onNodeWithTag("settings_page_ABOUT").assertIsDisplayed()
     }
 
+    @Test fun sourcesSlidesBothWaysAndReturnsToTheSameSettingsScrollPosition() {
+        showSettings()
+        compose.onNodeWithTag("settings_cat_others").performScrollTo().performClick()
+        val other = compose.onNode(hasScrollAction() and hasAnyAncestor(hasTestTag("settings_page_OTHER_SETTINGS")))
+        val openSources = compose.onNodeWithTag("row_streaming_addons").performScrollTo()
+        val originalScroll = other.scrollOffset()
+        val sources = compose.onNodeWithTag("streaming_sources_page")
+        compose.mainClock.autoAdvance = false
+        openSources.performClick()
+        compose.mainClock.advanceTimeBy(100)
+        val entering = sources.getUnclippedBoundsInRoot().left
+        compose.mainClock.advanceTimeBy(400)
+        val settled = sources.assertIsDisplayed().getUnclippedBoundsInRoot().left
+        assertTrue("Sources should slide in from the right", entering > settled)
+
+        androidx.test.espresso.Espresso.pressBack()
+        compose.mainClock.advanceTimeBy(100)
+        assertTrue("The outgoing page stays mounted for its slide", sources.getUnclippedBoundsInRoot().left > settled)
+        compose.mainClock.advanceTimeBy(400)
+        sources.assertDoesNotExist()
+        assertEquals(originalScroll, other.scrollOffset(), .5f)
+    }
+
     @Test fun subSettingsHeaderTitleAndDescriptionAreScaledUpByTwentyFivePercent() {
         showSettings()
         compose.onNodeWithTag("settings_cat_about").performScrollTo().performClick()

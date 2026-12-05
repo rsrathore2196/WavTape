@@ -15,6 +15,7 @@ import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.updateTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -65,6 +66,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -80,10 +82,13 @@ import com.example.data.local.UserProfile
 import com.example.data.model.CountryData
 import com.example.playback.AudioEffectsState
 import com.example.playback.PlayerUiState
+import com.example.ui.components.SettingsDetailOverlay
+import com.example.ui.components.coversSettingsDetail
 import com.example.ui.screens.settings.AboutPage
 import com.example.ui.screens.settings.BackupRestorePage
 import com.example.ui.screens.settings.MusicPlaybackPage
 import com.example.ui.screens.settings.OtherSettingsPage
+import com.example.ui.screens.settings.SourcesScreen
 import com.example.ui.screens.settings.ProfileDetailPage
 import com.example.ui.screens.settings.ProfileRecommendationsPage
 import com.example.ui.screens.settings.SettingsCategory
@@ -128,6 +133,8 @@ internal fun SettingsScreen(
     var subPageTitle by remember { mutableStateOf<String?>(null) }
     var subPageSubtitle by remember { mutableStateOf<String?>(null) }
     var subPageBackAction by remember { mutableStateOf<(() -> Boolean)?>(null) }
+    var showSourcesScreen by remember { mutableStateOf(false) }
+    val sourcesTransition = updateTransition(showSourcesScreen, label = "streaming_sources_navigation")
     val themeColors = LocalAppColors.current
     val settingsColors = remember(themeColors) { LiquidGlass.settingsColors(themeColors) }
     val accentColor = settingsColors.primaryAccent
@@ -135,6 +142,11 @@ internal fun SettingsScreen(
         ?: settingsColors.glassPalette
     val pageSurface = if (pageGlow != null) Color.Transparent else settingsColors.scaffoldBackground
     val pageState = rememberSaveableStateHolder()
+    val pageFrame = Modifier.fillMaxSize()
+        .background(settingsColors.scaffoldBackground)
+        .then(pageGlow?.let { Modifier.presetGlassGlow(settingsColors.isDark, it) } ?: Modifier)
+        .landscapeContentBounds(LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE, maxWidthDp = null)
+        .statusBarsPadding()
 
     var showEditProfileSheet by remember { mutableStateOf(false) }
 
@@ -169,7 +181,9 @@ internal fun SettingsScreen(
 
     // Handle back button when in a category subpage or nested subpage, or return to Home
     BackHandler(enabled = true) {
-        if (isViewingProfileDetail) {
+        if (showSourcesScreen) {
+            showSourcesScreen = false
+        } else if (isViewingProfileDetail) {
             isViewingProfileDetail = false
         } else if (selectedCategory != null) {
             if (subPageBackAction?.invoke() != true) {
@@ -180,24 +194,14 @@ internal fun SettingsScreen(
         }
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(settingsColors.scaffoldBackground)
-            .then(pageGlow?.let { Modifier.presetGlassGlow(settingsColors.isDark, it) } ?: Modifier)
-            .landscapeContentBounds(LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE, maxWidthDp = null)
-            .statusBarsPadding()
-            .testTag("settings_screen")
-    ) {
-        // Top Navigation Bar
-        if (subPageSubtitle != "SOURCES_FULLSCREEN") {
-            SettingsTopBar(
-                selectedCategory = if (isViewingProfileDetail) null else selectedCategory,
-                subPageTitle = if (isViewingProfileDetail) "Profile" else subPageTitle,
-                subPageSubtitle = if (isViewingProfileDetail) "Account attributes & languages" else subPageSubtitle,
-                isDarkMode = isDarkMode
-            )
-        }
+    Box(modifier.fillMaxSize().testTag("settings_screen")) {
+    Column(pageFrame.then(if (sourcesTransition.coversSettingsDetail) Modifier.clearAndSetSemantics { } else Modifier)) {
+        SettingsTopBar(
+            selectedCategory = if (isViewingProfileDetail) null else selectedCategory,
+            subPageTitle = if (isViewingProfileDetail) "Profile" else subPageTitle,
+            subPageSubtitle = if (isViewingProfileDetail) "Account attributes & languages" else subPageSubtitle,
+            isDarkMode = isDarkMode
+        )
 
         if (isViewingProfileDetail) {
             pageState.SaveableStateProvider("profile") {
@@ -291,11 +295,7 @@ internal fun SettingsScreen(
                                 SettingsCategory.OTHER_SETTINGS -> {
                                     OtherSettingsPage(
                                         isDarkMode = isDarkMode,
-                                        onNestedPageChanged = { title, subtitle, back ->
-                                            if (selectedCategory == SettingsCategory.OTHER_SETTINGS) {
-                                                subPageTitle = title; subPageSubtitle = subtitle; subPageBackAction = back
-                                            }
-                                        }
+                                        onOpenSourcesScreen = { showSourcesScreen = true }
                                     )
                                 }
                                 SettingsCategory.BACKUP_RESTORE -> {
@@ -314,6 +314,10 @@ internal fun SettingsScreen(
                 }
             }
         }
+    }
+    SettingsDetailOverlay(sourcesTransition) {
+        SourcesScreen(onNavigateBack = { showSourcesScreen = false }, modifier = pageFrame)
+    }
     }
 }
 }

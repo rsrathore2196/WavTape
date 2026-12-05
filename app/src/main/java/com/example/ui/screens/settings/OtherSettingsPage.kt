@@ -122,33 +122,10 @@ import com.example.ui.theme.bouncyClickable
 fun OtherSettingsPage(
     isDarkMode: Boolean,
     modifier: Modifier = Modifier,
-    onNestedPageChanged: (String?, String?, (() -> Boolean)?) -> Unit = { _, _, _ -> }
+    onOpenSourcesScreen: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
-
-    var showSourcesScreen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
-    val currentNavigationCallback by androidx.compose.runtime.rememberUpdatedState(onNestedPageChanged)
-
-    androidx.compose.runtime.LaunchedEffect(showSourcesScreen) {
-        if (showSourcesScreen) {
-            currentNavigationCallback("Sources", "SOURCES_FULLSCREEN") {
-                showSourcesScreen = false
-                true
-            }
-        } else {
-            currentNavigationCallback(null, null, null)
-        }
-    }
-
-    androidx.compose.runtime.DisposableEffect(Unit) {
-        onDispose { currentNavigationCallback(null, null, null) }
-    }
-
-    if (showSourcesScreen) {
-        SourcesScreen(onNavigateBack = { showSourcesScreen = false })
-        return
-    }
 
     val appColors = LocalAppColors.current
     val cardBg = appColors.cardBackground
@@ -250,7 +227,7 @@ fun OtherSettingsPage(
     ) {
         AppLanguageSetting()
         Spacer(Modifier.height(16.dp))
-        PlaybackIntegrationsSection(onOpenSourcesScreen = { showSourcesScreen = true })
+        PlaybackIntegrationsSection(onOpenSourcesScreen = onOpenSourcesScreen)
         Spacer(Modifier.height(16.dp))
 
         // High Performance enables sustained refresh-rate request and

@@ -48,7 +48,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -163,7 +162,7 @@ internal fun AppLanguageSetting() {
 private fun LanguageRow(tag: String, label: String, subtitle: String?, selected: Boolean, onSelect: (String) -> Unit) {
     val colors = LocalAppColors.current
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-        .background(if (selected) colors.accentBrush(alpha = .14f) else SolidColor(colors.cardBackgroundElevated))
+        .then(if (selected) Modifier.background(colors.accentBrush(alpha = .14f)) else Modifier)
         .selectable(selected = selected, role = Role.RadioButton, onClick = { onSelect(tag) })
         .padding(14.dp).testTag("app_language_${tag.ifEmpty { "system" }}"),
         verticalAlignment = Alignment.CenterVertically) {

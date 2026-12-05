@@ -1,6 +1,5 @@
 package com.example.ui.screens.settings
 
-import androidx.compose.ui.graphics.SolidColor
 import com.example.ui.theme.AccentRadioButton
 import com.example.ui.theme.accentBrush
 import com.example.ui.theme.popupOutline
@@ -432,7 +431,7 @@ private fun DsdOutputModeSetting(selected: DsdOutputMode, onSelect: (DsdOutputMo
                     val checked = mode == selected
                     Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
-                            .background(if (checked) colors.accentBrush(alpha = 0.12f) else SolidColor(colors.cardBackground))
+                            .then(if (checked) Modifier.background(colors.accentBrush(alpha = 0.12f)) else Modifier)
                             .selectable(selected = checked, role = Role.RadioButton, onClick = {
                                 onSelect(mode)
                                 open = false

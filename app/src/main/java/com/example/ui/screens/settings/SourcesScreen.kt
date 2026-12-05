@@ -3,6 +3,7 @@ package com.example.ui.screens.settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
@@ -43,9 +44,11 @@ import com.example.data.remote.StreamingAddons
 import com.example.playback.AudioQualityCeiling
 import com.example.playback.NetworkQualityMonitor
 import com.example.ui.theme.accentTextStyle
+import com.example.ui.theme.accentContentMask
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.liquidGlassCard
 import com.example.ui.theme.liquidGlassSwitchColors
+import com.example.ui.theme.popupOutline
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -56,7 +59,8 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SourcesScreen(
-    onNavigateBack: () -> Unit
+    onNavigateBack: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     BackHandler { onNavigateBack() }
 
@@ -68,11 +72,12 @@ fun SourcesScreen(
     val activeQuality by networkMonitor.activeQualityCeiling.collectAsStateWithLifecycle()
 
     val sourcesFlow = remember(context) { PlaybackSourcesPreferences.observeSources(context) }
-    val sources by sourcesFlow.collectAsStateWithLifecycle(initialValue = PlaybackSourcesPreferences.getSources(context))
+    val loadedSources by sourcesFlow.collectAsStateWithLifecycle(initialValue = null)
+    val sources = loadedSources.orEmpty()
 
 
     val storageUnavailable by PlaybackSourcesPreferences.addonStorageUnavailable.collectAsStateWithLifecycle()
-    val canAddAddon = sources.count { it.iconType == PlaybackSourcesPreferences.ID_ADDON } < 16
+    val canAddAddon = loadedSources != null && sources.count { it.iconType == PlaybackSourcesPreferences.ID_ADDON } < 16
     var showAddAddonDialog by remember { mutableStateOf(false) }
     var editingAddon by remember { mutableStateOf<PlaybackSourcesPreferences.SourceItem?>(null) }
     val addonIds = sources.filter { it.isReorderable }.map { it.id }
@@ -94,6 +99,7 @@ fun SourcesScreen(
     }
 
     Scaffold(
+        modifier = modifier,
         topBar = {
             TopAppBar(
                 title = {},
@@ -106,7 +112,8 @@ fun SourcesScreen(
                         Icon(
                             imageVector = Icons.Default.Add,
                             contentDescription = "Add Addon",
-                            tint = colors.textPrimary
+                            modifier = Modifier.accentContentMask(),
+                            tint = Color.White
                         )
                     }
                 },
@@ -115,7 +122,7 @@ fun SourcesScreen(
                 )
             )
         },
-        containerColor = colors.scaffoldBackground
+        containerColor = Color.Transparent
     ) { paddingValues ->
         Column(
             modifier = Modifier
@@ -159,17 +166,16 @@ fun SourcesScreen(
                     Icon(
                         imageVector = if (ceiling == AudioQualityCeiling.MAX) Icons.Default.GraphicEq else Icons.Default.Cloud,
                         contentDescription = null,
-                        tint = if (ceiling == AudioQualityCeiling.MAX) colors.primaryAccent else colors.textMuted,
-                        modifier = Modifier.size(16.dp)
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp).accentContentMask()
                     )
                     Spacer(modifier = Modifier.width(10.dp))
                     Text(
                         text = qualitySummary,
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            color = if (ceiling == AudioQualityCeiling.MAX) colors.primaryAccent else colors.textMuted,
+                        style = accentTextStyle(style = MaterialTheme.typography.bodySmall.copy(
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 12.sp
-                        )
+                        ))
                     )
                 }
             }
@@ -291,7 +297,7 @@ fun SourcesScreen(
                             .padding(horizontal = 16.dp, vertical = 18.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        SettingsOptionIcon(Icons.Default.Add, contentDescription = "Add Addon")
+                        SettingsOptionIcon(Icons.Default.Add, contentDescription = "Add Addon", useAccentGradient = true)
 
                         Spacer(modifier = Modifier.width(16.dp))
 
@@ -385,9 +391,9 @@ private fun SourceItemRow(
 
         SettingsOptionIcon(
             getSourceIcon(item.iconType),
-            modifier = Modifier.clickable(enabled = item.iconType == "addon", onClick = onConfigure),
-            tint = if (isAllowed) appColors.primaryAccent else appColors.textMuted,
-            contentDescription = item.name
+            modifier = Modifier.alpha(contentAlpha).clickable(enabled = item.iconType == "addon", onClick = onConfigure),
+            contentDescription = item.name,
+            useAccentGradient = true
         )
 
         Spacer(modifier = Modifier.width(14.dp))
@@ -507,9 +513,11 @@ private fun AddAddonDialog(
     }
     val scope = rememberCoroutineScope()
     val colors = LocalAppColors.current
+    val dialogShape = RoundedCornerShape(22.dp)
 
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
+        modifier = Modifier.border(colors.popupOutline(), dialogShape),
         tonalElevation = 0.dp,
         title = {
             Text(
@@ -597,7 +605,7 @@ private fun AddAddonDialog(
                 }
             }
         },
-        shape = RoundedCornerShape(22.dp),
+        shape = dialogShape,
         containerColor = colors.scaffoldBackground
     )
 }
