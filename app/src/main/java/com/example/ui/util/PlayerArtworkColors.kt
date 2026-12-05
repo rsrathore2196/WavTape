@@ -265,9 +265,9 @@ private fun edgeColor(pixels: IntArray, w: Int, h: Int, bottom: Boolean, fallbac
 }
 
 /** Derives readable theme tones while retaining the hue of the selected cover swatch. */
-internal fun adaptAlbumArtAccentForTheme(scrubberColor: Color, isDark: Boolean): Pair<Color, Color> {
-    val maxC = maxOf(scrubberColor.red, scrubberColor.green, scrubberColor.blue)
-    val minC = minOf(scrubberColor.red, scrubberColor.green, scrubberColor.blue)
+internal fun adaptAlbumArtAccentForTheme(artworkColor: Color, isDark: Boolean): Pair<Color, Color> {
+    val maxC = maxOf(artworkColor.red, artworkColor.green, artworkColor.blue)
+    val minC = minOf(artworkColor.red, artworkColor.green, artworkColor.blue)
     val delta = maxC - minC
     if (delta < 1e-3f) {
         return if (isDark) {
@@ -276,20 +276,17 @@ internal fun adaptAlbumArtAccentForTheme(scrubberColor: Color, isDark: Boolean):
             Color(0xFF474747) to Color(0xFF646464)
         }
     }
-    if (isDark) {
-        val brighter = androidx.compose.ui.graphics.lerp(scrubberColor, Color.White, 0.46f)
-        return scrubberColor to brighter
-    }
     val l = (maxC + minC) * 0.5f
     val h = when (maxC) {
-        scrubberColor.red -> ((scrubberColor.green - scrubberColor.blue) / delta + if (scrubberColor.green < scrubberColor.blue) 6f else 0f) * 60f
-        scrubberColor.green -> ((scrubberColor.blue - scrubberColor.red) / delta + 2f) * 60f
-        else -> ((scrubberColor.red - scrubberColor.green) / delta + 4f) * 60f
+        artworkColor.red -> ((artworkColor.green - artworkColor.blue) / delta + if (artworkColor.green < artworkColor.blue) 6f else 0f) * 60f
+        artworkColor.green -> ((artworkColor.blue - artworkColor.red) / delta + 2f) * 60f
+        else -> ((artworkColor.red - artworkColor.green) / delta + 4f) * 60f
     }
     val s = delta / (1f - kotlin.math.abs(2f * l - 1f)).coerceAtLeast(1e-4f)
-    val lightPrimary = hslToColor(h, s.coerceIn(0.36f, 0.66f), l.coerceIn(0.40f, 0.46f))
-    val lightSecondary = androidx.compose.ui.graphics.lerp(lightPrimary, Color.White, 0.32f)
-    return lightPrimary to lightSecondary
+    val primary = if (isDark) hslToColor(h, s * 0.75f, l)
+        else hslToColor(h, s.coerceAtMost(0.66f), l.coerceIn(0.40f, 0.46f))
+    val secondary = androidx.compose.ui.graphics.lerp(primary, Color.White, if (isDark) 0.46f else 0.32f)
+    return primary to secondary
 }
 
 private fun hslToColor(hue: Float, saturation: Float, lightness: Float): Color {

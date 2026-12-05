@@ -32,7 +32,7 @@ class ArtworkPaletteCacheTest {
         val file = File(context.filesDir, "track_palettes_v2.json")
         val restored = Color(0xff2350c0)
         val fresh = Color(0xffd98f28)
-        val savedAccents = ArtworkAccents(fresh, restored, fresh)
+        val savedAccents = ArtworkAccents(restored, fresh)
         val unversionedAccents = listOf(fresh.toArgb(), restored.toArgb(), fresh.toArgb())
         file.writeText(JSONObject()
             .put("previous-cover", JSONArray(List(6) { restored.toArgb() }))
@@ -56,7 +56,7 @@ class ArtworkPaletteCacheTest {
             while (runCatching {
                     val stored = JSONObject(file.readText())
                     stored.getJSONArray("new-cover").getInt(0) != fresh.toArgb() ||
-                        stored.getJSONArray("previous-cover").getJSONArray(5).getInt(3) != 1
+                        stored.getJSONArray("previous-cover").getJSONArray(5).getInt(2) != 2
                 }.getOrDefault(true)) delay(10)
         }
         assertEquals(restored.toArgb(), JSONObject(file.readText()).getJSONArray("previous-cover").getInt(0))

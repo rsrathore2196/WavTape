@@ -72,6 +72,7 @@ import com.example.ui.components.rememberCollectionDownloadAction
 import com.example.ui.util.CollectionPageMetadata
 import com.example.ui.theme.accentTextStyle
 import com.example.ui.theme.accentContentMask
+import com.example.ui.theme.rememberAccentLabel
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.accentBrush
 import com.example.ui.theme.liquidGlassButton
@@ -388,7 +389,8 @@ private fun ArtistProfileHeader(artist: CatalogArtist) {
         else (configuration.screenHeightDp * .54f).dp.coerceIn(320.dp, 520.dp)
     Box(Modifier.fillMaxWidth().height(height).testTag("artist_profile_header")) {
         ArtistPortrait(artist, Modifier.matchParentSize().playerArtworkEdgeBlend(true), targetSize = 1200,
-            backgroundColor = colors.scaffoldBackground)
+            backgroundColor = colors.scaffoldBackground,
+            placeholderGradient = rememberAccentLabel(colors.scaffoldBackground))
         Column(Modifier.align(Alignment.BottomStart).landscapeSafeHorizontalPadding(landscape).padding(horizontal = 24.dp, vertical = 12.dp)) {
             Text("ARTIST", color = colors.textMuted, style = MaterialTheme.typography.labelMedium)
             Text(localizedCatalogText(artist.name), color = colors.textPrimary, style = MaterialTheme.typography.headlineLarge,
@@ -977,7 +979,8 @@ private fun LandscapeArtistDetailLayout(
                             .matchParentSize()
                             .playerArtworkEdgeBlend(true),
                         targetSize = 1200,
-                        backgroundColor = colors.scaffoldBackground
+                        backgroundColor = colors.scaffoldBackground,
+                        placeholderGradient = rememberAccentLabel(colors.scaffoldBackground)
                     )
                     // Scrim so artist name and action cluster remain crisp over bright imagery
                     Box(

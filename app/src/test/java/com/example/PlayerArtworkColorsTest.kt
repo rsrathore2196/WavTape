@@ -13,6 +13,8 @@ import coil.request.ImageRequest
 import coil.size.Size
 import com.example.data.model.MusicTrack
 import com.example.performance.AppDispatchers
+import com.example.ui.theme.DarkAppColors
+import com.example.ui.theme.applyAlbumArtAccent
 import com.example.ui.util.*
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
@@ -41,12 +43,12 @@ class PlayerArtworkColorsTest {
         }
     }
 
-    @Test fun seekColorFollowsTheVibrantSubjectAcrossBackdropProfiles() = sample(0xff101010.toInt()) { bitmap ->
+    @Test fun sharedAccentFollowsTheVibrantSubjectAcrossBackdropProfiles() = sample(0xff101010.toInt()) { bitmap ->
         for (y in 30 until 90) for (x in 30 until 90) bitmap.setPixel(x, y, 0xff00b8e0.toInt())
         val full = extractPlayerArtworkColors(bitmap, dark = true)!!
         val simple = extractPlayerArtworkColors(bitmap, dark = true, includeBackdrop = false)!!
         assertEquals(full.artworkAccents, simple.artworkAccents)
-        assertEquals(Color(0xff00b8e0), full.artworkAccents!!.progress)
+        assertEquals(Color(0xff00b8e0), full.artworkAccents!!.primary)
         assertTrue(full.dominantColor.luminance() < 0.05f)
     }
 
@@ -56,6 +58,11 @@ class PlayerArtworkColorsTest {
         val accents = extractArtworkAccents(bitmap)!!
         assertEquals(Color(0xff2850b8), accents.primary)
         assertEquals(Color(0xffd86818), accents.secondary)
+        val theme = applyAlbumArtAccent(DarkAppColors, accents.primary, accents.secondary)
+        for ((cover, surface) in listOf(accents.primary to theme.primaryAccent, accents.secondary!! to theme.secondaryAccent)) {
+            assertEquals(hsl(cover)[0], hsl(surface)[0], 1f)
+            assertTrue(hsl(surface)[1] < hsl(cover)[1])
+        }
     }
 
     @Test fun mostlyNeutralCoverKeepsTheThemeMonochromeDespiteColoredLogo() = sample(0xff909090.toInt()) { bitmap ->

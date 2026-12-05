@@ -300,7 +300,7 @@ private fun ThemesAppUiOverview(
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = "Applies the playing album art color with a brighter gradient tone across buttons, pills, switches, and icons",
+                        text = "Uses a soft gradient from the playing album art across buttons, pills, switches, and icons",
                         fontSize = 11.5.sp,
                         color = appColors.textMuted
                     )
@@ -349,13 +349,15 @@ private fun ThemesAppUiOverview(
                     .padding(horizontal = 16.dp, vertical = 14.dp)
                     .testTag("appearance_font_style_button")
             ) {
-                SettingsIconFrame(fillBrush = appColors.accentBrush(iconOnly = true)) {
+                val usePresetIcon = appColors.activePresetGradient != null
+                SettingsIconFrame(fillBrush = if (usePresetIcon) appColors.accentBrush(iconOnly = true) else null) {
                     Text(
                         text = "Aa",
                         fontFamily = appFontStyle.fontFamily,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
-                        color = appColors.onAccentIconGradient,
+                        color = if (usePresetIcon) appColors.onAccentIconGradient
+                        else LiquidGlass.lightContentColor(appColors, appColors.primaryAccent),
                         maxLines = 1
                     )
                 }

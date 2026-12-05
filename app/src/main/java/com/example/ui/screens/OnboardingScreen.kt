@@ -12,6 +12,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -61,6 +63,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -93,6 +96,7 @@ import androidx.compose.ui.zIndex
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
@@ -108,6 +112,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
@@ -123,6 +128,10 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.AppThemeColors
 import com.example.ui.theme.LiquidGlass
+import com.example.ui.theme.accentBrush
+import com.example.ui.theme.accentContentMask
+import com.example.ui.theme.accentTextStyle
+import com.example.ui.theme.onAccentGradient
 import com.example.ui.theme.liquidGlass
 import com.example.ui.theme.resolveColorScheme
 import com.example.ui.theme.TextMuted
@@ -391,20 +400,7 @@ private fun OnboardingContent(
                                     verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(32.dp)
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(primaryAccent.copy(alpha = 0.14f)),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Person,
-                                            contentDescription = null,
-                                            tint = primaryAccent,
-                                            modifier = Modifier.size(17.dp)
-                                        )
-                                    }
+                                    OnboardingAccentIcon(Icons.Default.Person, 32.dp, 17.dp, 10.dp)
                                     Spacer(modifier = Modifier.width(10.dp))
                                     Column {
                                         Text(
@@ -494,20 +490,7 @@ private fun OnboardingContent(
                                     verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier.weight(1f, fill = false)
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(32.dp)
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(primaryAccent.copy(alpha = 0.14f)),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Public,
-                                            contentDescription = null,
-                                            tint = primaryAccent,
-                                            modifier = Modifier.size(17.dp)
-                                        )
-                                    }
+                                    OnboardingAccentIcon(Icons.Default.Public, 32.dp, 17.dp, 10.dp)
                                     Spacer(modifier = Modifier.width(10.dp))
                                     Column {
                                         Text(
@@ -529,8 +512,8 @@ private fun OnboardingContent(
                                 // Sleek Interactive Country Pill
                                 Surface(
                                     shape = RoundedCornerShape(12.dp),
-                                    color = primaryAccent.copy(alpha = if (isDark) 0.12f else 0.09f),
-                                    border = BorderStroke(1.dp, primaryAccent.copy(alpha = if (isDark) 0.35f else 0.28f)),
+                                    color = Color.Transparent,
+                                    border = BorderStroke(1.dp, appColors.accentBrush(alpha = if (isDark) 0.35f else 0.28f)),
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(12.dp))
                                         .clickable {
@@ -541,7 +524,8 @@ private fun OnboardingContent(
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                        modifier = Modifier.background(appColors.accentBrush(alpha = if (isDark) 0.12f else 0.09f))
+                                            .padding(horizontal = 12.dp, vertical = 8.dp)
                                     ) {
                                         Text(text = selectedCountry.flag, fontSize = 17.sp)
                                         Spacer(modifier = Modifier.width(6.dp))
@@ -558,8 +542,8 @@ private fun OnboardingContent(
                                         Icon(
                                             imageVector = Icons.AutoMirrored.Filled.ArrowForwardIos,
                                             contentDescription = "Change country",
-                                            tint = primaryAccent,
-                                            modifier = Modifier.size(11.dp)
+                                            tint = Color.White,
+                                            modifier = Modifier.size(11.dp).accentContentMask(detailsCardColor)
                                         )
                                     }
                                 }
@@ -595,20 +579,7 @@ private fun OnboardingContent(
                                         verticalAlignment = Alignment.CenterVertically,
                                         modifier = Modifier.weight(1f, fill = false)
                                     ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(32.dp)
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .background(primaryAccent.copy(alpha = 0.14f)),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Language,
-                                                contentDescription = null,
-                                                tint = primaryAccent,
-                                                modifier = Modifier.size(17.dp)
-                                            )
-                                        }
+                                        OnboardingAccentIcon(Icons.Default.Language, 32.dp, 17.dp, 10.dp)
                                         Spacer(modifier = Modifier.width(10.dp))
                                         Column {
                                             Text(
@@ -627,15 +598,16 @@ private fun OnboardingContent(
 
                                     Surface(
                                         shape = RoundedCornerShape(10.dp),
-                                        color = primaryAccent.copy(alpha = if (isDark) 0.14f else 0.10f),
-                                        border = BorderStroke(1.dp, primaryAccent.copy(alpha = if (isDark) 0.35f else 0.25f))
+                                        color = Color.Transparent,
+                                        border = BorderStroke(1.dp, appColors.accentBrush(alpha = if (isDark) 0.35f else 0.25f))
                                     ) {
                                         Text(
                                             text = "${selectedLanguages.size} chosen",
                                             fontSize = 11.5.sp,
                                             fontWeight = FontWeight.Bold,
-                                            color = primaryAccent,
-                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                            style = accentTextStyle(detailsCardColor),
+                                            modifier = Modifier.background(appColors.accentBrush(alpha = if (isDark) 0.14f else 0.10f))
+                                                .padding(horizontal = 9.dp, vertical = 4.dp)
                                         )
                                     }
                                 }
@@ -652,15 +624,9 @@ private fun OnboardingContent(
                                         val isSelected = selectedLanguages.contains(langName)
                                         Surface(
                                             shape = RoundedCornerShape(12.dp),
-                                            color = if (isSelected) {
-                                                primaryAccent
-                                            } else {
-                                                detailsInputColor
-                                            },
-                                            border = BorderStroke(
-                                                1.dp,
-                                                if (isSelected) primaryAccent else detailsOutline
-                                            ),
+                                            color = if (isSelected) Color.Transparent else detailsInputColor,
+                                            border = if (isSelected) BorderStroke(1.dp, appColors.accentBrush())
+                                            else BorderStroke(1.dp, detailsOutline),
                                             shadowElevation = if (isSelected && isDark) 3.dp else 0.dp,
                                             modifier = Modifier
                                                 .clip(RoundedCornerShape(12.dp))
@@ -676,13 +642,15 @@ private fun OnboardingContent(
                                         ) {
                                             Row(
                                                 verticalAlignment = Alignment.CenterVertically,
-                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                                modifier = Modifier
+                                                    .then(if (isSelected) Modifier.background(appColors.accentBrush()) else Modifier)
+                                                    .padding(horizontal = 12.dp, vertical = 7.dp)
                                             ) {
                                                 if (isSelected) {
                                                     Icon(
                                                         imageVector = Icons.Default.Check,
                                                         contentDescription = null,
-                                                        tint = appColors.onPrimaryAccent,
+                                                        tint = appColors.onAccentGradient,
                                                         modifier = Modifier.size(13.dp)
                                                     )
                                                     Spacer(modifier = Modifier.width(5.dp))
@@ -691,7 +659,7 @@ private fun OnboardingContent(
                                                     text = langName,
                                                     fontSize = 12.5.sp,
                                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
-                                                    color = if (isSelected) appColors.onPrimaryAccent else appColors.textSecondary
+                                                    color = if (isSelected) appColors.onAccentGradient else appColors.textSecondary
                                                 )
                                             }
                                         }
@@ -700,8 +668,8 @@ private fun OnboardingContent(
                                     // "+ More" Button with modern aesthetic styling
                                     Surface(
                                         shape = RoundedCornerShape(12.dp),
-                                        color = primaryAccent.copy(alpha = if (isDark) 0.10f else 0.08f),
-                                        border = BorderStroke(1.dp, primaryAccent.copy(alpha = 0.35f)),
+                                        color = Color.Transparent,
+                                        border = BorderStroke(1.dp, appColors.accentBrush(alpha = 0.35f)),
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(12.dp))
                                             .clickable {
@@ -711,20 +679,21 @@ private fun OnboardingContent(
                                     ) {
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                            modifier = Modifier.background(appColors.accentBrush(alpha = if (isDark) 0.10f else 0.08f))
+                                                .padding(horizontal = 12.dp, vertical = 7.dp)
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Default.Add,
                                                 contentDescription = "More languages",
-                                                tint = primaryAccent,
-                                                modifier = Modifier.size(14.dp)
+                                                tint = Color.White,
+                                                modifier = Modifier.size(14.dp).accentContentMask(detailsCardColor)
                                             )
                                             Spacer(modifier = Modifier.width(4.dp))
                                             Text(
                                                 text = "More",
                                                 fontSize = 12.5.sp,
                                                 fontWeight = FontWeight.Bold,
-                                                color = primaryAccent
+                                                style = accentTextStyle(detailsCardColor)
                                             )
                                         }
                                     }
@@ -823,6 +792,7 @@ private fun OnboardingContent(
     if (isCountryPickerOpen) {
         CountryPickerBottomSheet(
             currentCountry = selectedCountry,
+            useOnboardingAccents = true,
             onSelect = {
                 selectedCountry = it
                 isCountryPickerOpen = false
@@ -1073,12 +1043,11 @@ fun OnboardingStartupPage(
 
 @Composable
 private fun StartupFeaturePill(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     title: String,
     description: String
 ) {
     val appColors = LocalAppColors.current
-    val isDark = appColors.isDark
 
     Surface(
         shape = RoundedCornerShape(20.dp),
@@ -1090,20 +1059,7 @@ private fun StartupFeaturePill(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(appColors.primaryAccent.copy(alpha = 0.14f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = appColors.primaryAccent,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
+            OnboardingAccentIcon(icon, 40.dp, 20.dp, 12.dp)
             Spacer(modifier = Modifier.width(12.dp))
             Column {
                 Text(
@@ -1123,12 +1079,26 @@ private fun StartupFeaturePill(
     }
 }
 
+@Composable
+private fun OnboardingAccentIcon(icon: ImageVector, size: Dp, glyphSize: Dp, corner: Dp) {
+    val colors = LocalAppColors.current
+    Box(
+        modifier = Modifier.size(size).clip(RoundedCornerShape(corner))
+            .background(colors.accentBrush(alpha = 0.14f)),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(icon, contentDescription = null, tint = Color.White,
+            modifier = Modifier.size(glyphSize).accentContentMask(colors.cardBackground))
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CountryPickerBottomSheet(
     currentCountry: CountryItem,
     onSelect: (CountryItem) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    useOnboardingAccents: Boolean = false
 ) {
     val context = LocalContext.current
     val appColors = LocalAppColors.current
@@ -1147,8 +1117,11 @@ fun CountryPickerBottomSheet(
         }
     }
 
-    val bg = if (appColors.settingsSurface) appColors.scaffoldBackground else appColors.bottomSheetBackground
-    val cardBorder = appColors.cardBorder
+    val bg = when {
+        useOnboardingAccents -> appColors.cardBackground
+        appColors.settingsSurface -> appColors.scaffoldBackground
+        else -> appColors.bottomSheetBackground
+    }
     val textPrimary = appColors.textPrimary
     val textMuted = appColors.textMuted
     val primaryAccent = appColors.primaryAccent
@@ -1157,7 +1130,8 @@ fun CountryPickerBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = bg,
-        dragHandle = null
+        dragHandle = null,
+        modifier = if (useOnboardingAccents) Modifier.testTag("onboarding_country_sheet") else Modifier
     ) {
         Column(
             modifier = Modifier
@@ -1194,37 +1168,12 @@ fun CountryPickerBottomSheet(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Search Bar
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                placeholder = { Text("Search country...", color = textMuted.copy(alpha = 0.6f), fontSize = 13.5.sp) },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Default.Search,
-                        contentDescription = null,
-                        tint = primaryAccent,
-                        modifier = Modifier.size(18.dp)
-                    )
-                },
-                trailingIcon = {
-                    if (searchQuery.isNotBlank()) {
-                        IconButton(onClick = { searchQuery = "" }) {
-                            Icon(imageVector = Icons.Default.Clear, contentDescription = null, tint = textMuted, modifier = Modifier.size(16.dp))
-                        }
-                    }
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(12.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = primaryAccent,
-                    unfocusedBorderColor = cardBorder,
-                    focusedTextColor = textPrimary,
-                    unfocusedTextColor = textPrimary,
-                    focusedContainerColor = appColors.cardBackgroundElevated.copy(alpha = 0.5f),
-                    unfocusedContainerColor = appColors.cardBackgroundElevated.copy(alpha = 0.25f)
-                ),
-                modifier = Modifier.fillMaxWidth()
+            PickerSearchField(
+                query = searchQuery,
+                onQueryChange = { searchQuery = it },
+                placeholder = "Search country...",
+                surface = bg,
+                useGradient = useOnboardingAccents
             )
 
             Spacer(modifier = Modifier.height(12.dp))
@@ -1238,14 +1187,19 @@ fun CountryPickerBottomSheet(
             ) {
                 items(filteredCountries, key = { it.code }) { country ->
                     val isSelected = country.code == currentCountry.code
+                    val selectionAlpha = if (isDark) 0.18f else 0.12f
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = if (isSelected) {
-                            primaryAccent.copy(alpha = if (isDark) 0.18f else 0.12f)
+                        color = if (isSelected && !useOnboardingAccents) {
+                            primaryAccent.copy(alpha = selectionAlpha)
                         } else {
                             Color.Transparent
                         },
-                        border = if (isSelected) BorderStroke(1.dp, primaryAccent) else null,
+                        border = when {
+                            !isSelected -> null
+                            useOnboardingAccents -> BorderStroke(1.dp, appColors.accentBrush())
+                            else -> BorderStroke(1.dp, primaryAccent)
+                        },
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(10.dp))
@@ -1257,7 +1211,11 @@ fun CountryPickerBottomSheet(
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp)
+                            modifier = Modifier
+                                .then(if (isSelected && useOnboardingAccents) {
+                                    Modifier.background(appColors.accentBrush(alpha = selectionAlpha))
+                                } else Modifier)
+                                .padding(horizontal = 14.dp, vertical = 11.dp)
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(text = country.flag, fontSize = 20.sp)
@@ -1274,15 +1232,21 @@ fun CountryPickerBottomSheet(
                                     text = country.code,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = if (isSelected) primaryAccent else textMuted
+                                    color = when {
+                                        !isSelected -> textMuted
+                                        useOnboardingAccents -> Color.Unspecified
+                                        else -> primaryAccent
+                                    },
+                                    style = if (isSelected && useOnboardingAccents) accentTextStyle(bg)
+                                    else LocalTextStyle.current
                                 )
                                 if (isSelected) {
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Icon(
                                         imageVector = Icons.Default.Check,
                                         contentDescription = "Selected",
-                                        tint = primaryAccent,
-                                        modifier = Modifier.size(16.dp)
+                                        tint = if (useOnboardingAccents) Color.White else primaryAccent,
+                                        modifier = Modifier.size(16.dp).accentContentMask(bg, enabled = useOnboardingAccents)
                                     )
                                 }
                             }
@@ -1319,16 +1283,15 @@ fun LanguagesPickerBottomSheet(
     }
 
     val bg = appColors.cardBackground
-    val cardBorder = appColors.cardBorder
     val textPrimary = appColors.textPrimary
     val textMuted = appColors.textMuted
-    val primaryAccent = appColors.primaryAccent
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = bg,
-        dragHandle = null
+        dragHandle = null,
+        modifier = Modifier.testTag("onboarding_language_sheet")
     ) {
         Column(
             modifier = Modifier
@@ -1351,7 +1314,7 @@ fun LanguagesPickerBottomSheet(
                     Text(
                         text = "${selectedLanguages.size} languages active",
                         fontSize = 11.5.sp,
-                        color = primaryAccent
+                        style = accentTextStyle(bg)
                     )
                 }
                 IconButton(onClick = onDismiss) {
@@ -1365,37 +1328,12 @@ fun LanguagesPickerBottomSheet(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Search Bar
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                placeholder = { Text("Search language...", color = textMuted.copy(alpha = 0.6f), fontSize = 13.5.sp) },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Default.Search,
-                        contentDescription = null,
-                        tint = primaryAccent,
-                        modifier = Modifier.size(18.dp)
-                    )
-                },
-                trailingIcon = {
-                    if (searchQuery.isNotBlank()) {
-                        IconButton(onClick = { searchQuery = "" }) {
-                            Icon(imageVector = Icons.Default.Clear, contentDescription = null, tint = textMuted, modifier = Modifier.size(16.dp))
-                        }
-                    }
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(12.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = primaryAccent,
-                    unfocusedBorderColor = cardBorder,
-                    focusedTextColor = textPrimary,
-                    unfocusedTextColor = textPrimary,
-                    focusedContainerColor = appColors.cardBackgroundElevated.copy(alpha = 0.5f),
-                    unfocusedContainerColor = appColors.cardBackgroundElevated.copy(alpha = 0.25f)
-                ),
-                modifier = Modifier.fillMaxWidth()
+            PickerSearchField(
+                query = searchQuery,
+                onQueryChange = { searchQuery = it },
+                placeholder = "Search language...",
+                surface = bg,
+                useGradient = true
             )
 
             Spacer(modifier = Modifier.height(12.dp))
@@ -1409,14 +1347,11 @@ fun LanguagesPickerBottomSheet(
             ) {
                 items(filteredLanguages, key = { it.id }) { lang ->
                     val isSelected = selectedLanguages.contains(lang.name)
+                    val selectionAlpha = if (isDark) 0.18f else 0.12f
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = if (isSelected) {
-                            primaryAccent.copy(alpha = if (isDark) 0.18f else 0.12f)
-                        } else {
-                            Color.Transparent
-                        },
-                        border = if (isSelected) BorderStroke(1.dp, primaryAccent) else null,
+                        color = Color.Transparent,
+                        border = if (isSelected) BorderStroke(1.dp, appColors.accentBrush()) else null,
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(10.dp))
@@ -1428,7 +1363,9 @@ fun LanguagesPickerBottomSheet(
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp)
+                            modifier = Modifier
+                                .then(if (isSelected) Modifier.background(appColors.accentBrush(alpha = selectionAlpha)) else Modifier)
+                                .padding(horizontal = 14.dp, vertical = 11.dp)
                         ) {
                             Column {
                                 Text(
@@ -1441,7 +1378,8 @@ fun LanguagesPickerBottomSheet(
                                     Text(
                                         text = lang.nativeScript,
                                         fontSize = 11.sp,
-                                        color = if (isSelected) primaryAccent else textMuted
+                                        color = if (isSelected) Color.Unspecified else textMuted,
+                                        style = if (isSelected) accentTextStyle(bg) else LocalTextStyle.current
                                     )
                                 }
                             }
@@ -1449,8 +1387,8 @@ fun LanguagesPickerBottomSheet(
                                 Icon(
                                     imageVector = Icons.Default.Check,
                                     contentDescription = "Selected",
-                                    tint = primaryAccent,
-                                    modifier = Modifier.size(16.dp)
+                                    tint = Color.White,
+                                    modifier = Modifier.size(16.dp).accentContentMask(bg)
                                 )
                             }
                         }
@@ -1459,4 +1397,54 @@ fun LanguagesPickerBottomSheet(
             }
         }
     }
+}
+
+@Composable
+private fun PickerSearchField(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    placeholder: String,
+    surface: Color,
+    useGradient: Boolean
+) {
+    val colors = LocalAppColors.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val focused by interactionSource.collectIsFocusedAsState()
+    val shape = RoundedCornerShape(12.dp)
+    OutlinedTextField(
+        value = query,
+        onValueChange = onQueryChange,
+        placeholder = { Text(placeholder, color = colors.textMuted.copy(alpha = 0.6f), fontSize = 13.5.sp) },
+        leadingIcon = {
+            Icon(
+                imageVector = Icons.Default.Search,
+                contentDescription = null,
+                tint = if (useGradient) Color.White else colors.primaryAccent,
+                modifier = Modifier.size(18.dp).accentContentMask(surface, enabled = useGradient)
+            )
+        },
+        trailingIcon = {
+            if (query.isNotBlank()) {
+                IconButton(onClick = { onQueryChange("") }) {
+                    Icon(Icons.Default.Clear, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(16.dp))
+                }
+            }
+        },
+        singleLine = true,
+        shape = shape,
+        interactionSource = interactionSource,
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = if (useGradient) Color.Transparent else colors.primaryAccent,
+            unfocusedBorderColor = colors.cardBorder,
+            cursorColor = if (useGradient) colors.primaryAccent else MaterialTheme.colorScheme.primary,
+            focusedTextColor = colors.textPrimary,
+            unfocusedTextColor = colors.textPrimary,
+            focusedContainerColor = colors.cardBackgroundElevated.copy(alpha = 0.5f),
+            unfocusedContainerColor = colors.cardBackgroundElevated.copy(alpha = 0.25f)
+        ),
+        modifier = Modifier.fillMaxWidth().then(
+            if (useGradient && focused) Modifier.border(2.dp, colors.accentBrush(alpha = 0.9f), shape)
+            else Modifier
+        )
+    )
 }

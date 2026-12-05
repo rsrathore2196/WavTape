@@ -625,11 +625,10 @@ fun ExpandedPlayerScreen(
     val artworkBlendBounds = remember(track.id) { mutableStateOf<Rect?>(null) }
 
     val prepareArtworkBackdrop = LocalDynamicGlassEnabled.current
-    val scrubberPaletteKey = renderedPaletteKey ?: rawCoverPaletteKey
-    val scrubberArtworkSwatch by key(scrubberPaletteKey) {
-        val legacyKey = playerEffectPaletteKey(scrubberPaletteKey, PlayerEffect.LEGACY)
-        remember { TrackPaletteCache.observeArtworkAccents(scrubberPaletteKey, legacyKey) }
-            .collectAsState(remember { TrackPaletteCache.accentsForArtwork(scrubberPaletteKey, legacyKey) })
+    val scrubberArtworkSwatch by key(rawCoverPaletteKey) {
+        val legacyKey = playerEffectPaletteKey(rawCoverPaletteKey, PlayerEffect.LEGACY)
+        remember { TrackPaletteCache.observeArtworkAccents(rawCoverPaletteKey, legacyKey) }
+            .collectAsState(remember { TrackPaletteCache.accentsForArtwork(rawCoverPaletteKey, legacyKey) })
     }
     LaunchedEffect(loadedCover, rawCoverPaletteKey, isScreenVisible, prepareArtworkBackdrop, morphAnimating, playerEffect) {
         if (!isScreenVisible || morphAnimating) return@LaunchedEffect
@@ -646,17 +645,25 @@ fun ExpandedPlayerScreen(
             throw cancelled
         } catch (_: Exception) { /* A failed backdrop sample leaves the foreground cover intact. */ }
     }
-    val seekSwatch = scrubberArtworkSwatch?.progress
     val darkPlayer = isDark || appColors.isDark
-    val effectiveScrubberArtworkColor = remember(seekSwatch, darkPlayer) {
-        if (darkPlayer && seekSwatch != null) com.example.ui.util.readableArtworkProgressColor(seekSwatch) else seekSwatch
+    val scrubberColors = remember(scrubberArtworkSwatch, darkPlayer) {
+        scrubberArtworkSwatch?.let { cover ->
+            if (darkPlayer) cover.copy(
+                primary = com.example.ui.util.readableArtworkProgressColor(cover.primary),
+                secondary = cover.secondary?.let { com.example.ui.util.readableArtworkProgressColor(it) }
+            ) else cover
+        }
     }
-    val animatedScrubberColor = animateColorAsState(
-        targetValue = effectiveScrubberArtworkColor ?: appColors.primaryAccent,
+    val scrubberStartColor by animateColorAsState(
+        targetValue = scrubberColors?.primary ?: appColors.primaryAccent,
         animationSpec = tween(480, easing = LinearOutSlowInEasing),
-        label = "scrubber_artwork_color"
+        label = "scrubber_artwork_start"
     )
-    val scrubberArtworkColor = effectiveScrubberArtworkColor?.let { animatedScrubberColor.value }
+    val scrubberEndColor by animateColorAsState(
+        targetValue = scrubberColors?.secondary ?: scrubberColors?.primary ?: appColors.secondaryAccent,
+        animationSpec = tween(480, easing = LinearOutSlowInEasing),
+        label = "scrubber_artwork_end"
+    )
 
     val animatedDominantColor = animateColorAsState(
         targetValue = cachedColors?.dominantColor ?: appColors.cardBackgroundElevated,
@@ -1304,7 +1311,8 @@ fun ExpandedPlayerScreen(
                                 isPlaying = uiState.isPlaying && !expandedLyricsVisible,
                                 active = !expandedLyricsVisible,
                                 dominantColor = animatedDominantColor,
-                                artworkColor = scrubberArtworkColor
+                                artworkColor = scrubberColors?.let { scrubberStartColor },
+                                artworkEndColor = scrubberColors?.let { scrubberEndColor }
                             )
 
                         }
@@ -2213,7 +2221,8 @@ fun ExpandedPlayerScreen(
                 isDark = isDark,
                 isPlaying = uiState.isPlaying && !expandedLyricsVisible,
                 dominantColor = animatedDominantColor,
-                artworkColor = scrubberArtworkColor
+                artworkColor = scrubberColors?.let { scrubberStartColor },
+                artworkEndColor = scrubberColors?.let { scrubberEndColor }
             )
             }
 
@@ -3519,6 +3528,7 @@ private fun PlayerTimelineSection(
     isPlaying: Boolean = false,
     dominantColor: State<Color>,
     artworkColor: Color?,
+    artworkEndColor: Color?,
     modifier: Modifier = Modifier,
     showQuality: Boolean = true,
     active: Boolean = true,
@@ -3619,6 +3629,7 @@ private fun PlayerTimelineSection(
             barColor = liveProgressColor,
             inactiveBarColor = inactiveProgressColor,
             artworkColor = artworkColor,
+            artworkEndColor = artworkEndColor,
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("player_scrub_slider")

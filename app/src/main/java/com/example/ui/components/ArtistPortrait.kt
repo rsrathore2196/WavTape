@@ -15,7 +15,9 @@ import androidx.compose.ui.platform.LocalContext
 import coil.compose.AsyncImage
 import com.example.data.repository.ArtistPhotoRepository
 import com.example.data.repository.CatalogArtist
+import com.example.ui.theme.PresetAccentGradient
 import com.example.ui.theme.XtremeLightBlue
+import com.example.ui.theme.brandGradientMask
 import com.example.ui.util.LocalArtworkRequestsActive
 import com.example.ui.util.rememberOptimizedImageRequest
 import kotlinx.coroutines.coroutineScope
@@ -27,7 +29,8 @@ import kotlinx.coroutines.flow.first
 @Composable
 fun ArtistPortrait(artist: CatalogArtist, modifier: Modifier = Modifier,
     deferEnrichment: Boolean = false, targetSize: Int = 400,
-    backgroundColor: Color = Color(0xFF163255), enrichmentAllowed: Boolean = true) {
+    backgroundColor: Color = Color(0xFF163255), enrichmentAllowed: Boolean = true,
+    placeholderGradient: PresetAccentGradient? = null) {
     val context = LocalContext.current.applicationContext
     val active = LocalArtworkRequestsActive.current
     val mayEnrich by rememberUpdatedState(enrichmentAllowed)
@@ -62,12 +65,20 @@ fun ArtistPortrait(artist: CatalogArtist, modifier: Modifier = Modifier,
         }
     }
     val displayed = photo?.takeUnless { it in failedUrls }
+    var photoReady by remember(displayed) { mutableStateOf(false) }
     Box(modifier.background(backgroundColor), contentAlignment = Alignment.Center) {
-        Icon(Icons.Default.Person, contentDescription = null, tint = XtremeLightBlue, modifier = Modifier.fillMaxSize(0.55f))
+        if (placeholderGradient == null || !photoReady) {
+            Icon(Icons.Default.Person, contentDescription = null,
+                tint = if (placeholderGradient == null) XtremeLightBlue else Color.White,
+                modifier = Modifier.fillMaxSize(0.55f).brandGradientMask(placeholderGradient))
+        }
         AsyncImage(model = rememberOptimizedImageRequest(url = displayed.orEmpty(), targetSize = targetSize,
             crossfadeEnabled = false, preferStableArtwork = deferEnrichment),
             contentDescription = artist.name, contentScale = ContentScale.Crop,
-            onSuccess = { android.util.Log.d("ArtistPortrait", "coil-ready key=${artist.name.hashCode()} elapsedMs=${android.os.SystemClock.elapsedRealtime() - started}") },
+            onSuccess = {
+                if (placeholderGradient != null) photoReady = true
+                android.util.Log.d("ArtistPortrait", "coil-ready key=${artist.name.hashCode()} elapsedMs=${android.os.SystemClock.elapsedRealtime() - started}")
+            },
             onError = {
                 if (displayed != null) {
                     failedUrls = failedUrls + displayed

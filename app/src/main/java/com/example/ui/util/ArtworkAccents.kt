@@ -10,7 +10,7 @@ import androidx.palette.graphics.Palette
 import kotlin.math.abs
 
 @Immutable
-data class ArtworkAccents(val progress: Color, val primary: Color, val secondary: Color?)
+data class ArtworkAccents(val primary: Color, val secondary: Color?)
 
 internal fun extractArtworkAccents(
     bitmap: Bitmap,
@@ -29,34 +29,29 @@ internal fun extractArtworkAccents(
         }
         Bitmap.createBitmap(visible, visibleCount, 1, Bitmap.Config.ARGB_8888)
     }
-    // Seek colors use the cover's vibrant swatch. The theme also needs accurate
-    // population estimates, including the black, white and grey parts of the image.
-    val seekPalette: Palette
-    val themePalette: Palette
-    try {
-        seekPalette = Palette.from(sample).clearFilters().generate()
-        themePalette = Palette.from(sample).clearFilters().maximumColorCount(24).generate()
+    // Both consumers use the same visible-pixel population, including neutral areas.
+    val palette = try {
+        Palette.from(sample).clearFilters().maximumColorCount(24).generate()
     } finally {
         if (sample !== bitmap) sample.recycle()
     }
-    val progress = seekPalette.vibrantSwatch ?: seekPalette.dominantSwatch ?: seekPalette.mutedSwatch ?: return null
-    val dominant = themePalette.dominantSwatch ?: return null
-    val pixels = themePalette.swatches.sumOf { it.population }.toFloat()
-    val chromatic = themePalette.swatches.filter { it.hsl[1] >= 0.2f && it.hsl[2] in 0.12f..0.88f }
-    val ranked = if (chromatic.sumOf { it.population } >= pixels * 0.10f) {
-        chromatic.filter { it.population >= pixels * 0.03f }
+    val dominant = palette.dominantSwatch ?: return null
+    val population = palette.swatches.sumOf { it.population }.toFloat()
+    val chromatic = palette.swatches.filter { it.hsl[1] >= 0.2f && it.hsl[2] in 0.12f..0.88f }
+    val ranked = if (chromatic.sumOf { it.population } >= population * 0.10f) {
+        chromatic.filter { it.population >= population * 0.03f }
             .sortedByDescending { it.population * (0.5f + it.hsl[1]) }
     } else emptyList()
     val primary = ranked.firstOrNull()
     if (primary == null) {
         val grey = ColorUtils.HSLToColor(floatArrayOf(0f, 0f, dominant.hsl[2]))
-        return ArtworkAccents(Color(progress.rgb), Color(grey), null)
+        return ArtworkAccents(Color(grey), null)
     }
     val secondary = ranked.drop(1).firstOrNull {
         val delta = abs(primary.hsl[0] - it.hsl[0])
         minOf(delta, 360f - delta) >= 30f
     }
-    return ArtworkAccents(Color(progress.rgb), Color(primary.rgb), secondary?.let { Color(it.rgb) })
+    return ArtworkAccents(Color(primary.rgb), secondary?.let { Color(it.rgb) })
 }
 
 /** Lift dark seek swatches without changing their hue or the cached cover palette. */

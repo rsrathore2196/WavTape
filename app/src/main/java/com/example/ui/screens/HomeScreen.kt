@@ -662,6 +662,7 @@ private fun MostListenedArtistCard(
 ) {
     val colors = LocalAppColors.current
     val catalogArtist = remember(artist.name) { ArtistPhotoRepository.cachedArtist(artist.name) }
+    val radioFill = remember(colors) { colors.accentStops.textFill.brush() }
     val portraitSize = 88.dp
     val artworkSize = with(LocalDensity.current) { (portraitSize * 2).roundToPx() }
     val viewArtist = stringResource(R.string.view_artist)
@@ -717,7 +718,7 @@ private fun MostListenedArtistCard(
                 if (onPlayRadio != null) {
                     Surface(onClick = { onPlayRadio(artist) }, shape = CircleShape,
                         color = Color.Transparent, contentColor = colors.onAccentGradient,
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).background(colors.heroGradient, CircleShape)
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).background(radioFill, CircleShape)
                             .testTag("artist_radio_play_${artist.name}")) {
                         Row(Modifier.padding(horizontal = 8.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
                             verticalAlignment = Alignment.CenterVertically) {

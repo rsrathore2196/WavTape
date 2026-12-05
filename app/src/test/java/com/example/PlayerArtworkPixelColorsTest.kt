@@ -125,14 +125,19 @@ class PlayerArtworkPixelColorsTest {
         assertEquals(expectedRatio, colors.vibrantColor.green / colors.vibrantColor.red, .005f)
     }
 
-    @Test fun adaptAlbumArtAccentAppliesAlbumColorWithBrighterGradientTone() {
+    @Test fun adaptAlbumArtAccentSoftensTheCoverHueAndKeepsTheTonalGradient() {
         val magenta = Color(0xffd81b9c)
         val (darkPrimary, darkSecondary) = com.example.ui.util.adaptAlbumArtAccentForTheme(magenta, isDark = true)
-        assertEquals(magenta, darkPrimary)
+        fun chroma(color: Color) = color.red - color.green
+        fun blueRatio(color: Color) = (color.blue - color.green) / chroma(color)
+        assertEquals(blueRatio(magenta), blueRatio(darkPrimary), 0.01f)
+        assertTrue(chroma(darkPrimary) < chroma(magenta))
         assertTrue("Secondary gradient tone should be brighter than primary in dark mode",
             darkSecondary.luminance() > darkPrimary.luminance() + 0.12f)
 
         val (lightPrimary, lightSecondary) = com.example.ui.util.adaptAlbumArtAccentForTheme(magenta, isDark = false)
+        assertEquals(blueRatio(magenta), blueRatio(lightPrimary), 0.01f)
+        assertTrue(chroma(lightPrimary) < chroma(magenta))
         assertTrue("Light mode primary stays readable on bright surfaces", lightPrimary.luminance() < 0.35f)
         assertTrue("Light mode secondary gradient tone is brighter than primary",
             lightSecondary.luminance() > lightPrimary.luminance() + 0.08f)

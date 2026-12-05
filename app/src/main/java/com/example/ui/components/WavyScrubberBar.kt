@@ -25,12 +25,17 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.LinearGradientShader
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shader
+import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.inset
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -41,6 +46,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import kotlin.math.PI
+import kotlin.math.ceil
 import kotlin.math.sin
 import kotlin.math.cos
 
@@ -93,19 +99,30 @@ private class WaveformDrawCache {
     }
 }
 
-private class ScrubberGlow(tint: Color, isDarkBar: Boolean, highlightWidth: Float, haloRadius: Float) {
-    val vividBase = lerp(tint, Color.White, if (isDarkBar) 0.14f else 0.05f)
-    val midGlow = lerp(tint, Color.White, if (isDarkBar) 0.30f else 0.16f)
-    val tipLead = lerp(tint, Color.White, if (isDarkBar) 0.56f else 0.36f)
-    val brightTip = lerp(tint, Color.White, if (isDarkBar) 0.88f else 0.64f)
-
-    val fill = Brush.horizontalGradient(
-        0f to vividBase,
-        0.50f to midGlow,
-        0.82f to tipLead,
-        1f to brightTip,
-        startX = -highlightWidth, endX = 0f
+private class ScrubberGlow(startTint: Color, tint: Color, isDarkBar: Boolean, highlightWidth: Float, haloRadius: Float) {
+    private val baseLight = if (isDarkBar) 0.14f else 0.05f
+    private val fillColors = listOf(
+        lerp(startTint, Color.White, baseLight),
+        lerp(tint, Color.White, baseLight),
+        lerp(tint, Color.White, if (isDarkBar) 0.30f else 0.16f),
+        lerp(tint, Color.White, if (isDarkBar) 0.56f else 0.36f),
+        lerp(tint, Color.White, if (isDarkBar) 0.88f else 0.64f)
     )
+
+    // The played interval carries both cover hues; the sheen stays within the
+    // existing highlight distance of the thumb.
+    val fill = object : ShaderBrush() {
+        override fun createShader(size: Size): Shader {
+            val highlightFraction = (highlightWidth / size.width).coerceAtMost(if (startTint == tint) 1f else 0.58f)
+            return LinearGradientShader(
+                from = Offset(-size.width, 0f),
+                to = Offset.Zero,
+                colors = fillColors,
+                colorStops = listOf(0f, 1f - highlightFraction, 1f - 0.50f * highlightFraction,
+                    1f - 0.18f * highlightFraction, 1f)
+            )
+        }
+    }
     val bloom = Brush.horizontalGradient(
         0f to tint.copy(alpha = if (isDarkBar) 0.14f else 0.10f),
         0.58f to lerp(tint, Color.White, 0.22f).copy(alpha = if (isDarkBar) 0.24f else 0.18f),
@@ -234,7 +251,8 @@ fun WavyScrubberBar(
     inactiveBarColor: Color? = null,
     gestureKey: Any? = null,
     onSeekCancelled: () -> Unit = {},
-    artworkColor: Color? = null
+    artworkColor: Color? = null,
+    artworkEndColor: Color? = artworkColor
 ) {
     val haptic = LocalHapticFeedback.current
     val glassEnabled = LocalDynamicGlassEnabled.current
@@ -302,14 +320,16 @@ fun WavyScrubberBar(
     val glossWidth = with(density) { 1.8.dp.toPx() }
     val glossOffsetY = with(density) { -1.15.dp.toPx() }
     val glossStroke = remember(glossWidth) { Stroke(width = glossWidth, cap = StrokeCap.Round) }
-    val albumGlow = remember(artworkColor, isDarkBar, highlightWidth, haloRadius) {
-        artworkColor?.let { ScrubberGlow(it, isDarkBar, highlightWidth, haloRadius) }
+    val tipColor = artworkEndColor ?: artworkColor
+    val albumGlow = remember(artworkColor, tipColor, isDarkBar, highlightWidth, haloRadius) {
+        if (artworkColor != null && tipColor != null) ScrubberGlow(artworkColor, tipColor, isDarkBar, highlightWidth, haloRadius)
+        else null
     }
     val thumbRadius = with(density) { 7.dp.toPx() } * thumbScale
     val auraRadius = (thumbRadius + with(density) { if (artworkColor != null) 6.5.dp.toPx() else 5.dp.toPx() })
         .coerceAtMost(edgeInset - with(density) { 1.5.dp.toPx() })
-    val tipVisual = remember(artworkColor, isDarkBar, thumbRadius, auraRadius, isDragging) {
-        ScrubberTipVisual(artworkColor, isDarkBar, thumbRadius, auraRadius, isDragging)
+    val tipVisual = remember(tipColor, isDarkBar, thumbRadius, auraRadius, isDragging) {
+        ScrubberTipVisual(tipColor, isDarkBar, thumbRadius, auraRadius, isDragging)
     }
     val rimWidth = with(density) { 1.25.dp.toPx() }
     val rimStroke = remember(rimWidth) { Stroke(width = rimWidth) }
@@ -410,6 +430,8 @@ fun WavyScrubberBar(
                 val wave = if (waveAmplitudePx > 0f) drawCache.path(activeWidth, phase, waveAmplitudePx,
                     waveLengthPx, startFadePx, endFadePx) else null
                 if (albumGlow != null) {
+                    // Reuse the shader until the played interval grows by a pixel.
+                    val fillInset = size.width - ceil(activeWidth)
                     // Soft wide radiant light plume coming from the bright tip, safely bounded inside the canvas.
                     val clearance = minOf(thumbX - 2.dp.toPx(), width - thumbX - 2.dp.toPx()).coerceAtLeast(0f)
                     val flareScaleX = (clearance / haloRadius).coerceIn(1f, 1.75f)
@@ -419,13 +441,17 @@ fun WavyScrubberBar(
                     drawCircle(albumGlow.halo, radius = haloRadius * tipPulse, center = Offset.Zero)
                     if (wave != null) {
                         drawPath(wave, albumGlow.bloom, style = bloomStroke)
-                        drawPath(wave, albumGlow.fill, style = waveStroke)
+                        inset(left = 0f, top = 0f, right = fillInset, bottom = 0f) {
+                            drawPath(wave, albumGlow.fill, style = waveStroke)
+                        }
                         translate(top = glossOffsetY) {
                             drawPath(wave, albumGlow.gloss, style = glossStroke)
                         }
                     } else {
                         drawLine(albumGlow.bloom, start, Offset.Zero, bloomWidth, StrokeCap.Round)
-                        drawLine(albumGlow.fill, start, Offset.Zero, trackStrokeWidth, StrokeCap.Round)
+                        inset(left = 0f, top = 0f, right = fillInset, bottom = 0f) {
+                            drawLine(albumGlow.fill, start, Offset.Zero, trackStrokeWidth, StrokeCap.Round)
+                        }
                         drawLine(
                             brush = albumGlow.gloss,
                             start = Offset(-activeWidth, glossOffsetY),
@@ -443,7 +469,7 @@ fun WavyScrubberBar(
 
             // 3. Draw Glowy & Glossy Brighter Tip (no dark center dot)
             val rippleProgress = pressRipple.value
-            val rippleTint = artworkColor ?: resolvedActiveColor
+            val rippleTint = tipColor ?: resolvedActiveColor
             if (rippleProgress < 1f) drawCircle(
                 color = rippleTint.copy(alpha = .24f * (1f - rippleProgress)),
                 radius = (8f + 6f * rippleProgress).dp.toPx(),
