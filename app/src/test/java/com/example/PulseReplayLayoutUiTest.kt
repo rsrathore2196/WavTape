@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.platform.ViewRootForTest
@@ -18,6 +19,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
+import com.example.assistant.PulseReplayAlbum
 import com.example.assistant.PulseReplayArtist
 import com.example.data.model.MusicTrack
 import com.example.ui.screens.ReplayArtworkImage
@@ -135,6 +137,59 @@ class PulseReplayLayoutUiTest {
         assertEquals(originalBounds, share.fetchSemanticsNode().boundsInRoot)
         share.performClick()
         assertEquals(1, shares)
+    }
+
+    @Test
+    @Config(qualifiers = "en-rUS-w1280dp-h800dp-land")
+    fun everySlideKeepsItsContentReachableAtBothLandscapeSizes() {
+        val date = "2026-11-29"
+        val snapshot = replayFixture().copy(
+            dailyMillis = mapOf(date to 4_620_000L),
+            peakDay = PulseReplayPeakDay(date, 29, "November", 4_620_000L, "Track 1", "", "track1"),
+            peakHour = PulseReplayPeakHour(22, "10 PM", "Night Owl", "Evenings were your time to listen.",
+                List(24) { if (it == 22) 1f else .2f }),
+            topAlbums = listOf(PulseReplayAlbum("Favorite album", "Artist 1", "", 300_000L, "track1"))
+        )
+        val container = mutableStateOf(620.dp to 225.dp)
+        val active = mutableStateOf(PulseReplaySlide.COVER)
+        compose.setContent {
+            MaterialTheme {
+                val (width, height) = container.value
+                Box(Modifier.width(width).height(height)) {
+                    PulseReplayStory(snapshot, PulseReplaySlide.entries, active.value.ordinal, { .6f },
+                        loading = false, paused = true, muted = true, sharing = false,
+                        background = Brush.linearGradient(pulseReplayGradientFor(active.value, currentReplayPalette())),
+                        onMute = {}, onClose = {}, onShare = {})
+                }
+            }
+        }
+        val anchors = mapOf(
+            PulseReplaySlide.COVER to "November",
+            PulseReplaySlide.MINUTES to "613",
+            PulseReplaySlide.BIGGEST_DAY to "Mostly Track 1",
+            PulseReplaySlide.PEAK_HOUR to "Night Owl",
+            PulseReplaySlide.TOP_GENRES to "Punjabi pop",
+            PulseReplaySlide.TOP_ARTIST_REVEAL to "10 minutes together • 12 plays",
+            PulseReplaySlide.TOP_ARTISTS to "Artist 5",
+            PulseReplaySlide.TOP_SONG_REVEAL to "Played 5 times",
+            PulseReplaySlide.REST_OF_TOP_SONGS to "Track 5",
+            PulseReplaySlide.TOP_ALBUMS to "Favorite album",
+            PulseReplaySlide.EXPLORED to "albums",
+            PulseReplaySlide.SUMMARY to "Top genre"
+        )
+        for (size in listOf(620.dp to 225.dp, 1180.dp to 720.dp)) {
+            compose.runOnIdle { container.value = size }
+            for ((slide, anchor) in anchors) {
+                compose.runOnIdle { active.value = slide }
+                compose.mainClock.advanceTimeBy(3_800)
+                compose.onNodeWithText(anchor).performScrollTo().assertIsDisplayed()
+                compose.onNodeWithTag("pulse_replay_share").assertIsDisplayed()
+                compose.onNodeWithTag("pulse_replay_mute").assertIsDisplayed()
+                compose.onNodeWithTag("pulse_replay_close").assertIsDisplayed()
+                val stage = compose.onNodeWithTag("pulse_replay_stage").fetchSemanticsNode().boundsInRoot
+                assertTrue(stage.width > with(compose.density) { 560.dp.toPx() })
+            }
+        }
     }
 
     @OptIn(ExperimentalComposeUiApi::class)

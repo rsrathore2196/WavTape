@@ -137,6 +137,29 @@ class AiPulseUiTest {
         assertEquals(56f, collapsedBottom - expandedBottom, 1.1f)
     }
 
+    @Test
+    @Config(qualifiers = "w1000dp-h430dp-land")
+    fun landscapeUsesInlinePeriodsAndSideBySideInsights() {
+        var period by mutableStateOf(ListeningPeriod.WEEKLY)
+        compose.setContent { MaterialTheme {
+            AiPulseScreen(true, period, { period = it }, {}, facts, history, localFailed = false, insight = null,
+                onRetryInsight = {}, mode = PulseMode.COMFORT, onMode = {}, suggestions = emptyList(),
+                discovery = null, discoveryLoading = false, onRefresh = {},
+                onPlay = { _, _ -> }, onSave = {}, saving = false,
+                snackbar = remember { SnackbarHostState() }, scroll = rememberLazyListState())
+        } }
+        val close = compose.onNodeWithTag("ai_pulse_close").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val lifetime = compose.onNodeWithTag("pulse_period_LIFETIME").assertIsDisplayed()
+        val bounds = lifetime.fetchSemanticsNode().boundsInRoot
+        assertTrue(bounds.top < close.center.y && bounds.bottom > close.center.y && bounds.right < close.left)
+        lifetime.performClick().assertIsSelected()
+        compose.onNodeWithTag("ai_pulse_scroll").performScrollToKey("pulse_dna")
+        val dna = compose.onNodeWithText("Sonic DNA").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val evolution = compose.onNodeWithText("Taste Evolution").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertEquals(dna.top, evolution.top, 1f)
+        assertTrue(dna.right < evolution.left)
+    }
+
     @Test fun discoveryPlaybackShuffleSaveAndRefreshUseVerifiedTracks() {
         var mode by mutableStateOf(PulseMode.COMFORT)
         var played: Pair<MusicTrack, List<MusicTrack>>? = null

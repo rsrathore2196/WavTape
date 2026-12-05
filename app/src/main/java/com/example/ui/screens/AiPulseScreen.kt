@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import android.content.res.Configuration
+
 import com.example.ui.theme.accentTextStyle
 
 import androidx.activity.compose.BackHandler
@@ -67,6 +69,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.ui.util.landscapeSafeHorizontalPadding
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.assistant.*
@@ -142,6 +145,7 @@ internal fun AiPulseScreen(
     onOpenReplay: () -> Unit = {}, dockHeightPx: State<Int>? = null
 ) {
     BackHandler(enabled = handleBack, onBack = onClose)
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val colors = LocalAppColors.current
     val entrance = remember { MutableTransitionState(false).apply { targetState = true } }
     val palette = remember(colors) { resolvePulsePagePalette(colors) }
@@ -150,16 +154,25 @@ internal fun AiPulseScreen(
         Surface(Modifier.fillMaxSize().testTag("ai_pulse_page"), color = colors.scaffoldBackground) {
             AnimatedVisibility(visibleState = entrance,
                 enter = fadeIn(tween(200)) + slideInVertically(tween(240)) { it / 34 }) {
-                BoxWithConstraints(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding(),
+                BoxWithConstraints(Modifier.fillMaxSize().landscapeSafeHorizontalPadding(landscape)
+                    .statusBarsPadding().navigationBarsPadding(),
                     contentAlignment = Alignment.TopCenter) {
                     val dockHeight = with(LocalDensity.current) { (dockHeightPx?.value ?: 0).toDp() }
                     val bottomClearance = dockHeight.coerceIn(0.dp, maxHeight)
-                    Column(Modifier.widthIn(max = 720.dp).fillMaxSize()) {
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 9.dp),
+                    val gutter = if (landscape && maxWidth < 600.dp) 12.dp else 20.dp
+                    val inlinePeriods = landscape && available && maxWidth >= 650.dp &&
+                        LocalDensity.current.fontScale <= 1.2f
+                    val splitInsights = landscape && maxWidth >= 650.dp
+                    val discoveryColumns = if (landscape && maxWidth >= 800.dp) 4 else 2
+                    Column(Modifier.widthIn(max = if (landscape) 1040.dp else 720.dp).fillMaxSize()) {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = gutter, vertical = if (landscape) 4.dp else 9.dp),
                             horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            PulseMark(40, palette.accent)
+                            PulseMark(if (landscape) 36 else 40, palette.accent)
                             Text(stringResource(R.string.pulse_title), Modifier.weight(1f), color = palette.title,
                                 style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                            if (inlinePeriods) {
+                                PulsePeriods(period, onPeriod, Modifier.widthIn(max = 440.dp).weight(1.7f))
+                            }
                             IconButton(onClick = onClose, modifier = Modifier.testTag("ai_pulse_close"),
                                 colors = IconButtonDefaults.iconButtonColors(containerColor = Color.Transparent)) {
                                 Box(Modifier.size(40.dp).pulseGlassFrame(CircleShape, palette.inset),
@@ -173,20 +186,22 @@ internal fun AiPulseScreen(
                                 Modifier
                                     .fillMaxWidth()
                                     .verticalScroll(rememberScrollState())
-                                    .padding(start = 20.dp, top = 20.dp, end = 20.dp, bottom = 20.dp + bottomClearance),
+                                    .padding(start = gutter, top = if (landscape) 8.dp else 20.dp, end = gutter, bottom = 20.dp + bottomClearance),
                                 verticalArrangement = Arrangement.spacedBy(14.dp)
                             ) {
                                 PulseReplayEntryCard(onClick = onOpenReplay)
                                 PulseBody(stringResource(R.string.pulse_disconnected))
                             }
                         } else {
-                            PulsePeriods(period, onPeriod, Modifier.padding(start = 20.dp, end = 20.dp, bottom = 8.dp))
+                            if (!inlinePeriods) {
+                                PulsePeriods(period, onPeriod, Modifier.padding(start = gutter, end = gutter, bottom = 8.dp))
+                            }
                             val writing = (insight as? PulseResult.Ready)?.value
                             val queue = remember(suggestions) { suggestions.map(PulseSuggestion::track) }
                             // Keep the viewport behind the floating glass. Only the end of the list
                             // needs extra clearance so the last item can scroll above the dock.
                             LazyColumn(state = scroll, modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds().testTag("ai_pulse_scroll"),
-                                contentPadding = PaddingValues(start = 20.dp, top = 8.dp, end = 20.dp, bottom = 14.dp + bottomClearance),
+                                contentPadding = PaddingValues(start = gutter, top = 8.dp, end = gutter, bottom = 14.dp + bottomClearance),
                                 verticalArrangement = Arrangement.spacedBy(14.dp)) {
                                 item("pulse_replay") {
                                     PulseReplayEntryCard(onClick = onOpenReplay)
@@ -196,13 +211,23 @@ internal fun AiPulseScreen(
                                         onRetryInsight)
                                 }
                                 if (facts?.hasHistory == true) {
-                                    item("pulse_dna") { SonicDna(facts, period, writing?.identity) }
-                                    item("pulse_evolution") { TasteEvolution(facts, writing?.evolution) }
+                                    if (splitInsights) {
+                                        item("pulse_dna") {
+                                            Row(Modifier.fillMaxWidth().testTag("pulse_landscape_insights"),
+                                                horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                                                Box(Modifier.weight(1f)) { SonicDna(facts, period, writing?.identity) }
+                                                Box(Modifier.weight(1f)) { TasteEvolution(facts, writing?.evolution) }
+                                            }
+                                        }
+                                    } else {
+                                        item("pulse_dna") { SonicDna(facts, period, writing?.identity) }
+                                        item("pulse_evolution") { TasteEvolution(facts, writing?.evolution) }
+                                    }
                                 }
                                 item("pulse_discovery_modes") {
                                     PulseCard {
                                         PulseSection(stringResource(R.string.pulse_discovery), Icons.Rounded.Explore)
-                                        PulseDiscoveryModes(mode, onMode)
+                                        PulseDiscoveryModes(mode, onMode, columns = discoveryColumns)
                                         PulseBody(mode.description)
                                         if (queue.isNotEmpty()) {
                                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -365,11 +390,11 @@ private fun PulsePeriods(period: ListeningPeriod, onPeriod: (ListeningPeriod) ->
 }
 
 @Composable
-private fun PulseDiscoveryModes(mode: PulseMode, onMode: (PulseMode) -> Unit) {
+private fun PulseDiscoveryModes(mode: PulseMode, onMode: (PulseMode) -> Unit, columns: Int) {
     val palette = LocalPulsePagePalette.current
     val shape = RoundedCornerShape(14.dp)
     Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-        PulseMode.entries.chunked(2).forEach { options ->
+        PulseMode.entries.chunked(columns).forEach { options ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                 options.forEach { option ->
                     val selected = option == mode

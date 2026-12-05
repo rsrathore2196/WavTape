@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.content.Context
+import android.content.res.Configuration
 import android.content.Intent
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -45,6 +46,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -350,6 +352,7 @@ internal fun PulseReplayStory(
     onShare: (() -> Unit)?,
     modifier: Modifier = Modifier
 ) {
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val palette = currentReplayPalette()
     val logoSurface = remember(palette) {
         palette.storyContrastSurfaces().maxBy { it.luminance() }
@@ -360,9 +363,9 @@ internal fun PulseReplayStory(
         contentAlignment = Alignment.TopCenter
     ) {
         val shortScreen = maxHeight < 520.dp
-        val inlineControls = shortScreen && maxWidth >= 460.dp
+        val inlineControls = (landscape || shortScreen) && maxWidth >= 460.dp
         val sideInset = if (shortScreen) 12.dp else 16.dp
-        Column(Modifier.widthIn(max = 560.dp).fillMaxSize()) {
+        Column(Modifier.widthIn(max = if (landscape) 1000.dp else 560.dp).fillMaxSize()) {
             Column(Modifier.fillMaxWidth().padding(horizontal = sideInset, vertical = if (shortScreen) 4.dp else 8.dp),
                 verticalArrangement = Arrangement.spacedBy(if (shortScreen) 5.dp else 10.dp)) {
                 if (!inlineControls) {
@@ -390,7 +393,7 @@ internal fun PulseReplayStory(
                 when {
                     loading -> PulseReplayLoadingSlide()
                     snapshot == null || !snapshot.hasData || slides.isEmpty() ->
-                        PulseReplayEmptyState(loadFailed = snapshot == null)
+                        PulseReplayEmptyState(loadFailed = snapshot == null, landscape = landscape)
                     else -> {
                         AnimatedContent(
                             targetState = slides.getOrNull(activeIndex),
@@ -402,7 +405,7 @@ internal fun PulseReplayStory(
                             label = "pulse_replay_slide_content"
                         ) { slide ->
                             CompositionLocalProvider(LocalArtworkRequestsActive provides true) {
-                                ReplayStoryViewport(slide, snapshot, paused)
+                                ReplayStoryViewport(slide, snapshot, paused, landscape)
                             }
                         }
                     }
@@ -461,11 +464,31 @@ private fun ReplayHeaderControls(muted: Boolean, onMute: () -> Unit, onClose: ()
 }
 
 @Composable
-private fun ReplayStoryViewport(slide: PulseReplaySlide?, snapshot: PulseReplaySnapshot, paused: Boolean) {
+private fun ReplayStoryViewport(
+    slide: PulseReplaySlide?,
+    snapshot: PulseReplaySnapshot,
+    paused: Boolean,
+    landscape: Boolean
+) {
     BoxWithConstraints(Modifier.fillMaxSize().clipToBounds()) {
         val compact = maxHeight < 510.dp || maxWidth < 360.dp
         val extraHeight = (maxHeight - 500.dp).coerceIn(0.dp, 240.dp)
-        if (slide == PulseReplaySlide.SUMMARY) {
+        if (landscape && maxWidth >= 460.dp) {
+            val height = maxHeight
+            Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).testTag("pulse_replay_story_scroll")) {
+                Box(Modifier.fillMaxWidth().heightIn(min = height), contentAlignment = Alignment.Center) {
+                    CompositionLocalProvider(LocalReplayLandscapeHeight provides height) {
+                        when (slide) {
+                            PulseReplaySlide.SUMMARY -> SummaryReplaySlide(snapshot, compact, true, extraHeight)
+                            PulseReplaySlide.BIGGEST_DAY -> snapshot.peakDay?.let {
+                                BiggestDayReplaySlide(snapshot, it, compact, extraHeight)
+                            }
+                            else -> ReplaySlide(slide, snapshot, compact, paused, extraHeight)
+                        }
+                    }
+                }
+            }
+        } else if (slide == PulseReplaySlide.SUMMARY) {
             val wide = maxWidth >= 460.dp && compact
             Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).testTag("pulse_replay_story_scroll")) {
                 SummaryReplaySlide(snapshot, compact, wide, extraHeight)
@@ -508,11 +531,12 @@ private fun ReplaySlide(slide: PulseReplaySlide?, snapshot: PulseReplaySnapshot,
 }
 
 @Composable
-private fun PulseReplayEmptyState(loadFailed: Boolean) {
+private fun PulseReplayEmptyState(loadFailed: Boolean, landscape: Boolean) {
     val palette = currentReplayPalette()
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .then(if (landscape) Modifier.verticalScroll(rememberScrollState()) else Modifier)
             .padding(horizontal = 32.dp)
             .testTag("pulse_replay_empty"),
         horizontalAlignment = Alignment.CenterHorizontally,

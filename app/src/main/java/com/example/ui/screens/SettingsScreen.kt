@@ -26,8 +26,10 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -37,6 +39,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -137,10 +141,10 @@ internal fun SettingsScreen(
     val settingsColors = remember(themeColors) { LiquidGlass.settingsColors(themeColors) }
     val accentColor = settingsColors.primaryAccent
     val pageState = rememberSaveableStateHolder()
-    val pageFrame = Modifier.fillMaxSize()
-        .settingsCanvas(settingsColors)
-        .landscapeContentBounds(LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE, maxWidthDp = null)
-        .statusBarsPadding()
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val settingsCanvas = Modifier.fillMaxSize().settingsCanvas(settingsColors)
+    val pageFrame = settingsCanvas.landscapeContentBounds(landscape, maxWidthDp = 1080).statusBarsPadding()
+    val detailWidth = if (landscape) Modifier.wrapContentWidth().widthIn(max = 740.dp) else Modifier
 
     var showEditProfileSheet by remember { mutableStateOf(false) }
 
@@ -194,7 +198,10 @@ internal fun SettingsScreen(
             selectedCategory = if (isViewingProfileDetail) null else selectedCategory,
             subPageTitle = if (isViewingProfileDetail) "Profile" else subPageTitle,
             subPageSubtitle = if (isViewingProfileDetail) "Account attributes & languages" else subPageSubtitle,
-            isDarkMode = isDarkMode
+            isDarkMode = isDarkMode,
+            landscape = landscape,
+            modifier = if (isViewingProfileDetail || selectedCategory != null)
+                detailWidth.align(Alignment.CenterHorizontally) else Modifier
         )
 
         if (isViewingProfileDetail) {
@@ -203,7 +210,7 @@ internal fun SettingsScreen(
                     userProfile = userProfile,
                     isDarkMode = isDarkMode,
                     onEditDetailsClick = { showEditProfileSheet = true },
-                    modifier = Modifier.weight(1f).navigationBarsPadding()
+                    modifier = Modifier.weight(1f).align(Alignment.CenterHorizontally).then(detailWidth).navigationBarsPadding()
                 )
             }
         } else {
@@ -238,17 +245,20 @@ internal fun SettingsScreen(
                 // Bound each page to the space below the header. Its own scroll
                 // container handles gestures; the Settings background never scrolls.
                 modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds().navigationBarsPadding(),
+                contentAlignment = Alignment.TopCenter,
                 label = "SettingsCategoryTransition"
             ) { category ->
                 pageState.SaveableStateProvider(category?.name ?: "overview") {
-                    Box(Modifier.fillMaxSize().testTag("settings_page_${category?.name ?: "overview"}")) {
+                    val bounds = if (category != null) detailWidth else Modifier
+                    Box(bounds.fillMaxSize().testTag("settings_page_${category?.name ?: "overview"}")) {
                         if (category == null) {
                             // Categorized Overview (Matching screenshot structure)
                             SettingsOverviewList(
                                 userProfile = userProfile,
                                 isDarkMode = isDarkMode,
                                 onProfileClick = { isViewingProfileDetail = true },
-                                onCategoryClick = { selectedCategory = it }
+                                onCategoryClick = { selectedCategory = it },
+                                landscape = landscape
                             )
                         } else {
                             // Sub-Page for the selected category
@@ -310,7 +320,8 @@ internal fun SettingsScreen(
         }
     }
     SettingsDetailOverlay(sourcesTransition) {
-        SourcesScreen(onNavigateBack = { showSourcesScreen = false }, modifier = pageFrame)
+        SourcesScreen(onNavigateBack = { showSourcesScreen = false },
+            modifier = settingsCanvas.landscapeContentBounds(landscape, maxWidthDp = 740).statusBarsPadding())
     }
     }
 }
@@ -322,6 +333,7 @@ private fun SettingsTopBar(
     subPageTitle: String? = null,
     subPageSubtitle: String? = null,
     isDarkMode: Boolean,
+    landscape: Boolean,
     modifier: Modifier = Modifier
 ) {
     val isMainSettings = selectedCategory == null && subPageTitle == null
@@ -332,7 +344,7 @@ private fun SettingsTopBar(
             .fillMaxWidth()
             .padding(
                 horizontal = 20.dp,
-                vertical = if (isMainSettings) 16.dp else 10.dp
+                vertical = if (landscape) 5.dp else if (isMainSettings) 16.dp else 10.dp
             )
     ) {
         Row(
@@ -343,8 +355,8 @@ private fun SettingsTopBar(
                 Text(
                     text = subPageTitle ?: (selectedCategory?.localizedTitle() ?: stringResource(R.string.nav_settings)),
                     fontWeight = if (isMainSettings) FontWeight.Black else FontWeight.Bold,
-                    fontSize = if (isMainSettings) 34.sp else 27.5.sp,
-                    lineHeight = if (isMainSettings) 40.sp else 33.sp,
+                    fontSize = if (landscape) 24.sp else if (isMainSettings) 34.sp else 27.5.sp,
+                    lineHeight = if (landscape) 28.sp else if (isMainSettings) 40.sp else 33.sp,
                     letterSpacing = if (isMainSettings) (-0.8).sp else (-0.4).sp,
                     color = appColors.textPrimary,
                     maxLines = 1,
@@ -354,8 +366,8 @@ private fun SettingsTopBar(
                 if (!isMainSettings) {
                     Text(
                         text = subPageSubtitle ?: "Tap to customize options",
-                        fontSize = 14.375.sp,
-                        lineHeight = 19.sp,
+                        fontSize = if (landscape) 12.sp else 14.375.sp,
+                        lineHeight = if (landscape) 16.sp else 19.sp,
                         color = appColors.textMuted,
                         modifier = Modifier.testTag("settings_subpage_subtitle")
                     )
@@ -371,62 +383,51 @@ private fun SettingsOverviewList(
     isDarkMode: Boolean,
     onProfileClick: () -> Unit,
     onCategoryClick: (SettingsCategory) -> Unit,
+    landscape: Boolean,
     modifier: Modifier = Modifier
 ) {
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .testTag("settings_overview")
-            .verticalScroll(rememberScrollState())
+    val profile: @Composable () -> Unit = {
+        MainProfilePreviewBar(userProfile, isDarkMode, onProfileClick)
+    }
+    val categories: @Composable (List<SettingsCategory>) -> Unit = {
+        SettingsCategoryCardGroup(it, isDarkMode, onCategoryClick)
+    }
+    val appearance = listOf(SettingsCategory.ACCOUNTS_CONNECTIONS, SettingsCategory.THEMES_APP_UI)
+    val playback = listOf(SettingsCategory.MUSIC_PLAYBACK, SettingsCategory.OTHER_SETTINGS)
+    val storage = listOf(SettingsCategory.DOWNLOADS, SettingsCategory.BACKUP_RESTORE, SettingsCategory.ABOUT)
+    val scroll = rememberScrollState()
+    BoxWithConstraints(
+        modifier.fillMaxSize().testTag("settings_overview").verticalScroll(scroll)
             .padding(horizontal = 16.dp, vertical = 8.dp)
     ) {
-        // Profile Preview Bar - Tapping opens Edit Profile
-        MainProfilePreviewBar(
-            userProfile = userProfile,
-            isDarkMode = isDarkMode,
-            onClick = onProfileClick
-        )
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // Group 1: Appearance
-        SettingsCategoryCardGroup(
-            categories = listOf(
-                SettingsCategory.ACCOUNTS_CONNECTIONS,
-                SettingsCategory.THEMES_APP_UI
-            ),
-            isDarkMode = isDarkMode,
-            onCategoryClick = onCategoryClick
-        )
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // Group 2: Music & Playback + Other Settings
-        SettingsCategoryCardGroup(
-            categories = listOf(
-                SettingsCategory.MUSIC_PLAYBACK,
-                SettingsCategory.OTHER_SETTINGS
-            ),
-            isDarkMode = isDarkMode,
-            onCategoryClick = onCategoryClick
-        )
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // Group 3: Backup & Restore + About
-        SettingsCategoryCardGroup(
-            categories = listOf(
-                SettingsCategory.DOWNLOADS,
-                SettingsCategory.BACKUP_RESTORE,
-                SettingsCategory.ABOUT
-            ),
-            isDarkMode = isDarkMode,
-            onCategoryClick = onCategoryClick
-        )
-
-        // The floating dock and mini player overlay this page instead of
-        // reserving layout space. Leave enough scroll range to uncover the last row.
-        Spacer(modifier = Modifier.height(160.dp))
+        val columns = if (!landscape || maxWidth < 536.dp) 1 else if (maxWidth >= 880.dp) 3 else 2
+        val groups: @Composable RowScope.() -> Unit = {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                categories(appearance)
+                categories(playback)
+            }
+            Box(Modifier.weight(1f).align(Alignment.Bottom)) { categories(storage) }
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            when (columns) {
+                3 -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Box(Modifier.weight(.95f)) { profile() }
+                    groups()
+                }
+                2 -> {
+                    profile()
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp), content = groups)
+                }
+                else -> {
+                    profile()
+                    categories(appearance)
+                    categories(playback)
+                    categories(storage)
+                }
+            }
+            // The dock overlays the Settings overview.
+            Spacer(Modifier.height(144.dp))
+        }
     }
 }
 

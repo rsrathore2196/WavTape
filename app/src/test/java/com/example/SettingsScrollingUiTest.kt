@@ -175,6 +175,26 @@ class SettingsScrollingUiTest {
         compose.onNodeWithTag("settings_page_ABOUT").assertIsDisplayed()
     }
 
+    @Test
+    @Config(qualifiers = "w1100dp-h540dp-land")
+    fun landscapeUsesColumnsAndCentersAllCategoryDetails() {
+        showSettings()
+        val profile = compose.onNodeWithTag("main_profile_preview_bar").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val accounts = compose.onNodeWithTag(SettingsCategory.ACCOUNTS_CONNECTIONS.tag)
+            .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue(profile.right < accounts.left)
+        val screen = compose.onNodeWithTag("settings_screen").fetchSemanticsNode().boundsInRoot
+        for (category in SettingsCategory.entries) {
+            compose.onNodeWithTag(category.tag).performScrollTo().performClick()
+            val panel = compose.onNodeWithTag("settings_page_${category.name}")
+                .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            assertEquals(screen.center.x, panel.center.x, 2f)
+            assertTrue("$category detail width should be bounded: $panel",
+                panel.width <= with(compose.density) { 740.dp.toPx() } + 1f)
+            androidx.test.espresso.Espresso.pressBack()
+        }
+    }
+
     @Test fun sourcesSlidesBothWaysAndReturnsToTheSameSettingsScrollPosition() {
         showSettings()
         compose.onNodeWithTag("settings_cat_others").performScrollTo().performClick()

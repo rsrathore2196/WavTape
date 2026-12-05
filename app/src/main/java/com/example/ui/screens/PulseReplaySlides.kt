@@ -79,6 +79,45 @@ internal enum class PulseReplaySlide {
 
 private val ReplayVisualAlignment = BiasAlignment(horizontalBias = 0f, verticalBias = -.24f)
 
+// A null height selects the original portrait layout or the narrow-window fallback.
+internal val LocalReplayLandscapeHeight = staticCompositionLocalOf<Dp?> { null }
+
+@Composable
+private fun ReplayColumns(
+    first: @Composable () -> Unit,
+    second: @Composable () -> Unit,
+    firstWeight: Float = 1f,
+    secondWeight: Float = 1f
+) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(24.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(firstWeight), verticalArrangement = Arrangement.spacedBy(12.dp)) { first() }
+        Column(Modifier.weight(secondWeight), horizontalAlignment = Alignment.CenterHorizontally) { second() }
+    }
+}
+
+
+@Composable
+private fun ReplayRankedLayout(
+    modifier: Modifier,
+    compact: Boolean,
+    heading: @Composable () -> Unit,
+    body: @Composable (Modifier) -> Unit
+) {
+    val layout = modifier.padding(horizontal = 24.dp, vertical = if (compact) 8.dp else 20.dp)
+    if (LocalReplayLandscapeHeight.current != null) {
+        Box(layout.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            ReplayColumns(heading, { body(Modifier) }, firstWeight = .85f, secondWeight = 1.15f)
+        }
+    } else {
+        Column(modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = if (compact) 8.dp else 20.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 14.dp else 26.dp)) {
+            heading()
+            body(Modifier.weight(1f, fill = false))
+        }
+    }
+}
+
 internal fun pulseReplayGradientFor(slide: PulseReplaySlide?, palette: PulsePalette): List<Color> =
     palette.storyColors(
         when (slide) {
@@ -251,13 +290,59 @@ internal fun CoverReplaySlide(
         if (base.isEmpty()) List(12) { "" to null } else List(15) { base[it % base.size] }
     }
 
+    val landscapeHeight = LocalReplayLandscapeHeight.current
+    val heading: @Composable () -> Unit = {
+        Column(
+            modifier = Modifier.graphicsLayer {
+                alpha = reveal.value
+                translationY = (1f - reveal.value) * 24f
+            }
+        ) {
+            Text(
+                text = "Your month in\nWavTape",
+                color = Color.White,
+                fontSize = if (isCompactHeight) 28.sp else 36.sp,
+                lineHeight = if (isCompactHeight) 32.sp else 42.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = (-0.6).sp
+            )
+        }
+    }
+    val highlight: @Composable () -> Unit = {
+        Text(
+            text = snapshot.monthLabel,
+            color = Color.White,
+            fontSize = if (isCompactHeight) 42.sp else 58.sp,
+            lineHeight = if (isCompactHeight) 46.sp else 62.sp,
+            fontWeight = FontWeight.Black,
+            letterSpacing = (-3).sp,
+            modifier = Modifier
+                .scale(monthScale.value)
+                .alpha(reveal.value)
+        )
+    }
+    val footer: @Composable () -> Unit = {
+        Column(
+            modifier = Modifier
+                .padding(bottom = if (isCompactHeight) 8.dp else 24.dp)
+                .alpha(subAlpha.value)
+        ) {
+            Text(
+                text = "Let's look back at what you played.",
+                color = Color.White.copy(alpha = 0.90f),
+                fontSize = if (isCompactHeight) 16.sp else 20.sp,
+                fontWeight = FontWeight.Medium
+            )
+        }
+    }
+
     Box(modifier = modifier.fillMaxSize().testTag("pulse_replay_slide_cover")) {
         // Tilted drifting artwork mosaic in center background
         Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .align(ReplayVisualAlignment)
-                .height(if (isCompactHeight) 210.dp else 340.dp)
+                .fillMaxWidth(if (landscapeHeight == null) 1f else .52f)
+                .align(if (landscapeHeight == null) ReplayVisualAlignment else Alignment.CenterEnd)
+                .height(landscapeHeight?.coerceIn(130.dp, 340.dp) ?: if (isCompactHeight) 210.dp else 340.dp)
                 .graphicsLayer {
                     rotationZ = -9f
                     scaleX = 1.18f
@@ -290,57 +375,22 @@ internal fun CoverReplaySlide(
             }
         }
 
-        // Foreground typography
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 24.dp, vertical = if (isCompactHeight) 8.dp else 20.dp),
-            verticalArrangement = Arrangement.SpaceBetween
-        ) {
+        if (landscapeHeight != null) {
+            Box(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 8.dp),
+                contentAlignment = Alignment.Center) {
+                ReplayColumns(first = { heading(); footer() }, second = { highlight() })
+            }
+        } else {
             Column(
-                modifier = Modifier.graphicsLayer {
-                    alpha = reveal.value
-                    translationY = (1f - reveal.value) * 24f
+                modifier = Modifier.fillMaxSize()
+                    .padding(horizontal = 24.dp, vertical = if (isCompactHeight) 8.dp else 20.dp),
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
+                heading()
+                Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = ReplayVisualAlignment) {
+                    highlight()
                 }
-            ) {
-                Text(
-                    text = "Your month in\nWavTape",
-                    color = Color.White,
-                    fontSize = if (isCompactHeight) 28.sp else 36.sp,
-                    lineHeight = if (isCompactHeight) 32.sp else 42.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    letterSpacing = (-0.6).sp
-                )
-            }
-
-            Box(
-                modifier = Modifier.fillMaxWidth().weight(1f),
-                contentAlignment = ReplayVisualAlignment
-            ) {
-                Text(
-                    text = snapshot.monthLabel,
-                    color = Color.White,
-                    fontSize = if (isCompactHeight) 42.sp else 58.sp,
-                    lineHeight = if (isCompactHeight) 46.sp else 62.sp,
-                    fontWeight = FontWeight.Black,
-                    letterSpacing = (-3).sp,
-                    modifier = Modifier
-                        .scale(monthScale.value)
-                        .alpha(reveal.value)
-                )
-            }
-
-            Column(
-                modifier = Modifier
-                    .padding(bottom = if (isCompactHeight) 8.dp else 24.dp)
-                    .alpha(subAlpha.value)
-            ) {
-                Text(
-                    text = "Let's look back at what you played.",
-                    color = Color.White.copy(alpha = 0.90f),
-                    fontSize = if (isCompactHeight) 16.sp else 20.sp,
-                    fontWeight = FontWeight.Medium
-                )
+                footer()
             }
         }
     }
@@ -372,6 +422,63 @@ internal fun MinutesReplaySlide(
 
     val shownMinutes = countAnim.value.roundToInt()
 
+    val landscapeHeight = LocalReplayLandscapeHeight.current
+    val heading: @Composable () -> Unit = {
+        Text(
+            text = "This month you listened\nfor",
+            color = Color.White,
+            fontSize = if (isCompactHeight) 26.sp else 34.sp,
+            lineHeight = if (isCompactHeight) 30.sp else 40.sp,
+            fontWeight = FontWeight.ExtraBold,
+            letterSpacing = (-0.5).sp
+        )
+    }
+    val highlight: @Composable () -> Unit = {
+        Column(Modifier.fillMaxWidth()) {
+            Text(
+                text = String.format(Locale.getDefault(), "%,d", shownMinutes),
+                color = Color.White,
+                fontSize = if (isCompactHeight) 68.sp else 92.sp,
+                fontWeight = FontWeight.Black,
+                letterSpacing = (-2).sp
+            )
+            Text(
+                text = if (shownMinutes == 1) "minute" else "minutes",
+                color = palette.secondaryHighlight,
+                fontSize = if (isCompactHeight) 30.sp else 40.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = (-0.5).sp
+            )
+        }
+    }
+    val footer: @Composable () -> Unit = {
+        Row(
+            modifier = Modifier
+                .padding(bottom = if (isCompactHeight) 8.dp else 24.dp)
+                .alpha(bottomAlpha.value),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "That's ",
+                color = Color.White.copy(alpha = 0.85f),
+                fontSize = if (isCompactHeight) 18.sp else 22.sp,
+                fontWeight = FontWeight.Normal
+            )
+            Text(
+                text = "${snapshot.totalHours} ${if (snapshot.totalHours == 1) "hour" else "hours"}",
+                color = Color.White,
+                fontSize = if (isCompactHeight) 18.sp else 22.sp,
+                fontWeight = FontWeight.ExtraBold
+            )
+            Text(
+                text = " of music.",
+                color = Color.White.copy(alpha = 0.85f),
+                fontSize = if (isCompactHeight) 18.sp else 22.sp,
+                fontWeight = FontWeight.Normal
+            )
+        }
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -382,73 +489,32 @@ internal fun MinutesReplaySlide(
             tint = palette.secondaryHighlight,
             paused = paused,
             modifier = Modifier
-                .size(if (isCompactHeight) 220.dp else 310.dp)
-                .align(ReplayVisualAlignment)
+                .size(landscapeHeight?.coerceIn(130.dp, 310.dp) ?: if (isCompactHeight) 220.dp else 310.dp)
+                .align(if (landscapeHeight == null) ReplayVisualAlignment else Alignment.CenterEnd)
         )
         ConfettiBurst(
             trigger = burst,
             palette = listOf(palette.secondaryHighlight, palette.primaryHighlight, Color.White, palette.primaryHighlight),
             modifier = Modifier
-                .size(260.dp)
-                .align(ReplayVisualAlignment)
+                .size(landscapeHeight?.coerceIn(130.dp, 260.dp) ?: 260.dp)
+                .align(if (landscapeHeight == null) ReplayVisualAlignment else Alignment.CenterEnd)
         )
 
-        Column(
-            modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(
-                text = "This month you listened\nfor",
-                color = Color.White,
-                fontSize = if (isCompactHeight) 26.sp else 34.sp,
-                lineHeight = if (isCompactHeight) 30.sp else 40.sp,
-                fontWeight = FontWeight.ExtraBold,
-                letterSpacing = (-0.5).sp
-            )
-
-            Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = ReplayVisualAlignment) {
-                Column(Modifier.fillMaxWidth()) {
-                    Text(
-                        text = String.format(Locale.getDefault(), "%,d", shownMinutes),
-                        color = Color.White,
-                        fontSize = if (isCompactHeight) 68.sp else 92.sp,
-                        fontWeight = FontWeight.Black,
-                        letterSpacing = (-2).sp
-                    )
-                    Text(
-                        text = if (shownMinutes == 1) "minute" else "minutes",
-                        color = palette.secondaryHighlight,
-                        fontSize = if (isCompactHeight) 30.sp else 40.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = (-0.5).sp
-                    )
-                }
+        if (landscapeHeight != null) {
+            Box(Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center) {
+                ReplayColumns(first = { heading(); footer() }, second = { highlight() })
             }
-
-            Row(
-                modifier = Modifier
-                    .padding(bottom = if (isCompactHeight) 8.dp else 24.dp)
-                    .alpha(bottomAlpha.value),
-                verticalAlignment = Alignment.CenterVertically
+        } else {
+            Column(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(
-                    text = "That's ",
-                    color = Color.White.copy(alpha = 0.85f),
-                    fontSize = if (isCompactHeight) 18.sp else 22.sp,
-                    fontWeight = FontWeight.Normal
-                )
-                Text(
-                    text = "${snapshot.totalHours} ${if (snapshot.totalHours == 1) "hour" else "hours"}",
-                    color = Color.White,
-                    fontSize = if (isCompactHeight) 18.sp else 22.sp,
-                    fontWeight = FontWeight.ExtraBold
-                )
-                Text(
-                    text = " of music.",
-                    color = Color.White.copy(alpha = 0.85f),
-                    fontSize = if (isCompactHeight) 18.sp else 22.sp,
-                    fontWeight = FontWeight.Normal
-                )
+                heading()
+                Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = ReplayVisualAlignment) {
+                    highlight()
+                }
+                footer()
             }
         }
     }
@@ -489,13 +555,7 @@ internal fun BiggestDayReplaySlide(
     val sectionSpacing = (if (isCompactHeight) 12.dp else 22.dp) + extraHeight * .11f
     val dayHeight = (if (isCompactHeight) 19.dp else 23.dp) + extraHeight * .045f
 
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 24.dp, vertical = if (isCompactHeight) 6.dp else 18.dp)
-            .testTag("pulse_replay_slide_biggest_day"),
-        verticalArrangement = Arrangement.spacedBy(sectionSpacing)
-    ) {
+    val heading: @Composable () -> Unit = {
         Column {
             Text(
                 text = "Your biggest day was",
@@ -528,7 +588,8 @@ internal fun BiggestDayReplaySlide(
                 )
             }
         }
-
+    }
+    val calendar: @Composable () -> Unit = {
         Column(Modifier.fillMaxWidth().alpha(gridAnim.value), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Spacer(Modifier.width(58.dp))
@@ -570,7 +631,8 @@ internal fun BiggestDayReplaySlide(
                 }
             }
         }
-
+    }
+    val footer: @Composable () -> Unit = {
         // Bottom callout: "X minutes of music in one day" + cover + "Mostly <Song>"
         Column(
             modifier = Modifier
@@ -606,6 +668,19 @@ internal fun BiggestDayReplaySlide(
             }
         }
     }
+    val layout = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 24.dp, vertical = if (isCompactHeight) 6.dp else 18.dp)
+            .testTag("pulse_replay_slide_biggest_day")
+    if (LocalReplayLandscapeHeight.current != null) {
+        Box(layout) { ReplayColumns({ heading(); footer() }, calendar, .85f, 1.15f) }
+    } else {
+        Column(layout, verticalArrangement = Arrangement.spacedBy(sectionSpacing)) {
+            heading()
+            calendar()
+            footer()
+        }
+    }
 }
 
 /** Keep each reveal caption directly below its visual in the story's center region. */
@@ -634,12 +709,8 @@ internal fun PeakHourReplaySlide(
 
     val cyan = palette.secondaryHighlight
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(horizontal = 24.dp, vertical = if (isCompactHeight) 6.dp else 20.dp)
-            .testTag("pulse_replay_slide_peak_hour")
-    ) {
+    val landscapeHeight = LocalReplayLandscapeHeight.current
+    val heading: @Composable () -> Unit = {
         Text(
             text = "You came alive\naround",
             color = Color.White,
@@ -648,91 +719,107 @@ internal fun PeakHourReplaySlide(
             fontWeight = FontWeight.ExtraBold,
             letterSpacing = (-0.5).sp
         )
+    }
+    val visual: @Composable (Modifier) -> Unit = { bounds ->
+        Box(
+            modifier = bounds
+                .size(landscapeHeight?.coerceIn(116.dp, 260.dp) ?: if (isCompactHeight) 180.dp else 260.dp)
+                .testTag("pulse_replay_reveal_visual"),
+            contentAlignment = ReplayVisualAlignment
+        ) {
+            Canvas(modifier = Modifier.matchParentSize()) {
+                val c = center
+                val innerR = size.minDimension * 0.24f
+                val baseTick = size.minDimension * 0.08f
+                val maxExtra = size.minDimension * 0.16f
+                val visibleTicks = (sweep.value * 24f).coerceIn(0f, 24f)
 
-        ReplayRevealBody {
-            Box(
-                modifier = Modifier
-                    .weight(1f, fill = false)
-                    .size(if (isCompactHeight) 180.dp else 260.dp)
-                    .testTag("pulse_replay_reveal_visual"),
-                contentAlignment = ReplayVisualAlignment
-            ) {
-                Canvas(modifier = Modifier.matchParentSize()) {
-                    val c = center
-                    val innerR = size.minDimension * 0.24f
-                    val baseTick = size.minDimension * 0.08f
-                    val maxExtra = size.minDimension * 0.16f
-                    val visibleTicks = (sweep.value * 24f).coerceIn(0f, 24f)
-
-                    for (h in 0 until 24) {
-                        val tickAppear = (visibleTicks - h).coerceIn(0f, 1f)
-                        if (tickAppear <= 0f) continue
-                        // 0h at top (-90 deg), clockwise
-                        val angleRad = ((h * 15f) - 90f) * (PI / 180.0)
-                        val weight = peakHour.hourlyWeights.getOrElse(h) { 0f }
-                        val isPeak = h == peakHour.hour24
-                        val length = if (isPeak) {
-                            size.minDimension * 0.26f * tickAppear
-                        } else {
-                            (baseTick + weight * maxExtra) * tickAppear
-                        }
-                        val start = Offset(
-                            x = c.x + cos(angleRad).toFloat() * innerR,
-                            y = c.y + sin(angleRad).toFloat() * innerR
-                        )
-                        val end = Offset(
-                            x = c.x + cos(angleRad).toFloat() * (innerR + length),
-                            y = c.y + sin(angleRad).toFloat() * (innerR + length)
-                        )
-                        if (isPeak) {
-                            drawLine(
-                                color = cyan.copy(alpha = 0.35f),
-                                start = start,
-                                end = end,
-                                strokeWidth = 10.dp.toPx(),
-                                cap = StrokeCap.Round
-                            )
-                        }
+                for (h in 0 until 24) {
+                    val tickAppear = (visibleTicks - h).coerceIn(0f, 1f)
+                    if (tickAppear <= 0f) continue
+                    // 0h at top (-90 deg), clockwise
+                    val angleRad = ((h * 15f) - 90f) * (PI / 180.0)
+                    val weight = peakHour.hourlyWeights.getOrElse(h) { 0f }
+                    val isPeak = h == peakHour.hour24
+                    val length = if (isPeak) {
+                        size.minDimension * 0.26f * tickAppear
+                    } else {
+                        (baseTick + weight * maxExtra) * tickAppear
+                    }
+                    val start = Offset(
+                        x = c.x + cos(angleRad).toFloat() * innerR,
+                        y = c.y + sin(angleRad).toFloat() * innerR
+                    )
+                    val end = Offset(
+                        x = c.x + cos(angleRad).toFloat() * (innerR + length),
+                        y = c.y + sin(angleRad).toFloat() * (innerR + length)
+                    )
+                    if (isPeak) {
                         drawLine(
-                            color = if (isPeak) cyan else Color.White.copy(alpha = 0.28f + weight * 0.45f),
+                            color = cyan.copy(alpha = 0.35f),
                             start = start,
                             end = end,
-                            strokeWidth = (if (isPeak) 4.5f else 2.6f).dp.toPx(),
+                            strokeWidth = 10.dp.toPx(),
                             cap = StrokeCap.Round
                         )
                     }
+                    drawLine(
+                        color = if (isPeak) cyan else Color.White.copy(alpha = 0.28f + weight * 0.45f),
+                        start = start,
+                        end = end,
+                        strokeWidth = (if (isPeak) 4.5f else 2.6f).dp.toPx(),
+                        cap = StrokeCap.Round
+                    )
                 }
-                Text(
-                    text = peakHour.displayLabel,
-                    color = Color.White,
-                    fontSize = if (isCompactHeight) 28.sp else 36.sp,
-                    fontWeight = FontWeight.Black,
-                    modifier = Modifier.alpha(sweep.value.coerceIn(0f, 1f))
-                )
             }
-
-            Column(
-                modifier = Modifier
-                    .padding(top = if (isCompactHeight) 12.dp else 32.dp)
-                    .alpha(labelAlpha.value),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Text(
-                    text = peakHour.title,
-                    textAlign = TextAlign.Center,
-                    color = cyan,
-                    fontSize = if (isCompactHeight) 28.sp else 38.sp,
-                    fontWeight = FontWeight.Black,
-                    letterSpacing = (-0.5).sp
-                )
-                Text(
-                    text = peakHour.subtitle,
-                    textAlign = TextAlign.Center,
-                    color = Color.White.copy(alpha = 0.88f),
-                    fontSize = if (isCompactHeight) 15.sp else 19.sp,
-                    fontWeight = FontWeight.Medium
-                )
+            Text(
+                text = peakHour.displayLabel,
+                color = Color.White,
+                fontSize = if (isCompactHeight) 28.sp else 36.sp,
+                fontWeight = FontWeight.Black,
+                modifier = Modifier.alpha(sweep.value.coerceIn(0f, 1f))
+            )
+        }
+    }
+    val caption: @Composable () -> Unit = {
+        Column(
+            modifier = Modifier
+                .padding(top = if (landscapeHeight != null) 0.dp else if (isCompactHeight) 12.dp else 32.dp)
+                .alpha(labelAlpha.value),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                text = peakHour.title,
+                textAlign = TextAlign.Center,
+                color = cyan,
+                fontSize = if (isCompactHeight) 28.sp else 38.sp,
+                fontWeight = FontWeight.Black,
+                letterSpacing = (-0.5).sp
+            )
+            Text(
+                text = peakHour.subtitle,
+                textAlign = TextAlign.Center,
+                color = Color.White.copy(alpha = 0.88f),
+                fontSize = if (isCompactHeight) 15.sp else 19.sp,
+                fontWeight = FontWeight.Medium
+            )
+        }
+    }
+    val layout = modifier
+            .fillMaxSize()
+            .padding(horizontal = 24.dp, vertical = if (isCompactHeight) 6.dp else 20.dp)
+            .testTag("pulse_replay_slide_peak_hour")
+    if (landscapeHeight != null) {
+        Box(layout, contentAlignment = Alignment.Center) {
+            ReplayColumns({ heading(); caption() }, { visual(Modifier) })
+        }
+    } else {
+        Column(layout) {
+            heading()
+            ReplayRevealBody {
+                visual(Modifier.weight(1f, fill = false))
+                caption()
             }
         }
     }
@@ -748,13 +835,7 @@ internal fun TopGenresReplaySlide(
 ) {
     val palette = currentReplayPalette()
     val mint = palette.secondaryHighlight
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(horizontal = 24.dp, vertical = if (isCompactHeight) 8.dp else 20.dp)
-            .testTag("pulse_replay_slide_genres"),
-        verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 14.dp else 26.dp)
-    ) {
+    val heading: @Composable () -> Unit = {
         Text(
             text = "Your sound this month",
             color = Color.White,
@@ -762,9 +843,10 @@ internal fun TopGenresReplaySlide(
             fontWeight = FontWeight.ExtraBold,
             letterSpacing = (-0.5).sp
         )
-
+    }
+    val body: @Composable (Modifier) -> Unit = { bounds ->
         Column(
-            modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
+            modifier = bounds.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy((if (isCompactHeight) 6.dp else 12.dp) + extraRowSpacing)
         ) {
             genres.take(5).forEachIndexed { idx, genre ->
@@ -810,6 +892,7 @@ internal fun TopGenresReplaySlide(
             }
         }
     }
+    ReplayRankedLayout(modifier.testTag("pulse_replay_slide_genres"), isCompactHeight, heading, body)
 }
 
 /** Slide 5: Top Artist Reveal with rapid #5 -> #2 countdown flashes, circular avatar pop, rings, & confetti! */
@@ -848,28 +931,8 @@ internal fun TopArtistRevealSlide(
 
     val minutes = (winner.listenedMs / 60_000.0).roundToInt().coerceAtLeast(1)
 
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(horizontal = 24.dp, vertical = if (isCompactHeight) 8.dp else 20.dp)
-            .testTag("pulse_replay_slide_top_artist")
-    ) {
-        if (revealed) {
-            ConcentricPulseRings(
-                tint = palette.secondaryHighlight,
-                paused = paused,
-                modifier = Modifier.size(if (isCompactHeight) 220.dp else 320.dp).align(ReplayVisualAlignment)
-            )
-            ConfettiBurst(
-                trigger = revealed,
-                palette = listOf(palette.secondaryHighlight, Color.White, palette.primaryHighlight),
-                modifier = Modifier.size(280.dp).align(ReplayVisualAlignment)
-            )
-        }
-
-        Column(
-            modifier = Modifier.fillMaxSize()
-        ) {
+    val landscapeHeight = LocalReplayLandscapeHeight.current
+    val heading: @Composable () -> Unit = {
             Text(
                 text = "Your top artist this\nmonth was...",
                 color = Color.White,
@@ -878,62 +941,98 @@ internal fun TopArtistRevealSlide(
                 fontWeight = FontWeight.ExtraBold,
                 letterSpacing = (-0.5).sp
             )
-
-            ReplayRevealBody {
-                Box(
-                    modifier = Modifier.fillMaxWidth().weight(1f, fill = false)
-                        .testTag("pulse_replay_reveal_visual"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (!revealed && countdownIndex in countdownList.indices) {
-                        val (rank, name) = countdownList[countdownIndex]
-                        Text(
-                            text = "#$rank $name",
-                            color = Color.White.copy(alpha = 0.65f),
-                            fontSize = if (isCompactHeight) 24.sp else 30.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            textAlign = TextAlign.Center
-                        )
-                    } else if (revealed) {
-                        ReplayArtworkThumb(
-                            url = winner.imageUrl,
-                            artist = replayArtist(winner),
-                            track = replayArtistTrack(winner),
-                            size = if (isCompactHeight) 142.dp else 212.dp,
-                            circular = true,
-                            modifier = Modifier
-                                .scale(avatarScale.value)
-                                .border(2.dp, Color.White.copy(alpha = 0.35f), CircleShape)
-                        )
-                    }
-                }
-
-                Column(
+    }
+    val visual: @Composable (Modifier) -> Unit = { bounds ->
+        Box(
+            modifier = bounds.fillMaxWidth()
+                .testTag("pulse_replay_reveal_visual"),
+            contentAlignment = Alignment.Center
+        ) {
+            if (!revealed && countdownIndex in countdownList.indices) {
+                val (rank, name) = countdownList[countdownIndex]
+                Text(
+                    text = "#$rank $name",
+                    color = Color.White.copy(alpha = 0.65f),
+                    fontSize = if (isCompactHeight) 24.sp else 30.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center
+                )
+            } else if (revealed) {
+                ReplayArtworkThumb(
+                    url = winner.imageUrl,
+                    artist = replayArtist(winner),
+                    track = replayArtistTrack(winner),
+                    size = landscapeHeight?.times(.74f)?.coerceIn(98.dp, 212.dp) ?: if (isCompactHeight) 142.dp else 212.dp,
+                    circular = true,
                     modifier = Modifier
-                        .padding(top = if (isCompactHeight) 12.dp else 32.dp)
-                        .alpha(textAlpha.value),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Text(
-                        text = winner.name,
-                        textAlign = TextAlign.Center,
-                        color = Color.White,
-                        fontSize = if (isCompactHeight) 30.sp else 40.sp,
-                        fontWeight = FontWeight.Black,
-                        letterSpacing = (-0.8).sp,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "$minutes ${if (minutes == 1) "minute" else "minutes"} together • ${winner.plays} ${if (winner.plays == 1L) "play" else "plays"}",
-                        textAlign = TextAlign.Center,
-                        color = Color.White.copy(alpha = 0.85f),
-                        fontSize = if (isCompactHeight) 15.sp else 18.sp,
-                        fontWeight = FontWeight.Medium
-                    )
+                        .scale(avatarScale.value)
+                        .border(2.dp, Color.White.copy(alpha = 0.35f), CircleShape)
+                )
+            }
+        }
+    }
+    val caption: @Composable () -> Unit = {
+        Column(
+            modifier = Modifier
+                .padding(top = if (landscapeHeight != null) 0.dp else if (isCompactHeight) 12.dp else 32.dp)
+                .alpha(textAlpha.value),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                text = winner.name,
+                textAlign = TextAlign.Center,
+                color = Color.White,
+                fontSize = if (isCompactHeight) 30.sp else 40.sp,
+                fontWeight = FontWeight.Black,
+                letterSpacing = (-0.8).sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = "$minutes ${if (minutes == 1) "minute" else "minutes"} together • ${winner.plays} ${if (winner.plays == 1L) "play" else "plays"}",
+                textAlign = TextAlign.Center,
+                color = Color.White.copy(alpha = 0.85f),
+                fontSize = if (isCompactHeight) 15.sp else 18.sp,
+                fontWeight = FontWeight.Medium
+            )
+        }
+    }
+    val layout = modifier
+            .fillMaxSize()
+            .padding(horizontal = 24.dp, vertical = if (isCompactHeight) 8.dp else 20.dp)
+            .testTag("pulse_replay_slide_top_artist")
+    val effects: @Composable BoxScope.(Alignment) -> Unit = { alignment ->
+        if (revealed) {
+            ConcentricPulseRings(
+                tint = palette.secondaryHighlight,
+                paused = paused,
+                modifier = Modifier.size(landscapeHeight?.coerceIn(116.dp, 320.dp) ?: if (isCompactHeight) 220.dp else 320.dp).align(alignment)
+            )
+            ConfettiBurst(
+                trigger = revealed,
+                palette = listOf(palette.secondaryHighlight, Color.White, palette.primaryHighlight),
+                modifier = Modifier.size(landscapeHeight?.coerceIn(116.dp, 280.dp) ?: 280.dp).align(alignment)
+            )
+        }
+    }
+    Box(layout, contentAlignment = if (landscapeHeight != null) Alignment.Center else Alignment.TopStart) {
+        if (landscapeHeight != null) {
+            ReplayColumns({ heading(); caption() }, {
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    effects(Alignment.Center)
+                    visual(Modifier)
+                }
+            })
+        } else {
+            effects(ReplayVisualAlignment)
+            Column(Modifier.fillMaxSize()) {
+                heading()
+                ReplayRevealBody {
+                    visual(Modifier.weight(1f, fill = false))
+                    caption()
                 }
             }
         }
@@ -950,13 +1049,7 @@ internal fun TopArtistsListSlide(
 ) {
     val palette = currentReplayPalette()
     val rankAccent = palette.primaryHighlight
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(horizontal = 24.dp, vertical = if (isCompactHeight) 8.dp else 20.dp)
-            .testTag("pulse_replay_slide_top_artists"),
-        verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 14.dp else 26.dp)
-    ) {
+    val heading: @Composable () -> Unit = {
         Text(
             text = "Your top artists",
             color = Color.White,
@@ -964,9 +1057,10 @@ internal fun TopArtistsListSlide(
             fontWeight = FontWeight.ExtraBold,
             letterSpacing = (-0.5).sp
         )
-
+    }
+    val body: @Composable (Modifier) -> Unit = { bounds ->
         Column(
-            modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
+            modifier = bounds.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy((if (isCompactHeight) 8.dp else 16.dp) + extraRowSpacing)
         ) {
             artists.take(5).forEachIndexed { idx, artist ->
@@ -1020,6 +1114,7 @@ internal fun TopArtistsListSlide(
             }
         }
     }
+    ReplayRankedLayout(modifier.testTag("pulse_replay_slide_top_artists"), isCompactHeight, heading, body)
 }
 
 /** Slide 7: Song of the month mystery "?" card wobble -> 3D flip reveal! */
@@ -1048,30 +1143,10 @@ internal fun TopSongRevealSlide(
         textAlpha.animateTo(1f, tween(450))
     }
 
-    val cardSize = if (isCompactHeight) 144.dp else 212.dp
+    val landscapeHeight = LocalReplayLandscapeHeight.current
+    val cardSize = landscapeHeight?.times(.74f)?.coerceIn(98.dp, 220.dp) ?: if (isCompactHeight) 144.dp else 212.dp
 
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(horizontal = 24.dp, vertical = if (isCompactHeight) 8.dp else 20.dp)
-            .testTag("pulse_replay_slide_top_song")
-    ) {
-        if (revealed) {
-            ConcentricPulseRings(
-                tint = palette.primaryHighlight,
-                paused = paused,
-                modifier = Modifier.size(if (isCompactHeight) 220.dp else 320.dp).align(ReplayVisualAlignment)
-            )
-            ConfettiBurst(
-                trigger = revealed,
-                palette = listOf(palette.primaryHighlight, Color.White, palette.secondaryHighlight),
-                modifier = Modifier.size(280.dp).align(ReplayVisualAlignment)
-            )
-        }
-
-        Column(
-            modifier = Modifier.fillMaxSize()
-        ) {
+    val heading: @Composable () -> Unit = {
             Text(
                 text = "And your song of the\nmonth...",
                 color = Color.White,
@@ -1080,77 +1155,113 @@ internal fun TopSongRevealSlide(
                 fontWeight = FontWeight.ExtraBold,
                 letterSpacing = (-0.5).sp
             )
-
-            ReplayRevealBody {
-                Box(
-                    modifier = Modifier.fillMaxWidth().weight(1f, fill = false)
-                        .testTag("pulse_replay_reveal_visual"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(cardSize)
-                            .graphicsLayer {
-                                rotationZ = wobble.value
-                                rotationY = flip.value
-                                cameraDistance = 14f * density
-                            }
-                            .clip(RoundedCornerShape(24.dp))
-                            .background(Color.White.copy(alpha = 0.14f))
-                            .border(1.5.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(24.dp)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (!revealed) {
-                            Text(
-                                text = "?",
-                                color = Color.White.copy(alpha = 0.92f),
-                                fontSize = if (isCompactHeight) 64.sp else 86.sp,
-                                fontWeight = FontWeight.Black
-                            )
-                        } else {
-                            ReplayArtworkThumb(
-                                url = song.coverUrl,
-                                track = replayTrack(song),
-                                size = cardSize,
-                                circular = false
-                            )
-                        }
+    }
+    val visual: @Composable (Modifier) -> Unit = { bounds ->
+        Box(
+            modifier = bounds.fillMaxWidth()
+                .testTag("pulse_replay_reveal_visual"),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(cardSize)
+                    .graphicsLayer {
+                        rotationZ = wobble.value
+                        rotationY = flip.value
+                        cameraDistance = 14f * density
                     }
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(Color.White.copy(alpha = 0.14f))
+                    .border(1.5.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(24.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                if (!revealed) {
+                    Text(
+                        text = "?",
+                        color = Color.White.copy(alpha = 0.92f),
+                        fontSize = if (isCompactHeight) 64.sp else 86.sp,
+                        fontWeight = FontWeight.Black
+                    )
+                } else {
+                    ReplayArtworkThumb(
+                        url = song.coverUrl,
+                        track = replayTrack(song),
+                        size = cardSize,
+                        circular = false
+                    )
                 }
-
-                Column(
-                    modifier = Modifier
-                        .padding(top = if (isCompactHeight) 12.dp else 32.dp)
-                        .alpha(textAlpha.value),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Text(
-                        text = song.title,
-                        textAlign = TextAlign.Center,
-                        color = Color.White,
-                        fontSize = if (isCompactHeight) 28.sp else 36.sp,
-                        fontWeight = FontWeight.Black,
-                        letterSpacing = (-0.6).sp,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = song.artist,
-                        textAlign = TextAlign.Center,
-                        color = palette.primaryHighlight,
-                        fontSize = if (isCompactHeight) 16.sp else 20.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "Played ${song.plays} ${if (song.plays == 1L) "time" else "times"}",
-                        textAlign = TextAlign.Center,
-                        color = Color.White.copy(alpha = 0.80f),
-                        fontSize = if (isCompactHeight) 14.sp else 16.sp,
-                        fontWeight = FontWeight.Medium
-                    )
+            }
+        }
+    }
+    val caption: @Composable () -> Unit = {
+        Column(
+            modifier = Modifier
+                .padding(top = if (landscapeHeight != null) 0.dp else if (isCompactHeight) 12.dp else 32.dp)
+                .alpha(textAlpha.value),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                text = song.title,
+                textAlign = TextAlign.Center,
+                color = Color.White,
+                fontSize = if (isCompactHeight) 28.sp else 36.sp,
+                fontWeight = FontWeight.Black,
+                letterSpacing = (-0.6).sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = song.artist,
+                textAlign = TextAlign.Center,
+                color = palette.primaryHighlight,
+                fontSize = if (isCompactHeight) 16.sp else 20.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = "Played ${song.plays} ${if (song.plays == 1L) "time" else "times"}",
+                textAlign = TextAlign.Center,
+                color = Color.White.copy(alpha = 0.80f),
+                fontSize = if (isCompactHeight) 14.sp else 16.sp,
+                fontWeight = FontWeight.Medium
+            )
+        }
+    }
+    val layout = modifier
+            .fillMaxSize()
+            .padding(horizontal = 24.dp, vertical = if (isCompactHeight) 8.dp else 20.dp)
+            .testTag("pulse_replay_slide_top_song")
+    val effects: @Composable BoxScope.(Alignment) -> Unit = { alignment ->
+        if (revealed) {
+            ConcentricPulseRings(
+                tint = palette.primaryHighlight,
+                paused = paused,
+                modifier = Modifier.size(landscapeHeight?.coerceIn(116.dp, 320.dp) ?: if (isCompactHeight) 220.dp else 320.dp).align(alignment)
+            )
+            ConfettiBurst(
+                trigger = revealed,
+                palette = listOf(palette.primaryHighlight, Color.White, palette.secondaryHighlight),
+                modifier = Modifier.size(landscapeHeight?.coerceIn(116.dp, 280.dp) ?: 280.dp).align(alignment)
+            )
+        }
+    }
+    Box(layout, contentAlignment = if (landscapeHeight != null) Alignment.Center else Alignment.TopStart) {
+        if (landscapeHeight != null) {
+            ReplayColumns({ heading(); caption() }, {
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    effects(Alignment.Center)
+                    visual(Modifier)
+                }
+            })
+        } else {
+            effects(ReplayVisualAlignment)
+            Column(Modifier.fillMaxSize()) {
+                heading()
+                ReplayRevealBody {
+                    visual(Modifier.weight(1f, fill = false))
+                    caption()
                 }
             }
         }
@@ -1167,13 +1278,7 @@ internal fun RestOfTopSongsSlide(
 ) {
     val palette = currentReplayPalette()
     val rest = songs.drop(1).take(4)
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(horizontal = 24.dp, vertical = if (isCompactHeight) 8.dp else 20.dp)
-            .testTag("pulse_replay_slide_rest_songs"),
-        verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 14.dp else 26.dp)
-    ) {
+    val heading: @Composable () -> Unit = {
         Text(
             text = "The rest of your top\nsongs",
             color = Color.White,
@@ -1182,9 +1287,10 @@ internal fun RestOfTopSongsSlide(
             fontWeight = FontWeight.ExtraBold,
             letterSpacing = (-0.5).sp
         )
-
+    }
+    val body: @Composable (Modifier) -> Unit = { bounds ->
         Column(
-            modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
+            modifier = bounds.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy((if (isCompactHeight) 8.dp else 18.dp) + extraRowSpacing)
         ) {
             rest.forEachIndexed { i, song ->
@@ -1245,6 +1351,7 @@ internal fun RestOfTopSongsSlide(
             }
         }
     }
+    ReplayRankedLayout(modifier.testTag("pulse_replay_slide_rest_songs"), isCompactHeight, heading, body)
 }
 
 /** Slide 9: Albums you lived in (#1 to #5). */
@@ -1257,13 +1364,7 @@ internal fun TopAlbumsSlide(
 ) {
     val palette = currentReplayPalette()
     val mint = palette.secondaryHighlight
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(horizontal = 24.dp, vertical = if (isCompactHeight) 8.dp else 20.dp)
-            .testTag("pulse_replay_slide_albums"),
-        verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 14.dp else 26.dp)
-    ) {
+    val heading: @Composable () -> Unit = {
         Text(
             text = "Albums you lived in",
             color = Color.White,
@@ -1271,9 +1372,10 @@ internal fun TopAlbumsSlide(
             fontWeight = FontWeight.ExtraBold,
             letterSpacing = (-0.5).sp
         )
-
+    }
+    val body: @Composable (Modifier) -> Unit = { bounds ->
         Column(
-            modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
+            modifier = bounds.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy((if (isCompactHeight) 7.dp else 16.dp) + extraRowSpacing)
         ) {
             albums.take(5).forEachIndexed { idx, album ->
@@ -1333,6 +1435,7 @@ internal fun TopAlbumsSlide(
             }
         }
     }
+    ReplayRankedLayout(modifier.testTag("pulse_replay_slide_albums"), isCompactHeight, heading, body)
 }
 
 /** Slide 10: Discovery counters ("This month you explored" -> X songs, Y artists, Z albums). */
@@ -1363,13 +1466,7 @@ internal fun ExploredCountsSlide(
     val numSize = if (isCompactHeight) 48.sp else 68.sp
     val labelSize = if (isCompactHeight) 22.sp else 28.sp
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(horizontal = 24.dp, vertical = if (isCompactHeight) 8.dp else 20.dp)
-            .testTag("pulse_replay_slide_explored"),
-        verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 14.dp else 26.dp)
-    ) {
+    val heading: @Composable () -> Unit = {
         Text(
             text = "This month you\nexplored",
             color = Color.White,
@@ -1378,9 +1475,10 @@ internal fun ExploredCountsSlide(
             fontWeight = FontWeight.ExtraBold,
             letterSpacing = (-0.5).sp
         )
-
+    }
+    val body: @Composable (Modifier) -> Unit = { bounds ->
         Column(
-            modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
+            modifier = bounds.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy((if (isCompactHeight) 10.dp else 24.dp) + extraRowSpacing)
         ) {
             Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -1437,6 +1535,7 @@ internal fun ExploredCountsSlide(
             }
         }
     }
+    ReplayRankedLayout(modifier.testTag("pulse_replay_slide_explored"), isCompactHeight, heading, body)
 }
 
 /** Final summary, with a side-by-side layout when the story has width but little height. */
