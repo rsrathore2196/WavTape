@@ -299,11 +299,6 @@ internal class LocalMusicCatalog internal constructor(private val context: Conte
         }
     }
 
-    /** Read-only Echo identity check before presenting a cached acoustic match. */
-    internal suspend fun echoRecordingStamp(id: String): String? = withContext(AppDispatchers.Io) {
-        dao.byId(listOf(id)).firstOrNull()?.let { "${it.modified}:${it.size}:${it.generation}" }
-    }
-
     /** Resolve by the saved catalogue identity before considering the explicit document URI. */
     suspend fun resolve(track: MusicTrack, rejectedUri: String? = null): MusicTrack? = withContext(AppDispatchers.Io) {
         val row = dao.byId(listOf(track.id)).firstOrNull()

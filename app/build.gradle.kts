@@ -1,8 +1,6 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
 import java.io.StringReader
 import java.util.Properties
-import org.gradle.process.ExecOperations
-import javax.inject.Inject
 
 plugins {
   alias(libs.plugins.android.application)
@@ -30,43 +28,6 @@ tasks.configureEach {
   if (name == "packageRelease" || name == "packageReleaseBundle") {
     dependsOn(requireUnsignedReleaseOptIn)
   }
-}
-
-abstract class BuildEchoNative : DefaultTask() {
-  @get:Inject
-  abstract val executor: ExecOperations
-  @get:InputFile
-  @get:PathSensitive(PathSensitivity.RELATIVE)
-  abstract val script: RegularFileProperty
-  @get:InputFiles
-  @get:PathSensitive(PathSensitivity.RELATIVE)
-  abstract val rustSources: ConfigurableFileCollection
-  @get:Internal
-  abstract val ndk: DirectoryProperty
-  @get:Input
-  abstract val ndkRevision: Property<String>
-  @get:OutputDirectory
-  abstract val libraries: DirectoryProperty
-
-  @TaskAction
-  fun build() {
-    executor.exec {
-      commandLine("bash", script.get().asFile, ndk.get().asFile, libraries.get().asFile.parentFile,
-        "arm64-v8a", "armeabi-v7a", "x86", "x86_64")
-    }
-  }
-}
-
-val echoNativeBuild by tasks.registering(BuildEchoNative::class) {
-  script.set(rootProject.layout.projectDirectory.file("scripts/build-echo-android.sh"))
-  rustSources.from(fileTree("src/main/echo-native") { exclude("target/**") })
-  ndk.set(androidComponents.sdkComponents.ndkDirectory)
-  ndkRevision.set(ndk.map { it.asFile.name })
-  libraries.set(layout.buildDirectory.dir("echo-native/jni"))
-}
-
-androidComponents.onVariants { variant ->
-  variant.sources.jniLibs?.addGeneratedSourceDirectory(echoNativeBuild, BuildEchoNative::libraries)
 }
 
 android {
@@ -219,8 +180,6 @@ android {
     jniLibs {
       // Compress bundled native libraries to keep universal APKs smaller.
       useLegacyPackaging = true
-      // JNA ships archives for obsolete ABIs that WavTape does not target.
-      excludes += listOf("lib/armeabi/libjnidispatch.so", "lib/mips/libjnidispatch.so", "lib/mips64/libjnidispatch.so")
     }
   }
   dependenciesInfo {
@@ -303,7 +262,6 @@ dependencies {
   implementation("androidx.profileinstaller:profileinstaller:1.4.0")
   implementation("androidx.emoji2:emoji2:1.3.0") // Explicit API for deferred initialization (already present at runtime).
   implementation(libs.okhttp)
-  implementation("com.alphacephei:vosk-android:0.3.75")
   implementation(libs.innertubex)
   implementation(libs.ktor.client.okhttp)
   implementation(libs.ktor.client.content.negotiation)

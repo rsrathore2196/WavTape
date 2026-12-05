@@ -38,6 +38,3 @@ signing-config-data.json
 aistudio/
 **/aistudio/**
 public/assets/aistudio/
-
-# Echo Rust build products
-/app/src/main/echo-native/target/

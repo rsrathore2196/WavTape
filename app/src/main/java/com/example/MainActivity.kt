@@ -172,11 +172,6 @@ class MainActivity : ComponentActivity() {
         frameThread = null
     }
 
-    private val echoSessionDelegate = lazy {
-        com.example.echo.EchoSession(this, lifecycle, lifecycleScope, (application as XtremeMusicApp).playbackManager)
-    }
-    private val echoSession by echoSessionDelegate
-
     private val playerViewModel: PlayerViewModel by viewModels {
         val app = application as XtremeMusicApp
         PlayerViewModel.provideFactory(app.repository, app.playbackManager)
@@ -288,7 +283,7 @@ class MainActivity : ComponentActivity() {
                     label = "onboarding_crossfade"
                 ) { completed ->
                     if (completed) {
-                        MainNavigationScaffold(viewModel = playerViewModel, echo = echoSession)
+                        MainNavigationScaffold(viewModel = playerViewModel)
                     } else {
                         com.example.ui.screens.OnboardingScreen(
                             onComplete = { name, languages, country, countryCode, flag ->
@@ -376,7 +371,6 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onPause() {
-        if (echoSessionDelegate.isInitialized()) echoSession.interrupt()
         uiResumed = false
         removeFirstDrawListener()
         updateRefreshRate()

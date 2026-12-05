@@ -84,6 +84,7 @@ class HomeAppHeaderUiTest {
     @Test fun homeHeaderKeepsSettingsAsItsOnlyAction() {
         show()
         compose.onNodeWithTag("top_assistant_button").assertDoesNotExist()
+        compose.onAllNodes(hasClickAction() and hasAnyAncestor(hasTestTag("home_fixed_header"))).assertCountEquals(1)
         compose.onNodeWithTag("top_settings_button").assertWidthIsEqualTo(48.dp).performClick()
         assertEquals(1, settingsOpened)
     }

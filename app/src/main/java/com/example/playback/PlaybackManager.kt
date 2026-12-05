@@ -2388,20 +2388,6 @@ class PlaybackManager(
         }
     }
 
-    /** Echo must not toggle a paused player or interrupt a pending track selection. */
-    internal fun pauseForEcho(): Boolean {
-        if (pendingSelectionId != null) return false
-        val player = controller ?: return !_uiState.value.isPlaying
-        return try {
-            if (!player.isConnected) return !_uiState.value.isPlaying
-            if (player.playWhenReady && !player.isCommandAvailable(Player.COMMAND_PLAY_PAUSE)) return false
-            if (player.playWhenReady) player.pause()
-            true
-        } catch (_: Exception) {
-            false
-        }
-    }
-
     fun playPause() {
         val player = controller
         if (player == null || !player.isConnected || !controllerReady.isCompleted) {

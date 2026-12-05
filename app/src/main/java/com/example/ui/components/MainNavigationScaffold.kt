@@ -138,10 +138,8 @@ enum class NavigationTab(val title: String) {
 @Composable
 internal fun MainNavigationScaffold(
     viewModel: PlayerViewModel,
-    echo: com.example.echo.EchoSession,
     modifier: Modifier = Modifier
 ) {
-    val echoState by echo.state.collectAsStateWithLifecycle()
     val navigationPlayer = viewModel.navigationPlayerUiState.collectAsStateWithLifecycle()
     val currentPlayingTrackId by remember(navigationPlayer) { derivedStateOf { navigationPlayer.value.currentTrack?.id } }
     val catalogDetail by viewModel.catalogBrowser.detail.collectAsStateWithLifecycle()
@@ -395,7 +393,6 @@ internal fun MainNavigationScaffold(
                                 onShuffleQuickPicks = viewModel::playPlaylistTrack,
                                 onToggleFavorite = onHomeToggleFavorite,
                                 onOpenSettings = onHomeOpenSettings,
-                                onOpenEcho = echo::open,
                                 onPlayInfiniteRadio = onHomePlayInfiniteRadio,
                                 onPlayArtistRadio = viewModel::playArtistRadio,
                                 onPlayMoodRadio = viewModel::playMoodRadio,
@@ -677,13 +674,6 @@ internal fun MainNavigationScaffold(
                 // Floating 3D Liquid Glass Auto-Update Pop-up Dialog
                 UpdateNotificationBar(suppressDisplay = isPlayerExpanded)
             }
-        }
-
-        if (echoState.open) {
-            com.example.echo.EchoDialog(echo, echoState,
-                onPlay = { track -> viewModel.playTrack(track, listOf(track)); echo.dismiss() },
-                onQueue = viewModel::addToQueue,
-                onFavorite = viewModel::toggleLike)
         }
 
         // One retained scene and measured shared elements follow the same path in both directions.

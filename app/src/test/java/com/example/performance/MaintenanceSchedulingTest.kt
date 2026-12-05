@@ -4,10 +4,13 @@ import android.app.Application
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.Configuration
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
 import androidx.work.WorkManager
 import androidx.work.WorkInfo
 import androidx.work.testing.SynchronousExecutor
 import androidx.work.testing.WorkManagerTestInitHelper
+import com.example.removeRetiredRecognitionData
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -18,6 +21,40 @@ import java.util.concurrent.TimeUnit
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [32], application = Application::class)
 class MaintenanceSchedulingTest {
+    @Test fun retiringAudioRecognitionRemovesOnlyItsPrivateDataAndScheduledWork() = kotlinx.coroutines.runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        WorkManagerTestInitHelper.initializeTestWorkManager(context,
+            Configuration.Builder().setExecutor(SynchronousExecutor()).build())
+        val manager = WorkManager.getInstance(context)
+        val names = listOf("wavtape-echo-reference-index-v2", "echo-melody-publisher")
+        val storage = context.noBackupFilesDir
+        val retired = listOf("echo-index/entry", "echo-speech/model", "echo-melodies/library.part",
+            "echo-history.json", "echo-consent.new", "echo-handoff.bak", "echo-references.db-wal")
+        retired.forEach { name -> storage.resolve(name).apply { parentFile?.mkdirs(); writeText("old") } }
+        val unrelatedFile = storage.resolve("echo-independent.json").apply { writeText("saved") }
+        try {
+            for (name in names) {
+                manager.enqueueUniqueWork(name, ExistingWorkPolicy.KEEP, MaintenanceScheduler.cacheRequest()).result.get()
+                manager.enqueueUniquePeriodicWork("$name-periodic", ExistingPeriodicWorkPolicy.KEEP,
+                    MaintenanceScheduler.backupRequest()).result.get()
+            }
+            val retainedWork = MaintenanceScheduler.CACHE_WORK
+            manager.enqueueUniqueWork(retainedWork, ExistingWorkPolicy.KEEP, MaintenanceScheduler.cacheRequest()).result.get()
+
+            removeRetiredRecognitionData(context)
+            removeRetiredRecognitionData(context)
+
+            assertTrue(retired.none { storage.resolve(it).exists() })
+            assertEquals("saved", unrelatedFile.readText())
+            for (name in names.flatMap { listOf(it, "$it-periodic") }) {
+                assertEquals(WorkInfo.State.CANCELLED, manager.getWorkInfosForUniqueWork(name).get().single().state)
+            }
+            assertEquals(WorkInfo.State.ENQUEUED, manager.getWorkInfosForUniqueWork(retainedWork).get().single().state)
+        } finally {
+            manager.cancelAllWork().result.get()
+        }
+    }
+
     @Test fun automaticBackupUsesSavedPreferenceOneDailyJobAndStartupSafeConstraints() = kotlinx.coroutines.runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         WorkManagerTestInitHelper.initializeTestWorkManager(context,

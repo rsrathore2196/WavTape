@@ -128,10 +128,6 @@ Connect your own Google AI Studio API key under **Accounts & Connections → Con
 - **Gemini Lyrics Translation.** Translate synced lyrics into your chosen language while preserving line timing.
 - **AI Adaptive Sound.** Use the Equalizer’s live audio analysis and Gemini tuning to adapt EQ, bass boost, and stereo widening during playback. The Equalizer shows the applied curve, and Bit-Perfect Mode pauses adaptive processing.
 
-### WavTape Echo
-
-Open Echo on Home to identify music from your local library and downloads, or use on-device sung-lyrics recognition to look for a catalogue match. [WavTape Echo guide](docs/wavtape-echo.md)
-
 ### 🎨 Material You Interface & Customization
 - **Modern Material 3 UI:** Clean, glass-inspired layouts with dynamic AMOLED dark mode, light mode, or system theme matching.
 - **Liquid Glass Design & Adaptive Themes:** Translucent, adaptive Liquid Glass surfaces and refined visual depth harmonized with improved adaptive Material Design theming across the entire app.

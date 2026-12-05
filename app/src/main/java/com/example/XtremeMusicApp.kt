@@ -3,7 +3,10 @@ package com.example
 import com.example.performance.AppDispatchers
 
 import android.app.Application
+import android.content.Context
 import android.os.StrictMode
+import androidx.work.WorkManager
+import androidx.work.await
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
@@ -170,6 +173,10 @@ class XtremeMusicApp : Application(), ImageLoaderFactory, androidx.work.Configur
                     com.example.data.local.LocalMusicCatalog.startIfIndexed(this@XtremeMusicApp, database)
                 } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
                 catch (_: Exception) { android.util.Log.w("LocalMusicCatalog", "Could not start catalogue maintenance") }
+                try {
+                    removeRetiredRecognitionData(this@XtremeMusicApp)
+                } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                catch (error: Exception) { android.util.Log.w("XtremeMusicApp", "Deferred legacy data cleanup", error) }
                 runCatching {
                     // Previous versions downloaded up to two large speech packs into this directory.
                     val legacySpeech = noBackupFilesDir.resolve("assistant_speech")
@@ -206,5 +213,26 @@ class XtremeMusicApp : Application(), ImageLoaderFactory, androidx.work.Configur
         val instance: XtremeMusicApp
             @JvmName("getAppInstance")
             get() = getInstance()
+    }
+}
+
+/** Upgrade cleanup for the retired recognizer. All paths and job names belong to the old feature. */
+internal suspend fun removeRetiredRecognitionData(context: Context) {
+    val storage = context.noBackupFilesDir.canonicalFile
+    val legacyDirs = setOf("echo-index", "echo-speech", "echo-melodies")
+    val legacyFiles = setOf("echo-history.json", "echo-consent", "echo-handoff")
+        .flatMap { listOf(it, "$it.new", "$it.bak") }.toSet()
+    val legacyDatabase = setOf("echo-references.db", "echo-references.db-journal", "echo-references.db-wal", "echo-references.db-shm")
+    val entries = storage.listFiles { file -> file.name in legacyDirs || file.name in legacyFiles || file.name in legacyDatabase }
+    if (entries.isNullOrEmpty()) return
+
+    val workManager = WorkManager.getInstance(context)
+    for (name in listOf("wavtape-echo-reference-index-v2", "echo-melody-publisher")) {
+        workManager.cancelUniqueWork(name).await()
+        workManager.cancelUniqueWork("$name-periodic").await()
+    }
+    for (entry in entries) {
+        if (entry.canonicalFile != entry) continue
+        entry.walkBottomUp().onEnter { it.canonicalFile == it }.forEach { it.delete() }
     }
 }
