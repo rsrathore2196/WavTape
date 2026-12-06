@@ -5,11 +5,18 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.hapticfeedback.HapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -21,6 +28,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import com.example.assistant.PulseReplayAlbum
 import com.example.assistant.PulseReplayArtist
+import com.example.data.local.OtherSettingsPreferences
 import com.example.data.model.MusicTrack
 import com.example.ui.screens.ReplayArtworkImage
 import com.example.assistant.PulseReplayPeakDay
@@ -29,8 +37,11 @@ import com.example.assistant.PulseReplaySnapshot
 import com.example.assistant.PulseReplayTrack
 import com.example.ui.screens.PulseReplaySlide
 import com.example.ui.screens.PulseReplayStory
+import com.example.ui.screens.ReplayArtworkKey
+import com.example.ui.screens.prepareReplayArtwork
 import com.example.ui.screens.currentReplayPalette
 import com.example.ui.screens.pulseReplayGradientFor
+import com.example.util.ProvideAppHaptics
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -39,12 +50,68 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowSystemClock
+import java.time.Duration
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class, qualifiers = "w411dp-h891dp-port")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class PulseReplayLayoutUiTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun replayAnimationBeatsRespectTheCurrentHapticSetting() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<Application>()
+        val original = OtherSettingsPreferences.isHapticsEnabled(context)
+        val cues = mutableListOf<HapticFeedbackType>()
+        val haptics = object : HapticFeedback {
+            override fun performHapticFeedback(hapticFeedbackType: HapticFeedbackType) {
+                cues += hapticFeedbackType
+            }
+        }
+        val slide = mutableStateOf(PulseReplaySlide.TOP_SONG_REVEAL)
+        fun advanceReplay() {
+            repeat(24) {
+                // Replay rate-limits pulses on the Android clock while animations use the Compose clock.
+                ShadowSystemClock.advanceBy(Duration.ofMillis(160))
+                compose.mainClock.advanceTimeBy(160)
+            }
+        }
+        try {
+            compose.mainClock.autoAdvance = false
+            OtherSettingsPreferences.setHapticsEnabled(context, false)
+            compose.setContent {
+                MaterialTheme {
+                    CompositionLocalProvider(LocalHapticFeedback provides haptics) {
+                        ProvideAppHaptics {
+                            PulseReplayStory(replayFixture(), PulseReplaySlide.entries, slide.value.ordinal, { .4f },
+                                loading = false, paused = false, muted = true, sharing = false,
+                                background = pulseReplayTestBackground(slide.value),
+                                onMute = {}, onClose = {}, onShare = null)
+                        }
+                    }
+                }
+            }
+            advanceReplay()
+            compose.runOnIdle {
+                assertTrue(cues.isEmpty())
+                OtherSettingsPreferences.setHapticsEnabled(context, true)
+                slide.value = PulseReplaySlide.TOP_ARTIST_REVEAL
+            }
+            advanceReplay()
+            compose.runOnIdle {
+                assertTrue("Expected a slide transition in $cues", HapticFeedbackType.LongPress in cues)
+                assertTrue("Expected a countdown tick in $cues", HapticFeedbackType.TextHandleMove in cues)
+                cues.clear()
+                OtherSettingsPreferences.setHapticsEnabled(context, false)
+                slide.value = PulseReplaySlide.SUMMARY
+            }
+            advanceReplay()
+            compose.runOnIdle { assertTrue(cues.isEmpty()) }
+        } finally {
+            compose.mainClock.autoAdvance = true
+            OtherSettingsPreferences.setHapticsEnabled(context, original)
+        }
+    }
 
     @Test fun compactPortraitKeepsBothRankingsAndShareReadable() {
         assertSummaryFits(320, 504)
@@ -249,6 +316,53 @@ class PulseReplayLayoutUiTest {
                 compose.onAllNodesWithTag("pulse_replay_loaded_artwork").fetchSemanticsNodes().size == 15
             }
             assertEquals(1, count.get())
+        } finally {
+            coil.Coil.setImageLoader(previous)
+            loader.shutdown()
+        }
+    }
+
+    @Test fun preparationLoadsAlbumAndArtistBeforeTheirSlidesAndSharesTheCollageCover() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<Application>()
+        val previous = coil.Coil.imageLoader(context)
+        val hits = java.util.concurrent.ConcurrentHashMap<String, Int>()
+        val bitmap = android.graphics.Bitmap.createBitmap(32, 32, android.graphics.Bitmap.Config.ARGB_8888)
+        val loader = coil.ImageLoader.Builder(context).networkObserverEnabled(false).components {
+            add(coil.intercept.Interceptor { chain ->
+                hits.merge(chain.request.data.toString(), 1, Int::plus)
+                coil.request.SuccessResult(android.graphics.drawable.BitmapDrawable(context.resources, bitmap),
+                    chain.request, coil.decode.DataSource.MEMORY_CACHE)
+            })
+        }.build()
+        coil.Coil.setImageLoader(loader)
+        try {
+            val cover = "https://artwork.example/album.jpg"
+            val portrait = "https://artwork.example/artist.jpg"
+            val snapshot = replayFixture().copy(collageArtworkUrls = listOf(cover), topSongs = emptyList(),
+                topAlbums = listOf(PulseReplayAlbum("Favorite album", "Artist", cover, 60_000, "album-track")),
+                topArtists = listOf(PulseReplayArtist("UCartist", "Artist", portrait, 60_000, 1)))
+            val prepared = mutableStateMapOf<ReplayArtworkKey, ImageBitmap>()
+            val active = mutableStateOf(PulseReplaySlide.COVER)
+            compose.setContent {
+                MaterialTheme {
+                    LaunchedEffect(snapshot) {
+                        prepareReplayArtwork(context, snapshot) { key, image -> prepared[key] = image }
+                    }
+                    PulseReplayStory(snapshot, PulseReplaySlide.entries, active.value.ordinal, { .4f },
+                        loading = false, paused = false, muted = true, sharing = false,
+                        background = pulseReplayTestBackground(active.value),
+                        onMute = {}, onClose = {}, onShare = null, preparedArtwork = prepared)
+                }
+            }
+            compose.waitUntil(8_000) { prepared.size == 2 }
+            assertEquals(mapOf(cover to 1, portrait to 1), hits)
+            compose.runOnIdle { active.value = PulseReplaySlide.TOP_ALBUMS }
+            compose.mainClock.advanceTimeBy(1_000)
+            compose.onNodeWithTag("pulse_replay_loaded_artwork").assertIsDisplayed()
+            compose.runOnIdle { active.value = PulseReplaySlide.TOP_ARTIST_REVEAL }
+            compose.mainClock.advanceTimeBy(1_000)
+            compose.onNodeWithTag("pulse_replay_loaded_artwork").assertIsDisplayed()
+            assertEquals(mapOf(cover to 1, portrait to 1), hits)
         } finally {
             coil.Coil.setImageLoader(previous)
             loader.shutdown()

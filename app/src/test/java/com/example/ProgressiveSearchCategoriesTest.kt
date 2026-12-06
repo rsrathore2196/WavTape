@@ -2,7 +2,12 @@ package com.example
 
 import com.example.data.model.MusicTrack
 import com.example.data.repository.CatalogPage
+import com.example.data.repository.CatalogAlbum
+import com.example.data.repository.CatalogArtist
+import com.example.data.repository.TrackSearchContinuation
 import com.example.data.repository.loadSearchCategories
+import com.example.ui.viewmodel.CatalogSearchState
+import com.example.ui.viewmodel.withPage
 import kotlinx.coroutines.*
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
@@ -10,6 +15,41 @@ import org.junit.Test
 
 class ProgressiveSearchCategoriesTest {
     private val track = MusicTrack("online_one", "Song", "Artist", "Album", 180_000, "cover", "audio")
+
+    @Test fun allKeepsTenSongsAndRelatedSectionsWithTheTrackCursor() = runTest {
+        val tracks = (1..10).map { track.copy(id = "song$it", title = "Song $it") }
+        val artist = CatalogArtist("UCperformer", "Artist")
+        val album = CatalogAlbum("MPRErelease", "Different album title", listOf(artist), "", "")
+        val cursor = TrackSearchContinuation(query = "Song", youtubeContinuation = "page2")
+        val result = loadSearchCategories(
+            load = { if (it == "Tracks") CatalogPage(tracks = tracks, nextPage = 2, trackSearchContinuation = cursor) else CatalogPage() },
+            onPartial = null,
+            related = { CatalogPage(albums = listOf(album), artists = listOf(artist)) }
+        )
+        val display = CatalogSearchState(query = "Song").withPage(result).display
+        assertEquals(tracks, display.songs)
+        assertEquals(listOf(album), display.albums)
+        assertEquals(listOf(artist), display.artists)
+        assertEquals(2, result.nextPage)
+        assertEquals(cursor, result.trackSearchContinuation)
+    }
+
+    @Test fun allCanPromoteTopResultsAndStillShowTenSongs() {
+        val tracks = (1..13).map { track.copy(id = "song$it", title = "Song $it") }
+        val display = CatalogSearchState(query = "Song").withPage(CatalogPage(tracks = tracks)).display
+        assertEquals(3, display.top.size)
+        assertEquals(10, display.songs.size)
+        assertEquals(tracks.toSet(), (display.top.mapNotNull { it.track } + display.songs).toSet())
+    }
+
+    @Test fun allKeepsTheOnlyAlbumOrArtistInItsSectionEvenIfItMatchesExactly() = runTest {
+        val artist = CatalogArtist("UCmatch", "Exact Match")
+        val album = CatalogAlbum("MPREmatch", "Exact Match", listOf(artist), "", "")
+        val display = CatalogSearchState(query = "Exact Match").withPage(
+            CatalogPage(albums = listOf(album), artists = listOf(artist))).display
+        assertEquals(listOf(album), display.albums)
+        assertEquals(listOf(artist), display.artists)
+    }
     @Test fun availableSongsPublishBeforeSlowSiblingCategoriesFinish() = runTest {
         val release = CompletableDeferred<Unit>()
         val published = CompletableDeferred<CatalogPage>()

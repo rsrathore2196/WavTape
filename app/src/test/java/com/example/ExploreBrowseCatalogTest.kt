@@ -88,6 +88,33 @@ class ExploreBrowseCatalogTest {
                 .put("nextContinuationData", JSONObject().put("continuation", it)))) }
         })).toString()
 
+    @Test fun mixedSearchKeepsRelatedProviderAlbumsAndOnlyRealArtistBrowseRows() {
+        val root = JSONObject(categories(grid("Related results",
+            collection("A soundtrack", "MPRErelease", "album-params", "MUSIC_PAGE_TYPE_ALBUM"),
+            collection("Lead Performer", "UCperformer", "", "MUSIC_PAGE_TYPE_ARTIST"),
+            collection("Unrelated channel", "UCchannel", "", "MUSIC_PAGE_TYPE_USER_CHANNEL"),
+            collection("Playlist", "VLplaylist", "", "MUSIC_PAGE_TYPE_PLAYLIST")
+        )))
+        val page = YouTubeExploreParser.searchEntities(root)
+        assertEquals("A soundtrack", page.albums.single().title)
+        assertEquals("album-params", page.albums.single().browseParams)
+        assertEquals("Lead Performer", page.artists.single().name)
+        assertTrue(page.playlists.isEmpty())
+    }
+
+    @Test fun mixedSearchUsesVerifiedArtistAndAlbumDestinationsLinkedFromSongs() {
+        val recording = JSONObject().put("musicResponsiveListItemRenderer", JSONObject()
+            .put("playlistItemData", JSONObject().put("videoId", "abcdefghijk"))
+            .put("flexColumns", JSONArray()
+                .put(flexColumn(runText("Matched song")))
+                .put(flexColumn(runText("Credited artist", "UCcredited", "MUSIC_PAGE_TYPE_ARTIST"),
+                    runText("Album title", "MPREalbum", "MUSIC_PAGE_TYPE_ALBUM"),
+                    runText("Uploader", "UCuploader", "MUSIC_PAGE_TYPE_USER_CHANNEL")))))
+        val result = YouTubeExploreParser.searchEntities(JSONObject(categories(grid("Songs", recording))))
+        assertEquals(listOf("UCcredited"), result.artists.map { it.id })
+        assertEquals(listOf("MPREalbum"), result.albums.map { it.id })
+    }
+
     @Test fun startupCategoryRestoreUsesOnlyExistingCacheAndNeverInvokesBrowseOnAMiss() = runBlocking {
         var calls = 0
         val repository = CatalogRepository(browseLoader = { _, _, _, _, _ ->

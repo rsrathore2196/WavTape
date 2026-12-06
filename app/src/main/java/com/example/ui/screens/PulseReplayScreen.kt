@@ -3,6 +3,7 @@ package com.example.ui.screens
 import android.content.Context
 import android.content.res.Configuration
 import android.content.Intent
+import android.os.SystemClock
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
@@ -43,7 +44,9 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -51,6 +54,7 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -61,6 +65,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.ui.util.LocalArtworkRequestsActive
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -95,7 +101,10 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.roundToInt
+
+internal val LocalReplayBeat = staticCompositionLocalOf<(Boolean) -> Unit> { {} }
 
 internal fun PulseReplaySnapshot.soundtrackFor(slide: PulseReplaySlide?): MusicTrack? = when {
     slide == null -> null
@@ -131,6 +140,7 @@ internal fun PulseReplayDialog(
     val scope = rememberCoroutineScope()
 
     var snapshot by remember { mutableStateOf<PulseReplaySnapshot?>(null) }
+    val preparedArtwork = remember { mutableStateMapOf<ReplayArtworkKey, ImageBitmap>() }
     var loading by remember { mutableStateOf(true) }
     var activeIndex by remember { mutableIntStateOf(0) }
     var slideProgress by remember { mutableFloatStateOf(0f) }
@@ -157,6 +167,12 @@ internal fun PulseReplayDialog(
             throw cancelled
         } catch (_: Exception) {
             null
+        }
+        if (loaded?.hasData == true) {
+            val preparation = launch { prepareReplayArtwork(app, loaded) { key, image -> preparedArtwork[key] = image } }
+            // Keep the build screen bounded. Slow images can finish into the same
+            // retained map without restarting requests when their slides open.
+            withTimeoutOrNull(7_000L) { preparation.join() }
         }
         val elapsed = System.currentTimeMillis() - startMs
         if (elapsed < 950L) delay(950L - elapsed)
@@ -326,6 +342,7 @@ internal fun PulseReplayDialog(
             onMute = { isMuted = !isMuted },
             onClose = onDismiss,
             onShare = share,
+            preparedArtwork = preparedArtwork,
             modifier = Modifier.pointerInput(slides.size, loading) {
                 if (loading || slides.isEmpty()) return@pointerInput
                 // Tap left/right to navigate, or hold the current story to pause.
@@ -371,8 +388,29 @@ internal fun PulseReplayStory(
     onMute: () -> Unit,
     onClose: () -> Unit,
     onShare: (() -> Unit)?,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    preparedArtwork: Map<ReplayArtworkKey, ImageBitmap>? = null
 ) {
+    val slide = slides.getOrNull(activeIndex)
+    val activeSlide = rememberUpdatedState(slide)
+    val platformHaptics = rememberUpdatedState(LocalHapticFeedback.current)
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val beat: (Boolean) -> Unit = remember(lifecycle) {
+        var lastBeat = -100L
+        { accent ->
+            val now = SystemClock.uptimeMillis()
+            // Share a pulse when a slide transition and its opening motion coincide.
+            if (now - lastBeat >= 75L && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                lastBeat = now
+                platformHaptics.value.performHapticFeedback(
+                    if (accent) HapticFeedbackType.LongPress else HapticFeedbackType.TextHandleMove
+                )
+            }
+        }
+    }
+    LaunchedEffect(loading, slide) {
+        beat(!loading)
+    }
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val palette = currentReplayPalette()
     val logoSurface = remember(palette) {
@@ -420,16 +458,21 @@ internal fun PulseReplayStory(
                         PulseReplayEmptyState(loadFailed = snapshot == null, landscape = landscape)
                     else -> {
                         AnimatedContent(
-                            targetState = slides.getOrNull(activeIndex),
+                            targetState = slide,
                             modifier = Modifier.fillMaxSize(),
                             transitionSpec = {
                                 (fadeIn(tween(340, easing = LinearEasing)) + scaleIn(tween(380), initialScale = 0.97f)) togetherWith
                                     fadeOut(tween(220))
                             },
                             label = "pulse_replay_slide_content"
-                        ) { slide ->
-                            CompositionLocalProvider(LocalArtworkRequestsActive provides true) {
-                                ReplayStoryViewport(slide, snapshot, paused, landscape)
+                        ) { displayedSlide ->
+                            val slideBeat: (Boolean) -> Unit = remember(displayedSlide, beat) {
+                                { accent -> if (displayedSlide == activeSlide.value) beat(accent) }
+                            }
+                            CompositionLocalProvider(LocalArtworkRequestsActive provides true,
+                                LocalPreparedReplayArtwork provides preparedArtwork,
+                                LocalReplayBeat provides slideBeat) {
+                                ReplayStoryViewport(displayedSlide, snapshot, paused, landscape)
                             }
                         }
                     }

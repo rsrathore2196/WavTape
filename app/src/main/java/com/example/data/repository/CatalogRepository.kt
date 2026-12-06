@@ -34,16 +34,23 @@ import java.util.concurrent.TimeUnit
 /** Publish completed categories in their existing display order. The callback
  * consumes prepared data; one slow/failing category cannot withhold the others. */
 internal suspend fun loadSearchCategories(load: suspend (String) -> CatalogPage,
-    onPartial: (suspend (CatalogPage) -> Unit)?): CatalogPage = supervisorScope {
-    val kinds = listOf("Tracks", "Albums", "Artists")
+    onPartial: (suspend (CatalogPage) -> Unit)?,
+    related: (suspend () -> CatalogPage)? = null): CatalogPage = supervisorScope {
+    val kinds = listOf("Tracks", "Albums", "Artists") + if (related != null) listOf("Related") else emptyList()
     val updates = Channel<Pair<Int, CatalogPage?>>(kinds.size)
     val rows = arrayOfNulls<CatalogPage>(kinds.size)
     var failed = false
-    fun snapshot() = CatalogPage(tracks = rows[0]?.tracks.orEmpty(), albums = rows[1]?.albums.orEmpty(),
-        artists = rows[2]?.artists.orEmpty(), warning = rows.mapNotNull { it?.warning }.firstOrNull()
+    fun snapshot(): CatalogPage {
+        val tracks = rows[0] ?: CatalogPage()
+        val entities = rows.getOrNull(3)
+        return tracks.copy(
+            albums = (entities?.albums.orEmpty() + rows[1]?.albums.orEmpty()).distinctBy { it.id },
+            artists = (entities?.artists.orEmpty() + rows[2]?.artists.orEmpty()).distinctBy { it.id },
+            warning = rows.mapNotNull { it?.warning }.firstOrNull()
             ?: "Some results couldn't load. Tap to retry.".takeIf { failed })
+    }
     val workers = kinds.mapIndexed { index, kind -> launch {
-        val result = try { load(kind) } catch (cancelled: CancellationException) {
+        val result = try { if (index == 3 && related != null) related() else load(kind) } catch (cancelled: CancellationException) {
             currentCoroutineContext().ensureActive()
             null // A category's own timeout must settle, not strand its siblings.
         }
@@ -54,8 +61,8 @@ internal suspend fun loadSearchCategories(load: suspend (String) -> CatalogPage,
         repeat(kinds.size) {
             val (index, page) = updates.receive()
             rows[index] = page
-            if (page == null) failed = true
-            else onPartial?.invoke(snapshot())
+            if (page != null) onPartial?.invoke(snapshot())
+            else if (index != 3) failed = true
         }
         if (rows.all { it == null }) throw IOException("Search unavailable")
         snapshot()
@@ -296,7 +303,7 @@ class CatalogRepository(context: Context? = null,
         val year = if (rawYear.toIntOrNull() != null) rawYear else "2024"
         val img = image(o).ifBlank { o.optJSONObject("more_info")?.optString("image")?.replace("150x150", "500x500")?.replaceFirst("http://", "https://").orEmpty() }
         val type = text(o, "type")
-        if ((type.isNotBlank() && type != "album") || id.isBlank() || title.isBlank() || img.isBlank() || unofficial.containsMatchIn(title)) return null
+        if ((type.isNotBlank() && type != "album") || id.isBlank() || title.isBlank() || unofficial.containsMatchIn(title)) return null
         return CatalogAlbum(id, title, resolvedArtists, img, year)
     }
     private fun playlist(o: JSONObject): CatalogPlaylist? {
@@ -341,8 +348,13 @@ class CatalogRepository(context: Context? = null,
         onPartial: (suspend (CatalogPage) -> Unit)? = null
     ): CatalogPage = withContext(AppDispatchers.CpuBounded) {
         if (query.isBlank()) return@withContext CatalogPage()
-        if (type == "All") return@withContext loadSearchCategories(
-            load = { kind -> search(query, kind, 1, quality) }, onPartial = onPartial)
+        if (type == "All") return@withContext if (page != 1) trackSearch(query.trim(), page, previousPage)
+        else loadSearchCategories(
+            load = { kind ->
+                if (kind == "Tracks") trackSearch(query.trim(), 1, null, pageSize = 13)
+                else search(query, kind, 1, quality)
+            }, onPartial = onPartial,
+            related = { searchRelatedEntities(query.trim()) })
         if (type == "Tracks") return@withContext trackSearch(query.trim(), page, previousPage)
         val call = when (type) { "Albums" -> "search.getAlbumResults"; "Artists" -> "search.getArtistResults"; "Playlists" -> "search.getPlaylistResults"; else -> return@withContext CatalogPage() }
         val root = request(call, "q" to query, "p" to page.toString(), "n" to "10")
@@ -350,16 +362,30 @@ class CatalogRepository(context: Context? = null,
         if (!root.has("results")) throw IOException("Invalid catalog response")
         val next = if (raw.isNotEmpty() && (if (root.has("total")) page * 10 < root.optInt("total") else raw.size >= 10)) page + 1 else null
         when (type) {
-            "Albums" -> CatalogPage(albums = raw.mapNotNull(::album).distinctBy { it.id }.filter { CatalogNames.score(query, it.title, it.artists.map { a -> a.name }) > 0 }
+            "Albums" -> CatalogPage(albums = raw.mapNotNull(::album).distinctBy { it.id }
                 .sortedByDescending { CatalogNames.score(query, it.title, it.artists.map { a -> a.name }) }, nextPage = next)
-            "Artists" -> CatalogPage(artists = raw.mapNotNull(::artist).distinctBy { it.id }.filter { CatalogNames.score(query, it.name, it.aliases) > 0 }
+            "Artists" -> CatalogPage(artists = raw.mapNotNull(::artist).distinctBy { it.id }
                 .sortedByDescending { CatalogNames.score(query, it.name, it.aliases) }, nextPage = next)
             else -> CatalogPage(playlists = raw.mapNotNull(::playlist).distinctBy { it.id }.filter { CatalogNames.score(query, it.title) > 0 }
                 .sortedByDescending { CatalogNames.score(query, it.title) }, nextPage = next)
         }
     }
 
-    private suspend fun trackSearch(query: String, page: Int, previousPage: CatalogPage?): CatalogPage = coroutineScope {
+    private suspend fun searchRelatedEntities(query: String): CatalogPage {
+        val key = "related-search:$query"
+        return withTimeout(6_000L) {
+            val saved = cache.get(key)?.takeIf { System.currentTimeMillis() - it.first < 300_000L }
+            val body = saved?.second ?: DiscoveryRequestCoordinator.network(essential = true) {
+                YouTubeAudioStreamService.discoveryResponse("searchAll", query, "US")
+            }
+            val job = currentCoroutineContext()
+            YouTubeExploreParser.searchEntities(JSONObject(body)) { job.ensureActive() }.also {
+                if (saved == null && body.length <= 512 * 1024) cache.put(key, System.currentTimeMillis() to body)
+            }
+        }
+    }
+
+    private suspend fun trackSearch(query: String, page: Int, previousPage: CatalogPage?, pageSize: Int = 10): CatalogPage = coroutineScope {
         val cursor = previousPage?.trackSearchContinuation?.takeIf { it.query == query }
             ?: TrackSearchContinuation(query, standardPage = page)
         val localSearch = application?.let { app -> cursor.localOffset?.let { offset ->
@@ -367,7 +393,7 @@ class CatalogRepository(context: Context? = null,
                 LocalMusicCatalog.get(app).tracks(query, "", "", "Title", 5, offset).map { it.track() }
             }
         } }
-        val fetch = cursor.pendingTracks.size < 10
+        val fetch = cursor.pendingTracks.size < pageSize
         val result = if (fetch) trackSearchLoader?.invoke(query, cursor) ?: AudioRoutingService.searchPage(query, cursor.standardPage,
             cursor.youtubeContinuation, cursor.youtubeHasMore,
             youtubeVideoContinuation = cursor.youtubeVideoContinuation, fetchYouTubeVideos = cursor.youtubeVideoHasMore) else null
@@ -381,7 +407,7 @@ class CatalogRepository(context: Context? = null,
         val previousTracks = previousPage?.tracks.orEmpty()
         val previousIds = previousTracks.mapTo(mutableSetOf()) { it.id }
         val tracks = AudioRoutingService.mergeTracks(previousTracks + localResults + ranked).filter { it.id !in previousIds }
-        val pending = tracks.drop(10)
+        val pending = tracks.drop(pageSize)
         // A failed provider retains its cursor, rather than silently marking its catalog exhausted.
         val standardNext = if (!fetch || result?.standardFailed == true) cursor.standardPage else result?.standardNext
         val youtubeNext = if (!fetch || result?.youtubeFailed == true) cursor.youtubeContinuation else result?.youtubeNext
@@ -389,7 +415,7 @@ class CatalogRepository(context: Context? = null,
         val videoNext = if (!fetch || result?.youtubeVideoFailed == true) cursor.youtubeVideoContinuation else result?.youtubeVideoNext
         val videoHasMore = if (!fetch || result?.youtubeVideoFailed == true) cursor.youtubeVideoHasMore else videoNext != null
         val hasMore = pending.isNotEmpty() || standardNext != null || youtubeHasMore || videoHasMore || localNext != null
-        CatalogPage(tracks = tracks.take(10), nextPage = if (hasMore) page + 1 else null,
+        CatalogPage(tracks = tracks.take(pageSize), nextPage = if (hasMore) page + 1 else null,
             warning = if (result?.standardFailed == true || result?.youtubeFailed == true || result?.youtubeVideoFailed == true)
                 "Some catalog results couldn't load. Tap to retry." else previousPage?.warning?.takeIf { !fetch },
             trackSearchContinuation = TrackSearchContinuation(query, standardNext, pending, youtubeNext, youtubeHasMore,

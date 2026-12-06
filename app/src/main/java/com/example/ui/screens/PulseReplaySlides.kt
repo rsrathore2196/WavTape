@@ -42,7 +42,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.MusicTrack
 import com.example.data.repository.CatalogArtist
-import com.example.data.repository.ArtistPhotoRepository
 import com.example.ui.util.LocalArtworkRequestsActive
 import com.example.ui.util.loadListeningArtwork
 import androidx.compose.ui.platform.LocalContext
@@ -279,36 +278,37 @@ internal fun CoverReplaySlide(
         label = "collage_shift"
     )
 
+    val beat = LocalReplayBeat.current
     LaunchedEffect(Unit) {
         reveal.animateTo(1f, tween(650, easing = FastOutSlowInEasing))
         delay(220)
+        beat(true)
         monthScale.animateTo(1f, spring(dampingRatio = 0.62f, stiffness = 260f))
         delay(180)
+        beat(false)
         subAlpha.animateTo(1f, tween(500))
     }
 
-    val covers = remember(snapshot) {
-        val base = snapshot.collageArtworkUrls.map { url -> url to snapshot.topSongs.find { it.coverUrl == url } } +
-            snapshot.topSongs.filter { it.coverUrl.isBlank() }.map { "" to it }
-        if (base.isEmpty()) List(12) { "" to null } else List(15) { base[it % base.size] }
-    }
-
+    val covers = remember(snapshot) { replayCollageRequests(snapshot) }
+    val prepared = LocalPreparedReplayArtwork.current
     val context = LocalContext.current
     val artworkActive = LocalArtworkRequestsActive.current
-    val collage = remember(covers, context, artworkActive) { mutableStateMapOf<Pair<String, PulseReplayTrack?>, ImageBitmap>() }
-    LaunchedEffect(covers, context, artworkActive) {
-        if (!artworkActive) return@LaunchedEffect
+    val collage = remember(covers, context) { mutableStateMapOf<ReplayArtworkKey, ImageBitmap>() }
+    LaunchedEffect(covers, context, artworkActive, prepared != null) {
+        if (!artworkActive || prepared != null) return@LaunchedEffect
         coroutineScope {
-            covers.distinct().forEach { cover ->
-                val (url, song) = cover
-                if (url.isNotBlank() || song != null) launch {
-                    loadListeningArtwork(context, url, 240, song?.let(::replayTrack))?.let { image ->
-                        collage[cover] = image.asImageBitmap()
+            covers.forEach { (url, track) ->
+                launch {
+                    loadListeningArtwork(context, url, 240, track)?.let { image ->
+                        collage[replayArtworkKey(url, track, null)] = image.asImageBitmap()
                     }
                 }
             }
         }
     }
+    val images = covers.mapNotNull { (url, track) -> (prepared ?: collage)[replayArtworkKey(url, track, null)] }
+    val tiles = if (images.isEmpty()) List(if (covers.isEmpty()) 12 else 15) { null }
+        else List(15) { images[it % images.size] }
 
     val landscapeHeight = LocalReplayLandscapeHeight.current
     val heading: @Composable () -> Unit = {
@@ -372,13 +372,13 @@ internal fun CoverReplaySlide(
             contentAlignment = Alignment.Center
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                covers.chunked(5).take(3).forEachIndexed { rowIdx, rowUrls ->
+                tiles.chunked(5).forEachIndexed { rowIdx, rowArtwork ->
                     val dir = if (rowIdx % 2 == 0) 1f else -1f
                     Row(
                         modifier = Modifier.graphicsLayer { translationX = shiftX * dir },
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        rowUrls.forEach { cover ->
+                        rowArtwork.forEach { cover ->
                             Box(
                                 modifier = Modifier
                                     .size(if (isCompactHeight) 62.dp else 94.dp)
@@ -387,7 +387,7 @@ internal fun CoverReplaySlide(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(Icons.Rounded.MusicNote, null, tint = Color.White.copy(alpha = 0.45f))
-                                ReplayLoadedArtwork(collage[cover])
+                                ReplayLoadedArtwork(cover)
                             }
                         }
                     }
@@ -430,12 +430,15 @@ internal fun MinutesReplaySlide(
     var burst by remember { mutableStateOf(false) }
     val bottomAlpha = remember { Animatable(0f) }
 
+    val beat = LocalReplayBeat.current
     LaunchedEffect(target) {
         delay(180)
+        beat(false)
         countAnim.animateTo(
             targetValue = target.toFloat(),
             animationSpec = tween(durationMillis = if (target > 50) 1200 else 850, easing = FastOutSlowInEasing)
         )
+        beat(true)
         burst = true
         bottomAlpha.animateTo(1f, tween(450))
     }
@@ -561,10 +564,13 @@ internal fun BiggestDayReplaySlide(
         label = "peak_ripple_radius"
     )
 
+    val beat = LocalReplayBeat.current
     LaunchedEffect(Unit) {
         gridAnim.animateTo(1f, tween(550, easing = FastOutSlowInEasing))
+        beat(true)
         dateAnim.animateTo(1f, spring(dampingRatio = 0.72f, stiffness = 240f))
         delay(200)
+        beat(false)
         footerAnim.animateTo(1f, tween(450))
     }
 
@@ -672,7 +678,7 @@ internal fun BiggestDayReplaySlide(
                 ) {
                     ReplayArtworkThumb(
                         url = peakDay.topTrackCoverUrl,
-                        track = MusicTrack(peakDay.topTrackId, peakDay.topTrackTitle, "", "", 0, peakDay.topTrackCoverUrl, ""),
+                        track = replayPeakDayTrack(peakDay),
                         size = 44.dp,
                         circular = false
                     )
@@ -722,8 +728,10 @@ internal fun PeakHourReplaySlide(
     val sweep = remember { Animatable(0f) }
     val labelAlpha = remember { Animatable(0f) }
 
+    val beat = LocalReplayBeat.current
     LaunchedEffect(Unit) {
         sweep.animateTo(1f, tween(1100, easing = FastOutSlowInEasing))
+        beat(true)
         labelAlpha.animateTo(1f, tween(450))
     }
 
@@ -871,8 +879,10 @@ internal fun TopGenresReplaySlide(
         ) {
             genres.take(5).forEachIndexed { idx, genre ->
                 val anim = remember(genre) { Animatable(0f) }
+                val beat = LocalReplayBeat.current
                 LaunchedEffect(genre) {
                     delay(140L + idx * 160L)
+                    beat(idx == 0)
                     anim.animateTo(1f, spring(dampingRatio = 0.78f, stiffness = 240f))
                 }
                 val isFirst = idx == 0
@@ -936,16 +946,20 @@ internal fun TopArtistRevealSlide(
     val avatarScale = remember { Animatable(0.65f) }
     val textAlpha = remember { Animatable(0f) }
 
+    val beat = LocalReplayBeat.current
     LaunchedEffect(winner.name) {
         if (countdownList.isNotEmpty()) {
             for (i in countdownList.indices) {
+                beat(false)
                 countdownIndex = i
                 delay(340)
             }
         }
+        beat(true)
         countdownIndex = -1
         revealed = true
         avatarScale.animateTo(1f, spring(dampingRatio = 0.58f, stiffness = 240f))
+        beat(false)
         textAlpha.animateTo(1f, tween(450))
     }
 
@@ -1085,8 +1099,10 @@ internal fun TopArtistsListSlide(
         ) {
             artists.take(5).forEachIndexed { idx, artist ->
                 val anim = remember(artist.name) { Animatable(0f) }
+                val beat = LocalReplayBeat.current
                 LaunchedEffect(artist.name) {
                     delay(120L + idx * 140L)
+                    beat(idx == 0)
                     anim.animateTo(1f, spring(dampingRatio = 0.78f, stiffness = 250f))
                 }
                 val isFirst = idx == 0
@@ -1151,15 +1167,22 @@ internal fun TopSongRevealSlide(
     val flip = remember { Animatable(0f) }
     val textAlpha = remember { Animatable(0f) }
 
+    val beat = LocalReplayBeat.current
     LaunchedEffect(song.trackId) {
         wobble.animateTo(-6f, tween(220))
+        beat(false)
         wobble.animateTo(6f, tween(260))
+        beat(false)
         wobble.animateTo(-4f, tween(220))
+        beat(false)
         wobble.animateTo(0f, tween(180))
+        beat(false)
         flip.animateTo(90f, tween(240, easing = FastOutLinearInEasing))
+        beat(true)
         revealed = true
         flip.snapTo(-90f)
         flip.animateTo(0f, spring(dampingRatio = 0.68f, stiffness = 240f))
+        beat(false)
         textAlpha.animateTo(1f, tween(450))
     }
 
@@ -1316,8 +1339,10 @@ internal fun RestOfTopSongsSlide(
             rest.forEachIndexed { i, song ->
                 val rank = i + 2
                 val anim = remember(song.trackId) { Animatable(0f) }
+                val beat = LocalReplayBeat.current
                 LaunchedEffect(song.trackId) {
                     delay(120L + i * 150L)
+                    beat(i == 0)
                     anim.animateTo(1f, spring(dampingRatio = 0.78f, stiffness = 250f))
                 }
                 val isLead = i == 0
@@ -1400,8 +1425,10 @@ internal fun TopAlbumsSlide(
         ) {
             albums.take(5).forEachIndexed { idx, album ->
                 val anim = remember(album.title) { Animatable(0f) }
+                val beat = LocalReplayBeat.current
                 LaunchedEffect(album.title) {
                     delay(120L + idx * 140L)
+                    beat(idx == 0)
                     anim.animateTo(1f, spring(dampingRatio = 0.78f, stiffness = 250f))
                 }
                 val isFirst = idx == 0
@@ -1425,7 +1452,7 @@ internal fun TopAlbumsSlide(
                     )
                     ReplayArtworkThumb(
                         url = album.coverUrl,
-                        track = MusicTrack(album.trackId, "", album.artist, album.title, 0, album.coverUrl, ""),
+                        track = replayAlbumTrack(album),
                         size = when {
                             isFirst && isCompactHeight -> 48.dp
                             isFirst -> 66.dp
@@ -1473,11 +1500,15 @@ internal fun ExploredCountsSlide(
     var showArtists by remember { mutableStateOf(false) }
     var showAlbums by remember { mutableStateOf(false) }
 
+    val beat = LocalReplayBeat.current
     LaunchedEffect(snapshot.distinctSongs, snapshot.distinctArtists, snapshot.distinctAlbums) {
         delay(160)
+        beat(false)
         songsAnim.animateTo(snapshot.distinctSongs.toFloat(), tween(650, easing = FastOutSlowInEasing))
+        beat(false)
         showArtists = true
         artistsAnim.animateTo(snapshot.distinctArtists.toFloat(), tween(650, easing = FastOutSlowInEasing))
+        beat(true)
         showAlbums = true
         albumsAnim.animateTo(snapshot.distinctAlbums.toFloat(), tween(650, easing = FastOutSlowInEasing))
     }
@@ -1572,15 +1603,17 @@ internal fun SummaryReplaySlide(
     val listsAnim = remember { Animatable(0f) }
     val footerAnim = remember { Animatable(0f) }
 
+    val beat = LocalReplayBeat.current
     LaunchedEffect(Unit) {
         headerAnim.animateTo(1f, tween(500, easing = FastOutSlowInEasing))
+        beat(false)
         listsAnim.animateTo(1f, tween(550, easing = FastOutSlowInEasing))
+        beat(true)
         footerAnim.animateTo(1f, tween(450, easing = FastOutSlowInEasing))
     }
 
     val topArtist = snapshot.topArtists.firstOrNull()
     val topSong = snapshot.topSongs.firstOrNull()
-    val topArtistPhoto = topArtist?.imageUrl?.takeIf(String::isNotBlank) ?: topSong?.coverUrl.orEmpty()
     val spacing = (if (compact) 16.dp else 28.dp) + extraHeight * .13f
     val rankSpacing = (if (compact) 4.dp else 8.dp) + extraHeight * .04f
     val artworkSize = if (wide) 56.dp else (if (compact) 74.dp else 112.dp) + extraHeight * .075f
@@ -1588,7 +1621,7 @@ internal fun SummaryReplaySlide(
         .padding(horizontal = if (compact) 16.dp else 24.dp, vertical = if (wide) 8.dp else 16.dp)
         .testTag("pulse_replay_slide_summary")
     val hero: @Composable () -> Unit = {
-        ReplaySummaryHero(snapshot.monthLabel, topArtistPhoto, topArtist, topSong, compact, artworkSize, Modifier.graphicsLayer {
+        ReplaySummaryHero(snapshot.monthLabel, topArtist, topSong, compact, artworkSize, Modifier.graphicsLayer {
             alpha = headerAnim.value
             translationY = (1f - headerAnim.value) * 18f
         })
@@ -1628,13 +1661,19 @@ internal fun SummaryReplaySlide(
 }
 
 @Composable
-private fun ReplaySummaryHero(month: String, artwork: String, artist: PulseReplayArtist?, song: PulseReplayTrack?,
+private fun ReplaySummaryHero(month: String, artist: PulseReplayArtist?, song: PulseReplayTrack?,
     compact: Boolean, artworkSize: Dp, modifier: Modifier) {
     val palette = currentReplayPalette()
+    val portrait = artist?.let(::replayArtist)
+    val artistTrack = artist?.let(::replayArtistTrack)
+    val portraitUrl = artist?.imageUrl.orEmpty()
+    val prepared = LocalPreparedReplayArtwork.current
+    val useSong = artist == null || prepared != null && song != null &&
+        prepared[replayArtworkKey(portraitUrl, artistTrack, portrait?.name)] == null
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 18.dp)) {
-        ReplayArtworkThumb(artwork, artworkSize, circular = true,
-            track = song?.let(::replayTrack) ?: artist?.let(::replayArtistTrack), artist = artist?.let(::replayArtist),
+        ReplayArtworkThumb(if (useSong) song?.coverUrl.orEmpty() else portraitUrl, artworkSize, circular = true,
+            track = if (useSong) song?.let(::replayTrack) else artistTrack, artist = portrait.takeUnless { useSong },
             modifier = Modifier.border(2.dp, palette.primaryHighlight.copy(alpha = .55f), CircleShape))
         Column(Modifier.weight(1f)) {
             Text("Your", color = Color.White, fontSize = if (compact) 27.sp else 42.sp,
@@ -1673,17 +1712,6 @@ private fun ReplaySummaryMetric(title: String, value: String, color: Color, comp
     }
 }
 
-private fun replayTrack(song: PulseReplayTrack) =
-    MusicTrack(song.trackId, song.title, song.artist, song.album, 0, song.coverUrl, "")
-
-private fun replayArtist(artist: PulseReplayArtist) = ArtistPhotoRepository.cachedArtist(artist.name).let {
-    it.copy(id = artist.artistId.ifBlank { it.id })
-}
-
-private fun replayArtistTrack(artist: PulseReplayArtist) =
-    MusicTrack(artist.artworkTrackId, "", artist.name, "", 0, "", "")
-        .takeIf { it.id.isNotBlank() }
-
 @Composable
 private fun ReplayArtworkThumb(
     url: String,
@@ -1713,6 +1741,11 @@ private fun ReplayArtworkThumb(
 
 @Composable
 internal fun ReplayArtworkImage(url: String, targetSize: Int, track: MusicTrack? = null, artist: CatalogArtist? = null) {
+    val prepared = LocalPreparedReplayArtwork.current
+    if (prepared != null) {
+        ReplayLoadedArtwork(prepared[replayArtworkKey(url, track, artist?.name)])
+        return
+    }
     val context = LocalContext.current
     val active = LocalArtworkRequestsActive.current
     key(url, targetSize, track, artist, active) {

@@ -30,14 +30,24 @@ data class CatalogSearchDisplay(val top: List<CatalogTopResult> = emptyList(),
     val artists: List<CatalogArtist> = emptyList())
 
 /** Calculated only when search data changes, on the browser's Default dispatcher. */
-private fun CatalogSearchState.withPage(page: CatalogPage): CatalogSearchState {
+internal fun CatalogSearchState.withPage(page: CatalogPage): CatalogSearchState {
+    var remainingAlbums = page.albums.size
+    var remainingArtists = page.artists.size
+    var remainingSongs = page.tracks.size
     val top = if (type != "All") emptyList() else
         (page.tracks.map { CatalogTopResult("song:${it.id}", CatalogNames.score(query, it.title, listOf(it.artist)), track = it) } +
             page.albums.map { CatalogTopResult("album:${it.id}", CatalogNames.score(query, it.title, it.artists.map { a -> a.name }), destination = CatalogDestination.Album(it)) } +
             page.artists.map { CatalogTopResult("artist:${it.id}", CatalogNames.score(query, it.name, it.aliases), destination = CatalogDestination.Artist(it)) })
-            .filter { it.score > 0 }.sortedByDescending { it.score }.take(3)
+            .filter { it.score > 0 }.sortedByDescending { it.score }.asSequence().filter {
+                // Keep the category shelves populated after promoting matches to Top Results.
+                when (it.destination) {
+                    is CatalogDestination.Album -> remainingAlbums-- > 1
+                    is CatalogDestination.Artist -> remainingArtists-- > 1
+                    else -> remainingSongs-- > if (page.tracks.size >= 10) 10 else 1
+                }
+            }.take(3).toList()
     val topKeys = top.mapTo(mutableSetOf()) { it.key }
-    val songs = page.tracks.filterNot { "song:${it.id}" in topKeys }.let { if (type == "All") it.take(5) else it }
+    val songs = page.tracks.filterNot { "song:${it.id}" in topKeys }
     val albums = page.albums.filterNot { "album:${it.id}" in topKeys }.let { if (type == "All") it.take(5) else it }
     val artists = page.artists.filterNot { "artist:${it.id}" in topKeys }.let { if (type == "All") it.take(5) else it }
     return copy(page = page, display = CatalogSearchDisplay(top, songs, albums, artists))

@@ -76,6 +76,8 @@ private val ArtistActionElevation = 5.dp
 private const val ArtistBackdropEdge = 64
 private const val ArtistArtworkDetail = .03f
 private const val ArtistLightFrost = .10f
+private val ArtistDarkBase = Color(0xFF2B2B30)
+private val ArtistLightBase = Color(0xFFD6D8DE)
 
 private data class ArtistArtwork(val source: String, val bitmap: Bitmap)
 private data class ArtistBackdrop(val image: ImageBitmap, val textRegion: Color)
@@ -182,17 +184,16 @@ internal fun MostListenedArtistCard(
             artwork = bitmap?.let { ArtistArtwork(source, it) }
         }
     }
-    val glass = remember(backdrop, colors.isDark) { Modifier.artistPhotoGlass(backdrop?.image, colors.isDark) }
     val behindText = backdrop?.textRegion?.let {
         if (colors.isDark) it else Color.White.copy(alpha = ArtistLightFrost).compositeOver(it)
+    } ?: if (colors.isDark) ArtistDarkBase else ArtistLightBase
+    val dimming = remember(behindText) { artistBackdropDimming(behindText) }
+    val glass = remember(backdrop, colors.isDark, dimming) {
+        Modifier.artistPhotoGlass(backdrop?.image, colors.isDark, dimming)
     }
-    val artworkText = behindText?.let { if (it.luminance() > .179f) Color.Black else Color.White }
-    val titleColor = artworkText ?: colors.textPrimary
-    val subtitleColor = artworkText ?: colors.textSecondary
     val shadowRadius = with(LocalDensity.current) { 2.dp.toPx() }
-    val textShadow = artworkText?.let {
-        Shadow(if (it == Color.White) Color.Black.copy(alpha = .84f) else Color.White.copy(alpha = .72f),
-            blurRadius = shadowRadius)
+    val textShadow = backdrop?.let {
+        Shadow(Color.Black.copy(alpha = .84f), blurRadius = shadowRadius)
     }
 
     Box(modifier.then(glass).testTag("most_listened_artist_card_${artist.name}")) {
@@ -205,14 +206,14 @@ internal fun MostListenedArtistCard(
                     Text(localizedCatalogText(artist.name),
                         modifier = Modifier.fillMaxWidth().basicMarquee(iterations = Int.MAX_VALUE, animationMode = marqueeMode),
                         style = MaterialTheme.typography.headlineSmall.copy(shadow = textShadow), fontWeight = FontWeight.Bold,
-                        color = titleColor, maxLines = 1, softWrap = false)
+                        color = Color.White, maxLines = 1, softWrap = false)
                     artist.tracks.firstOrNull()?.let { track ->
                         Row(verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Icon(Icons.Default.MusicNote, contentDescription = null, tint = subtitleColor,
+                            Icon(Icons.Default.MusicNote, contentDescription = null, tint = Color.White,
                                 modifier = Modifier.size(16.dp))
                             Text(localizedCatalogText(track.title), style = MaterialTheme.typography.bodyMedium.copy(shadow = textShadow),
-                                color = subtitleColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -246,7 +247,21 @@ internal fun MostListenedArtistCard(
     }
 }
 
-private fun Modifier.artistPhotoGlass(photo: ImageBitmap?, dark: Boolean): Modifier {
+/** Only dim a surface when white text would fall below 4.5:1 contrast. */
+internal fun artistBackdropDimming(background: Color): Float {
+    val maximumLuminance = 1.05f / 4.5f - .05f
+    if (background.luminance() <= maximumLuminance) return 0f
+    var low = 0f
+    var high = 1f
+    repeat(8) {
+        val middle = (low + high) / 2
+        if (Color.Black.copy(alpha = middle).compositeOver(background).luminance() > maximumLuminance) low = middle
+        else high = middle
+    }
+    return high
+}
+
+private fun Modifier.artistPhotoGlass(photo: ImageBitmap?, dark: Boolean, dimming: Float): Modifier {
     val edge = Brush.linearGradient(
         0f to Color.White.copy(alpha = .55f),
         .36f to Color.White.copy(alpha = .16f),
@@ -255,8 +270,8 @@ private fun Modifier.artistPhotoGlass(photo: ImageBitmap?, dark: Boolean): Modif
     )
     return clip(ArtistCardShape).drawWithCache {
         val base = Brush.verticalGradient(
-            if (dark) listOf(Color(0xFF2B2B30), Color(0xFF141416))
-            else listOf(Color(0xFFD6D8DE), Color(0xFFC2C5CE))
+            if (dark) listOf(ArtistDarkBase, Color(0xFF141416))
+            else listOf(ArtistLightBase, Color(0xFFC2C5CE))
         )
         val reflection = Brush.verticalGradient(0f to Color.White.copy(alpha = .11f),
             .45f to Color.Transparent)
@@ -278,6 +293,7 @@ private fun Modifier.artistPhotoGlass(photo: ImageBitmap?, dark: Boolean): Modif
             } else if (dark) {
                 drawRect(reflection)
             }
+            if (dimming > 0f) drawRect(Color.Black, alpha = dimming)
         }
     }.border(1.dp, edge, ArtistCardShape)
 }

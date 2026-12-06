@@ -58,6 +58,12 @@ import kotlin.math.roundToInt
 class MostListenedArtistsAppearanceTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun whiteTextDarkensOnlyBrightArtwork() {
+        assertEquals(0f, com.example.ui.screens.artistBackdropDimming(Color(0xFF444444)), 0f)
+        val alpha = com.example.ui.screens.artistBackdropDimming(Color.White)
+        assertTrue(alpha in .53f.. .55f)
+    }
+
     @Test fun glassBlursEachPortraitAndThemeChangesReuseTheLoadedArt() {
         val context = ApplicationProvider.getApplicationContext<Application>()
         val names = listOf("Warm Portrait", "Cool Portrait")
