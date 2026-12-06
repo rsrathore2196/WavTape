@@ -20,6 +20,7 @@ import com.example.search.SearchDiscoverySession
 import com.example.search.SearchCategories
 import com.example.search.SearchPersonalizationProfile
 import com.example.search.SearchRanking
+import com.example.search.isYouTubeSearchArtist
 import com.example.search.searchKey
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.Flow
@@ -453,19 +454,41 @@ class CatalogRepository(context: Context? = null,
             session.cursorIdentity.toString(), standardEnabled.toString())
         val previous = previousPage?.takeIf { it.searchCursorContext == cursorContext }
         val requestedPage = if (previous != null) page else 1
+        if (requestedPage > SearchCategories.MAX_RESULT_PAGES) return CatalogPage()
+        val partial: (suspend (CatalogPage) -> Unit)? = onPartial?.let { publish ->
+            { result -> publish(result.withSearchLimits(type, requestedPage, previous)) }
+        }
         val result = when {
-            type == SearchCategories.ALL && requestedPage == 1 -> discoverAll(native, personalization, onPartial)
+            type == SearchCategories.ALL && requestedPage == 1 -> discoverAll(native, personalization, partial)
             SearchCategories.isTrackBearing(type) -> discoverTracks(
                 native, requestedPage, previous, versionsOnly = type == SearchCategories.VERSIONS,
-                personalization = personalization, onPartial = onPartial.takeIf { page == 1 }, retryFailed = retryFailed
+                personalization = personalization, onPartial = partial.takeIf { page == 1 }, retryFailed = retryFailed
             )
             else -> discoverEntities(native, type, requestedPage, previous?.entitySearchContinuations?.get(type),
-                onPartial.takeIf { page == 1 }, retryFailed)
+                retryFailed)
         }
-        return result.copy(searchCursorContext = cursorContext)
+        return result.withSearchLimits(type, requestedPage, previous).copy(searchCursorContext = cursorContext)
     }
 
-    private class SearchDiscoveryRequest(
+    private fun CatalogPage.withSearchLimits(type: String, page: Int, previous: CatalogPage?): CatalogPage {
+        val limit = SearchCategories.MAX_RESULTS_PER_CATEGORY
+        fun <T> newRows(rows: List<T>, existing: List<T>, key: (T) -> String): List<T> {
+            val seen = existing.mapTo(HashSet(), key)
+            return rows.filter { seen.add(key(it)) }.take((limit - existing.size).coerceAtLeast(0))
+        }
+        val tracks = tracks.take((limit - previous?.tracks.orEmpty().size).coerceAtLeast(0))
+        val albums = newRows(albums, previous?.albums.orEmpty()) { CatalogDestination.Album(it).searchKey() }
+        val artists = newRows(artists, previous?.artists.orEmpty()) { CatalogDestination.Artist(it).searchKey() }
+        val playlists = newRows(playlists, previous?.playlists.orEmpty()) { CatalogDestination.Playlist(it).searchKey() }
+        val count = tracks.size + albums.size + artists.size + playlists.size
+        val hasRoom = page < SearchCategories.MAX_RESULT_PAGES && count + (previous?.let {
+            it.tracks.size + entityCount(it)
+        } ?: 0) < limit
+        return copy(tracks = tracks, albums = albums, artists = artists, playlists = playlists,
+            nextPage = nextPage.takeIf { type != SearchCategories.ALL && hasRoom })
+    }
+
+    private data class SearchDiscoveryRequest(
         val query: String,
         val region: String,
         val language: String,
@@ -515,7 +538,8 @@ class CatalogRepository(context: Context? = null,
             albums = if (type == SearchCategories.ALBUMS)
                 rank(page.albums, { it.title }, { it.artists.map(CatalogArtist::name) }, { CatalogDestination.Album(it).searchKey() }) else emptyList(),
             artists = if (type == SearchCategories.ARTISTS)
-                rank(page.artists, { it.name }, { it.aliases }, { CatalogDestination.Artist(it).searchKey() }) else emptyList(),
+                rank(page.artists.filter(CatalogArtist::isYouTubeSearchArtist), { it.name }, { it.aliases },
+                    { CatalogDestination.Artist(it).searchKey() }) else emptyList(),
             playlists = if (type == SearchCategories.PLAYLISTS)
                 rank(page.playlists, { it.title }, { emptyList() }, { CatalogDestination.Playlist(it).searchKey() }) else emptyList()
         )
@@ -524,7 +548,7 @@ class CatalogRepository(context: Context? = null,
     private fun entityCount(page: CatalogPage) = page.albums.size + page.artists.size + page.playlists.size
 
     private suspend fun discoverEntities(request: SearchDiscoveryRequest, type: String, page: Int,
-        previous: EntitySearchContinuation? = null, onPartial: (suspend (CatalogPage) -> Unit)? = null,
+        previous: EntitySearchContinuation? = null,
         retryFailed: Boolean = false): CatalogPage {
         val (params, call) = when (type) {
             SearchCategories.ALBUMS -> "EgWKAQIYAWoKEAkQChAFEAMQBA==" to "search.getAlbumResults"
@@ -532,43 +556,45 @@ class CatalogRepository(context: Context? = null,
             SearchCategories.PLAYLISTS -> "EgWKAQIoAWoKEAkQChAFEAMQBA==" to "search.getPlaylistResults"
             else -> return CatalogPage()
         }
-        val cursor = previous ?: EntitySearchContinuation(standardPage = 1.takeIf { request.standardEnabled })
+        val standardEnabled = request.standardEnabled && type != SearchCategories.ARTISTS
+        val cursor = previous ?: EntitySearchContinuation(standardPage = 1.takeIf { standardEnabled })
         val nativePending = cursor.nativeState == SearchProviderState.TEMPORARILY_FAILED
         val standardPending = cursor.standardState == SearchProviderState.TEMPORARILY_FAILED
         val recovering = retryFailed && (nativePending || standardPending)
         val wantsNative = cursor.nativeHasMore && (!recovering || nativePending)
         val native = if (wantsNative) nativeSearch(request, params, cursor.nativeToken, type) else null
         val nativePage = searchableEntities(request.query, type, native?.toCatalogPage() ?: CatalogPage())
-        val wantsStandard = request.standardEnabled && cursor.standardPage != null &&
-            (if (recovering) standardPending else entityCount(nativePage) < 3 || standardPending)
-        if (wantsStandard && entityCount(nativePage) > 0) onPartial?.invoke(nativePage)
+        val wantsStandard = standardEnabled && cursor.standardPage != null && entityCount(nativePage) == 0 &&
+            (!recovering || standardPending || nativePending)
         val standard = if (wantsStandard) discoveryAttempt(9_000L) {
             val next = requireNotNull(cursor.standardPage)
             standardEntitySearchLoader?.invoke(type, request.query, next)
                 ?: requestStandardEntityPage(call, type, request.query, next)
         } else null
-        val nativeFailed = wantsNative && native == null
+        val standardPage = searchableEntities(request.query, type, standard ?: CatalogPage())
+        val usingFallback = entityCount(standardPage) > 0
+        val nativeFailed = wantsNative && native == null && !usingFallback
         val standardFailed = wantsStandard && standard == null
         val seen = cursor.seenTokens + setOfNotNull(cursor.nativeToken)
-        val token = if (!wantsNative || nativeFailed) cursor.nativeToken else
+        val token = if (usingFallback) null else if (!wantsNative || nativeFailed) cursor.nativeToken else
             native?.continuationFor(type)?.takeUnless(seen::contains)
         val standardNext = when {
-            !request.standardEnabled -> null
+            !standardEnabled || entityCount(nativePage) > 0 -> null
             !wantsStandard || standardFailed -> cursor.standardPage
             else -> standard?.nextPage?.takeIf { it > requireNotNull(cursor.standardPage) }
         }
         val next = cursor.copy(
             nativeToken = token,
-            nativeHasMore = if (!wantsNative) cursor.nativeHasMore else nativeFailed || token != null,
+            nativeHasMore = !usingFallback && (if (!wantsNative) cursor.nativeHasMore else nativeFailed || token != null),
             standardPage = standardNext,
             standardState = providerState(cursor.standardState, wantsStandard, standardFailed, standardNext),
             seenTokens = seen,
             nativeState = nativeState(cursor.nativeState, wantsNative, nativeFailed, token)
         )
         return searchableEntities(request.query, type, nativePage.copy(
-            albums = nativePage.albums + standard?.albums.orEmpty(),
-            artists = nativePage.artists + standard?.artists.orEmpty(),
-            playlists = nativePage.playlists + standard?.playlists.orEmpty(),
+            albums = nativePage.albums.ifEmpty { standardPage.albums },
+            artists = nativePage.artists,
+            playlists = nativePage.playlists.ifEmpty { standardPage.playlists },
             nextPage = (page + 1).takeIf { next.nativeHasMore || standardNext != null },
             warning = incompleteSearch.takeIf { nativeFailed || standardFailed },
             entitySearchContinuations = mapOf(type to next)
@@ -588,6 +614,7 @@ class CatalogRepository(context: Context? = null,
 
     private suspend fun discoverAll(request: SearchDiscoveryRequest, personalization: SearchPersonalizationProfile,
         onPartial: (suspend (CatalogPage) -> Unit)?): CatalogPage = supervisorScope {
+        val nativeOnly = request.copy(standardEnabled = false)
         val native = nativeSearch(request)
         val tracks = native?.tracks.orEmpty()
         val nativePositions = tracks.withIndex().associate { it.value.id to it.index }
@@ -600,11 +627,11 @@ class CatalogRepository(context: Context? = null,
         val base = native?.toCatalogPage() ?: CatalogPage()
         val entities = entityCategories.associateWith {
             EntitySearchContinuation(nativeToken = native?.continuations?.get(it),
-                standardPage = 1.takeIf { request.standardEnabled },
+                standardPage = null,
                 nativeState = if (native?.continuations?.get(it) == null) SearchProviderState.NOT_STARTED else SearchProviderState.ACTIVE)
         }
         val cursor = TrackSearchContinuation(
-            request.query, standardPage = 1.takeIf { request.standardEnabled },
+            request.query,
             youtubeContinuation = native?.continuations?.get(SearchCategories.TRACKS),
             youtubeVideoContinuation = native?.continuations?.get("Videos"),
             videoIds = videos,
@@ -643,9 +670,9 @@ class CatalogRepository(context: Context? = null,
                     discoveryCategorySlots.acquire()
                     try {
                         Result.success(if (kind == SearchCategories.TRACKS) {
-                            discoverTracks(request, 1, initialPage, pageSize = 13, personalization = personalization, onPartial = publish)
+                            discoverTracks(nativeOnly, 1, initialPage, pageSize = 13, personalization = personalization, onPartial = publish)
                         } else {
-                            discoverEntities(request, kind, 1, entities.getValue(kind), onPartial = publish)
+                            discoverEntities(nativeOnly, kind, 1, entities.getValue(kind))
                         })
                     } finally { discoveryCategorySlots.release() }
                 } catch (cancelled: CancellationException) {
@@ -694,7 +721,30 @@ class CatalogRepository(context: Context? = null,
                 }
                 onPartial?.invoke(current)
             }
-            current
+            if (current.tracks.isNotEmpty() || entityCount(current) > 0 || !request.standardEnabled) {
+                current
+            } else {
+                val tracksFallback = async {
+                    val fallback = CatalogPage(trackSearchContinuation = TrackSearchContinuation(
+                        request.query, standardPage = 1, youtubeHasMore = false, youtubeVideoHasMore = false
+                    ))
+                    discoverTracks(request, 1, fallback, pageSize = 13, personalization = personalization)
+                }
+                val fallbackCursor = EntitySearchContinuation(nativeHasMore = false)
+                val albumsFallback = async { discoverEntities(request, SearchCategories.ALBUMS, 1, fallbackCursor) }
+                val playlistsFallback = async { discoverEntities(request, SearchCategories.PLAYLISTS, 1, fallbackCursor) }
+                val songPage = tracksFallback.await()
+                val albumPage = albumsFallback.await()
+                val playlistPage = playlistsFallback.await()
+                val combined = songPage.copy(
+                    albums = albumPage.albums, playlists = playlistPage.playlists,
+                    entitySearchContinuations = albumPage.entitySearchContinuations + playlistPage.entitySearchContinuations,
+                    warning = songPage.warning ?: albumPage.warning ?: playlistPage.warning
+                )
+                if (combined.tracks.isEmpty() && entityCount(combined) == 0) {
+                    combined.copy(warning = combined.warning ?: current.warning)
+                } else combined
+            }
         } finally { updates.cancel() }
     }
 
@@ -716,7 +766,10 @@ class CatalogRepository(context: Context? = null,
         val recovering = retryFailed && (songPending || videoPending || standardPending)
         val fetchSongs = cursor.youtubeHasMore && (!recovering || songPending)
         val fetchVideos = cursor.youtubeVideoHasMore && (!recovering || videoPending)
-        val standardPage = cursor.standardPage.takeIf { !recovering || standardPending }
+        val hasNativeResults = previousPage?.tracks.orEmpty().any { it.id.startsWith("yt_") } ||
+            cursor.pendingTracks.any { it.id.startsWith("yt_") }
+        val standardPage = cursor.standardPage.takeIf { request.standardEnabled && !hasNativeResults &&
+            (!recovering || standardPending || songPending || videoPending) }
         val fetch = (recovering || cursor.pendingTracks.size < pageSize) &&
             (fetchSongs || fetchVideos || standardPage != null)
         val nativePartial: (suspend (AudioRoutingService.SearchPage) -> Unit)? = onPartial?.let { publish ->
@@ -737,7 +790,7 @@ class CatalogRepository(context: Context? = null,
                 limit = pageSize, youtubeVideoContinuation = cursor.youtubeVideoContinuation,
                 fetchYouTubeVideos = fetchVideos, versionsOnly = versionsOnly,
                 personalization = personalization, countryCode = request.region, languageCode = request.language,
-                session = request.session, retryStandard = standardPending,
+                session = request.session,
                 onNativePartial = nativePartial
             )
         } else null
@@ -760,7 +813,7 @@ class CatalogRepository(context: Context? = null,
         val standardRequested = result?.standardRequested == true
         val standardFailed = standardRequested && result.standardFailed
         val standardNext = when {
-            !request.standardEnabled -> null
+            !request.standardEnabled || hasNativeResults || tracks.any { it.id.startsWith("yt_") } -> null
             !standardRequested || standardFailed -> cursor.standardPage
             else -> result.standardNext?.takeIf { it > (cursor.standardPage ?: 0) }
         }

@@ -289,6 +289,30 @@ class SearchSourcePolicyTest {
         } finally { scope.cancel() }
     }
 
+    @Test fun searchTabOmitsAddonsButExistingHistoryCanRestoreAnExactAddonTrack() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val calls = java.util.concurrent.atomic.AtomicInteger()
+        val server = "https://personal.example"
+        val addon = youtube.copy(id = com.example.data.remote.StreamingAddons.catalogTrackId(server, "song"),
+            source = "Streaming Addon: Personal")
+        val browser = CatalogBrowserState(CatalogRepository(), scope,
+            addonSearch = { _, _ -> calls.incrementAndGet(); listOf(addon) },
+            catalogSearch = { _, _, _, _ -> CatalogPage(tracks = listOf(youtube)) },
+            observeAccountChanges = false, allowSupplementalDiscovery = false)
+        try {
+            browser.setSourcePolicy(PlaybackSourcePolicy(AudioQualityCeiling.MAX))
+            browser.setStreamingAddon(com.example.data.local.PlaybackIntegrationSettings(addonEnabled = true, addonUrl = server))
+            browser.submitSearch("Song")
+            awaitCondition { !browser.search.value.loading && browser.search.value.page.tracks.isNotEmpty() }
+            assertEquals(listOf(youtube.id), browser.search.value.page.tracks.map(MusicTrack::id))
+            assertEquals(0, calls.get())
+
+            val stored = com.example.search.RecentSearchEntry.fromTrack(addon).copy(recording = null)
+            assertEquals(addon, browser.restoreRecentTrack(stored))
+            assertEquals(1, calls.get())
+        } finally { scope.cancel() }
+    }
+
     @Test fun lateStreamingAddonSearchCannotReappearAfterItIsDisabled() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val entered = CompletableDeferred<Unit>(); val released = CompletableDeferred<Unit>(); val finished = CompletableDeferred<Unit>()

@@ -187,24 +187,6 @@ class SmartSearchOptimizationTest {
         assertEquals(setOf("yt_slow", "yt_live"), versionsOnly.map { it.id }.toSet())
     }
 
-    @Test
-    fun intelligentJioSaavnFallbackTriggersOnInsufficientOrLowConfidenceYoutubeResults() {
-        // Empty YouTube -> fallback true
-        assertTrue(SearchRanking.shouldFallbackToStandardCatalog("Kesariya", emptyList(), youtubeFailed = false))
-        // Failed YouTube -> fallback true
-        assertTrue(SearchRanking.shouldFallbackToStandardCatalog("Kesariya", listOf(track("yt_1", "Kesariya")), youtubeFailed = true))
-        // Irrelevant YouTube results -> fallback true
-        val irrelevant = (1..5).map { track("yt_irr_$it", "Unrelated Podcast $it", "Someone Else") }
-        assertTrue(SearchRanking.shouldFallbackToStandardCatalog("Kesariya Arijit", irrelevant, youtubeFailed = false))
-        // Strong sufficient YouTube matches -> skip redundant JioSaavn call
-        val strong = listOf(
-            track("yt_k1", "Kesariya", "Arijit Singh"),
-            track("yt_k2", "Kesariya (Dance Mix)", "Arijit Singh"),
-            track("yt_k3", "Kesariya (Acoustic)", "Arijit Singh")
-        )
-        assertFalse(SearchRanking.shouldFallbackToStandardCatalog("Kesariya", strong, youtubeFailed = false))
-    }
-
     // ── 3. Unfiltered Native Search & Suggestions Parsing ───────────────────
 
     @Test
@@ -242,6 +224,24 @@ class SmartSearchOptimizationTest {
                                 "thumbnail": { "thumbnails": [{ "url": "https://lh3.googleusercontent.com/starboy.jpg" }] }
                               }
                             }
+                          }
+                        },
+                        {
+                          "musicShelfRenderer": {
+                            "title": { "runs": [{ "text": "Songs" }] },
+                            "contents": [{
+                              "musicResponsiveListItemRenderer": {
+                                "playlistItemData": { "videoId": "34Na4j8AVgA" },
+                                "flexColumns": [
+                                  { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "Starboy" }] } } },
+                                  { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{
+                                    "text": "The Weeknd", "navigationEndpoint": {
+                                      "browseEndpoint": { "browseId": "UCdifferentCreditChannel" }
+                                    }
+                                  }, { "text": " • " }, { "text": "3:50" }] } } }
+                                ]
+                              }
+                            }]
                           }
                         },
                         {

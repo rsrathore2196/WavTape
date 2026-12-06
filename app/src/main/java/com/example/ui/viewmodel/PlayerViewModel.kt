@@ -273,7 +273,8 @@ class PlayerViewModel(
         languageProvider = { com.example.data.local.AppLanguage.catalogTag },
         recentEntriesProvider = { _searchState.value.recentSearchEntries },
         appContext = application,
-        isPlaybackBuffering = { playbackManager.uiState.value.isLoading }
+        isPlaybackBuffering = { playbackManager.uiState.value.isLoading },
+        allowSupplementalDiscovery = false
     )
 
     private val _searchState = MutableStateFlow(SearchUiState())

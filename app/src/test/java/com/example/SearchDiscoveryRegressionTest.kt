@@ -7,6 +7,7 @@ import com.example.data.remote.OnlineMusicApiService
 import com.example.data.remote.YouTubeAudioStreamService
 import com.example.data.remote.YouTubeMusicApiService
 import com.example.data.repository.CatalogAlbum
+import com.example.data.repository.CatalogProvider
 import com.example.data.repository.CatalogPage
 import com.example.data.repository.CatalogRepository
 import com.example.search.SearchAuthenticationExpired
@@ -51,7 +52,7 @@ class SearchDiscoveryRegressionTest {
             .put("navigationEndpoint", endpoint))
     }
 
-    @Test fun nativeDeadlineFallsBackAndProgressiveCategoriesFinishIndependently() = runTest {
+    @Test fun nativeDeadlineUsesFilteredNativeSearchAndCategoriesFinishIndependently() = runTest {
         val heldArtist = CompletableDeferred<Unit>()
         val track = track("yt_first", "Search Song")
         var nativeCalls = 0
@@ -60,12 +61,11 @@ class SearchDiscoveryRegressionTest {
             unfilteredSearchLoader = { _, _, _, _ -> nativeCalls++; awaitCancellation() },
             nativeEntitySearchLoader = { _, params, _ ->
                 if (params?.contains("IgAW") == true) heldArtist.await()
-                searchBody()
+                if (params?.contains("IYAW") == true) {
+                    searchBody(shelf("Albums", JSONArray().put(albumRow("MPREalbum", "Search Song"))))
+                } else searchBody()
             },
-            standardEntitySearchLoader = { type, _, _ ->
-                if (type == SearchCategories.ALBUMS) CatalogPage(albums = listOf(CatalogAlbum("album", "Search Song", emptyList(), "", "")))
-                else CatalogPage()
-            }
+            standardEntitySearchLoader = { _, _, _ -> error("Native results already satisfy this All search") }
         )
         val browser = CatalogBrowserState(repository, backgroundScope, preparationDispatcher = StandardTestDispatcher(testScheduler),
             observeAccountChanges = false)
@@ -76,7 +76,7 @@ class SearchDiscoveryRegressionTest {
         runCurrent()
         assertEquals(1, nativeCalls)
         assertEquals(listOf(track), browser.search.value.page.tracks)
-        assertEquals("album", browser.search.value.page.albums.single().id)
+        assertEquals("MPREalbum", browser.search.value.page.albums.single().id)
         assertTrue(browser.search.value.loading)
         heldArtist.complete(Unit)
         runCurrent()
@@ -165,7 +165,7 @@ class SearchDiscoveryRegressionTest {
         }
     }
 
-    @Test fun nativeAlbumContinuationAndConditionalStandardPagesStayIndependent() = runTest {
+    @Test fun sparseNativeAlbumContinuationNeverMixesInStandardResults() = runTest {
         val nativeTokens = mutableListOf<String?>()
         val standardPages = mutableListOf<Int>()
         val repository = CatalogRepository(nativeEntitySearchLoader = { _, _, token ->
@@ -184,12 +184,12 @@ class SearchDiscoveryRegressionTest {
         assertTrue(standardPages.isEmpty())
         val second = repository.discover("Search", SearchCategories.ALBUMS, 2, first)
         assertEquals(listOf(null, "native-albums-next"), nativeTokens)
-        assertEquals(listOf(1), standardPages)
-        assertEquals(setOf("MPREfourth", "standard"), second.albums.map { it.id }.toSet())
+        assertTrue(standardPages.isEmpty())
+        assertEquals(listOf("MPREfourth"), second.albums.map { it.id })
         assertNull(second.nextPage)
     }
 
-    @Test fun legacyPlaybackRoutingAndDiscoveryUseDifferentFallbackThresholds() = runBlocking {
+    @Test fun discoveryFallsBackOnlyWhenThereAreNoRelevantNativeTracks() = runBlocking {
         val native = track("yt_first", "Song")
         val standard = track("online_first", "Song", source = "JIOSAAVN")
         val yt: suspend (String, String?, YouTubeMusicApiService.SearchFilter) -> YouTubeMusicApiService.SongSearchPage =
@@ -200,9 +200,112 @@ class SearchDiscoveryRegressionTest {
         val playback = AudioRoutingService.searchPage("Song", searchYouTube = yt, searchStandard = jio)
         assertEquals(listOf(native), playback.tracks)
         assertEquals(0, standardCalls)
-        AudioRoutingService.discoveryPage("Song", searchYouTube = yt, searchStandard = jio)
+        assertEquals(listOf(native), AudioRoutingService.discoveryPage("Song", searchYouTube = yt, searchStandard = jio).tracks)
+        assertEquals(0, standardCalls)
+        val fallback = AudioRoutingService.discoveryPage("Song",
+            searchYouTube = { _, _, _ ->
+                YouTubeMusicApiService.SongSearchPage(listOf(track("yt_weather", "Weather bulletin")), "unused")
+            }, searchStandard = jio)
         assertEquals(1, standardCalls)
+        assertEquals(listOf(standard), fallback.tracks)
+        assertNull(fallback.youtubeNext)
         assertEquals(native, playback.tracks.single())
+    }
+
+    @Test fun allSearchKeepsTheNativeArtistDestinationAndDoesNotFillEmptyShelvesFromOtherProviders() = runTest {
+        val channel = "UCabcdefghijklmnopqrstuv"
+        val artist = albumRow(channel, "Yo Yo Honey Singh")
+        var fallbackCalls = 0
+        val repository = CatalogRepository(
+            unfilteredSearchLoader = { _, _, _, _ -> searchBody(shelf("Artists", JSONArray().put(artist))) },
+            trackSearchLoader = { _, cursor ->
+                if (cursor.standardPage != null) fallbackCalls++
+                AudioRoutingService.SearchPage(emptyList(), null, null)
+            },
+            nativeEntitySearchLoader = { _, _, _ -> searchBody(shelf("Artists", JSONArray().put(artist).put(artist))) },
+            standardEntitySearchLoader = { _, _, _ -> fallbackCalls++; CatalogPage() }
+        )
+        val result = repository.discover("Honey Singh", SearchCategories.ALL)
+        assertEquals(0, fallbackCalls)
+        assertNull(result.nextPage)
+        assertEquals(channel, result.artists.single().id)
+        assertEquals(CatalogProvider.YOUTUBE_MUSIC, result.artists.single().provider)
+    }
+
+    @Test fun emptyAllSearchUsesStandardTracksAndCollectionsWhileArtistsStayNativeOnly() = runTest {
+        val song = track("online_song", "Search Song", source = "JIOSAAVN")
+        val calls = mutableListOf<String>()
+        val repository = CatalogRepository(
+            unfilteredSearchLoader = { _, _, _, _ -> searchBody() },
+            trackSearchLoader = { _, cursor ->
+                if (cursor.standardPage == null) AudioRoutingService.SearchPage(emptyList(), null, null)
+                else AudioRoutingService.SearchPage(listOf(song), null, null)
+            },
+            nativeEntitySearchLoader = { _, _, _ -> searchBody() },
+            standardEntitySearchLoader = { type, _, _ ->
+                calls += type
+                if (type == SearchCategories.ALBUMS) CatalogPage(albums = listOf(CatalogAlbum("jio", "Search Album", emptyList(), "", "")))
+                else CatalogPage()
+            }
+        )
+        val result = repository.discover("Search", SearchCategories.ALL)
+        assertEquals(listOf(song), result.tracks)
+        assertEquals(listOf("jio"), result.albums.map(CatalogAlbum::id))
+        assertEquals(setOf(SearchCategories.ALBUMS, SearchCategories.PLAYLISTS), calls.toSet())
+        assertTrue(result.artists.isEmpty())
+        assertNull(result.nextPage)
+        assertTrue(repository.discover("Search", SearchCategories.ARTISTS).artists.isEmpty())
+        assertEquals(2, calls.size)
+    }
+
+    @Test fun searchStopsFetchingTracksAndAlbumsWhenTheResultsReachTheirLimit() = runTest {
+        var trackCalls = 0
+        var albumCalls = 0
+        val repository = CatalogRepository(
+            trackSearchLoader = { _, _ ->
+                val page = ++trackCalls
+                val rows = (1..10).map { track("yt_${page}_$it", "Search Song ${page}_$it") }
+                AudioRoutingService.SearchPage(rows, null, "songs-$page", youtubeVideoNext = "videos-$page")
+            },
+            nativeEntitySearchLoader = { _, _, _ ->
+                val page = ++albumCalls
+                val rows = JSONArray((1..10).map { albumRow("MPRE${page}_$it", "Search Album ${page}_$it") })
+                searchBody(shelf("Albums", rows, "albums-$page"))
+            }
+        )
+        val browser = CatalogBrowserState(repository, backgroundScope, preparationDispatcher = StandardTestDispatcher(testScheduler),
+            observeAccountChanges = false)
+        for (category in listOf(SearchCategories.TRACKS, SearchCategories.ALBUMS)) {
+            browser.submitSearch("Search", category)
+            runCurrent()
+            repeat(6) { browser.loadMoreSearch(); runCurrent() }
+            val page = browser.search.value.page
+            assertNull(page.nextPage)
+            assertEquals(SearchCategories.MAX_RESULTS_PER_CATEGORY, page.tracks.size + page.albums.size)
+        }
+        assertEquals(3, trackCalls)
+        assertEquals(3, albumCalls)
+    }
+
+    @Test fun retryReplacesFallbackWithNativeResultsAndRebuildsTheTopResult() = runTest {
+        val fallback = track("online_song", "Song", source = "JIOSAAVN")
+        val native = track("yt_native", "Song")
+        val other = track("yt_other", "Song Again")
+        var calls = 0
+        val browser = CatalogBrowserState(CatalogRepository(), backgroundScope,
+            preparationDispatcher = StandardTestDispatcher(testScheduler), observeAccountChanges = false,
+            catalogSearch = { _, _, _, _ ->
+                if (++calls == 1) CatalogPage(tracks = listOf(fallback), warning = "Retry")
+                else CatalogPage(tracks = listOf(native, other))
+            })
+        browser.submitSearch("Song")
+        runCurrent()
+        assertEquals(listOf(fallback), browser.search.value.page.tracks)
+
+        browser.retrySearch()
+        runCurrent()
+        assertEquals(listOf(native, other), browser.search.value.page.tracks)
+        assertEquals(native, browser.search.value.display.top.first().track)
     }
 
     @Test fun duplicatesPauseAutomaticPaginationAndRetryAppendsWithoutMovingInitialRows() = runTest {
@@ -307,15 +410,18 @@ class SearchDiscoveryRegressionTest {
         assertNull(result.nextPage)
     }
 
-    @Test fun filteredNativeResultsAppearBeforeOptionalProviderCompletes() = runBlocking {
+    @Test fun filteredNativeResultsAppearWhileTheOtherNativeGroupLoads() = runBlocking {
         val native = track("yt_abcdefghijk", "Song")
         val partial = CompletableDeferred<AudioRoutingService.SearchPage>()
-        val fallback = CompletableDeferred<Unit>()
+        val video = CompletableDeferred<Unit>()
         val result = async {
             AudioRoutingService.discoveryPage(
                 query = "Song",
-                searchYouTube = { _, _, _ -> YouTubeMusicApiService.SongSearchPage(listOf(native), "native-next") },
-                searchStandard = { _, _, _ -> fallback.await(); OnlineMusicApiService.SongSearchPage(emptyList(), null) },
+                searchYouTube = { _, _, filter ->
+                    if (filter == YouTubeMusicApiService.SearchFilter.VIDEOS) video.await()
+                    YouTubeMusicApiService.SongSearchPage(listOf(native), "native-next")
+                },
+                searchStandard = { _, _, _ -> error("One native track is enough") },
                 onNativePartial = { partial.complete(it) }
             )
         }
@@ -323,7 +429,7 @@ class SearchDiscoveryRegressionTest {
             try {
                 assertEquals(listOf(native), partial.await().tracks)
                 assertFalse(result.isCompleted)
-            } finally { fallback.complete(Unit) }
+            } finally { video.complete(Unit) }
             assertEquals("native-next", result.await().youtubeNext)
         }
     }
@@ -401,7 +507,7 @@ class SearchDiscoveryRegressionTest {
         assertNull(filtered.continuationFor(SearchCategories.TRACKS))
     }
 
-    @Test fun retryRequestsFailedNativeProviderWithoutConsumingHealthyStandardCursor() = runTest {
+    @Test fun successfulAlbumFallbackContinuesWithoutMixingInNativeResults() = runTest {
         val requestedTokens = mutableListOf<String?>()
         var jioCalls = 0
         val repository = CatalogRepository(nativeEntitySearchLoader = { _, _, token ->
@@ -410,17 +516,17 @@ class SearchDiscoveryRegressionTest {
             searchBody(shelf("Álbumes", JSONArray().put(albumRow("MPREfixture", "Search Edition")), "recovered"))
         }, standardEntitySearchLoader = { _, _, page ->
             jioCalls++
-            assertEquals(1, page)
-            CatalogPage(albums = listOf(CatalogAlbum("standard", "Search Release", emptyList(), "", "")), nextPage = 2)
+            CatalogPage(albums = listOf(CatalogAlbum("standard$page", "Search Release $page", emptyList(), "", "")),
+                nextPage = if (page == 1) 2 else null)
         })
         val first = repository.discover("Search", SearchCategories.ALBUMS)
-        assertNotNull(first.warning)
-        val retry = repository.discover("Search", SearchCategories.ALBUMS, 2, first, retryFailed = true)
-        assertEquals(listOf(null, null), requestedTokens)
-        assertEquals(1, jioCalls)
-        assertEquals(2, retry.entitySearchContinuations[SearchCategories.ALBUMS]?.standardPage)
-        assertEquals("recovered", retry.entitySearchContinuations[SearchCategories.ALBUMS]?.nativeToken)
-        assertNull(retry.warning)
+        assertNull(first.warning)
+        assertEquals("standard1", first.albums.single().id)
+        val next = repository.discover("Search", SearchCategories.ALBUMS, 2, first)
+        assertEquals(listOf<String?>(null), requestedTokens)
+        assertEquals(2, jioCalls)
+        assertEquals("standard2", next.albums.single().id)
+        assertNull(next.nextPage)
     }
 
     @Test fun categoryAndLocaleChangesCannotConsumeAnotherSearchCursor() = runTest {

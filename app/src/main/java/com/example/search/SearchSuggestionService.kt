@@ -3,6 +3,7 @@ package com.example.search
 import com.example.data.remote.YouTubeAudioStreamService
 import com.example.data.remote.YouTubeExploreParser
 import com.example.data.remote.catalogRequest
+import com.example.data.repository.CatalogArtist
 import com.example.data.repository.CatalogDestination
 import com.example.data.repository.CatalogNames
 import com.example.performance.AppDispatchers
@@ -299,7 +300,7 @@ class SearchSuggestionService(
                 )
             }
             when (val topDest = parsed.topResultDestination) {
-                is CatalogDestination.Artist -> {
+                is CatalogDestination.Artist -> if (topDest.artist.isYouTubeSearchArtist()) {
                     out.putIfAbsent(
                         "artist:${topDest.artist.id}",
                         SearchLiveMediaItem(
@@ -330,7 +331,7 @@ class SearchSuggestionService(
             }
 
             // Balanced mix of artists, albums, and tracks capped at 15 total
-            parsed.artists.take(3).forEach { artist ->
+            parsed.artists.asSequence().filter(CatalogArtist::isYouTubeSearchArtist).take(3).forEach { artist ->
                 if (out.size >= limit) return@forEach
                 out.putIfAbsent(
                     "artist:${artist.id}",

@@ -16,12 +16,17 @@ object SearchCategories {
     const val ALBUMS = "Albums"
     const val PLAYLISTS = "Playlists"
     const val VERSIONS = "Versions"
+    internal const val MAX_RESULTS_PER_CATEGORY = 30
+    internal const val MAX_RESULT_PAGES = 4
 
     val ORDERED: List<String> = listOf(ALL, TRACKS, ARTISTS, ALBUMS, PLAYLISTS, VERSIONS)
 
     fun isTrackBearing(category: String): Boolean =
         category == ALL || category == TRACKS || category == VERSIONS
 }
+
+internal fun CatalogArtist.isYouTubeSearchArtist(): Boolean =
+    provider == CatalogProvider.YOUTUBE_MUSIC && id.startsWith("UC") && id.length > 2
 
 @Immutable
 data class SearchTextSuggestion(

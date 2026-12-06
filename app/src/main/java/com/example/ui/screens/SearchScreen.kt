@@ -69,7 +69,6 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Equalizer
-import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
@@ -97,6 +96,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import com.example.search.RecentSearchEntry
+import com.example.search.RecentSearchEntryType
+import com.example.search.isYouTubeSearchArtist
+import com.example.data.repository.CatalogDestination
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.Job
@@ -737,14 +739,15 @@ fun SearchScreen(
         }
     }
 
-    val recentEntries = remember(searchState.recentSearchEntries, searchState.recentSearches) {
-        if (searchState.recentSearchEntries.isNotEmpty()) {
-            searchState.recentSearchEntries.take(com.example.data.local.RecentSearchPreferences.MAX_RECENT_SEARCHES)
-        } else {
-            searchState.recentSearches
-                .take(com.example.data.local.RecentSearchPreferences.MAX_RECENT_SEARCHES)
-                .map { RecentSearchEntry.rawQuery(it) }
-        }
+    val recentEntries = remember(searchState.recentSearchEntries) {
+        searchState.recentSearchEntries.asSequence()
+            .filter { it.type != RecentSearchEntryType.QUERY }
+            .filter {
+                it.type != RecentSearchEntryType.ARTIST ||
+                    (it.toDestinationOrNull() as? CatalogDestination.Artist)?.artist?.isYouTubeSearchArtist() == true
+            }
+            .take(com.example.data.local.RecentSearchPreferences.MAX_RECENT_SEARCHES)
+            .toList()
     }
 
     val triggerSearch: (String) -> Unit = { queryText ->
@@ -1099,7 +1102,7 @@ fun SearchScreen(
                             if (onRemoveRecentEntry != null) {
                                 onRemoveRecentEntry(entry)
                             } else {
-                                onRemoveRecentSearch(entry.query.ifBlank { entry.title })
+                                onRemoveRecentSearch(entry.title)
                             }
                         },
                         onClear = onClearRecentSearches,

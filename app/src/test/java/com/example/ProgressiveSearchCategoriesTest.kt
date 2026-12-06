@@ -93,13 +93,15 @@ class ProgressiveSearchCategoriesTest {
         assertEquals(0, publications)
         assertTrue(cancelled > 0)
     }
-    @Test fun paginationRetainsTopResultsAndAppendsRowsInTheirOwnOrder() {
+    @Test fun allPreviewRetainsTopResultsAndKeepsTheVisibleSongsBounded() {
         val initialRows = (1..13).map { track.copy(id = "song$it", title = "Song $it") }
         val initial = CatalogSearchState(query = "Song").withPage(CatalogPage(tracks = initialRows))
         val next = track.copy(id = "new-exact", title = "Song")
         val paged = initial.withPage(initial.page.copy(tracks = initialRows + next), keepTop = true)
         assertEquals(initial.display.top.map { it.key }, paged.display.top.map { it.key })
-        assertEquals(initial.display.songs + next, paged.display.songs)
+        assertEquals(initialRows + next, paged.page.tracks)
+        assertEquals(initial.display.songs, paged.display.songs)
+        assertEquals(10, paged.display.songs.size)
     }
     @Test fun promotingRowsOnlyHidesTheMatchingProviderIdentity() {
         val jioAlbum = CatalogAlbum("shared", "Match", emptyList(), "", "", CatalogProvider.JIOSAAVN)

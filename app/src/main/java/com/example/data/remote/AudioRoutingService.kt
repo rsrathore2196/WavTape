@@ -149,7 +149,6 @@ object AudioRoutingService {
         countryCode: String? = null,
         languageCode: String? = null,
         session: SearchDiscoverySession = SearchDiscoverySession.Anonymous,
-        retryStandard: Boolean = false,
         onNativePartial: (suspend (SearchPage) -> Unit)? = null,
         searchYouTube: suspend (String, String?, YouTubeMusicApiService.SearchFilter) -> YouTubeMusicApiService.SongSearchPage =
             { text, token, filter ->
@@ -201,7 +200,8 @@ object AudioRoutingService {
                     videoPage?.tracks.orEmpty().mapIndexed { index, track -> track.id to index })
                     .distinctBy { it.first }.toMap()
                 return SearchPage(
-                    tracks = rankDiscoveryTracks(query, songPage?.tracks.orEmpty() + videoPage?.tracks.orEmpty(),
+                    tracks = rankDiscoveryTracks(query,
+                        (songPage?.tracks.orEmpty() + videoPage?.tracks.orEmpty()).filter { it.id.startsWith("yt_") },
                         versionsOnly = versionsOnly, personalization = personalization,
                         catalogueSongIds = catalogueIds, nativePositions = positions, videoIds = videoIds),
                     standardNext = standardPage, youtubeNext = songPage?.continuation,
@@ -232,35 +232,26 @@ object AudioRoutingService {
 
             val songFailed = fetchYouTube && songPage == null
             val videoFailed = fetchYouTubeVideos && videoPage == null
-            val useStandard = standardPage != null && (retryStandard || SearchRanking.shouldFallbackToStandardCatalog(
-                query, native.tracks, limit, youtubeFailed = songFailed || videoFailed,
-                catalogueSongIds = native.catalogueSongIds, videoIds = native.videoIds
-            ))
+            val useStandard = standardPage != null && native.tracks.isEmpty()
             val standard = if (useStandard) request {
                 withContext(AppDispatchers.Io) { searchStandard(text, limit, standardPage) }
             } else null
 
-            val mergedRanked = if (standard != null && standard.tracks.isNotEmpty()) {
-                rankDiscoveryTracks(
-                    query = query,
-                    tracks = songPage?.tracks.orEmpty() + videoPage?.tracks.orEmpty() + standard.tracks,
-                    deduplicateRecordings = true,
-                    versionsOnly = versionsOnly,
-                    personalization = personalization,
-                    catalogueSongIds = native.catalogueSongIds,
-                    nativePositions = native.nativePositions,
-                    videoIds = native.videoIds
-                )
-            } else {
-                native.tracks
+            val tracks = native.tracks.ifEmpty {
+                rankDiscoveryTracks(query, standard?.tracks.orEmpty().filter { it.id.startsWith("online_") &&
+                    it.source.equals("JIOSAAVN", true) },
+                    versionsOnly = versionsOnly, personalization = personalization)
             }
+            val usingFallback = useStandard && tracks.isNotEmpty()
 
             native.copy(
-                tracks = mergedRanked,
+                tracks = tracks,
                 standardNext = standard?.nextPage,
+                youtubeNext = native.youtubeNext.takeUnless { usingFallback },
+                youtubeVideoNext = native.youtubeVideoNext.takeUnless { usingFallback },
                 standardFailed = useStandard && standard == null,
-                youtubeFailed = songFailed,
-                youtubeVideoFailed = videoFailed,
+                youtubeFailed = songFailed && !usingFallback,
+                youtubeVideoFailed = videoFailed && !usingFallback,
                 standardRequested = useStandard
             )
         }

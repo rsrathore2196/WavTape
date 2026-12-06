@@ -727,12 +727,17 @@ internal object YouTubeExploreParser {
             false
         }
 
+        // A direct artist result is a stronger navigation target than a same-name
+        // credited channel. Keep separately returned artist pages keyed by channel ID.
+        val directArtistNames = primaryArtists.values.mapTo(HashSet()) { CatalogNames.normalize(it.name) }
         return UnfilteredSearchResult(
             topResultTrack = topTrack,
             topResultDestination = topDestination,
             tracks = tracks.values.toList(),
             albums = (albums.values + linkedAlbums.values).distinctBy { it.id },
-            artists = (primaryArtists.values + linkedArtists.values).distinctBy { it.id },
+            artists = (primaryArtists.values + linkedArtists.values.filterNot {
+                CatalogNames.normalize(it.name) in directArtistNames
+            }).distinctBy { it.id },
             playlists = playlists.values.toList(),
             catalogueSongIds = catalogueSongIds,
             videoIds = videoIds,

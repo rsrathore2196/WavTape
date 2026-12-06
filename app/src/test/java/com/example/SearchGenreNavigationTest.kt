@@ -37,6 +37,11 @@ import org.robolectric.annotation.GraphicsMode
 class SearchGenreNavigationTest {
     @get:Rule val compose = createComposeRule()
 
+    private fun recentAlbum(title: String) = requireNotNull(com.example.search.RecentSearchEntry.fromDestination(
+        CatalogDestination.Album(CatalogAlbum("MPRE${title.replace(" ", "")}", title, emptyList(), "", "",
+            provider = com.example.data.repository.CatalogProvider.YOUTUBE_MUSIC))
+    ))
+
     private fun content(block: @Composable () -> Unit) = compose.setContent {
         MaterialTheme { CompositionLocalProvider(LocalAppColors provides DarkAppColors.copy(dynamicGlassEnabled = false),
             LocalDynamicGlassEnabled provides false, content = block) }
@@ -104,17 +109,22 @@ class SearchGenreNavigationTest {
 
     }
 
-    @Test fun focusedHistoryUsesTenListEntriesAndKeepsSearchRemovalAndClearWorking() {
-        var searched: String? = null
-        var remembered: String? = null
+    @Test fun focusedHistoryShowsOnlyRichEntriesAndKeepsNavigationRemovalAndClearWorking() {
+        var opened: CatalogDestination? = null
+        var remembered: com.example.search.RecentSearchEntry? = null
         var removed: String? = null
-        var state by mutableStateOf(SearchUiState(recentSearches = (1..25).map { "Query $it" }))
+        val raw = com.example.search.RecentSearchEntry.rawQuery("Legacy text query")
+        var state by mutableStateOf(SearchUiState(recentSearches = listOf(raw.query), recentSearchEntries =
+            listOf(raw) + (1..25).map { recentAlbum("Album $it") }))
         content {
-            SearchScreen(state, onQueryChange = { searched = it; state = state.copy(query = it) },
+            SearchScreen(state, onQueryChange = { state = state.copy(query = it) },
                 onSelectGenre = {}, onTrackClick = { _, _ -> }, onToggleFavorite = {},
-                onRememberSearch = { remembered = it },
-                onRemoveRecentSearch = { removed = it; state = state.copy(recentSearches = state.recentSearches.filterNot { q -> q == it }) },
-                onClearRecentSearches = { state = state.copy(recentSearches = emptyList()) })
+                onOpenCatalog = { opened = it }, onRememberRecentEntry = { remembered = it },
+                onRemoveRecentEntry = { entry ->
+                    removed = entry.title
+                    state = state.copy(recentSearchEntries = state.recentSearchEntries.filterNot { it.id == entry.id })
+                },
+                onClearRecentSearches = { state = state.copy(recentSearchEntries = emptyList()) })
         }
         compose.onNodeWithTag("recent_searches_list").assertDoesNotExist()
         compose.onNodeWithTag("search_query_input").performClick().assertIsFocused()
@@ -124,26 +134,36 @@ class SearchGenreNavigationTest {
         assertTrue(history.top >= field.bottom)
         assertEquals(field.left, history.left, 1f)
         assertEquals(field.right, history.right, 1f)
-        list.performScrollToNode(hasTestTag("recent_search_item_Query 10"))
-        compose.onNodeWithTag("recent_search_item_Query 10").assertIsDisplayed()
-        compose.onNodeWithTag("recent_search_item_Query 11").assertDoesNotExist()
-        compose.onNodeWithTag("recent_search_chip_Query 10").assertDoesNotExist()
-        compose.onNodeWithTag("remove_recent_search_Query 10").performClick()
-        compose.runOnIdle { assertEquals("Query 10", removed); assertNull(searched); assertNull(remembered) }
+        compose.onNodeWithText(raw.query).assertDoesNotExist()
+        list.performScrollToNode(hasTestTag("recent_search_item_Album 10"))
+        compose.onNodeWithTag("recent_search_item_Album 10").assertIsDisplayed()
+        compose.onNodeWithTag("recent_search_item_Album 11").assertDoesNotExist()
+        compose.onNodeWithTag("remove_recent_search_Album 10").performClick()
+        compose.runOnIdle { assertEquals("Album 10", removed); assertNull(opened); assertNull(remembered) }
         compose.onNodeWithTag("search_query_input").assertIsFocused()
-        compose.onNodeWithTag("recent_search_item_Query 10").assertDoesNotExist()
-        list.performScrollToNode(hasTestTag("recent_search_item_Query 9"))
-        compose.onNodeWithTag("recent_search_item_Query 9").performClick()
-        compose.runOnIdle { assertEquals("Query 9", searched); assertEquals("Query 9", remembered) }
+        compose.onNodeWithTag("recent_search_item_Album 10").assertDoesNotExist()
+        list.performScrollToNode(hasTestTag("recent_search_item_Album 9"))
+        compose.onNodeWithTag("recent_search_item_Album 9").performClick()
+        compose.runOnIdle {
+            assertEquals("MPREAlbum9", (opened as? CatalogDestination.Album)?.album?.id)
+            assertEquals("Album 9", remembered?.title)
+        }
         list.assertDoesNotExist()
-        // While a query is present, focusing the field keeps search results prioritized over history.
+        // Activating the field again brings back recent searches so Clear all works.
         compose.onNodeWithTag("search_query_input").performClick().assertIsFocused()
-        list.assertDoesNotExist()
-        // Clearing the query while focused brings recent searches back so Clear all works.
-        compose.runOnIdle { state = state.copy(query = "") }
         list.assertIsDisplayed().performScrollToNode(hasTestTag("clear_recent_searches_button"))
         compose.onNodeWithTag("clear_recent_searches_button").performClick()
         list.assertDoesNotExist()
+    }
+
+    @Test fun legacyTextOnlyHistoryDoesNotRenderTheOldList() {
+        val query = com.example.search.RecentSearchEntry.rawQuery("Legacy search")
+        content {
+            SearchScreen(SearchUiState(recentSearches = listOf(query.query), recentSearchEntries = listOf(query)),
+                onQueryChange = {}, onSelectGenre = {}, onTrackClick = { _, _ -> }, onToggleFavorite = {})
+        }
+        compose.onNodeWithTag("search_query_input").performClick().assertIsFocused()
+        compose.onNodeWithTag("recent_searches_list").assertDoesNotExist()
     }
 
     @Test fun historyIsShownWhenEmptyHiddenOnceTypingStartsAndHiddenWhenTabIsInactive() = checkHistoryVisibility()
@@ -153,7 +173,7 @@ class SearchGenreNavigationTest {
 
     private fun checkHistoryVisibility() {
         val track = MusicTrack("yt_result001", "Mix Track", "Artist", "Album", 180000, "", "")
-        var state by mutableStateOf(SearchUiState(recentSearches = listOf("history_heading", "Second")))
+        var state by mutableStateOf(SearchUiState(recentSearchEntries = listOf(recentAlbum("First"), recentAlbum("Second"))))
         var catalog by mutableStateOf(CatalogSearchState())
         var active by mutableStateOf(true)
         content {
@@ -198,7 +218,7 @@ class SearchGenreNavigationTest {
     }
 
     @Test fun swipingDownOnRecentSearchesKeepsKeyboardFocusAndHistoryOpen() {
-        var state by mutableStateOf(SearchUiState(recentSearches = (1..10).map { "Query $it" }))
+        var state by mutableStateOf(SearchUiState(recentSearchEntries = (1..10).map { recentAlbum("Album $it") }))
         content {
             SearchScreen(state, onQueryChange = { state = state.copy(query = it) },
                 onSelectGenre = {}, onTrackClick = { _, _ -> }, onToggleFavorite = {})
@@ -220,7 +240,7 @@ class SearchGenreNavigationTest {
         compose.onNodeWithTag("recent_searches_list").assertIsDisplayed()
 
         // Even with a short (non-scrollable) history list, swiping down must not dismiss keyboard/focus.
-        compose.runOnIdle { state = state.copy(recentSearches = listOf("One", "Two")) }
+        compose.runOnIdle { state = state.copy(recentSearchEntries = listOf(recentAlbum("One"), recentAlbum("Two"))) }
         compose.onNodeWithTag("recent_searches_list").performTouchInput { swipeDown() }
         compose.waitForIdle()
         compose.onNodeWithTag("search_query_input").assertIsFocused()
@@ -228,7 +248,7 @@ class SearchGenreNavigationTest {
     }
 
     @Test fun preImeBackKeyAndImeCloseHideRecentSearchesWhenKeyboardDismisses() {
-        var state by mutableStateOf(SearchUiState(recentSearches = listOf("First", "Second")))
+        var state by mutableStateOf(SearchUiState(recentSearchEntries = listOf(recentAlbum("First"), recentAlbum("Second"))))
         lateinit var hostView: android.view.View
         content {
             hostView = androidx.compose.ui.platform.LocalView.current

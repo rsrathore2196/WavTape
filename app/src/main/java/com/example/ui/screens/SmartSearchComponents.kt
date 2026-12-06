@@ -183,62 +183,50 @@ internal fun RichRecentSearchList(
             }
         }
         items(entries, key = { "recent:${it.dedupKey()}" }) { entry ->
-            val labelForTag = if (entry.type == RecentSearchEntryType.QUERY) entry.query else entry.title
+            val labelForTag = entry.title
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 48.dp)
                     .clickable {
-                        when (entry.type) {
-                            RecentSearchEntryType.QUERY -> onSelectQuery(entry.query)
-                            RecentSearchEntryType.TRACK -> onSelectTrack(entry)
-                            else -> {
-                                val dest = entry.toDestinationOrNull()
-                                if (dest != null) onSelectDestination(dest, entry) else onSelectQuery(entry.title)
-                            }
+                        if (entry.type == RecentSearchEntryType.TRACK) {
+                            onSelectTrack(entry)
+                        } else {
+                            val destination = entry.toDestinationOrNull()
+                            if (destination != null) onSelectDestination(destination, entry) else onSelectQuery(entry.title)
                         }
                     }
                     .padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp)
                     .testTag("recent_search_item_$labelForTag"),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (entry.type == RecentSearchEntryType.QUERY) {
+                val thumbShape = if (entry.type == RecentSearchEntryType.ARTIST) CircleShape else RoundedCornerShape(8.dp)
+                val fallbackIcon = when (entry.type) {
+                    RecentSearchEntryType.ARTIST -> Icons.Default.Person
+                    RecentSearchEntryType.ALBUM -> Icons.Default.Album
+                    RecentSearchEntryType.PLAYLIST -> Icons.Default.QueueMusic
+                    else -> Icons.Default.MusicNote
+                }
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(thumbShape)
+                        .background(colors.chipBackground),
+                    contentAlignment = Alignment.Center
+                ) {
                     Icon(
-                        imageVector = Icons.Default.History,
+                        imageVector = fallbackIcon,
                         contentDescription = null,
                         tint = colors.textMuted,
                         modifier = Modifier.size(18.dp)
                     )
-                } else {
-                    val isArtist = entry.type == RecentSearchEntryType.ARTIST
-                    val thumbShape = if (isArtist) CircleShape else RoundedCornerShape(8.dp)
-                    val fallbackIcon = when (entry.type) {
-                        RecentSearchEntryType.ARTIST -> Icons.Default.Person
-                        RecentSearchEntryType.ALBUM -> Icons.Default.Album
-                        RecentSearchEntryType.PLAYLIST -> Icons.Default.QueueMusic
-                        else -> Icons.Default.MusicNote
-                    }
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(thumbShape)
-                            .background(colors.chipBackground),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = fallbackIcon,
-                            contentDescription = null,
-                            tint = colors.textMuted,
-                            modifier = Modifier.size(18.dp)
+                    if (entry.artworkUrl.isNotBlank()) {
+                        AsyncImage(
+                            model = entry.artworkUrl,
+                            contentDescription = entry.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
                         )
-                        if (entry.artworkUrl.isNotBlank()) {
-                            AsyncImage(
-                                model = entry.artworkUrl,
-                                contentDescription = entry.title,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        }
                     }
                 }
                 Column(
@@ -247,10 +235,10 @@ internal fun RichRecentSearchList(
                         .padding(horizontal = 10.dp)
                 ) {
                     Text(
-                        text = if (entry.type == RecentSearchEntryType.QUERY) entry.query else entry.title,
+                        text = entry.title,
                         color = colors.textPrimary,
                         fontSize = 14.sp,
-                        fontWeight = if (entry.type == RecentSearchEntryType.QUERY) FontWeight.Normal else FontWeight.Medium,
+                        fontWeight = FontWeight.Medium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )

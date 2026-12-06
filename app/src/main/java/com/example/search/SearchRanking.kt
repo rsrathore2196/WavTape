@@ -95,34 +95,6 @@ object SearchRanking {
 
     fun queryRequestsVersion(query: String): Boolean = queryIntent(query).tags.isNotEmpty()
 
-    fun shouldFallbackToStandardCatalog(
-        query: String,
-        youtubeTracks: List<MusicTrack>,
-        requestedLimit: Int = 10,
-        youtubeFailed: Boolean = false,
-        catalogueSongIds: Set<String> = emptySet(),
-        videoIds: Set<String> = emptySet()
-    ): Boolean {
-        if (query.isBlank()) return false
-        val intent = queryIntent(query)
-        val rawQuery = CatalogNames.normalize(query)
-        val baseQuery = CatalogNames.normalize(intent.title)
-        var best = 0
-        var matches = 0
-        for (track in youtubeTracks) {
-            val title = recordingTitle(track)
-            val relevance = relevance(query, intent, track, title)
-            val tags = versionTags(track, title, catalogueSongIds, videoIds)
-            val exactOfficialTitle = title.tags.isEmpty() && CatalogNames.same(query, track.fullTitle)
-            if (relevance < 30 || (intent.tags.isNotEmpty() && tags.intersect(intent.tags).isEmpty() && !exactOfficialTitle)) continue
-            val confidence = if (matchTier(rawQuery, baseQuery, track, title, relevance) == 3) 100 else relevance
-            best = maxOf(best, confidence)
-            matches++
-        }
-        // One failed request is recoverable when the other group has enough strong results.
-        return matches < minOf(requestedLimit.coerceAtLeast(1), 3) || best < (if (youtubeFailed) 60 else 55)
-    }
-
     fun titleQueryRelevanceScore(query: String, track: MusicTrack): Int =
         relevance(query, queryIntent(query), track, recordingTitle(track))
 
