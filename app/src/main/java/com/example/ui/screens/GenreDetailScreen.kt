@@ -63,6 +63,7 @@ import com.example.ui.components.TrackOverflowMenuButton
 import com.example.ui.components.TrackRowMenuMode
 import com.example.ui.components.VisibleCircularProgressIndicator
 import com.example.ui.components.bouncyOverscroll
+import com.example.ui.theme.accentContentMask
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.util.landscapeContentBounds
 import com.example.ui.util.rememberOptimizedImageRequest
@@ -353,7 +354,7 @@ fun GenreDetailScreen(
                         .padding(24.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    CircularProgressIndicator(Modifier.size(24.dp), color = colors.primaryAccent)
+                    CircularProgressIndicator(Modifier.size(24.dp).accentContentMask(), color = Color.White)
                 }
             }
         } else if (state.error != null) {
@@ -711,7 +712,7 @@ private fun LandscapeGenreDetailLayout(
                             Modifier.fillMaxWidth().padding(24.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            CircularProgressIndicator(Modifier.size(24.dp), color = colors.primaryAccent)
+                            CircularProgressIndicator(Modifier.size(24.dp).accentContentMask(), color = Color.White)
                         }
                     }
                 } else if (state.error != null) {

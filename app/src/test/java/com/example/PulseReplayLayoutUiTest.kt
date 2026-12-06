@@ -9,6 +9,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.platform.ViewRootForTest
@@ -30,6 +32,8 @@ import com.example.assistant.PulseReplayAlbum
 import com.example.assistant.PulseReplayArtist
 import com.example.data.local.OtherSettingsPreferences
 import com.example.data.model.MusicTrack
+import com.example.ui.screens.LocalReplayArtworkSession
+import com.example.ui.screens.ReplayArtworkSession
 import com.example.ui.screens.ReplayArtworkImage
 import com.example.assistant.PulseReplayPeakDay
 import com.example.assistant.PulseReplayPeakHour
@@ -42,6 +46,7 @@ import com.example.ui.screens.prepareReplayArtwork
 import com.example.ui.screens.currentReplayPalette
 import com.example.ui.screens.pulseReplayGradientFor
 import com.example.util.ProvideAppHaptics
+import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -269,14 +274,23 @@ class PulseReplayLayoutUiTest {
             cover.outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
             val track = MusicTrack("test-track", "Test recording", "Artist", "Album", 180_000L,
                 android.net.Uri.fromFile(cover).toString(), "")
+            val missing = "file:///missing-replay-artwork.png"
+            val recovered = java.util.concurrent.atomic.AtomicReference<Pair<String, String>>()
             compose.setContent {
-                Box(Modifier.width(72.dp).height(72.dp)) {
-                    ReplayArtworkImage("file:///missing-replay-artwork.png", 72, track)
+                val scope = rememberCoroutineScope()
+                val artwork = remember(scope) {
+                    ReplayArtworkSession(scope) { _, _, failed, replacement -> recovered.set(failed to replacement) }
+                }
+                CompositionLocalProvider(LocalReplayArtworkSession provides artwork) {
+                    Box(Modifier.width(72.dp).height(72.dp)) {
+                        ReplayArtworkImage(missing, 72, track)
+                    }
                 }
             }
             compose.waitUntil(8_000) {
                 compose.onAllNodesWithTag("pulse_replay_loaded_artwork").fetchSemanticsNodes().isNotEmpty()
             }
+            assertEquals(missing to track.coverUrl, recovered.get())
             val node = compose.onNodeWithTag("pulse_replay_loaded_artwork").fetchSemanticsNode()
             compose.runOnIdle {
                 val view = (node.root as ViewRootForTest).view
@@ -293,6 +307,31 @@ class PulseReplayLayoutUiTest {
             cover.delete()
             bitmap.recycle()
         }
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test fun visibleArtworkPromotesAnExistingQueuedRequestWithoutLoadingItTwice() = kotlinx.coroutines.test.runTest {
+        val session = ReplayArtworkSession(backgroundScope)
+        val first = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val second = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val order = mutableListOf<String>()
+        fun enqueue(id: String, gate: kotlinx.coroutines.CompletableDeferred<Unit>? = null) = launch {
+            session.loadRequest(id, visible = false) { order += id; gate?.await(); null }
+        }
+        enqueue("running-one", first)
+        enqueue("running-two", second)
+        enqueue("background")
+        enqueue("visible")
+        testScheduler.runCurrent()
+        val reader = launch {
+            session.loadRequest("visible", visible = true) { error("The existing flight must be reused") }
+        }
+        testScheduler.runCurrent()
+        first.complete(Unit)
+        testScheduler.runCurrent()
+        assertEquals(listOf("running-one", "running-two", "visible", "background"), order)
+        second.complete(Unit)
+        reader.join()
     }
 
     @Test fun repeatedCoverTilesLoadOneArtworkAndDisplayEveryCopy() {

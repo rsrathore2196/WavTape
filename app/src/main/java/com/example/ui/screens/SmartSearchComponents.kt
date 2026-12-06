@@ -66,6 +66,7 @@ import com.example.search.SearchLiveMediaItem
 import com.example.search.SearchMediaKind
 import com.example.search.SearchTextSuggestion
 import com.example.ui.components.VisibleCircularProgressIndicator
+import com.example.ui.theme.accentContentMask
 import com.example.ui.theme.AppThemeColors
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.XtremeLightBlue
@@ -371,9 +372,9 @@ internal fun LazyListScope.smartTypingPreviewItems(
                 contentAlignment = Alignment.Center
             ) {
                 VisibleCircularProgressIndicator(
-                    modifier = Modifier.size(20.dp),
+                    modifier = Modifier.size(20.dp).accentContentMask(),
                     strokeWidth = 2.dp,
-                    color = LocalAppColors.current.primaryAccent
+                    color = Color.White
                 )
             }
         }

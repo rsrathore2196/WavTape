@@ -35,6 +35,7 @@ import com.example.ui.components.ArtistPortrait
 import com.example.ui.components.CollectionTargetPlayButton
 import com.example.ui.components.TrackListItem
 import com.example.ui.components.VisibleCircularProgressIndicator
+import com.example.ui.theme.accentContentMask
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.XtremeLightBlue
 import com.example.ui.theme.accentTextStyle
@@ -313,9 +314,9 @@ internal fun LazyListScope.catalogSearchResults(
                 contentAlignment = Alignment.Center
             ) {
                 VisibleCircularProgressIndicator(
-                    Modifier.size(22.dp),
+                    Modifier.size(22.dp).accentContentMask(),
                     strokeWidth = 2.dp,
-                    color = LocalAppColors.current.primaryAccent
+                    color = Color.White
                 )
             }
         }

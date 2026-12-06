@@ -166,17 +166,12 @@ internal fun PulseReplayDialog(
     var isSharing by remember { mutableStateOf(false) }
 
     val artworkSession = remember(app, scope) {
-        ReplayArtworkSession(scope) { track, artist, resolvedUrl ->
+        ReplayArtworkSession(scope) { track, artist, requestedUrl, resolvedUrl ->
             val month = activeMonth ?: return@ReplayArtworkSession
-            scope.launch {
-                PulseReplayStore.persistRecoveredArtwork(
-                    context = app,
-                    month = month,
-                    track = track,
-                    artistName = artist?.name,
-                    resolvedUrl = resolvedUrl
-                )
-            }
+            PulseReplayStore.persistRecoveredArtwork(
+                context = app, month = month, track = track, artistName = artist?.name,
+                requestedUrl = requestedUrl, resolvedUrl = resolvedUrl
+            )
         }
     }
 
@@ -643,6 +638,7 @@ internal fun PulseReplayStory(
                                 LocalPreparedReplayArtworkInFlight provides inFlightArtwork,
                                 LocalPreparedReplayArtworkSaver provides onPreparedArtworkLoaded,
                                 LocalReplayArtworkSession provides artworkSession,
+                                LocalReplayArtworkVisible provides (displayedSlide == slide),
                                 LocalReplayBeat provides slideBeat) {
                                 ReplayStoryViewport(displayedSlide, snapshot, paused, landscape)
                             }

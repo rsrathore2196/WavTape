@@ -312,4 +312,17 @@ class YouTubePlayerArtworkTest {
         assertNull(resolver.resolve(video.copy(artist = "Unknown", primaryArtists = emptyList())))
     }
 
+    @Test fun replayCanRefreshARejectedUrlWhileKeepingTheNativeCoverCache() = runBlocking {
+        val replacement = "https://lh3.googleusercontent.com/fresh=w600-h600-l90-rj"
+        var calls = 0
+        val resolver = YouTubePlayerArtworkResolver(
+            { linked(url = if (++calls == 1) square else replacement).toString() },
+            { error("Verified counterpart must not require search") }
+        )
+        assertEquals(square, resolver.resolve(video))
+        assertEquals(replacement, resolver.resolve(video, failedArtwork = setOf(square)))
+        assertEquals(replacement, resolver.resolve(video))
+        assertEquals(2, calls)
+    }
+
 }

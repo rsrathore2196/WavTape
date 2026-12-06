@@ -368,4 +368,53 @@ class AiPulseTest {
         val facts = pulseFacts(PulseHistory(ListeningPeriod.WEEKLY, empty, empty, empty, emptySet()))
         assertEquals(PulseResult.Unavailable, AiPulse.insight(store, facts, "en", refresh = false))
     }
+    @Test fun replayArtworkReplacementSurvivesReopeningAndPreservesArchivedData() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val directory = kotlin.io.path.createTempDirectory(context.cacheDir.toPath(), "repaired-replay-").toFile()
+        val expired = "https://example.invalid/expired.jpg"
+        val replacement = "https://example.invalid/fresh.jpg"
+        val valid = "https://example.invalid/keep.jpg"
+        val snapshot = com.example.replayFixture(expired).let { archived ->
+            archived.copy(
+                collageArtworkUrls = listOf(expired, valid, valid),
+                topSongs = listOf(archived.topSongs[0], archived.topSongs[1].copy(coverUrl = valid)),
+                topAlbums = listOf(PulseReplayAlbum("Album 1", "Artist 1", expired, 600_000, "track1")),
+                peakDay = PulseReplayPeakDay("2026-11-03", 3, "November", 200_000, "Track 1", expired, "track1", "Artist 1")
+            )
+        }
+        try {
+            PulseReplayArchive.getOrCreate(directory, snapshot.month) { snapshot }
+            val track = com.example.ui.screens.replayTrack(snapshot.topSongs.first())
+            PulseReplayArchive.updateArtworkOnly(directory, snapshot.month) {
+                PulseReplayStore.applyResolvedArtwork(it, track, null, expired, replacement)
+            }
+            val expected = snapshot.copy(
+                collageArtworkUrls = listOf(replacement, valid, valid),
+                topSongs = listOf(snapshot.topSongs[0].copy(coverUrl = replacement), snapshot.topSongs[1]),
+                topAlbums = listOf(snapshot.topAlbums.single().copy(coverUrl = replacement)),
+                peakDay = snapshot.peakDay?.copy(topTrackCoverUrl = replacement)
+            )
+            assertEquals(expected, PulseReplayArchive.getOrCreate(directory, snapshot.month) { error("Archive must exist") })
+            val stale = PulseReplayArchive.updateArtworkOnly(directory, snapshot.month) {
+                PulseReplayStore.applyResolvedArtwork(it, track, null, expired, "https://example.invalid/older.jpg")
+            }
+            assertEquals(expected, stale)
+        } finally { directory.deleteRecursively() }
+    }
+
+    @Test fun replayPeakDayRepairNeedsARecordingIdOrVerifiedArtistCredit() {
+        val date = "2026-11-03"
+        val conflicting = row(other.copy(title = song.title), 8).copy(bucket = date, coverUrl = "other-cover")
+        val matching = row(song, 2).copy(bucket = date, coverUrl = "song-cover")
+        val raw = PulseReplayRaw(emptyList(), emptyList(), listOf(conflicting, matching), emptyList(), emptyMap())
+        val day = PulseReplayPeakDay(date, 3, "November", 600_000, song.title, "", "")
+        val snapshot = com.example.replayFixture().copy(peakDay = day)
+        assertEquals(day, PulseReplayStore.recoverMissingArtwork(snapshot, raw).peakDay)
+        val verified = day.copy(topTrackArtist = song.artist)
+        val recovered = PulseReplayStore.recoverMissingArtwork(snapshot.copy(peakDay = verified), raw).peakDay
+        assertEquals(verified.copy(topTrackId = song.id, topTrackCoverUrl = "song-cover"), recovered)
+        val known = day.copy(topTrackId = song.id)
+        assertEquals(recovered, PulseReplayStore.recoverMissingArtwork(snapshot.copy(peakDay = known), raw).peakDay)
+    }
+
 }

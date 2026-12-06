@@ -9,7 +9,9 @@ import com.example.data.local.LocalMusicCatalog
 import com.example.data.local.MusicDatabase
 import com.example.data.model.MusicTrack
 import com.example.data.model.isLocalRecording
+import com.example.data.remote.OnlineMusicApiService
 import com.example.data.remote.YouTubeAudioStreamService
+import com.example.data.remote.resolveReplaySongCover
 import com.example.data.remote.resolveNativeSongCover
 import com.example.data.repository.ArtistPhotoRepository
 import com.example.data.repository.CatalogArtist
@@ -59,8 +61,9 @@ internal suspend fun loadListeningArtwork(
             val bitmap = (image?.drawable as? BitmapDrawable)?.bitmap
             if (bitmap != null && onResolvedUrl != null) {
                 val resolved = (image.request.data as? String)?.takeIf { it.isNotBlank() }
-                    ?: source.takeIf { it.isNotBlank() }
-                if (resolved != null) onResolvedUrl(resolved)
+                if (resolved != null && resolved != url && (source != url || resolved != request.data)) {
+                    onResolvedUrl(resolved)
+                }
             }
             bitmap
         } catch (cancelled: CancellationException) {
@@ -121,9 +124,24 @@ internal suspend fun loadListeningArtwork(
         }
         tryUrl(localCover, resolvedTrack)?.let { return@withContext it }
     }
-    // All stored cover URLs failed above; clear coverUrl so native song-cover resolution
-    // still runs even if the failed URL belonged to a non-YouTube host.
-    tryUrl(listeningCoverUrl(resolvedTrack.copy(coverUrl = "")), resolvedTrack)?.let { return@withContext it }
+    // Refresh only after saved artwork misses, and keep verification tied to the recording.
+    val lookupTrack = resolvedTrack.copy(coverUrl = "")
+    val refreshed = if (onResolvedUrl == null) listeningCoverUrl(lookupTrack) else {
+        try {
+            withTimeoutOrNull(9_000L) {
+                if (resolvedTrack.id.startsWith("online_")) {
+                    val catalogId = resolvedTrack.id.removePrefix("online_")
+                    OnlineMusicApiService.fetchSongDetails(catalogId, forceRefresh = true)
+                        ?.takeIf { it.id == resolvedTrack.id }?.coverUrl
+                } else resolveReplaySongCover(lookupTrack, tried)
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+    }
+    tryUrl(refreshed, resolvedTrack)?.let { return@withContext it }
     val videoId = YouTubeAudioStreamService.videoIdFromReference(resolvedTrack.id, resolvedTrack.audioUrl)
     val fallbackTrack = if (videoId != null && !resolvedTrack.id.startsWith("yt_")) {
         resolvedTrack.copy(id = "yt_$videoId")

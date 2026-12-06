@@ -297,18 +297,20 @@ internal fun CoverReplaySlide(
     val session = LocalReplayArtworkSession.current
     val context = LocalContext.current
     val artworkActive = LocalArtworkRequestsActive.current
+    val visibleArtwork = LocalReplayArtworkVisible.current
     val collage = remember(covers, context) { mutableStateMapOf<ReplayArtworkKey, ImageBitmap>() }
     covers.forEach { (url, track) ->
         val itemKey = replayArtworkKey(url, track, null)
         val hasBitmap = prepared?.lookupReplayArtwork(url, track, null) != null || collage[itemKey] != null
         val waitingOnPrep = when {
+            session != null -> false
             inFlight != null -> inFlight.isReplayArtworkInFlight(url, track, null)
             prepared != null -> !preparedReady
             else -> false
         }
         key(itemKey) {
-            LaunchedEffect(context, artworkActive, hasBitmap, waitingOnPrep) {
-                if (!artworkActive || hasBitmap || waitingOnPrep) return@LaunchedEffect
+            LaunchedEffect(context, artworkActive, visibleArtwork, hasBitmap, waitingOnPrep) {
+                if (!artworkActive || hasBitmap || waitingOnPrep || (session != null && !visibleArtwork)) return@LaunchedEffect
                 val bitmap = if (session != null) {
                     session.load(context, url, 240, track)
                 } else {
@@ -1973,16 +1975,17 @@ internal fun ReplayArtworkImage(url: String, targetSize: Int, track: MusicTrack?
         } else {
             !preparedReady
         }
-        if (itemInFlight) {
+        if (itemInFlight && session == null) {
             ReplayLoadedArtwork(null)
             return
         }
     }
     val context = LocalContext.current
     val active = LocalArtworkRequestsActive.current
+    val visibleArtwork = LocalReplayArtworkVisible.current
     key(url, targetSize, track, artist, active) {
-        val image by produceState<ImageBitmap?>(null, context) {
-            if (active) {
+        val image by produceState<ImageBitmap?>(null, context, visibleArtwork) {
+            if (active && (session == null || visibleArtwork)) {
                 val loaded = if (session != null) {
                     session.load(context, url, targetSize, track, artist)
                 } else {

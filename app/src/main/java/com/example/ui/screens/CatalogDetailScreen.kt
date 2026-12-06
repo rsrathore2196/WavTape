@@ -164,7 +164,7 @@ fun CatalogDetailScreen(state: CatalogDetailState, player: PlayerUiState, onBack
             loadDownloadTracks = { com.example.downloads.loadCollectionTracks(downloadRepository, state.destination) },
             footer = {
                 if (state.loading) Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(Modifier.size(24.dp), color = colors.primaryAccent)
+                    CircularProgressIndicator(Modifier.size(24.dp).accentContentMask(), color = Color.White)
                 }
                 else if (state.error != null || state.nextPage != null || state.pending.isNotEmpty()) {
                     Text(state.error ?: "See More", style = accentTextStyle(),
@@ -365,7 +365,7 @@ fun CatalogDetailScreen(state: CatalogDetailState, player: PlayerUiState, onBack
             )
         }
         if (state.loading) item("loading") { Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(Modifier.size(24.dp), color = colors.primaryAccent)
+            CircularProgressIndicator(Modifier.size(24.dp).accentContentMask(), color = Color.White)
         } }
         else if (state.error != null) item("error") {
             Text(state.error, color = colors.textMuted, modifier = Modifier.fillMaxWidth().clickable(onClick = onMore).padding(20.dp))
@@ -836,7 +836,7 @@ private fun LandscapeAlbumDetailLayout(
                         }
                         if (state.loading) item("loading") {
                             Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) {
-                                CircularProgressIndicator(Modifier.size(24.dp), color = colors.primaryAccent)
+                                CircularProgressIndicator(Modifier.size(24.dp).accentContentMask(), color = Color.White)
                             }
                         } else if (state.error != null) item("error") {
                             Text(state.error, color = colors.textMuted,
@@ -893,7 +893,7 @@ private fun LandscapeAlbumDetailLayout(
                     }
                     if (state.loading) item("loading") {
                         Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator(Modifier.size(24.dp), color = colors.primaryAccent)
+                            CircularProgressIndicator(Modifier.size(24.dp).accentContentMask(), color = Color.White)
                         }
                     } else if (state.error != null) item("error") {
                         Text(state.error, color = colors.textMuted,
@@ -1358,7 +1358,7 @@ private fun LandscapeArtistDetailLayout(
             if (state.loading) item("loading") {
                 BoundedRow {
                     Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(Modifier.size(24.dp), color = colors.primaryAccent)
+                        CircularProgressIndicator(Modifier.size(24.dp).accentContentMask(), color = Color.White)
                     }
                 }
             } else if (state.error != null) item("error") {

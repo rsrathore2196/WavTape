@@ -34,22 +34,24 @@ internal class YouTubePlayerArtworkResolver(
         ?.takeIf { android.os.SystemClock.elapsedRealtime() < it.first }?.second
 
     suspend fun resolve(track: MusicTrack, nativeSongCover: String = "", essential: Boolean = false,
-        essentialUpdates: kotlinx.coroutines.flow.StateFlow<Boolean>? = null): String? = withContext(AppDispatchers.Io) {
+        essentialUpdates: kotlinx.coroutines.flow.StateFlow<Boolean>? = null,
+        failedArtwork: Set<String> = emptySet()): String? = withContext(AppDispatchers.Io) {
         if (!needsSongCover(track)) return@withContext null
         val context = contextIdentity()
         val key = key(track, context)
         val result = com.example.recommendation.DiscoveryRequestCoordinator.shared(
-            "song-cover:${System.identityHashCode(this@YouTubePlayerArtworkResolver)}:$key",
+            "song-cover:${System.identityHashCode(this@YouTubePlayerArtworkResolver)}:$key" +
+                if (failedArtwork.isEmpty()) "" else ":replay:${failedArtwork.hashCode()}",
             essential = essential, network = false, playbackMetadata = true, awaitFrameQuiet = false,
             essentialUpdates = essentialUpdates) {
           suspend fun find(): String? {
             // Native audio metadata is stronger than an earlier incomplete lookup's negative cache.
             val supplied = nativeSongCover.takeIf(::validSongImageUrl)
             if (supplied != null) { cache.put(key, (android.os.SystemClock.elapsedRealtime() + 86_400_000L) to supplied); save(key, supplied); return supplied }
-            cache.get(key)?.takeIf { android.os.SystemClock.elapsedRealtime() < it.first }
+            cache.get(key)?.takeIf { android.os.SystemClock.elapsedRealtime() < it.first && it.second !in failedArtwork }
                 ?.let { return it.second }
             val persisted = try { readSaved(key) } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { null }
-            if (persisted != null && (persisted.isEmpty() || validSongImageUrl(persisted))) {
+            if (persisted != null && persisted !in failedArtwork && (persisted.isEmpty() || validSongImageUrl(persisted))) {
                 val cover = persisted.takeIf { validSongImageUrl(it) }
                 cache.put(key, (android.os.SystemClock.elapsedRealtime() + if (cover == null) 60_000L else 86_400_000L) to cover)
                 return cover
@@ -71,17 +73,19 @@ internal class YouTubePlayerArtworkResolver(
             val identities = listOfNotNull(track, watchTrack).distinctBy { RecordingIdentity.artistNames(it.copy(title = "", originalProviderTitle = "")) }
                 .sortedBy { RecordingIdentity.artistNames(it.copy(title = "", originalProviderTitle = "")).isEmpty() }
             val queries = identities.flatMap(::songArtworkQueries).distinct().take(3)
-            var cover = linked
+            var cover = linked?.takeUnless { it in failedArtwork }
             if (cover == null) for (query in queries) {
                 val root = response { search(query) } ?: continue
-                cover = withContext(AppDispatchers.CpuBounded) { identities.firstNotNullOfOrNull { matchingSongCover(root, it) } }
+                cover = withContext(AppDispatchers.CpuBounded) {
+                    identities.firstNotNullOfOrNull { matchingSongCover(root, it)?.takeUnless(failedArtwork::contains) }
+                }
                 if (cover != null) break
             }
             currentCoroutineContext().ensureActive()
             // Failures are brief, not permanent missing covers. Successful metadata is reusable
             // across replay/foreground changes; Coil still owns image memory/disk caching.
             if (context != contextIdentity()) return null
-            if (cover != null || !requestFailed) {
+            if (cover != null || (!requestFailed && failedArtwork.isEmpty())) {
                 cache.put(key, (android.os.SystemClock.elapsedRealtime() + if (cover == null) 60_000L else 24 * 60 * 60_000L) to cover)
                 save(key, cover)
             }
@@ -293,5 +297,7 @@ internal suspend fun resolveYouTubePlayerCoverOnDemand(track: MusicTrack,
     fullPlayer: kotlinx.coroutines.flow.StateFlow<Boolean>): String? =
     playerCoverResolver.resolve(track, essentialUpdates = fullPlayer)
 internal suspend fun resolveNativeSongCover(track: MusicTrack, nativeCover: String): String? = playerCoverResolver.resolve(track, nativeCover)
+internal suspend fun resolveReplaySongCover(track: MusicTrack, failedArtwork: Set<String>): String? =
+    playerCoverResolver.resolve(track, failedArtwork = failedArtwork.toSet())
 internal fun cachedNativeSongCover(track: MusicTrack): String? = playerCoverResolver.peek(track)
 internal suspend fun rejectSongCover(track: MusicTrack, url: String) = playerCoverResolver.reject(track, url)

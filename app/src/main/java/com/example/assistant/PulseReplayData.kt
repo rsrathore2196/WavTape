@@ -109,6 +109,17 @@ internal fun replayMonthWeeks(month: YearMonth): List<List<LocalDate?>> {
 
 internal fun completedReplayMonth(today: LocalDate): YearMonth = YearMonth.from(today).minusMonths(1)
 
+internal fun matchesReplayRecording(
+    id: String, title: String, artist: String, otherId: String, otherTitle: String, otherArtist: String
+): Boolean {
+    if (id.isNotBlank() && otherId.isNotBlank()) return id == otherId
+    val normalizedTitle = CatalogNames.normalize(title)
+    val normalizedArtist = CatalogNames.normalize(artist)
+    return normalizedTitle.isNotBlank() && normalizedArtist.isNotBlank() &&
+        normalizedArtist != "unknown" && normalizedArtist != "unknown artist" &&
+        normalizedTitle == CatalogNames.normalize(otherTitle) && normalizedArtist == CatalogNames.normalize(otherArtist)
+}
+
 /** The displayed edition is always the most recently completed calendar month. */
 internal object PulseReplayStore {
     suspend fun load(context: Context, today: LocalDate = LocalDate.now()): PulseReplaySnapshot =
@@ -149,13 +160,14 @@ internal object PulseReplayStore {
         month: YearMonth,
         track: MusicTrack?,
         artistName: String?,
+        requestedUrl: String,
         resolvedUrl: String
     ) {
-        if (resolvedUrl.isBlank()) return
+        if (resolvedUrl.isBlank() || resolvedUrl == requestedUrl) return
         withContext(AppDispatchers.Io) {
             try {
                 PulseReplayArchive.updateArtworkOnly(pulseReplayArchiveDirectory(context), month) { snapshot ->
-                    applyResolvedArtwork(snapshot, track, artistName, resolvedUrl)
+                    applyResolvedArtwork(snapshot, track, artistName, requestedUrl, resolvedUrl)
                 }
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
@@ -355,21 +367,24 @@ internal object PulseReplayStore {
             ) {
                 day
             } else {
-                val dailyTopRow = raw.dailySongs
-                    .filter { it.bucket == day.dateIso && it.listenedMs > 0L }
-                    .maxByOrNull { it.listenedMs }
-                    ?.takeIf { row ->
-                        (day.topTrackId.isNotBlank() && row.trackId == day.topTrackId) ||
-                            (day.topTrackId.isBlank() && day.topTrackTitle.isNotBlank() &&
-                                CatalogNames.normalize(row.title) == CatalogNames.normalize(day.topTrackTitle) &&
-                                (day.topTrackArtist.isBlank() || CatalogNames.normalize(row.artist) == CatalogNames.normalize(day.topTrackArtist)))
+                val dailyTopRow = raw.dailySongs.asSequence()
+                    .filter { row ->
+                        row.bucket == day.dateIso && row.listenedMs > 0L &&
+                            matchesReplayRecording(day.topTrackId, day.topTrackTitle, day.topTrackArtist,
+                                row.trackId, row.title, row.artist)
                     }
+                    .maxByOrNull { it.listenedMs }
                 val resolvedTrackId = day.topTrackId.ifBlank { dailyTopRow?.trackId.orEmpty() }
                 val resolvedArtist = day.topTrackArtist
                     .ifBlank { resolvedTrackId.takeIf(String::isNotBlank)?.let(artistByTrackId::get).orEmpty() }
                     .ifBlank { dailyTopRow?.artist.orEmpty() }
                 val verifiedRef = if (day.topTrackTitle.isNotBlank() && resolvedArtist.isNotBlank()) {
                     refByTitleAndArtist[CatalogNames.normalize(day.topTrackTitle) to CatalogNames.normalize(resolvedArtist)]
+                        ?.takeIf {
+                            (resolvedTrackId.isBlank() || it.trackId == resolvedTrackId) &&
+                                matchesReplayRecording(resolvedTrackId, day.topTrackTitle, resolvedArtist,
+                                    it.trackId, day.topTrackTitle, it.artist)
+                        }
                 } else null
                 val finalTrackId = resolvedTrackId.ifBlank { verifiedRef?.trackId.orEmpty() }
                 val resolvedCover = day.topTrackCoverUrl
@@ -419,65 +434,54 @@ internal object PulseReplayStore {
         )
     }
 
-    private fun applyResolvedArtwork(
+    internal fun applyResolvedArtwork(
         snapshot: PulseReplaySnapshot,
         track: MusicTrack?,
         artistName: String?,
+        requestedUrl: String,
         resolvedUrl: String
     ): PulseReplaySnapshot {
-        if (resolvedUrl.isBlank()) return snapshot
+        if (resolvedUrl.isBlank() || resolvedUrl == requestedUrl) return snapshot
+        // A late request can only replace the URL it was given, or fill a missing URL for
+        // the verified item. A newer repair or another valid image takes precedence.
+        fun replaceable(url: String) = url.isBlank() || url == requestedUrl
         if (!artistName.isNullOrBlank()) {
-            val normArtist = CatalogNames.normalize(artistName)
-            val updatedArtists = snapshot.topArtists.map { artist ->
-                if (artist.imageUrl.isBlank() && CatalogNames.normalize(artist.name) == normArtist) {
-                    artist.copy(imageUrl = resolvedUrl)
-                } else artist
+            val normalized = CatalogNames.normalize(artistName)
+            val artists = snapshot.topArtists.map { artist ->
+                if (replaceable(artist.imageUrl) && normalized.isNotBlank() &&
+                    CatalogNames.normalize(artist.name) == normalized) artist.copy(imageUrl = resolvedUrl)
+                else artist
             }
-            return if (updatedArtists != snapshot.topArtists) snapshot.copy(topArtists = updatedArtists) else snapshot
+            return snapshot.copy(topArtists = artists)
         }
-        if (track == null) return snapshot
-        val trackId = track.id.trim()
-        val normTitle = CatalogNames.normalize(track.title)
-        val normArtist = CatalogNames.normalize(track.artist)
-        val normAlbum = CatalogNames.normalize(track.album)
+        fun matchesTrack(id: String, title: String, artist: String) = track != null &&
+            matchesReplayRecording(id, title, artist, track.id, track.title, track.artist)
 
-        fun matchesTrack(id: String, title: String, artist: String): Boolean =
-            (trackId.isNotBlank() && id == trackId) ||
-                (normTitle.isNotBlank() && normArtist.isNotBlank() &&
-                    CatalogNames.normalize(title) == normTitle &&
-                    CatalogNames.normalize(artist) == normArtist)
-
-        val updatedSongs = snapshot.topSongs.map { song ->
-            if (song.coverUrl.isBlank() && matchesTrack(song.trackId, song.title, song.artist)) {
-                song.copy(coverUrl = resolvedUrl)
-            } else song
+        val songs = snapshot.topSongs.map { song ->
+            if (replaceable(song.coverUrl) && matchesTrack(song.trackId, song.title, song.artist))
+                song.copy(coverUrl = resolvedUrl) else song
         }
-        val updatedAlbums = snapshot.topAlbums.map { album ->
-            val albumMatches = (trackId.isNotBlank() && album.trackId == trackId) ||
-                (normAlbum.isNotBlank() && normArtist.isNotBlank() &&
-                    CatalogNames.normalize(album.title) == normAlbum &&
-                    CatalogNames.normalize(album.artist) == normArtist)
-            if (album.coverUrl.isBlank() && albumMatches) album.copy(coverUrl = resolvedUrl) else album
+        val albums = snapshot.topAlbums.map { album ->
+            val matches = track != null && (
+                (track.id.isNotBlank() && track.id == album.trackId) ||
+                    (track.album.isNotBlank() && track.artist.isNotBlank() &&
+                        CatalogNames.same(album.title, track.album) && CatalogNames.same(album.artist, track.artist))
+                )
+            if (replaceable(album.coverUrl) && matches) album.copy(coverUrl = resolvedUrl) else album
         }
-        val updatedPeakDay = snapshot.peakDay?.let { day ->
-            if (day.topTrackCoverUrl.isBlank() && matchesTrack(day.topTrackId, day.topTrackTitle, day.topTrackArtist)) {
-                day.copy(topTrackCoverUrl = resolvedUrl)
-            } else day
+        val peakDay = snapshot.peakDay?.let { day ->
+            if (replaceable(day.topTrackCoverUrl) && matchesTrack(day.topTrackId, day.topTrackTitle, day.topTrackArtist))
+                day.copy(topTrackCoverUrl = resolvedUrl) else day
         }
-        val updatedCollage = if (snapshot.collageArtworkUrls.size < 15 && resolvedUrl !in snapshot.collageArtworkUrls) {
-            val matchedSomething = updatedSongs != snapshot.topSongs ||
-                updatedAlbums != snapshot.topAlbums ||
-                updatedPeakDay != snapshot.peakDay
-            if (matchedSomething) (snapshot.collageArtworkUrls + resolvedUrl).distinct().take(15)
-            else snapshot.collageArtworkUrls
-        } else snapshot.collageArtworkUrls
-
-        return snapshot.copy(
-            collageArtworkUrls = updatedCollage,
-            peakDay = updatedPeakDay,
-            topSongs = updatedSongs,
-            topAlbums = updatedAlbums
-        )
+        val collage = when {
+            requestedUrl.isNotBlank() && requestedUrl in snapshot.collageArtworkUrls ->
+                snapshot.collageArtworkUrls.map { if (it == requestedUrl) resolvedUrl else it }
+            (songs != snapshot.topSongs || albums != snapshot.topAlbums || peakDay != snapshot.peakDay) &&
+                snapshot.collageArtworkUrls.size < 15 && resolvedUrl !in snapshot.collageArtworkUrls ->
+                snapshot.collageArtworkUrls + resolvedUrl
+            else -> snapshot.collageArtworkUrls
+        }
+        return snapshot.copy(collageArtworkUrls = collage, peakDay = peakDay, topSongs = songs, topAlbums = albums)
     }
 
     internal fun buildSnapshot(raw: PulseReplayRaw, month: YearMonth): PulseReplaySnapshot {

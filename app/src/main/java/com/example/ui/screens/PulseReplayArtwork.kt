@@ -9,14 +9,17 @@ import com.example.assistant.PulseReplayArtist
 import com.example.assistant.PulseReplayPeakDay
 import com.example.assistant.PulseReplaySnapshot
 import com.example.assistant.PulseReplayTrack
+import com.example.assistant.matchesReplayRecording
 import com.example.data.model.MusicTrack
 import com.example.data.repository.ArtistPhotoRepository
 import com.example.data.repository.CatalogArtist
 import com.example.data.repository.CatalogNames
 import com.example.ui.util.loadListeningArtwork
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Deferred
-import kotlinx.coroutines.async
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
@@ -28,6 +31,7 @@ internal val LocalPreparedReplayArtworkReady = staticCompositionLocalOf { false 
 internal val LocalPreparedReplayArtworkInFlight = staticCompositionLocalOf<Map<ReplayArtworkKey, Boolean>?> { null }
 internal val LocalPreparedReplayArtworkSaver = staticCompositionLocalOf<((ReplayArtworkKey, ImageBitmap) -> Unit)?> { null }
 internal val LocalReplayArtworkSession = staticCompositionLocalOf<ReplayArtworkSession?> { null }
+internal val LocalReplayArtworkVisible = staticCompositionLocalOf { true }
 
 private fun verifiedTrackIdentity(track: MusicTrack?): String {
     if (track == null) return ""
@@ -114,51 +118,96 @@ internal fun Map<ReplayArtworkKey, Boolean>.isReplayArtworkInFlight(
  */
 internal class ReplayArtworkSession(
     private val scope: CoroutineScope,
-    private val onResolvedUrl: ((MusicTrack?, CatalogArtist?, String) -> Unit)? = null
+    private val onResolvedUrl: (suspend (MusicTrack?, CatalogArtist?, String, String) -> Unit)? = null
 ) {
+    private class Request(
+        parent: Job?, val id: String, val sharedUrl: String?, val load: suspend () -> ImageBitmap?
+    ) {
+        val result = CompletableDeferred<ImageBitmap?>(parent)
+        var readers = 0
+        var visibleReaders = 0
+        var started = false
+    }
+
     private val lock = Any()
-    private val active = mutableMapOf<String, Deferred<ImageBitmap?>>()
+    private val requests = linkedMapOf<String, Request>()
+    private var running = 0
 
     suspend fun load(
         context: Context,
         url: String,
         size: Int,
         track: MusicTrack? = null,
-        artist: CatalogArtist? = null
+        artist: CatalogArtist? = null,
+        visible: Boolean = true
     ): ImageBitmap? {
         val requestId = canonicalRequestId(url, track, artist?.name)
-        if (requestId.isBlank()) {
-            return loadListeningArtwork(
-                context = context,
-                url = url,
-                size = size,
-                track = track,
-                artist = artist,
-                onResolvedUrl = onResolvedUrl?.let { report -> { resolved -> report(track, artist, resolved) } }
+        if (requestId.isBlank()) return null
+        return loadRequest(requestId, visible, url.takeIf { it.isNotBlank() && artist == null }) {
+            var replacement: String? = null
+            val bitmap = loadListeningArtwork(
+                context = context, url = url, size = size, track = track, artist = artist,
+                onResolvedUrl = onResolvedUrl?.let { { resolved -> replacement = resolved } }
             )?.asImageBitmap()
+            replacement?.let { onResolvedUrl?.invoke(track, artist, url, it) }
+            bitmap
         }
-        val deferred = synchronized(lock) {
-            active[requestId]?.takeIf { !it.isCancelled } ?: scope.async {
-                loadListeningArtwork(
-                    context = context,
-                    url = url,
-                    size = size,
-                    track = track,
-                    artist = artist,
-                    onResolvedUrl = onResolvedUrl?.let { report -> { resolved -> report(track, artist, resolved) } }
-                )?.asImageBitmap()
-            }.also { created ->
-                active[requestId] = created
-                created.invokeOnCompletion {
+    }
+
+    internal suspend fun loadRequest(
+        id: String, visible: Boolean, sharedUrl: String? = null, load: suspend () -> ImageBitmap?
+    ): ImageBitmap? {
+        val request = synchronized(lock) {
+            val shared = sharedUrl?.let { url -> requests.values.firstOrNull { it.sharedUrl == url } }
+            val current = requests[id] ?: shared ?: Request(scope.coroutineContext[Job], id, sharedUrl, load)
+                .also { requests[id] = it }
+            current.readers++
+            if (visible) current.visibleReaders++
+            startPending()
+            current
+        }
+        val image = try {
+            request.result.await()
+        } finally {
+            synchronized(lock) {
+                if (visible) request.visibleReaders--
+                request.readers--
+                if (request.readers == 0 && !request.started) {
+                    requests.remove(request.id, request)
+                    request.result.cancel()
+                }
+            }
+        }
+        // One shared cover can have multiple recording fallback paths. Only retry
+        // those individually when the shared request could not decode artwork.
+        return if (image == null && request.id != id) loadRequest(id, visible, load = load) else image
+    }
+
+    private fun startPending() {
+        while (running < 2 && scope.isActive) {
+            val pending = requests.entries.firstOrNull { !it.value.started && it.value.visibleReaders > 0 }
+                ?: requests.entries.firstOrNull { !it.value.started }
+                ?: return
+            val (id, request) = pending
+            request.started = true
+            running++
+            scope.launch {
+                try {
+                    request.result.complete(request.load())
+                } catch (cancelled: CancellationException) {
+                    request.result.cancel(cancelled)
+                    throw cancelled
+                } catch (_: Exception) {
+                    request.result.complete(null)
+                } finally {
                     synchronized(lock) {
-                        if (active[requestId] === created) {
-                            active.remove(requestId)
-                        }
+                        requests.remove(id)
+                        running--
+                        startPending()
                     }
                 }
             }
         }
-        return deferred.await()
     }
 }
 
@@ -197,15 +246,9 @@ internal fun replayAlbumTrack(
 }
 
 internal fun replayPeakDayTrack(day: PulseReplayPeakDay, snapshot: PulseReplaySnapshot? = null): MusicTrack {
-    val normTitle = CatalogNames.normalize(day.topTrackTitle)
-    val normArtist = CatalogNames.normalize(day.topTrackArtist)
-    // Match strictly by track ID or verified title + artist; never match by title alone.
     val matched = snapshot?.topSongs?.firstOrNull { song ->
-        day.topTrackId.isNotBlank() && song.trackId == day.topTrackId
-    } ?: snapshot?.topSongs?.firstOrNull { song ->
-        normTitle.isNotBlank() && normArtist.isNotBlank() &&
-            CatalogNames.normalize(song.title) == normTitle &&
-            CatalogNames.normalize(song.artist) == normArtist
+        matchesReplayRecording(day.topTrackId, day.topTrackTitle, day.topTrackArtist,
+            song.trackId, song.title, song.artist)
     }
     return MusicTrack(
         id = day.topTrackId.ifBlank { matched?.trackId.orEmpty() },
@@ -281,7 +324,7 @@ internal suspend fun prepareReplayArtwork(
             try {
                 permits.withPermit {
                     val bitmap = if (session != null) {
-                        session.load(context, item.url, 360, item.track, item.artist)
+                        session.load(context, item.url, 360, item.track, item.artist, visible = false)
                     } else {
                         loadListeningArtwork(context, item.url, 360, item.track, artist = item.artist)?.asImageBitmap()
                     }

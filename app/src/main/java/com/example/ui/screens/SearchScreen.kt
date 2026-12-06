@@ -531,7 +531,7 @@ private fun GenreResultsPage(
         }
         if (state.isSearching) item("genre_loading", contentType = "loading") {
             Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) {
-                VisibleCircularProgressIndicator(Modifier.size(24.dp), color = colors.primaryAccent)
+                VisibleCircularProgressIndicator(Modifier.size(24.dp).accentContentMask(), color = Color.White)
             }
         } else if (state.genreError != null) {
             item("genre_error", contentType = "error") {
@@ -927,9 +927,9 @@ fun SearchScreen(
                         ) {
                             if (searchState.isSearching || catalogState.loading) {
                                 VisibleCircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
+                                    modifier = Modifier.size(16.dp).accentContentMask(),
                                     strokeWidth = 2.dp,
-                                    color = appColors.primaryAccent
+                                    color = Color.White
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                             } else if (hasQuery) {
