@@ -41,6 +41,8 @@ class ArtistProfilePersistenceTest {
         assertEquals(profile.relatedArtists, restored.relatedArtists)
         // A later known-channel request shares the same restored entry.
         assertSame(restored, withTimeout(2_000L) { YouTubeMusicApiService.artistProfile(artist, context) })
+        val legacy = CatalogArtist("381098", artist.name, image = "https://example.invalid/old-portrait")
+        assertSame(restored, withTimeout(2_000L) { CatalogRepository(context).artistProfile(legacy) })
     }
 
     @Test fun verifiedPortraitReloadsWithoutWaitingForAnyProfileOrDiscographyRequest() = runBlocking {
@@ -51,6 +53,26 @@ class ArtistProfilePersistenceTest {
         val restored = withTimeout(2_000L) { YouTubeMusicApiService.artistIdentity(CatalogArtist("", artist.name), context) }
         assertEquals(artist, restored)
         assertEquals(artist, withTimeout(2_000L) { YouTubeMusicApiService.artistIdentity(artist, context) })
+    }
+
+    @Test fun artistSongsUseTheNativeBrowseShelfAndItsContinuation() = runBlocking {
+        val calls = mutableListOf<Pair<String, String?>>()
+        val repository = CatalogRepository(browseLoader = { id, _, token, _, _ ->
+            calls += id to token
+            val video = if (token == null) "abcdefghijk" else "bcdefghijkl"
+            val next = if (token == null) ""","continuations":[{"nextContinuationData":{"continuation":"next"}}]""" else ""
+            """{"contents":{"musicPlaylistShelfRenderer":{"contents":[{"playlistVideoRenderer":{
+                "videoId":"$video","title":{"simpleText":"Song"},"lengthSeconds":"180"}}]$next}}}"""
+        })
+        val artist = CatalogArtist("UCverified", "Verified Artist")
+        val profile = CatalogArtistProfile(artist, moreSongsBrowseId = "VLverified")
+        val first = repository.artistSongs(profile)
+        assertEquals(listOf("yt_abcdefghijk"), first.tracks.map { it.id })
+        assertEquals(artist, first.resolvedArtist)
+        val second = repository.artistSongs(profile, requireNotNull(first.browseContinuation))
+        assertEquals(listOf("yt_bcdefghijkl"), second.tracks.map { it.id })
+        assertNull(second.nextPage)
+        assertEquals(listOf("VLverified" to null, "VLverified" to "next"), calls)
     }
 
     @Test(expected = java.io.IOException::class)

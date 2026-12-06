@@ -61,60 +61,6 @@ data class SearchSuggestionsSnapshot(
     val isComplete: Boolean = false
 )
 
-@Immutable
-data class SearchPersonalizationProfile(
-    val favoriteTrackIds: Set<String> = emptySet(),
-    val recentTrackIds: Set<String> = emptySet(),
-    val favoriteArtists: Map<String, Float> = emptyMap(),
-    val recentArtists: Map<String, Float> = emptyMap()
-) {
-    val isEmpty: Boolean
-        get() = favoriteTrackIds.isEmpty() && recentTrackIds.isEmpty() &&
-            favoriteArtists.isEmpty() && recentArtists.isEmpty()
-
-    companion object {
-        val EMPTY = SearchPersonalizationProfile()
-
-        fun fromTracks(
-            favoriteTracks: List<MusicTrack>,
-            recentTracks: List<MusicTrack>,
-            topArtistNames: List<String> = emptyList()
-        ): SearchPersonalizationProfile {
-            val favIds = favoriteTracks.take(200).mapTo(LinkedHashSet()) { it.id }
-            val recentIds = recentTracks.take(40).mapTo(LinkedHashSet()) { it.id }
-            val favArtists = LinkedHashMap<String, Float>()
-            val recArtists = LinkedHashMap<String, Float>()
-
-            fun addArtistWeight(target: MutableMap<String, Float>, raw: String, weight: Float) {
-                if (raw.isBlank()) return
-                raw.split(",", "&", " feat. ", " ft. ", " x ", "×")
-                    .asSequence()
-                    .map { CatalogNames.normalize(it) }
-                    .filter { it.length >= 2 }
-                    .forEach { norm ->
-                        val existing = target[norm] ?: 0f
-                        target[norm] = (existing + weight).coerceAtMost(1f)
-                    }
-            }
-
-            favoriteTracks.take(80).forEach { track ->
-                addArtistWeight(favArtists, track.artist, 0.35f)
-                track.primaryArtists.forEach { addArtistWeight(favArtists, it, 0.35f) }
-            }
-            recentTracks.take(40).forEachIndexed { idx, track ->
-                val decay = (1f - idx / 50f).coerceIn(0.2f, 1f) * 0.30f
-                addArtistWeight(recArtists, track.artist, decay)
-                track.primaryArtists.forEach { addArtistWeight(recArtists, it, decay) }
-            }
-            topArtistNames.take(20).forEachIndexed { idx, artist ->
-                val weight = (1f - idx / 25f).coerceIn(0.3f, 1f) * 0.5f
-                addArtistWeight(favArtists, artist, weight)
-            }
-            return SearchPersonalizationProfile(favIds, recentIds, favArtists, recArtists)
-        }
-    }
-}
-
 data class SearchContextKey(
     val normalizedQuery: String,
     val category: String,

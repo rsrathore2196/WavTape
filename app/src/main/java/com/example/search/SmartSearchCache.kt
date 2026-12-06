@@ -93,7 +93,7 @@ class SmartSearchCache(
             cursor?.seenYoutubeVideoTokens.orEmpty().sumOf { text(it) } +
             text(cursor?.youtubeContinuation.orEmpty(), cursor?.youtubeVideoContinuation.orEmpty()) +
             page.catalogueSongIds.sumOf { text(it) } + page.searchVideoIds.sumOf { text(it) } +
-            page.searchNativePositions.size * 72 + (page.searchCursorContext?.let {
+            (page.searchCursorContext?.let {
                 text(it.normalizedQuery, it.category, it.language, it.region, it.configKey, it.accountIdentity)
             } ?: 0)
     }

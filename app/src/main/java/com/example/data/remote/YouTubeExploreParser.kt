@@ -500,7 +500,7 @@ internal object YouTubeExploreParser {
 
     /**
      * Parses YouTube Music's native unfiltered search response ("searchAll") in a single pass,
-     * extracting top results, tracks, artists, albums, playlists, and valid linked entities.
+     * extracting the provider’s top result and category rows in their original order.
      */
     internal fun parseUnfilteredSearch(
         root: JSONObject,
@@ -517,9 +517,7 @@ internal object YouTubeExploreParser {
         val videoIds = linkedSetOf<String>()
         val continuations = linkedMapOf<String, String>()
         val albums = linkedMapOf<String, CatalogAlbum>()
-        val linkedAlbums = linkedMapOf<String, CatalogAlbum>()
         val primaryArtists = linkedMapOf<String, CatalogArtist>()
-        val linkedArtists = linkedMapOf<String, CatalogArtist>()
         val playlists = linkedMapOf<String, CatalogPlaylist>()
 
         fun parseCardTopTrack(card: JSONObject): MusicTrack? {
@@ -716,28 +714,19 @@ internal object YouTubeExploreParser {
                         if (existing == null || existing.durationMs <= 0 && parsedTrack.durationMs > 0 ||
                             existing.primaryArtists.isEmpty() && parsedTrack.primaryArtists.isNotEmpty()
                         ) tracks[parsedTrack.id] = parsedTrack.copy(audioUrl = "", bitrateKbps = 0, qualityBadge = "")
-                        val credits = artists(item, searchArtistsOnly = true)
-                        trackAlbum(item, country, language)?.let {
-                            linkedAlbums.putIfAbsent(it.id, it.copy(artists = credits))
-                        }
-                        credits.forEach { linkedArtists.putIfAbsent(it.id, it.copy(provider = CatalogProvider.YOUTUBE_MUSIC)) }
+
                     }
                 }
             }
             false
         }
 
-        // A direct artist result is a stronger navigation target than a same-name
-        // credited channel. Keep separately returned artist pages keyed by channel ID.
-        val directArtistNames = primaryArtists.values.mapTo(HashSet()) { CatalogNames.normalize(it.name) }
         return UnfilteredSearchResult(
             topResultTrack = topTrack,
             topResultDestination = topDestination,
             tracks = tracks.values.toList(),
-            albums = (albums.values + linkedAlbums.values).distinctBy { it.id },
-            artists = (primaryArtists.values + linkedArtists.values.filterNot {
-                CatalogNames.normalize(it.name) in directArtistNames
-            }).distinctBy { it.id },
+            albums = albums.values.toList(),
+            artists = primaryArtists.values.toList(),
             playlists = playlists.values.toList(),
             catalogueSongIds = catalogueSongIds,
             videoIds = videoIds,
@@ -1047,7 +1036,7 @@ internal object YouTubeExploreParser {
         if (!id.startsWith("UC") || selected.id.startsWith("UC") && id != selected.id ||
             (listOf(selected.name) + selected.aliases).none { CatalogNames.same(it, name) })
             throw IOException("Cached artist identity mismatch")
-        return selected.copy(id = id, name = name, image = string(row, "image"))
+        return selected.copy(id = id, name = name, image = string(row, "image"), provider = CatalogProvider.YOUTUBE_MUSIC)
     }
 
     internal fun encodeArtistProfile(profile: CatalogArtistProfile): String = JSONObject().put("profileVersion", 2)

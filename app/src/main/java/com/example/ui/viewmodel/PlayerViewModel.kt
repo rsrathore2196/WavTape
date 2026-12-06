@@ -243,32 +243,11 @@ class PlayerViewModel(
     private val _catalogTracks = MutableStateFlow<List<MusicTrack>>(emptyList())
     val catalogTracks: StateFlow<List<MusicTrack>> = _catalogTracks.asStateFlow()
 
-    private class SearchPersonalizationMemo(private val repository: MusicRepository) {
-        private var favorites: List<MusicTrack>? = null
-        private var recent: List<MusicTrack>? = null
-        private var cached = com.example.search.SearchPersonalizationProfile.EMPTY
-
-        @Synchronized fun profile(): com.example.search.SearchPersonalizationProfile {
-            val nextFavorites = repository.retainedFavoriteTracks
-            val nextRecent = repository.retainedRecentlyPlayed
-            if (nextFavorites !== favorites || nextRecent !== recent) {
-                cached = com.example.search.SearchPersonalizationProfile.fromTracks(
-                    nextFavorites.filterNot { com.example.data.model.isLocalTrackIdOrSource(it.id, it.source) },
-                    nextRecent.filterNot { com.example.data.model.isLocalTrackIdOrSource(it.id, it.source) }
-                )
-                favorites = nextFavorites
-                recent = nextRecent
-            }
-            return cached
-        }
-    }
-
     val catalogBrowser = CatalogBrowserState(
         repository = repository.catalogBrowser,
         scope = viewModelScope,
         initialQuality = playbackManager.uiState.value.selectedQuality,
         addonSearch = { query, policy -> com.example.data.remote.StreamingAddons.search(application, query, policy) },
-        personalizationProvider = SearchPersonalizationMemo(repository)::profile,
         regionProvider = { userProfile.value.countryCode.ifBlank { "US" } },
         languageProvider = { com.example.data.local.AppLanguage.catalogTag },
         recentEntriesProvider = { _searchState.value.recentSearchEntries },

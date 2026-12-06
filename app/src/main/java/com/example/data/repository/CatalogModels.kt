@@ -54,7 +54,6 @@ data class TrackSearchContinuation(
     val localOffset: Int? = null,
     val seenYoutubeTokens: Set<String> = emptySet(),
     val seenYoutubeVideoTokens: Set<String> = emptySet(),
-    val standardState: SearchProviderState = SearchProviderState.NOT_STARTED,
     val videoIds: Set<String> = emptySet(),
     val songState: SearchProviderState = SearchProviderState.NOT_STARTED,
     val videoState: SearchProviderState = SearchProviderState.NOT_STARTED
@@ -64,21 +63,15 @@ enum class SearchProviderState { NOT_STARTED, ACTIVE, EXHAUSTED, TEMPORARILY_FAI
 data class EntitySearchContinuation(
     val nativeToken: String? = null,
     val nativeHasMore: Boolean = true,
-    val standardPage: Int? = 1,
-    val standardState: SearchProviderState = SearchProviderState.NOT_STARTED,
     val seenTokens: Set<String> = emptySet(),
     val nativeState: SearchProviderState = SearchProviderState.NOT_STARTED
 )
 
-/** Opaque YouTube Music cursor, kept independent of JioSaavn's numeric pages. */
-@androidx.compose.runtime.Immutable
-data class ArtistCatalogContinuation(val query: String, val token: String)
 data class CatalogPage(
     val tracks: List<MusicTrack> = emptyList(), val albums: List<CatalogAlbum> = emptyList(),
     val artists: List<CatalogArtist> = emptyList(), val playlists: List<CatalogPlaylist> = emptyList(),
     val nextPage: Int? = null, val warning: String? = null,
     val trackSearchContinuation: TrackSearchContinuation? = null,
-    val artistContinuation: ArtistCatalogContinuation? = null,
     val resolvedArtist: CatalogArtist? = null,
     val browseContinuation: CatalogBrowseContinuation? = null,
     val artistProfile: CatalogArtistProfile? = null,
@@ -88,7 +81,6 @@ data class CatalogPage(
     val catalogueSongIds: Set<String> = emptySet(),
     val entitySearchContinuations: Map<String, EntitySearchContinuation> = emptyMap(),
     val searchVideoIds: Set<String> = emptySet(),
-    val searchNativePositions: Map<String, Int> = emptyMap(),
     val searchCursorContext: com.example.search.SearchContextKey? = null
 )
 sealed interface CatalogDestination {

@@ -22,8 +22,6 @@ import com.example.search.RecentSearchEntryType
 import com.example.search.SearchCategories
 import com.example.search.SearchContextKey
 import com.example.search.SearchMediaKind
-import com.example.search.SearchPersonalizationProfile
-import com.example.search.SearchRanking
 import com.example.search.SmartSearchCache
 import com.example.search.TopResultPreparationPolicy
 import com.example.ui.viewmodel.CatalogBrowserState
@@ -139,52 +137,6 @@ class SmartSearchOptimizationTest {
         assertEquals(1, calls.get())
         assertEquals("yt_sb", results[0].tracks.single().id)
         assertEquals("yt_sb", results[1].tracks.single().id)
-    }
-
-    // ── 2. Hybrid Deterministic Ranking & JioSaavn Intelligent Fallback ─────
-
-    @Test
-    fun hybridRankingPrefersExactOriginalAndRespectsExplicitVersionRequests() {
-        val original = track("yt_orig", "Blinding Lights", "The Weeknd")
-        val slowed = track("yt_slow", "Blinding Lights (Slowed + Reverb)", "The Weeknd")
-        val live = track("yt_live", "Blinding Lights (Live at SoFi)", "The Weeknd")
-        val unrelatedFav = track("yt_fav", "Random Other Track", "Favorite Artist")
-
-        val profile = SearchPersonalizationProfile(
-            favoriteTrackIds = setOf("yt_fav"),
-            favoriteArtists = mapOf("favorite artist" to 1.0f)
-        )
-
-        // Normal query prioritizes official original over slowed/live and unrelated favorites
-        val rankedOriginal = SearchRanking.rankTracks(
-            query = "Blinding Lights The Weeknd",
-            tracks = listOf(slowed, live, unrelatedFav, original),
-            personalization = profile,
-            providerRank = { 0 },
-            isArchive = { false }
-        )
-        assertEquals("yt_orig", rankedOriginal.first().id)
-
-        // Explicit version query promotes requested version cleanly
-        val rankedSlowed = SearchRanking.rankTracks(
-            query = "Blinding Lights slowed reverb",
-            tracks = listOf(original, live, slowed),
-            personalization = profile,
-            providerRank = { 0 },
-            isArchive = { false }
-        )
-        assertEquals("yt_slow", rankedSlowed.first().id)
-
-        // Versions category filters strictly to alternative versions
-        val versionsOnly = SearchRanking.rankTracks(
-            query = "Blinding Lights",
-            tracks = listOf(original, slowed, live),
-            versionsOnly = true,
-            providerRank = { 0 },
-            isArchive = { false }
-        )
-        assertFalse(versionsOnly.any { it.id == "yt_orig" })
-        assertEquals(setOf("yt_slow", "yt_live"), versionsOnly.map { it.id }.toSet())
     }
 
     // ── 3. Unfiltered Native Search & Suggestions Parsing ───────────────────
