@@ -136,9 +136,12 @@ fun PlaylistImportDialog(
     val isDark = isDarkMode
     val appColors = LocalAppColors.current
 
+    val landscape = androidx.compose.ui.platform.LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+
     Dialog(
         onDismissRequest = onDismiss
     ) {
+        com.example.ui.util.ConfigureLandscapeDialogWindow(clearDim = false, clearElevation = true, edgeToEdge = false)
         androidx.compose.runtime.CompositionLocalProvider(LocalAppColors provides appColors) {
             val dialogShape = RoundedCornerShape(22.dp)
 
@@ -149,11 +152,14 @@ fun PlaylistImportDialog(
                     .fillMaxWidth()
                     .widthIn(max = 480.dp)
                     .heightIn(max = 600.dp)
-                    .shadow(
-                        elevation = 18.dp,
-                        shape = dialogShape,
-                        spotColor = Color.Black.copy(alpha = if (isDark) 0.55f else 0.12f),
-                        ambientColor = Color.Transparent
+                    .then(
+                        if (landscape) Modifier
+                        else Modifier.shadow(
+                            elevation = 18.dp,
+                            shape = dialogShape,
+                            spotColor = Color.Black.copy(alpha = if (isDark) 0.55f else 0.12f),
+                            ambientColor = Color.Transparent
+                        )
                     )
                     .clip(dialogShape)
                     .clickable(

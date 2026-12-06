@@ -381,7 +381,10 @@ class ListeningStatsRepository internal constructor(context: Context, suppliedDa
         }
     }
 
-    internal suspend fun pulseReplayRaw(month: java.time.YearMonth): PulseReplayRaw = withContext(AppDispatchers.Database) {
+    internal suspend fun pulseReplayRaw(
+        month: java.time.YearMonth,
+        extraTrackIds: Collection<String> = emptyList()
+    ): PulseReplayRaw = withContext(AppDispatchers.Database) {
         val zone = java.time.ZoneId.systemDefault()
         val startDate = month.atDay(1)
         val endDate = month.plusMonths(1).atDay(1)
@@ -398,7 +401,7 @@ class ListeningStatsRepository internal constructor(context: Context, suppliedDa
             val artists = monthlyArtists.ifEmpty { dao.range("artist", 10, start, end) }
             // This query is already bounded by the calendar month. Keep every occurrence in that range.
             val occurrences = database.listeningEventDao().getPulseOccurrences(startMs, endMs, limit = -1)
-            val trackIds = (songs.map { it.trackId } + daily.map { it.trackId } + occurrences.map { it.trackId })
+            val trackIds = (extraTrackIds + songs.map { it.trackId } + daily.map { it.trackId } + occurrences.map { it.trackId })
                 .filter { it.isNotBlank() }
                 .distinct()
                 .take(400)

@@ -162,14 +162,25 @@ internal fun AnchoredPlayerPopupDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = decorFitsSystemWindows)
     ) {
         val view = LocalView.current
-        KeepPlayerPopupWindowClear(disableWindowAnimations = animated)
-        DisposableEffect(view, decorFitsSystemWindows) {
-            val root = view.rootView
-            val elevation = root.elevation
-            if (decorFitsSystemWindows) root.elevation = 0f
-            onDispose { if (decorFitsSystemWindows) root.elevation = elevation }
-        }
         val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+        KeepPlayerPopupWindowClear(disableWindowAnimations = animated)
+        if (!landscape) {
+            DisposableEffect(view, decorFitsSystemWindows) {
+                val root = view.rootView
+                val elevation = root.elevation
+                val translationZ = root.translationZ
+                if (decorFitsSystemWindows) {
+                    root.elevation = 0f
+                    root.translationZ = 0f
+                }
+                onDispose {
+                    if (decorFitsSystemWindows) {
+                        root.elevation = elevation
+                        root.translationZ = translationZ
+                    }
+                }
+            }
+        }
         val scrimModifier = if (landscape && landscapeScrimAlpha > 0f) {
             Modifier.background(Color.Black.copy(alpha = landscapeScrimAlpha * (opacity?.value ?: 1f)))
         } else Modifier
@@ -212,6 +223,12 @@ internal fun KeepPlayerPopupWindowClear(disableWindowAnimations: Boolean = false
     }
     val window = (LocalView.current.parent as? DialogWindowProvider)?.window
     DisposableEffect(window, disableWindowAnimations) {
+        val prevBackground = window?.decorView?.background
+        val initialAttrs = window?.attributes
+        val prevFlags = initialAttrs?.flags ?: 0
+        val prevDimAmount = initialAttrs?.dimAmount ?: 0f
+        val prevAnimations = initialAttrs?.windowAnimations ?: 0
+        var changedAttrs = false
         if (window != null) {
             window.setBackgroundDrawable(ColorDrawable(android.graphics.Color.TRANSPARENT))
             val attributes = window.attributes
@@ -223,9 +240,21 @@ internal fun KeepPlayerPopupWindowClear(disableWindowAnimations: Boolean = false
                 attributes.dimAmount = 0f
                 attributes.windowAnimations = animations
                 window.attributes = attributes
+                changedAttrs = true
             }
         }
-        onDispose { }
+        onDispose {
+            if (window != null) {
+                window.setBackgroundDrawable(prevBackground)
+                if (changedAttrs) {
+                    val restoreAttrs = window.attributes
+                    restoreAttrs.flags = prevFlags
+                    restoreAttrs.dimAmount = prevDimAmount
+                    restoreAttrs.windowAnimations = prevAnimations
+                    window.attributes = restoreAttrs
+                }
+            }
+        }
     }
 }
 

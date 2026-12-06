@@ -114,13 +114,22 @@ internal fun AvatarCropPage(
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
         DisposableEffect(dialogWindow) {
+            val prevFits = dialogWindow?.decorView?.fitsSystemWindows ?: true
+            val prevWidth = dialogWindow?.attributes?.width ?: WindowManager.LayoutParams.WRAP_CONTENT
+            val prevHeight = dialogWindow?.attributes?.height ?: WindowManager.LayoutParams.WRAP_CONTENT
             dialogWindow?.let { window ->
                 WindowCompat.setDecorFitsSystemWindows(window, false)
                 window.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
                 ViewCompat.requestApplyInsets(window.decorView)
             }
-            onDispose { }
+            onDispose {
+                dialogWindow?.let { window ->
+                    window.setLayout(prevWidth, prevHeight)
+                    WindowCompat.setDecorFitsSystemWindows(window, prevFits)
+                }
+            }
         }
+        com.example.ui.util.ConfigureLandscapeDialogWindow(clearDim = false, clearElevation = true, edgeToEdge = false)
         val density = LocalDensity.current
         val layoutDirection = LocalLayoutDirection.current
         val dialogSafePadding = WindowInsets.safeDrawing.asPaddingValues()

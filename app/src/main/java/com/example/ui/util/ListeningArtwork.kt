@@ -20,7 +20,7 @@ import kotlinx.coroutines.withContext
 
 /** Use the same artwork rendition fallback as the player, including for blank history URLs. */
 internal suspend fun listeningCoverUrl(track: MusicTrack): String? = try {
-    withTimeoutOrNull(6_000L) { resolveNativeSongCover(track, "") }
+    withTimeoutOrNull(9_000L) { resolveNativeSongCover(track, "") }
 } catch (cancelled: CancellationException) {
     throw cancelled
 } catch (_: Exception) {
@@ -46,7 +46,8 @@ internal suspend fun loadListeningArtwork(
     size: Int,
     track: MusicTrack? = null,
     savedCover: String? = null,
-    artist: CatalogArtist? = null
+    artist: CatalogArtist? = null,
+    onResolvedUrl: ((String) -> Unit)? = null
 ): Bitmap? = withContext(AppDispatchers.Io) {
     suspend fun decode(source: String, videoFallback: Boolean, decodeTrack: MusicTrack? = track): Bitmap? {
         if (source.isBlank() && !videoFallback) return null
@@ -55,7 +56,13 @@ internal suspend fun loadListeningArtwork(
                 preferStableArtwork = false, allowVideoFallback = videoFallback)
                 .newBuilder().size(size).allowHardware(false).bitmapConfig(Bitmap.Config.ARGB_8888).build()
             val image = withTimeoutOrNull(8_000L) { context.imageLoader.execute(request) } as? SuccessResult
-            (image?.drawable as? BitmapDrawable)?.bitmap
+            val bitmap = (image?.drawable as? BitmapDrawable)?.bitmap
+            if (bitmap != null && onResolvedUrl != null) {
+                val resolved = (image.request.data as? String)?.takeIf { it.isNotBlank() }
+                    ?: source.takeIf { it.isNotBlank() }
+                if (resolved != null) onResolvedUrl(resolved)
+            }
+            bitmap
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -70,8 +77,17 @@ internal suspend fun loadListeningArtwork(
     tryUrl(url)?.let { return@withContext it }
     if (artist != null) tryUrl(listeningArtistPhotoUrl(context, artist, url))?.let { return@withContext it }
     if (track == null || track.id.isBlank()) {
-        if (url.isNotBlank() && youtubeArtworkAlternatives(null, listOf(url)).isNotEmpty()) {
-            decode(url, true)?.let { return@withContext it }
+        if (track != null) {
+            tryUrl(track.coverUrl, track)?.let { return@withContext it }
+            tryUrl(savedCover, track)?.let { return@withContext it }
+        }
+        val fallbackUrls = listOfNotNull(
+            url.takeIf(String::isNotBlank),
+            track?.coverUrl?.takeIf(String::isNotBlank),
+            savedCover?.takeIf(String::isNotBlank)
+        )
+        if (fallbackUrls.isNotEmpty() && youtubeArtworkAlternatives(null, fallbackUrls).isNotEmpty()) {
+            decode(fallbackUrls.first(), true, track)?.let { return@withContext it }
         }
         return@withContext null
     }
@@ -105,7 +121,9 @@ internal suspend fun loadListeningArtwork(
         }
         tryUrl(localCover, resolvedTrack)?.let { return@withContext it }
     }
-    tryUrl(listeningCoverUrl(resolvedTrack), resolvedTrack)?.let { return@withContext it }
+    // All stored cover URLs failed above; clear coverUrl so native song-cover resolution
+    // still runs even if the failed URL belonged to a non-YouTube host.
+    tryUrl(listeningCoverUrl(resolvedTrack.copy(coverUrl = "")), resolvedTrack)?.let { return@withContext it }
     val videoId = YouTubeAudioStreamService.videoIdFromReference(resolvedTrack.id, resolvedTrack.audioUrl)
     val fallbackTrack = if (videoId != null && !resolvedTrack.id.startsWith("yt_")) {
         resolvedTrack.copy(id = "yt_$videoId")

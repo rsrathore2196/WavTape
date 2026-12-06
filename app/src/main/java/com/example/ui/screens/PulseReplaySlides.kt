@@ -292,22 +292,31 @@ internal fun CoverReplaySlide(
     val covers = remember(snapshot) { replayCollageRequests(snapshot) }
     val prepared = LocalPreparedReplayArtwork.current
     val preparedReady = LocalPreparedReplayArtworkReady.current
+    val inFlight = LocalPreparedReplayArtworkInFlight.current
     val savePrepared = LocalPreparedReplayArtworkSaver.current
+    val session = LocalReplayArtworkSession.current
     val context = LocalContext.current
     val artworkActive = LocalArtworkRequestsActive.current
     val collage = remember(covers, context) { mutableStateMapOf<ReplayArtworkKey, ImageBitmap>() }
-    LaunchedEffect(covers, context, artworkActive, prepared != null, preparedReady) {
-        if (!artworkActive || (prepared != null && !preparedReady)) return@LaunchedEffect
-        coroutineScope {
-            covers.forEach { (url, track) ->
-                val key = replayArtworkKey(url, track, null)
-                if (prepared?.lookupReplayArtwork(url, track, null) != null || collage[key] != null) return@forEach
-                launch {
-                    loadListeningArtwork(context, url, 240, track)?.let { image ->
-                        val bitmap = image.asImageBitmap()
-                        collage[key] = bitmap
-                        savePrepared?.invoke(key, bitmap)
-                    }
+    covers.forEach { (url, track) ->
+        val itemKey = replayArtworkKey(url, track, null)
+        val hasBitmap = prepared?.lookupReplayArtwork(url, track, null) != null || collage[itemKey] != null
+        val waitingOnPrep = when {
+            inFlight != null -> inFlight.isReplayArtworkInFlight(url, track, null)
+            prepared != null -> !preparedReady
+            else -> false
+        }
+        key(itemKey) {
+            LaunchedEffect(context, artworkActive, hasBitmap, waitingOnPrep) {
+                if (!artworkActive || hasBitmap || waitingOnPrep) return@LaunchedEffect
+                val bitmap = if (session != null) {
+                    session.load(context, url, 240, track)
+                } else {
+                    loadListeningArtwork(context, url, 240, track)?.asImageBitmap()
+                }
+                if (bitmap != null) {
+                    collage[itemKey] = bitmap
+                    savePrepared?.invoke(itemKey, bitmap)
                 }
             }
         }
@@ -1540,7 +1549,8 @@ internal fun TopAlbumsSlide(
     albums: List<PulseReplayAlbum>,
     isCompactHeight: Boolean,
     extraRowSpacing: Dp,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    topSongs: List<PulseReplayTrack> = emptyList()
 ) {
     val palette = currentReplayPalette()
     val mint = palette.secondaryHighlight
@@ -1624,7 +1634,7 @@ internal fun TopAlbumsSlide(
                     )
                     ReplayArtworkThumb(
                         url = album.coverUrl,
-                        track = replayAlbumTrack(album),
+                        track = replayAlbumTrack(album, topSongs = topSongs),
                         size = when {
                             landscapeHeight != null && isFirst -> landscapeFirstThumb
                             landscapeHeight != null -> landscapeOtherThumb
@@ -1866,8 +1876,15 @@ private fun ReplaySummaryHero(month: String, artist: PulseReplayArtist?, song: P
     val artistTrack = artist?.let(::replayArtistTrack)
     val portraitUrl = artist?.imageUrl.orEmpty()
     val prepared = LocalPreparedReplayArtwork.current
-    val useSong = artist == null || prepared != null && song != null &&
-        prepared[replayArtworkKey(portraitUrl, artistTrack, portrait?.name)] == null
+    val preparedReady = LocalPreparedReplayArtworkReady.current
+    val inFlight = LocalPreparedReplayArtworkInFlight.current
+    val hasPortrait = prepared?.lookupReplayArtwork(portraitUrl, artistTrack, portrait?.name) != null
+    val portraitInFlight = if (inFlight != null) {
+        inFlight.isReplayArtworkInFlight(portraitUrl, artistTrack, portrait?.name)
+    } else {
+        prepared != null && !preparedReady
+    }
+    val useSong = artist == null || (prepared != null && song != null && !hasPortrait && !portraitInFlight)
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 18.dp)) {
         ReplayArtworkThumb(if (useSong) song?.coverUrl.orEmpty() else portraitUrl, artworkSize, circular = true,
@@ -1941,12 +1958,23 @@ private fun ReplayArtworkThumb(
 internal fun ReplayArtworkImage(url: String, targetSize: Int, track: MusicTrack? = null, artist: CatalogArtist? = null) {
     val prepared = LocalPreparedReplayArtwork.current
     val preparedReady = LocalPreparedReplayArtworkReady.current
+    val inFlight = LocalPreparedReplayArtworkInFlight.current
     val savePrepared = LocalPreparedReplayArtworkSaver.current
+    val session = LocalReplayArtworkSession.current
     val key = replayArtworkKey(url, track, artist?.name)
     if (prepared != null) {
         val readyBitmap = prepared.lookupReplayArtwork(url, track, artist?.name)
-        if (readyBitmap != null || !preparedReady) {
+        if (readyBitmap != null) {
             ReplayLoadedArtwork(readyBitmap)
+            return
+        }
+        val itemInFlight = if (inFlight != null) {
+            inFlight.isReplayArtworkInFlight(url, track, artist?.name)
+        } else {
+            !preparedReady
+        }
+        if (itemInFlight) {
+            ReplayLoadedArtwork(null)
             return
         }
     }
@@ -1955,7 +1983,11 @@ internal fun ReplayArtworkImage(url: String, targetSize: Int, track: MusicTrack?
     key(url, targetSize, track, artist, active) {
         val image by produceState<ImageBitmap?>(null, context) {
             if (active) {
-                val loaded = loadListeningArtwork(context, url, targetSize, track, artist = artist)?.asImageBitmap()
+                val loaded = if (session != null) {
+                    session.load(context, url, targetSize, track, artist)
+                } else {
+                    loadListeningArtwork(context, url, targetSize, track, artist = artist)?.asImageBitmap()
+                }
                 if (loaded != null) {
                     savePrepared?.invoke(key, loaded)
                 }

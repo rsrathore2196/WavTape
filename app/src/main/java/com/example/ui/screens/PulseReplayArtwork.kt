@@ -12,37 +12,154 @@ import com.example.assistant.PulseReplayTrack
 import com.example.data.model.MusicTrack
 import com.example.data.repository.ArtistPhotoRepository
 import com.example.data.repository.CatalogArtist
+import com.example.data.repository.CatalogNames
 import com.example.ui.util.loadListeningArtwork
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
-import kotlinx.coroutines.withTimeoutOrNull
 
 internal typealias ReplayArtworkKey = Triple<String, String, String>
 internal val LocalPreparedReplayArtwork = staticCompositionLocalOf<Map<ReplayArtworkKey, ImageBitmap>?> { null }
 internal val LocalPreparedReplayArtworkReady = staticCompositionLocalOf { false }
+internal val LocalPreparedReplayArtworkInFlight = staticCompositionLocalOf<Map<ReplayArtworkKey, Boolean>?> { null }
 internal val LocalPreparedReplayArtworkSaver = staticCompositionLocalOf<((ReplayArtworkKey, ImageBitmap) -> Unit)?> { null }
+internal val LocalReplayArtworkSession = staticCompositionLocalOf<ReplayArtworkSession?> { null }
+
+private fun verifiedTrackIdentity(track: MusicTrack?): String {
+    if (track == null) return ""
+    val id = track.id.trim()
+    if (id.isNotBlank()) return id
+    val normTitle = CatalogNames.normalize(track.title)
+    val normArtist = CatalogNames.normalize(track.artist)
+    if (normTitle.isNotBlank() && normArtist.isNotBlank()) {
+        return "ta:$normTitle|$normArtist"
+    }
+    return ""
+}
 
 internal fun replayArtworkKey(url: String, track: MusicTrack?, artistName: String?) =
-    Triple(url, track?.id.orEmpty(), artistName.orEmpty())
+    Triple(url, if (artistName.isNullOrBlank()) verifiedTrackIdentity(track) else track?.id.orEmpty(), artistName.orEmpty())
+
+private fun canonicalRequestId(url: String, track: MusicTrack?, artistName: String?): String {
+    if (!artistName.isNullOrBlank()) {
+        val normArtist = CatalogNames.normalize(artistName)
+        return "artist:${normArtist.ifBlank { artistName.trim().lowercase() }}"
+    }
+    val trackIdentity = verifiedTrackIdentity(track)
+    if (trackIdentity.isNotBlank()) return "track:$trackIdentity"
+    if (url.isNotBlank()) return "url:$url"
+    return ""
+}
 
 internal fun Map<ReplayArtworkKey, ImageBitmap>.lookupReplayArtwork(
     url: String,
     track: MusicTrack?,
     artistName: String?
 ): ImageBitmap? {
-    val exact = this[replayArtworkKey(url, track, artistName)]
-    if (exact != null) return exact
-    if (!artistName.isNullOrBlank()) return null
-    val trackId = track?.id.orEmpty()
-    if (trackId.isNotBlank()) {
-        entries.firstOrNull { (key, _) -> key.third.isEmpty() && key.second == trackId }?.value?.let { return it }
+    val key = replayArtworkKey(url, track, artistName)
+    this[key]?.let { return it }
+    if (!artistName.isNullOrBlank()) {
+        val normArtist = CatalogNames.normalize(artistName)
+        if (normArtist.isNotBlank()) {
+            entries.firstOrNull { (k, _) ->
+                k.third.isNotBlank() && CatalogNames.normalize(k.third) == normArtist
+            }?.value?.let { return it }
+        }
+        return null
+    }
+    val trackIdentity = key.second
+    if (trackIdentity.isNotBlank()) {
+        entries.firstOrNull { (k, _) -> k.third.isEmpty() && k.second == trackIdentity }?.value?.let { return it }
     }
     if (url.isNotBlank()) {
-        entries.firstOrNull { (key, _) -> key.third.isEmpty() && key.first == url }?.value?.let { return it }
+        entries.firstOrNull { (k, _) -> k.third.isEmpty() && k.first == url }?.value?.let { return it }
     }
     return null
+}
+
+internal fun Map<ReplayArtworkKey, Boolean>.isReplayArtworkInFlight(
+    url: String,
+    track: MusicTrack?,
+    artistName: String?
+): Boolean {
+    val key = replayArtworkKey(url, track, artistName)
+    if (this[key] == true) return true
+    if (!artistName.isNullOrBlank()) {
+        val normArtist = CatalogNames.normalize(artistName)
+        if (normArtist.isNotBlank()) {
+            return entries.any { (k, active) ->
+                active && k.third.isNotBlank() && CatalogNames.normalize(k.third) == normArtist
+            }
+        }
+        return false
+    }
+    val trackIdentity = key.second
+    if (trackIdentity.isNotBlank()) {
+        if (entries.any { (k, active) -> active && k.third.isEmpty() && k.second == trackIdentity }) return true
+    }
+    if (url.isNotBlank()) {
+        if (entries.any { (k, active) -> active && k.third.isEmpty() && k.first == url }) return true
+    }
+    return false
+}
+
+/**
+ * Coalesces concurrent artwork loads for the same track/artist/URL within one Replay session so
+ * slides and background preparation reuse the same in-flight request without duplicate network work,
+ * while still allowing failed items to retry independently.
+ */
+internal class ReplayArtworkSession(
+    private val scope: CoroutineScope,
+    private val onResolvedUrl: ((MusicTrack?, CatalogArtist?, String) -> Unit)? = null
+) {
+    private val lock = Any()
+    private val active = mutableMapOf<String, Deferred<ImageBitmap?>>()
+
+    suspend fun load(
+        context: Context,
+        url: String,
+        size: Int,
+        track: MusicTrack? = null,
+        artist: CatalogArtist? = null
+    ): ImageBitmap? {
+        val requestId = canonicalRequestId(url, track, artist?.name)
+        if (requestId.isBlank()) {
+            return loadListeningArtwork(
+                context = context,
+                url = url,
+                size = size,
+                track = track,
+                artist = artist,
+                onResolvedUrl = onResolvedUrl?.let { report -> { resolved -> report(track, artist, resolved) } }
+            )?.asImageBitmap()
+        }
+        val deferred = synchronized(lock) {
+            active[requestId]?.takeIf { !it.isCancelled } ?: scope.async {
+                loadListeningArtwork(
+                    context = context,
+                    url = url,
+                    size = size,
+                    track = track,
+                    artist = artist,
+                    onResolvedUrl = onResolvedUrl?.let { report -> { resolved -> report(track, artist, resolved) } }
+                )?.asImageBitmap()
+            }.also { created ->
+                active[requestId] = created
+                created.invokeOnCompletion {
+                    synchronized(lock) {
+                        if (active[requestId] === created) {
+                            active.remove(requestId)
+                        }
+                    }
+                }
+            }
+        }
+        return deferred.await()
+    }
 }
 
 internal fun replayTrack(song: PulseReplayTrack) =
@@ -55,10 +172,21 @@ internal fun replayArtist(artist: PulseReplayArtist) = ArtistPhotoRepository.cac
 internal fun replayArtistTrack(artist: PulseReplayArtist) =
     MusicTrack(artist.artworkTrackId, "", artist.name, "", 0, "", "").takeIf { it.id.isNotBlank() }
 
-internal fun replayAlbumTrack(album: PulseReplayAlbum, snapshot: PulseReplaySnapshot? = null): MusicTrack {
-    val matched = snapshot?.topSongs?.firstOrNull { album.trackId.isNotBlank() && it.trackId == album.trackId }
+internal fun replayAlbumTrack(
+    album: PulseReplayAlbum,
+    snapshot: PulseReplaySnapshot? = null,
+    topSongs: List<PulseReplayTrack> = snapshot?.topSongs.orEmpty()
+): MusicTrack {
+    val normAlbum = CatalogNames.normalize(album.title)
+    val normArtist = CatalogNames.normalize(album.artist)
+    val matched = topSongs.firstOrNull { song ->
+        (album.trackId.isNotBlank() && song.trackId == album.trackId) ||
+            (album.trackId.isBlank() && normAlbum.isNotBlank() && normArtist.isNotBlank() &&
+                CatalogNames.normalize(song.album) == normAlbum &&
+                CatalogNames.normalize(song.artist) == normArtist)
+    }
     return MusicTrack(
-        id = album.trackId,
+        id = album.trackId.ifBlank { matched?.trackId.orEmpty() },
         title = matched?.title.orEmpty(),
         artist = album.artist.ifBlank { matched?.artist.orEmpty() },
         album = album.title,
@@ -69,14 +197,20 @@ internal fun replayAlbumTrack(album: PulseReplayAlbum, snapshot: PulseReplaySnap
 }
 
 internal fun replayPeakDayTrack(day: PulseReplayPeakDay, snapshot: PulseReplaySnapshot? = null): MusicTrack {
-    val matched = snapshot?.topSongs?.firstOrNull {
-        (day.topTrackId.isNotBlank() && it.trackId == day.topTrackId) ||
-            (day.topTrackTitle.isNotBlank() && it.title.equals(day.topTrackTitle, ignoreCase = true))
+    val normTitle = CatalogNames.normalize(day.topTrackTitle)
+    val normArtist = CatalogNames.normalize(day.topTrackArtist)
+    // Match strictly by track ID or verified title + artist; never match by title alone.
+    val matched = snapshot?.topSongs?.firstOrNull { song ->
+        day.topTrackId.isNotBlank() && song.trackId == day.topTrackId
+    } ?: snapshot?.topSongs?.firstOrNull { song ->
+        normTitle.isNotBlank() && normArtist.isNotBlank() &&
+            CatalogNames.normalize(song.title) == normTitle &&
+            CatalogNames.normalize(song.artist) == normArtist
     }
     return MusicTrack(
         id = day.topTrackId.ifBlank { matched?.trackId.orEmpty() },
         title = day.topTrackTitle.ifBlank { matched?.title.orEmpty() },
-        artist = matched?.artist.orEmpty(),
+        artist = day.topTrackArtist.ifBlank { matched?.artist.orEmpty() },
         album = matched?.album.orEmpty(),
         durationMs = 0,
         coverUrl = day.topTrackCoverUrl.ifBlank { matched?.coverUrl.orEmpty() },
@@ -91,30 +225,44 @@ internal fun replayCollageRequests(snapshot: PulseReplaySnapshot): List<Pair<Str
             ?: snapshot.peakDay?.takeIf { it.topTrackCoverUrl == url }?.let { replayPeakDayTrack(it, snapshot) })
     } + snapshot.topSongs.filter { it.coverUrl.isBlank() }.map { "" to replayTrack(it) }
       + snapshot.topAlbums.filter { it.coverUrl.isBlank() && it.trackId.isNotBlank() }.map { "" to replayAlbumTrack(it, snapshot) })
-        .distinctBy { (url, track) -> replayArtworkKey(url, track, null) }.take(15)
+        .distinctBy { (url, track) ->
+            canonicalRequestId(url, track, null).ifBlank { replayArtworkKey(url, track, null).toString() }
+        }.take(15)
 
 /** Prepare one bounded image per story item and keep it available while slides change. */
 internal suspend fun prepareReplayArtwork(
     context: Context,
     snapshot: PulseReplaySnapshot,
+    session: ReplayArtworkSession? = null,
+    onItemStateChanged: ((ReplayArtworkKey, Boolean) -> Unit)? = null,
     onImage: (ReplayArtworkKey, ImageBitmap) -> Unit
 ) = coroutineScope {
-    // Match Coil's coldArtworkRequests concurrency so queued jobs don't burn per-item timeouts waiting.
+    // Match Coil's coldArtworkRequests concurrency so queued jobs don't contend on downloads.
     val permits = Semaphore(2)
-    val scheduled = mutableSetOf<ReplayArtworkKey>()
+    val scheduledKeys = mutableSetOf<ReplayArtworkKey>()
+    val scheduledCanonical = mutableSetOf<String>()
+    val scheduledUrls = mutableSetOf<String>()
     val collage = replayCollageRequests(snapshot)
+
+    data class QueuedItem(
+        val key: ReplayArtworkKey,
+        val url: String,
+        val track: MusicTrack?,
+        val artist: CatalogArtist?
+    )
+    val queue = mutableListOf<QueuedItem>()
+
     fun enqueue(url: String, track: MusicTrack?, artist: CatalogArtist? = null) {
         if (url.isBlank() && track?.id.isNullOrBlank() && artist == null) return
         val key = replayArtworkKey(url, track, artist?.name)
-        if (!scheduled.add(key)) return
-        launch {
-            permits.withPermit {
-                withTimeoutOrNull(15_000L) {
-                    loadListeningArtwork(context, url, 360, track, artist = artist)
-                }?.let { onImage(key, it.asImageBitmap()) }
-            }
-        }
+        val canonical = canonicalRequestId(url, track, artist?.name)
+        // Prevent duplicate requests for the same artist, track ID, or non-blank cover URL.
+        if (!scheduledKeys.add(key)) return
+        if (canonical.isNotBlank() && !scheduledCanonical.add(canonical)) return
+        if (artist == null && url.isNotBlank() && !scheduledUrls.add(url)) return
+        queue += QueuedItem(key, url, track, artist)
     }
+
     // Prioritize images on the opening/reveal slides before the remaining collage tiles.
     for ((url, track) in collage.take(4)) enqueue(url, track)
     snapshot.peakDay?.let { enqueue(it.topTrackCoverUrl, replayPeakDayTrack(it, snapshot)) }
@@ -124,4 +272,26 @@ internal suspend fun prepareReplayArtwork(
     snapshot.topSongs.forEach { enqueue(it.coverUrl, replayTrack(it)) }
     snapshot.topAlbums.forEach { enqueue(it.coverUrl, replayAlbumTrack(it, snapshot)) }
     for ((url, track) in collage) enqueue(url, track)
+
+    // Register every queued item as in-flight synchronously before launching, and release each
+    // item independently on completion so failed items can retry without waiting for the rest.
+    queue.forEach { item -> onItemStateChanged?.invoke(item.key, true) }
+    queue.forEach { item ->
+        launch {
+            try {
+                permits.withPermit {
+                    val bitmap = if (session != null) {
+                        session.load(context, item.url, 360, item.track, item.artist)
+                    } else {
+                        loadListeningArtwork(context, item.url, 360, item.track, artist = item.artist)?.asImageBitmap()
+                    }
+                    if (bitmap != null) {
+                        onImage(item.key, bitmap)
+                    }
+                }
+            } finally {
+                onItemStateChanged?.invoke(item.key, false)
+            }
+        }
+    }
 }

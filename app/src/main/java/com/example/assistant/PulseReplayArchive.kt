@@ -18,25 +18,54 @@ internal fun pulseReplayArchiveDirectory(context: Context): File =
 internal object PulseReplayArchive {
     private val lock = Mutex()
 
-    suspend fun getOrCreate(directory: File, month: YearMonth, create: suspend () -> PulseReplaySnapshot): PulseReplaySnapshot =
+    suspend fun getOrCreate(
+        directory: File,
+        month: YearMonth,
+        repair: (suspend (PulseReplaySnapshot) -> PulseReplaySnapshot)? = null,
+        create: suspend () -> PulseReplaySnapshot
+    ): PulseReplaySnapshot =
         lock.withLock {
             val file = AtomicFile(directory.resolve("$month.json"))
-            read(file, month)?.let { return@withLock it }
+            read(file, month)?.let { archived ->
+                val repaired = if (repair != null) repair(archived) else archived
+                if (repaired != archived) {
+                    writeAtomic(file, repaired)
+                }
+                return@withLock repaired
+            }
             val snapshot = create()
             check(snapshot.month == month)
-            val output = file.startWrite()
-            try {
-                output.write(encode(snapshot).toString().toByteArray(Charsets.UTF_8))
-                file.finishWrite(output)
-            } catch (error: Exception) {
-                file.failWrite(output)
-                throw error
-            }
+            writeAtomic(file, snapshot)
             directory.listFiles { item -> item.extension == "json" && item != file.baseFile }
                 .orEmpty().sortedByDescending(File::getName).drop(11)
                 .forEach { AtomicFile(it).delete() }
             snapshot
         }
+
+    suspend fun updateArtworkOnly(
+        directory: File,
+        month: YearMonth,
+        transform: (PulseReplaySnapshot) -> PulseReplaySnapshot
+    ): PulseReplaySnapshot? = lock.withLock {
+        val file = AtomicFile(directory.resolve("$month.json"))
+        val archived = read(file, month) ?: return@withLock null
+        val updated = transform(archived)
+        if (updated != archived) {
+            writeAtomic(file, updated)
+        }
+        updated
+    }
+
+    private fun writeAtomic(file: AtomicFile, snapshot: PulseReplaySnapshot) {
+        val output = file.startWrite()
+        try {
+            output.write(encode(snapshot).toString().toByteArray(Charsets.UTF_8))
+            file.finishWrite(output)
+        } catch (error: Exception) {
+            file.failWrite(output)
+            throw error
+        }
+    }
 
     private fun read(file: AtomicFile, month: YearMonth): PulseReplaySnapshot? {
         return try {
@@ -76,7 +105,7 @@ internal object PulseReplayArchive {
         snapshot.peakDay?.let {
             put("day", JSONObject().put("date", it.dateIso).put("number", it.dayOfMonth).put("month", it.monthName)
                 .put("millis", it.listenedMs).put("track", it.topTrackTitle).put("cover", it.topTrackCoverUrl)
-                .put("trackId", it.topTrackId))
+                .put("trackId", it.topTrackId).put("artist", it.topTrackArtist))
         }
         snapshot.peakHour?.let {
             put("hour", JSONObject().put("number", it.hour24).put("label", it.displayLabel).put("title", it.title)
@@ -101,7 +130,8 @@ internal object PulseReplayArchive {
             dailyMillis = daily.keys().asSequence().associateWith { daily.getLong(it) },
             peakDay = json.optJSONObject("day")?.let {
                 PulseReplayPeakDay(it.getString("date"), it.getInt("number"), it.getString("month"),
-                    it.getLong("millis"), it.getString("track"), it.getString("cover"), it.getString("trackId"))
+                    it.getLong("millis"), it.getString("track"), it.getString("cover"), it.getString("trackId"),
+                    it.optString("artist", ""))
             },
             peakHour = json.optJSONObject("hour")?.let {
                 PulseReplayPeakHour(it.getInt("number"), it.getString("label"), it.getString("title"),

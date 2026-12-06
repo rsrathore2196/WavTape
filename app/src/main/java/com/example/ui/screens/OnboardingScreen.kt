@@ -1145,6 +1145,7 @@ fun CountryPickerBottomSheet(
         dragHandle = null,
         modifier = if (useOnboardingAccents) Modifier.testTag("onboarding_country_sheet") else Modifier
     ) {
+        com.example.ui.util.ConfigureLandscapeDialogWindow(clearDim = false, clearElevation = true, edgeToEdge = false)
         if (landscape) {
             BoxWithConstraints(
                 modifier = Modifier
@@ -1449,6 +1450,7 @@ fun LanguagesPickerBottomSheet(
         dragHandle = null,
         modifier = Modifier.testTag("onboarding_language_sheet")
     ) {
+        com.example.ui.util.ConfigureLandscapeDialogWindow(clearDim = false, clearElevation = true, edgeToEdge = false)
         if (landscape) {
             BoxWithConstraints(
                 modifier = Modifier

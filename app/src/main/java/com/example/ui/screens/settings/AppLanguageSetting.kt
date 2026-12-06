@@ -132,7 +132,8 @@ internal fun AppLanguageSetting() {
                 Surface(Modifier.widthIn(max = if (wideLandscape) 600.dp else 380.dp).fillMaxWidth()
                     .then(if (landscape) Modifier.heightIn(max = maxHeight) else Modifier)
                     .pointerInput(Unit) { detectTapGestures(onTap = {}) },
-                    shape = RoundedCornerShape(26.dp), color = colors.scaffoldBackground, shadowElevation = 16.dp,
+                    shape = RoundedCornerShape(26.dp), color = colors.scaffoldBackground,
+                    shadowElevation = if (landscape) 0.dp else 16.dp,
                     border = colors.popupOutline()) {
                     if (landscape) {
                         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

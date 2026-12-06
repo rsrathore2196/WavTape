@@ -131,18 +131,20 @@ fun TrackOverflowMenuButton(
             )
         }
 
+        val landscape = androidx.compose.ui.platform.LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
         DropdownMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
             shape = RoundedCornerShape(18.dp),
             containerColor = appColors.scaffoldBackground,
             tonalElevation = 0.dp,
-            shadowElevation = 6.dp,
+            shadowElevation = if (landscape) 0.dp else 6.dp,
             border = appColors.popupOutline(),
             modifier = Modifier
                 .widthIn(min = 196.dp)
                 .testTag("track_menu_popup_${track.id}")
         ) {
+            com.example.ui.util.ClearLandscapePopupElevation()
             val iconPalette = remember(appColors) { appColors.trackMenuIconPalette() }
             // 1. Like / Unlike
             CompactTrackMenuItem(

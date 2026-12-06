@@ -152,7 +152,7 @@ fun CreatePlaylistDialog(
                         .fillMaxWidth()
                         .then(if (landscape) Modifier.pointerInput(Unit) { detectTapGestures { /* keep taps inside */ } } else Modifier)
                         .then(
-                            if (landscape && fromPlayer) Modifier
+                            if (landscape) Modifier
                             else Modifier.shadow(
                                 elevation = 18.dp,
                                 shape = dialogShape,
@@ -384,7 +384,7 @@ fun AddToPlaylistDialog(
                         )
                         .fillMaxWidth()
                         .then(
-                            if (landscape && fromPlayer) Modifier
+                            if (landscape) Modifier
                             else Modifier.shadow(
                                 elevation = 18.dp,
                                 shape = dialogShape,

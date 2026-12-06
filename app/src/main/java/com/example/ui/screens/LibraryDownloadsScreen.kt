@@ -117,7 +117,10 @@ fun LibraryDownloadsScreen(
         AlertDialog(
             tonalElevation = 0.dp,
             onDismissRequest = { deletionCandidates = null },
-            title = { Text("Delete downloaded tracks?") },
+            title = {
+                com.example.ui.util.ConfigureLandscapeDialogWindow(clearDim = false, clearElevation = true, edgeToEdge = false)
+                Text("Delete downloaded tracks?")
+            },
             text = { Text("Remove ${candidates.size} downloaded ${if (candidates.size == 1) "track" else "tracks"} from this device? Your liked songs and playlists will be kept.") },
             confirmButton = {
                 TextButton(onClick = {

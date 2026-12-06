@@ -116,6 +116,7 @@ internal fun ListeningStatsShareDialog(request: ListeningStatsImageRequest, onDi
             onDismissRequest = { if (!saving) onDismiss() },
             properties = DialogProperties(usePlatformDefaultWidth = false)
         ) {
+            com.example.ui.util.ConfigureLandscapeDialogWindow(clearDim = false, clearElevation = true, edgeToEdge = false)
             Surface(
                 shape = RoundedCornerShape(28.dp),
                 color = colors.scaffoldBackground,

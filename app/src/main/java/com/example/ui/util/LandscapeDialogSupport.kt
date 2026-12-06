@@ -130,26 +130,76 @@ internal fun Modifier.landscapeDialogSafePadding(
         .padding(start = startPad, end = endPad, top = topPad, bottom = bottomPad)
 }
 
+private data class SavedViewZ(
+    val view: View,
+    val elevation: Float,
+    val translationZ: Float
+)
+
 /**
  * Configures a Dialog window specifically for landscape mode (no-op in portrait):
- * - Extends the window edge-to-edge across display cutouts and system bars so scrims or
- *   transparent layers never clip into hard bands.
- * - When [clearDimAndElevation] is true, removes the platform dim backdrop and zeroes elevation
- *   on the window, decor view, and every ancestor view up to rootView so translucent player
- *   pop-ups never cast a rectangular Android window shadow behind them in landscape.
+ * - When [edgeToEdge] is true, extends the window edge-to-edge across display cutouts and
+ *   system bars so scrims or transparent layers never clip into hard bands.
+ * - When [clearElevation] is true (default), clears the platform window background and zeroes
+ *   elevation and translationZ on the window, decor view, and ancestor hierarchy so rounded
+ *   dialogs and bottom sheets never cast an unwanted rectangular window shadow in landscape.
+ * - When [clearDim] is true (or [clearDimAndElevation] is true), also removes the platform dim
+ *   backdrop for translucent pop-ups that manage their own backdrop or glass surface.
+ *
+ * Every mutated Window and View property (including elevation and translationZ) is restored on
+ * dismissal or orientation change.
  */
 @Composable
 internal fun ConfigureLandscapeDialogWindow(
     clearDimAndElevation: Boolean = false,
     edgeToEdge: Boolean = true,
-    disableWindowAnimations: Boolean = false
+    disableWindowAnimations: Boolean = false,
+    clearDim: Boolean = clearDimAndElevation,
+    clearElevation: Boolean = true
 ) {
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     if (!landscape) return
     val view = LocalView.current
     val window = (view.parent as? DialogWindowProvider)?.window
-    DisposableEffect(view, window, clearDimAndElevation, edgeToEdge, disableWindowAnimations) {
-        val savedElevations = mutableListOf<Pair<View, Float>>()
+    DisposableEffect(view, window, clearDim, clearElevation, edgeToEdge, disableWindowAnimations) {
+        val savedViewZ = mutableListOf<SavedViewZ>()
+        var disposed = false
+        var postZero: Runnable? = null
+
+        val prevBackground = window?.decorView?.background
+        val prevDecorElevation = window?.decorView?.elevation ?: 0f
+        val prevDecorTranslationZ = window?.decorView?.translationZ ?: 0f
+        val initialAttrs = window?.attributes
+        val prevFlags = initialAttrs?.flags ?: 0
+        val prevDimAmount = initialAttrs?.dimAmount ?: 0f
+        val prevWindowAnimations = initialAttrs?.windowAnimations ?: 0
+        val prevCutoutMode = if (initialAttrs != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            initialAttrs.layoutInDisplayCutoutMode
+        } else {
+            0
+        }
+        val prevWidth = initialAttrs?.width ?: WindowManager.LayoutParams.WRAP_CONTENT
+        val prevHeight = initialAttrs?.height ?: WindowManager.LayoutParams.WRAP_CONTENT
+        val prevFitsSystemWindows = window?.decorView?.fitsSystemWindows ?: true
+        @Suppress("DEPRECATION")
+        val prevStatusBarColor = if (window != null && Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            window.statusBarColor
+        } else {
+            0
+        }
+        @Suppress("DEPRECATION")
+        val prevNavigationBarColor = if (window != null && Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            window.navigationBarColor
+        } else {
+            0
+        }
+
+        var changedEdgeToEdge = false
+        var changedBackground = false
+        var changedWindowElevation = false
+        var changedAttrs = false
+        var changedBarColors = false
+
         if (window != null) {
             if (edgeToEdge) {
                 WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -157,75 +207,132 @@ internal fun ConfigureLandscapeDialogWindow(
                     WindowManager.LayoutParams.MATCH_PARENT,
                     WindowManager.LayoutParams.MATCH_PARENT
                 )
+                changedEdgeToEdge = true
                 val attrs = window.attributes
-                var attrsChanged = false
+                var cutoutChanged = false
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     if (attrs.layoutInDisplayCutoutMode != WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS) {
                         attrs.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-                        attrsChanged = true
+                        cutoutChanged = true
                     }
                 } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                     if (attrs.layoutInDisplayCutoutMode != WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES) {
                         attrs.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-                        attrsChanged = true
+                        cutoutChanged = true
                     }
                 }
-                if (attrsChanged) {
+                if (cutoutChanged) {
                     window.attributes = attrs
+                    changedAttrs = true
                 }
                 @Suppress("DEPRECATION")
                 if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) {
                     window.statusBarColor = android.graphics.Color.TRANSPARENT
                     window.navigationBarColor = android.graphics.Color.TRANSPARENT
+                    changedBarColors = true
                 }
             }
-            if (clearDimAndElevation) {
+            if (clearElevation) {
                 window.setBackgroundDrawable(ColorDrawable(android.graphics.Color.TRANSPARENT))
+                changedBackground = true
                 window.setElevation(0f)
+                changedWindowElevation = true
+            }
+            if (clearDim || disableWindowAnimations) {
                 val attrs = window.attributes
-                val clearFlags = attrs.flags and WindowManager.LayoutParams.FLAG_DIM_BEHIND.inv()
-                val animations = if (disableWindowAnimations) 0 else attrs.windowAnimations
-                if (clearFlags != attrs.flags || attrs.dimAmount != 0f || attrs.windowAnimations != animations) {
-                    attrs.flags = clearFlags
-                    attrs.dimAmount = 0f
-                    attrs.windowAnimations = animations
+                val targetFlags = if (clearDim) {
+                    attrs.flags and WindowManager.LayoutParams.FLAG_DIM_BEHIND.inv()
+                } else {
+                    attrs.flags
+                }
+                val targetDim = if (clearDim) 0f else attrs.dimAmount
+                val targetAnimations = if (disableWindowAnimations) 0 else attrs.windowAnimations
+                if (targetFlags != attrs.flags || targetDim != attrs.dimAmount || targetAnimations != attrs.windowAnimations) {
+                    attrs.flags = targetFlags
+                    attrs.dimAmount = targetDim
+                    attrs.windowAnimations = targetAnimations
                     window.attributes = attrs
+                    changedAttrs = true
                 }
             }
         }
-        if (clearDimAndElevation) {
+        if (clearElevation) {
             fun zeroHierarchy() {
+                if (disposed) return
                 window?.setElevation(0f)
                 var current: View? = view
                 while (current != null) {
-                    if (savedElevations.none { it.first === current }) {
-                        savedElevations += current to current.elevation
+                    if (savedViewZ.none { it.view === current }) {
+                        savedViewZ += SavedViewZ(current, current.elevation, current.translationZ)
                     }
                     current.elevation = 0f
                     current.translationZ = 0f
                     current = current.parent as? View
                 }
                 window?.decorView?.let { decor ->
-                    if (savedElevations.none { it.first === decor }) {
-                        savedElevations += decor to decor.elevation
+                    if (savedViewZ.none { it.view === decor }) {
+                        savedViewZ += SavedViewZ(decor, decor.elevation, decor.translationZ)
                     }
                     decor.elevation = 0f
                     decor.translationZ = 0f
                 }
             }
             zeroHierarchy()
-            view.post { zeroHierarchy() }
+            postZero = Runnable { zeroHierarchy() }.also { view.post(it) }
         }
         onDispose {
-            savedElevations.forEach { (v, prev) -> v.elevation = prev }
+            disposed = true
+            postZero?.let(view::removeCallbacks)
+            savedViewZ.forEach { saved ->
+                saved.view.elevation = saved.elevation
+                saved.view.translationZ = saved.translationZ
+            }
+            if (window != null) {
+                if (changedWindowElevation) {
+                    window.setElevation(prevDecorElevation)
+                    window.decorView.elevation = prevDecorElevation
+                    window.decorView.translationZ = prevDecorTranslationZ
+                }
+                if (changedBackground) {
+                    window.setBackgroundDrawable(prevBackground)
+                }
+                if (changedAttrs || changedEdgeToEdge) {
+                    val restoreAttrs = window.attributes
+                    if (changedAttrs) {
+                        restoreAttrs.flags = prevFlags
+                        restoreAttrs.dimAmount = prevDimAmount
+                        restoreAttrs.windowAnimations = prevWindowAnimations
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                            restoreAttrs.layoutInDisplayCutoutMode = prevCutoutMode
+                        }
+                    }
+                    if (changedEdgeToEdge) {
+                        restoreAttrs.width = prevWidth
+                        restoreAttrs.height = prevHeight
+                    }
+                    window.attributes = restoreAttrs
+                    if (changedEdgeToEdge) {
+                        window.setLayout(prevWidth, prevHeight)
+                        WindowCompat.setDecorFitsSystemWindows(window, prevFitsSystemWindows)
+                    }
+                }
+                if (changedBarColors) {
+                    @Suppress("DEPRECATION")
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+                        window.statusBarColor = prevStatusBarColor
+                        window.navigationBarColor = prevNavigationBarColor
+                    }
+                }
+            }
         }
     }
 }
 
 /**
  * Removes Android PopupLayout's default elevation shadow on [androidx.compose.ui.window.Popup]
- * hosts in landscape mode only (no-op in portrait), preventing translucent rounded menus from
- * showing a rectangular window shadow behind them.
+ * hosts in landscape mode only (no-op in portrait), preventing rounded menus from showing an
+ * unwanted rectangular window shadow behind them. Restores both elevation and translationZ on
+ * dismissal or orientation change.
  */
 @Composable
 internal fun ClearLandscapePopupElevation() {
@@ -233,12 +340,14 @@ internal fun ClearLandscapePopupElevation() {
     if (!landscape) return
     val view = LocalView.current
     DisposableEffect(view) {
-        val saved = mutableListOf<Pair<View, Float>>()
+        val saved = mutableListOf<SavedViewZ>()
+        var disposed = false
         fun zeroHierarchy() {
+            if (disposed) return
             var current: View? = view
             while (current != null) {
-                if (saved.none { it.first === current }) {
-                    saved += current to current.elevation
+                if (saved.none { it.view === current }) {
+                    saved += SavedViewZ(current, current.elevation, current.translationZ)
                 }
                 current.elevation = 0f
                 current.translationZ = 0f
@@ -246,9 +355,15 @@ internal fun ClearLandscapePopupElevation() {
             }
         }
         zeroHierarchy()
-        view.post { zeroHierarchy() }
+        val postZero = Runnable { zeroHierarchy() }
+        view.post(postZero)
         onDispose {
-            saved.forEach { (v, prev) -> v.elevation = prev }
+            disposed = true
+            view.removeCallbacks(postZero)
+            saved.forEach { entry ->
+                entry.view.elevation = entry.elevation
+                entry.view.translationZ = entry.translationZ
+            }
         }
     }
 }

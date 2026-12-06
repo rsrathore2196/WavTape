@@ -25,8 +25,13 @@ internal object PulseReplayShareImage {
     private val medium by lazy { Typeface.create("sans-serif-medium", Typeface.NORMAL) }
     private val bold by lazy { Typeface.create("sans-serif", Typeface.BOLD) }
 
-    suspend fun create(context: Context, snapshot: PulseReplaySnapshot, colors: AppThemeColors): File = withContext(AppDispatchers.Io) {
-        val artistBitmap = withTimeoutOrNull(10_000L) {
+    suspend fun create(
+        context: Context,
+        snapshot: PulseReplaySnapshot,
+        colors: AppThemeColors,
+        preloadedArtistBitmap: Bitmap? = null
+    ): File = withContext(AppDispatchers.Io) {
+        val artistBitmap = preloadedArtistBitmap?.takeUnless { it.isRecycled } ?: run {
             val winner = snapshot.topArtists.firstOrNull()
             val portrait = winner?.let { artist ->
                 val cached = ArtistPhotoRepository.cachedArtist(artist.name)

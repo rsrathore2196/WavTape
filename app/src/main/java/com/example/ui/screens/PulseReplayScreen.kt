@@ -50,6 +50,7 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -114,6 +115,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.time.YearMonth
 import kotlin.math.roundToInt
 
 internal val LocalReplayBeat = staticCompositionLocalOf<(Boolean) -> Unit> { {} }
@@ -152,7 +154,9 @@ internal fun PulseReplayDialog(
     val scope = rememberCoroutineScope()
 
     var snapshot by remember { mutableStateOf<PulseReplaySnapshot?>(null) }
+    var activeMonth by remember { mutableStateOf<YearMonth?>(null) }
     val preparedArtwork = remember { mutableStateMapOf<ReplayArtworkKey, ImageBitmap>() }
+    val inFlightArtwork = remember { mutableStateMapOf<ReplayArtworkKey, Boolean>() }
     var artworkPreparationDone by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(true) }
     var activeIndex by remember { mutableIntStateOf(0) }
@@ -160,6 +164,21 @@ internal fun PulseReplayDialog(
     var isPaused by remember { mutableStateOf(false) }
     var isMuted by remember { mutableStateOf(false) }
     var isSharing by remember { mutableStateOf(false) }
+
+    val artworkSession = remember(app, scope) {
+        ReplayArtworkSession(scope) { track, artist, resolvedUrl ->
+            val month = activeMonth ?: return@ReplayArtworkSession
+            scope.launch {
+                PulseReplayStore.persistRecoveredArtwork(
+                    context = app,
+                    month = month,
+                    track = track,
+                    artistName = artist?.name,
+                    resolvedUrl = resolvedUrl
+                )
+            }
+        }
+    }
 
     LaunchedEffect(app) {
         try {
@@ -174,6 +193,7 @@ internal fun PulseReplayDialog(
     LaunchedEffect(app) {
         loading = true
         artworkPreparationDone = false
+        inFlightArtwork.clear()
         val startMs = System.currentTimeMillis()
         val loaded = try {
             PulseReplayStore.load(app)
@@ -183,10 +203,21 @@ internal fun PulseReplayDialog(
             null
         }
         if (loaded?.hasData == true) {
+            activeMonth = loaded.month
             val preparation = launch {
                 try {
-                    prepareReplayArtwork(app, loaded) { key, image -> preparedArtwork[key] = image }
+                    prepareReplayArtwork(
+                        context = app,
+                        snapshot = loaded,
+                        session = artworkSession,
+                        onItemStateChanged = { key, active ->
+                            if (active) inFlightArtwork[key] = true else inFlightArtwork.remove(key)
+                        }
+                    ) { key, image ->
+                        preparedArtwork[key] = image
+                    }
                 } finally {
+                    inFlightArtwork.clear()
                     artworkPreparationDone = true
                 }
             }
@@ -194,6 +225,7 @@ internal fun PulseReplayDialog(
             // retained map without restarting requests when their slides open.
             withTimeoutOrNull(7_000L) { preparation.join() }
         } else {
+            activeMonth = null
             artworkPreparationDone = true
         }
         val elapsed = System.currentTimeMillis() - startMs
@@ -419,7 +451,25 @@ internal fun PulseReplayDialog(
                 isSharing = true
                 scope.launch {
                     try {
-                        val file = PulseReplayShareImage.create(app, data, colors)
+                        val preloadedHero = data.topArtists.firstOrNull()?.let { topArtist ->
+                            preparedArtwork.lookupReplayArtwork(
+                                url = topArtist.imageUrl,
+                                track = replayArtistTrack(topArtist),
+                                artistName = topArtist.name
+                            )
+                        } ?: data.topSongs.firstOrNull()?.let { topSong ->
+                            preparedArtwork.lookupReplayArtwork(
+                                url = topSong.coverUrl,
+                                track = replayTrack(topSong),
+                                artistName = null
+                            )
+                        }
+                        val file = PulseReplayShareImage.create(
+                            context = app,
+                            snapshot = data,
+                            colors = colors,
+                            preloadedArtistBitmap = preloadedHero?.asAndroidBitmap()
+                        )
                         val intent = ListeningStatsImage.shareIntent(app, file, "Pulse Replay")
                         context.startActivity(Intent.createChooser(intent, "Share Pulse Replay"))
                     } catch (cancelled: CancellationException) {
@@ -447,6 +497,8 @@ internal fun PulseReplayDialog(
             onShare = share,
             preparedArtwork = preparedArtwork,
             artworkPreparationDone = artworkPreparationDone,
+            inFlightArtwork = inFlightArtwork,
+            artworkSession = artworkSession,
             onPreparedArtworkLoaded = { key, image -> preparedArtwork[key] = image },
             landscapeSafePadding = landscapeSafePadding,
             modifier = Modifier.pointerInput(slides.size, loading) {
@@ -497,6 +549,8 @@ internal fun PulseReplayStory(
     modifier: Modifier = Modifier,
     preparedArtwork: Map<ReplayArtworkKey, ImageBitmap>? = null,
     artworkPreparationDone: Boolean = false,
+    inFlightArtwork: Map<ReplayArtworkKey, Boolean>? = null,
+    artworkSession: ReplayArtworkSession? = null,
     onPreparedArtworkLoaded: ((ReplayArtworkKey, ImageBitmap) -> Unit)? = null,
     landscapeSafePadding: PaddingValues? = null
 ) {
@@ -586,7 +640,9 @@ internal fun PulseReplayStory(
                             CompositionLocalProvider(LocalArtworkRequestsActive provides true,
                                 LocalPreparedReplayArtwork provides preparedArtwork,
                                 LocalPreparedReplayArtworkReady provides artworkPreparationDone,
+                                LocalPreparedReplayArtworkInFlight provides inFlightArtwork,
                                 LocalPreparedReplayArtworkSaver provides onPreparedArtworkLoaded,
+                                LocalReplayArtworkSession provides artworkSession,
                                 LocalReplayBeat provides slideBeat) {
                                 ReplayStoryViewport(displayedSlide, snapshot, paused, landscape)
                             }
@@ -710,7 +766,7 @@ private fun ReplaySlide(slide: PulseReplaySlide?, snapshot: PulseReplaySnapshot,
         PulseReplaySlide.TOP_ARTISTS -> TopArtistsListSlide(snapshot.topArtists, compact, rowSpacing)
         PulseReplaySlide.TOP_SONG_REVEAL -> snapshot.topSongs.firstOrNull()?.let { TopSongRevealSlide(it, compact, paused) }
         PulseReplaySlide.REST_OF_TOP_SONGS -> RestOfTopSongsSlide(snapshot.topSongs, compact, rowSpacing)
-        PulseReplaySlide.TOP_ALBUMS -> TopAlbumsSlide(snapshot.topAlbums, compact, rowSpacing)
+        PulseReplaySlide.TOP_ALBUMS -> TopAlbumsSlide(snapshot.topAlbums, compact, rowSpacing, topSongs = snapshot.topSongs)
         PulseReplaySlide.EXPLORED -> ExploredCountsSlide(snapshot, compact, rowSpacing)
         PulseReplaySlide.BIGGEST_DAY, PulseReplaySlide.SUMMARY, null -> Unit
     }

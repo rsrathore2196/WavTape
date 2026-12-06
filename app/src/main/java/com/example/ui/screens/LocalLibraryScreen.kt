@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -50,9 +51,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -365,7 +368,9 @@ internal fun LocalLibraryScreen(
                         onMoreClick = { menu = track.id })
                     DropdownMenu(expanded = menu == track.id, onDismissRequest = { menu = null },
                         containerColor = colors.scaffoldBackground, tonalElevation = 0.dp,
+                        shadowElevation = if (landscape) 0.dp else MenuDefaults.ShadowElevation,
                         border = colors.popupOutline()) {
+                        com.example.ui.util.ClearLandscapePopupElevation()
                         DropdownMenuItem(text = { Text("Play next") }, onClick = { onQueue(track, true); menu = null })
                         DropdownMenuItem(text = { Text("Add to queue") }, onClick = { onQueue(track, false); menu = null })
                         DropdownMenuItem(text = { Text("Add to playlist") }, onClick = { addSong = track; menu = null })
@@ -461,9 +466,12 @@ private fun LocalLibraryActionsMenu(
             Icon(Icons.Default.MoreVert, contentDescription = "Local files options", tint = foreground,
                 modifier = Modifier.size(26.dp))
         }
+        val menuLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false },
             shape = RoundedCornerShape(18.dp), containerColor = colors.scaffoldBackground, tonalElevation = 0.dp,
+            shadowElevation = if (menuLandscape) 0.dp else MenuDefaults.ShadowElevation,
             border = colors.popupOutline()) {
+            com.example.ui.util.ClearLandscapePopupElevation()
             if (page != LocalLibraryMenuPage.Actions) {
                 LocalLibraryMenuItem("Back to actions", Icons.AutoMirrored.Filled.ArrowBack) { page = LocalLibraryMenuPage.Actions }
             }

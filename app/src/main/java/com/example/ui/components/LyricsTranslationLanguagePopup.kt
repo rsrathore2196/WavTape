@@ -68,10 +68,21 @@ internal fun LyricsTranslationLanguagePopup(
         } else {
             val window = (LocalView.current.parent as? DialogWindowProvider)?.window
             DisposableEffect(window) {
+                val prevBackground = window?.decorView?.background
+                val prevFlags = window?.attributes?.flags ?: 0
+                val prevDim = window?.attributes?.dimAmount ?: 0f
                 window?.setBackgroundDrawable(ColorDrawable(android.graphics.Color.TRANSPARENT))
                 window?.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
                 window?.setDimAmount(0f)
-                onDispose { }
+                onDispose {
+                    window?.let { w ->
+                        w.setBackgroundDrawable(prevBackground)
+                        val attrs = w.attributes
+                        attrs.flags = prevFlags
+                        attrs.dimAmount = prevDim
+                        w.attributes = attrs
+                    }
+                }
             }
         }
         val boxSafeModifier = if (landscape) {

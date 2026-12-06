@@ -161,6 +161,7 @@ fun EditProfileSheet(
         tonalElevation = 0.dp,
         dragHandle = null
     ) {
+        com.example.ui.util.ConfigureLandscapeDialogWindow(clearDim = false, clearElevation = true, edgeToEdge = false)
         androidx.activity.compose.BackHandler(enabled = !isCountryPickerOpen && !avatarPickerOpen && cropSourceUri == null) { keyboard?.hide() }
         Column(
             modifier = Modifier

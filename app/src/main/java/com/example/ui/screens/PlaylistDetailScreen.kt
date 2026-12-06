@@ -165,6 +165,7 @@ fun PlaylistDetailScreen(
             tonalElevation = 0.dp,
             onDismissRequest = { trackPendingRemoval = null },
             title = {
+                com.example.ui.util.ConfigureLandscapeDialogWindow(clearDim = false, clearElevation = true, edgeToEdge = false)
                 Text(
                     text = "Remove from Playlist",
                     fontWeight = FontWeight.Bold,
@@ -210,6 +211,7 @@ fun PlaylistDetailScreen(
             tonalElevation = 0.dp,
             onDismissRequest = { showDeletePlaylistDialog = false },
             title = {
+                com.example.ui.util.ConfigureLandscapeDialogWindow(clearDim = false, clearElevation = true, edgeToEdge = false)
                 Text(
                     text = "Delete Playlist",
                     fontWeight = FontWeight.Bold,
@@ -255,6 +257,7 @@ fun PlaylistDetailScreen(
             tonalElevation = 0.dp,
             onDismissRequest = { showRenameDialog = false },
             title = {
+                com.example.ui.util.ConfigureLandscapeDialogWindow(clearDim = false, clearElevation = true, edgeToEdge = false)
                 Text(
                     text = "Edit Playlist Name",
                     fontWeight = FontWeight.Bold,

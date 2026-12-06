@@ -108,6 +108,7 @@ fun TrackActionSheet(
         },
         modifier = Modifier.testTag("track_action_sheet_${track.id}")
     ) {
+        com.example.ui.util.ConfigureLandscapeDialogWindow(clearDim = false, clearElevation = true, edgeToEdge = false)
         Column(
             modifier = Modifier
                 .fillMaxWidth()

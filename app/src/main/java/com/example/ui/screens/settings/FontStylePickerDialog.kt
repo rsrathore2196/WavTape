@@ -141,7 +141,7 @@ fun FontStylePickerDialog(
                 1.dp,
                 LiquidGlass.specularBorderBrush(appColors, highlightAlpha = if (appColors.isDark) 0.35f else 0.50f)
             ),
-            shadowElevation = 18.dp,
+            shadowElevation = if (landscape) 0.dp else 18.dp,
             modifier = Modifier
                 .widthIn(max = if (wideLandscape) 640.dp else 440.dp)
                 .fillMaxWidth()

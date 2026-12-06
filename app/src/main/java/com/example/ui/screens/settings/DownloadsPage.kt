@@ -31,6 +31,7 @@ fun DownloadsPage(modifier: Modifier = Modifier, store: OfflineDownloads = Offli
     val preferences by store.preferences.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val colors = LocalAppColors.current
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     var error by remember { mutableStateOf<String?>(null) }
     var clear by remember { mutableStateOf(false) }
     var qualityMenu by remember { mutableStateOf(false) }
@@ -44,7 +45,6 @@ fun DownloadsPage(modifier: Modifier = Modifier, store: OfflineDownloads = Offli
         catch (_: Exception) { error = "Saved downloads could not be loaded." }
     }
     if (clear) {
-        val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
         if (landscape) {
             com.example.ui.util.LandscapeSettingsDialog(
                 onDismissRequest = { clear = false },
@@ -115,7 +115,9 @@ fun DownloadsPage(modifier: Modifier = Modifier, store: OfflineDownloads = Offli
                         }
                         DropdownMenu(qualityMenu, { qualityMenu = false },
                             containerColor = colors.scaffoldBackground, tonalElevation = 0.dp,
+                            shadowElevation = if (landscape) 0.dp else MenuDefaults.ShadowElevation,
                             shape = RoundedCornerShape(22.dp), border = colors.popupOutline()) {
+                            com.example.ui.util.ClearLandscapePopupElevation()
                             DownloadQuality.entries.forEach { quality -> DropdownMenuItem(text = { Text(quality.label) }, onClick = {
                                 qualityMenu = false; action { store.updatePreferences { it.copy(quality = quality) } }
                             }) }
