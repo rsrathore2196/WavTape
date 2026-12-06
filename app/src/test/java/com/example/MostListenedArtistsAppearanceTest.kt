@@ -106,14 +106,14 @@ class MostListenedArtistsAppearanceTest {
             compose.waitUntil(5_000) { sample(warm, .18f, .04f).let { it.red > it.blue + .12f } }
             val top = sample(warm, .18f, .04f)
             val right = sample(warm, .96f, .31f)
-            val bottom = sample(warm, .5f, .96f)
+            val bottom = sample(warm, .18f, .96f)
             assertTrue("The opposite side retains the portrait's second color", right.blue > right.red)
             val beforeEdge = sample(warm, .52f, .04f).let { it.red - it.blue }
             val onEdge = sample(warm, .66f, .04f).let { it.red - it.blue }
             val afterEdge = sample(warm, .82f, .04f).let { it.red - it.blue }
             assertTrue("The original hard color boundary is softened in the backdrop", onEdge in afterEdge..beforeEdge)
             assertTrue(onEdge - afterEdge > .02f && beforeEdge - onEdge > .02f)
-            assertTrue("The lower region is darker for the actions", bottom.red < top.red)
+            assertEquals("The dark theme keeps the artwork free of a dark wash", top.red, bottom.red, .02f)
             val radio = "artist_radio_play_${names[0]}"
             val radioStart = sample(radio, .18f, .7f)
             val radioEnd = sample(radio, .82f, .7f)
@@ -130,8 +130,9 @@ class MostListenedArtistsAppearanceTest {
             assertNotEquals(sample(radio, .18f, .7f), sample(radio, .82f, .7f))
             assertEquals(Color.White, sample("view_artist_${names[0]}", .18f, .7f))
             val lightArtwork = sample(warm, .18f, .04f)
-            assertTrue("Light mode keeps the backdrop's warm artwork without a white wash",
-                lightArtwork.red > lightArtwork.blue + .12f && lightArtwork.red < top.red + .08f)
+            assertEquals("Light mode adds a light frost without bleaching the artwork",
+                top.blue + (1f - top.blue) * .10f, lightArtwork.blue, .02f)
+            assertTrue(lightArtwork.red > lightArtwork.blue + .12f)
             assertEquals("Recomposition never requests a second portrait", 1, requests[sources[0]])
 
             compose.runOnIdle { palette.value = DarkAppColors.copy(primaryAccent = accent) }

@@ -23,8 +23,11 @@ import com.example.ui.theme.LocalAppColors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.LocalDate
 
 @Composable
 internal fun AiPulseRoute(
@@ -42,6 +45,8 @@ internal fun AiPulseRoute(
     val revision by remember(connection) { connection.aiToolAvailability() }
         .collectAsStateWithLifecycle(connection.state.value.assistant.takeIf { it.available }?.revision)
     val history = remember(app) { ListeningStatsRepository.get(app) }
+    val replayMonth by remember(history) { history.calendarDates.map(::completedReplayMonth).distinctUntilChanged() }
+        .collectAsStateWithLifecycle(completedReplayMonth(LocalDate.now()))
     val profile = profileState?.collectAsStateWithLifecycle()?.value ?: UserProfile()
     val language = LocalConfiguration.current.locales[0].toLanguageTag()
     val catalogueLanguage = com.example.data.local.AppLanguage.catalogTag
@@ -129,7 +134,7 @@ internal fun AiPulseRoute(
         onRefresh = { discover = true; discoveryRetry = (refreshes[mode] ?: 0) + 1 },
         onPlay = onPlay, saving = saving, snackbar = snackbar, scroll = scroll,
         onSave = { playlistTracks = it },
-        onOpenReplay = { showReplay = true }, dockHeightPx = dockHeightPx
+        onOpenReplay = { showReplay = true }, dockHeightPx = dockHeightPx, replayMonth = replayMonth
     )
     if (showReplay) {
         PulseReplayDialog(onDismiss = { showReplay = false })

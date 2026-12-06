@@ -160,6 +160,24 @@ class AiPulseUiTest {
         compose.onNodeWithText("Taste Evolution").assertIsDisplayed()
     }
 
+    @Test
+    @Config(qualifiers = "en-rUS-w411dp-h891dp-port")
+    fun replayEntryShowsTheCompletedMonth() {
+        var date by mutableStateOf(java.time.LocalDate.of(2026, 12, 6))
+        compose.setContent { MaterialTheme {
+            AiPulseScreen(true, ListeningPeriod.WEEKLY, {}, {}, facts, history, localFailed = false, insight = null,
+                onRetryInsight = {}, mode = PulseMode.COMFORT, onMode = {}, suggestions = emptyList(),
+                discovery = null, discoveryLoading = false, onRefresh = {}, onPlay = { _, _ -> }, onSave = {},
+                saving = false, snackbar = remember { SnackbarHostState() }, scroll = rememberLazyListState(),
+                replayMonth = completedReplayMonth(date))
+        } }
+        compose.onNodeWithText("REPLAY Nov").assertIsDisplayed()
+        compose.runOnIdle { date = java.time.LocalDate.of(2026, 12, 31) }
+        compose.onNodeWithText("REPLAY Nov").assertIsDisplayed()
+        compose.runOnIdle { date = java.time.LocalDate.of(2027, 1, 1) }
+        compose.onNodeWithText("REPLAY Dec").assertIsDisplayed()
+    }
+
     @Test fun switchingAnUncachedPeriodRetainsOneCoherentSetOfInsights() {
         var period by mutableStateOf(ListeningPeriod.WEEKLY)
         var monthlyReady by mutableStateOf(false)

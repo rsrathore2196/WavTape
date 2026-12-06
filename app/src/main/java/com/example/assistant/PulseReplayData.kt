@@ -1,5 +1,8 @@
 package com.example.assistant
 
+import android.content.Context
+import java.io.File
+
 import com.example.data.local.ListeningTotal
 import com.example.data.model.MusicTrack
 import com.example.data.repository.ArtistPhotoRepository
@@ -103,18 +106,28 @@ internal fun replayMonthWeeks(month: YearMonth): List<List<LocalDate?>> {
     } }
 }
 
-/** Assemble a fresh Replay from the current calendar month's committed listening history. */
+internal fun completedReplayMonth(today: LocalDate): YearMonth = YearMonth.from(today).minusMonths(1)
+
+/** The displayed edition is always the most recently completed calendar month. */
 internal object PulseReplayStore {
-    suspend fun load(repository: ListeningStatsRepository, today: LocalDate = LocalDate.now()): PulseReplaySnapshot {
-        repository.flush()
-        val raw = repository.pulseReplayRaw(YearMonth.from(today))
-        return withContext(AppDispatchers.CpuBounded) { buildSnapshot(raw, today) }
+    suspend fun load(context: Context, today: LocalDate = LocalDate.now()): PulseReplaySnapshot =
+        load(pulseReplayArchiveDirectory(context), today) { ListeningStatsRepository.get(context) }
+
+    internal suspend fun load(
+        directory: File, today: LocalDate, repository: () -> ListeningStatsRepository
+    ): PulseReplaySnapshot = withContext(AppDispatchers.Io) {
+        val completedMonth = completedReplayMonth(today)
+        PulseReplayArchive.getOrCreate(directory, completedMonth) {
+            val history = repository()
+            history.flush()
+            val raw = history.pulseReplayRaw(completedMonth)
+            withContext(AppDispatchers.CpuBounded) { buildSnapshot(raw, completedMonth) }
+        }
     }
 
-    internal fun buildSnapshot(raw: PulseReplayRaw, today: LocalDate): PulseReplaySnapshot {
+    internal fun buildSnapshot(raw: PulseReplayRaw, month: YearMonth): PulseReplaySnapshot {
         val locale = Locale.getDefault()
         val zone = ZoneId.systemDefault()
-        val monthKey = YearMonth.from(today).toString()
 
         // Aggregate songs and artists using the same canonical summary rules as Listening Stats.
         val summary = ListeningSummary.from(raw.songs, raw.artists, artistLimit = 5)
@@ -349,7 +362,7 @@ internal object PulseReplayStore {
         }.distinct().take(15)
 
         return PulseReplaySnapshot(
-            snapshotMonth = monthKey,
+            snapshotMonth = month.toString(),
             totalMillis = totalMillis,
             totalPlays = totalPlays,
             totalMinutes = totalMinutes,

@@ -90,6 +90,8 @@ import com.example.ui.theme.bouncyClickable
 import com.example.ui.theme.onAccentGradient
 import com.example.ui.util.rememberOptimizedImageRequest
 import java.time.LocalDate
+import java.time.YearMonth
+import java.time.format.TextStyle
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import kotlin.math.sin
@@ -150,7 +152,8 @@ internal fun AiPulseScreen(
     discovery: PulseResult<List<PulseSuggestion>>?, discoveryLoading: Boolean, onRefresh: () -> Unit,
     onPlay: (MusicTrack, List<MusicTrack>) -> Unit, onSave: (List<MusicTrack>) -> Unit,
     saving: Boolean, snackbar: SnackbarHostState, scroll: LazyListState, handleBack: Boolean = true,
-    onOpenReplay: () -> Unit = {}, dockHeightPx: State<Int>? = null
+    onOpenReplay: () -> Unit = {}, dockHeightPx: State<Int>? = null,
+    replayMonth: YearMonth = completedReplayMonth(LocalDate.now())
 ) {
     BackHandler(enabled = handleBack, onBack = onClose)
     val transition = rememberPeriodTransition(period, PulsePeriodData(facts, cachedSummary, localFailed, insight),
@@ -203,7 +206,7 @@ internal fun AiPulseScreen(
                                     .padding(start = gutter, top = if (landscape) 8.dp else 20.dp, end = gutter, bottom = 20.dp + bottomClearance),
                                 verticalArrangement = Arrangement.spacedBy(14.dp)
                             ) {
-                                PulseReplayEntryCard(onClick = onOpenReplay)
+                                PulseReplayEntryCard(replayMonth, onClick = onOpenReplay)
                                 PulseBody(stringResource(R.string.pulse_disconnected))
                             }
                         } else {
@@ -232,7 +235,7 @@ internal fun AiPulseScreen(
                                                 }
                                             }
                                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                                                PulseReplayEntryCard(onClick = onOpenReplay)
+                                                PulseReplayEntryCard(replayMonth, onClick = onOpenReplay)
                                                 if (displayedFacts?.hasHistory == true) {
                                                     TasteEvolution(displayedFacts, writing?.evolution, transition.animation)
                                                 }
@@ -240,7 +243,7 @@ internal fun AiPulseScreen(
                                         }
                                     }
                                 } else {
-                                    item("pulse_replay") { PulseReplayEntryCard(onClick = onOpenReplay) }
+                                    item("pulse_replay") { PulseReplayEntryCard(replayMonth, onClick = onOpenReplay) }
                                     item("pulse_highlights") { highlights() }
                                     if (displayedFacts?.hasHistory == true) {
                                         item("pulse_dna") {
@@ -305,9 +308,9 @@ internal fun AiPulseScreen(
 }
 
 @Composable
-private fun PulseReplayEntryCard(onClick: () -> Unit) {
-    val today = remember { LocalDate.now() }
-    val shortMonth = remember(today) { today.format(DateTimeFormatter.ofPattern("MMM")) }
+private fun PulseReplayEntryCard(month: YearMonth, onClick: () -> Unit) {
+    val locale = LocalConfiguration.current.locales[0]
+    val shortMonth = remember(month, locale) { month.month.getDisplayName(TextStyle.SHORT, locale) }
     val shape = RoundedCornerShape(24.dp)
     val palette = LocalPulsePagePalette.current
     val colors = LocalAppColors.current

@@ -107,7 +107,7 @@ internal object PulseReplayShareImage {
         canvas.drawLabel("Pulse Replay · ${snapshot.periodLabel}", 48f, 98f, 22f, 340f, Color.WHITE, bold = true)
         drawLockup(canvas, context, gradient)
 
-        // Hero row with the top artist portrait and current month.
+        // Hero row with the top artist portrait and Replay month.
         val cx = 148f
         val cy = 278f
         val r = 92f

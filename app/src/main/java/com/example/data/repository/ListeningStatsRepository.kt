@@ -43,7 +43,7 @@ class ListeningStatsRepository internal constructor(context: Context, suppliedDa
     private val journalFile = pendingFile ?: java.io.File(app.noBackupFilesDir, "listening_pending_v1.json")
     private val journal by lazy { ListeningCheckpointJournal(journalFile) }
     private val revisions = MutableStateFlow(0L)
-    private val calendarDates = callbackFlow {
+    internal val calendarDates = callbackFlow {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) { trySend(dateProvider()) }
         }

@@ -3,6 +3,15 @@ package com.example.assistant
 import android.app.Application
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import androidx.work.Configuration
+import androidx.work.ListenableWorker
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
+import androidx.work.await
+import androidx.work.testing.SynchronousExecutor
+import androidx.work.testing.TestListenableWorkerBuilder
+import androidx.work.testing.WorkManagerTestInitHelper
+import androidx.work.workDataOf
 import com.example.connections.ConnectionStore
 import com.example.data.local.*
 import com.example.data.model.MusicTrack
@@ -107,11 +116,12 @@ class AiPulseTest {
         }
     }
 
-    @Test fun replayUsesOnlyTheActiveMonthAndGroupsActualDatesIntoWeeks() = runBlocking {
+    @Test fun replayLocksTheLastCompletedMonthAndGroupsActualDatesIntoWeeks() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val db = MusicDatabase.createInMemoryDatabase(context)
         val file = java.io.File.createTempFile("pulse-month-", ".json", context.cacheDir).apply { delete() }
-        val repository = ListeningStatsRepository(context, db, pendingFile = file, dateProvider = { today })
+        val directory = kotlin.io.path.createTempDirectory(context.cacheDir.toPath(), "pulse-archive-").toFile()
+        var repository = ListeningStatsRepository(context, db, pendingFile = file, dateProvider = { today })
         try {
             val totals = db.listeningStatsDao()
             totals.put(row(other, 20).copy(bucket = "2026-10"))
@@ -121,28 +131,46 @@ class AiPulseTest {
             totals.put(row(song, 2).copy(bucket = "2026-11-01"))
             totals.put(row(song, 3).copy(bucket = "2026-11-29"))
             val month = YearMonth.from(today)
-            val fallback = PulseReplayStore.buildSnapshot(repository.pulseReplayRaw(month), today)
+            val fallback = PulseReplayStore.buildSnapshot(repository.pulseReplayRaw(month), month)
             assertEquals(5L, fallback.totalPlays)
             assertEquals("2026-11-29", fallback.peakDay?.dateIso)
             assertEquals(setOf("2026-11-01", "2026-11-29"), fallback.dailyMillis.keys)
 
             totals.put(row(song, 5).copy(bucket = "2026-11"))
             totals.put(artist(song).copy(bucket = "2026-11"))
-            val snapshot = PulseReplayStore.load(repository, today)
+            val beforeMonthEnd = PulseReplayStore.load(directory, today) { repository }
+            assertEquals("2026-10", beforeMonthEnd.snapshotMonth)
+            assertEquals(20L, beforeMonthEnd.totalPlays)
+            db.musicDao().insertOrUpdateTrack(TrackEntity.fromMusicTrack(song.copy(language = "Punjabi")))
+            val december = month.plusMonths(1)
+            val snapshot = PulseReplayStore.load(directory, december.atDay(1)) { repository }
+            assertEquals("2026-11", snapshot.snapshotMonth)
             assertEquals(5L, snapshot.totalPlays)
             assertEquals(song.id, snapshot.topSongs.single().trackId)
             assertEquals(song.artist, snapshot.topArtists.single().name)
             assertEquals(song.id, snapshot.topArtists.single().artworkTrackId)
-            assertTrue(snapshot.topAlbums.isEmpty())
-            db.musicDao().insertOrUpdateTrack(TrackEntity.fromMusicTrack(song.copy(language = "Punjabi")))
+            assertEquals(listOf(song.album), snapshot.topAlbums.map { it.title })
+            assertTrue(snapshot.topGenres.isEmpty())
+
             totals.put(row(song, 8).copy(bucket = "2026-11"))
-            val reopened = PulseReplayStore.load(repository, today)
-            assertEquals(8L, reopened.totalPlays)
-            assertEquals(listOf(song.album), reopened.topAlbums.map { it.title })
-            assertTrue(reopened.topGenres.isEmpty())
-            assertEquals(25L, PulseReplayStore.load(repository, month.plusMonths(1).atDay(1)).totalPlays)
-            assertFalse(PulseReplayStore.buildSnapshot(repository.pulseReplayRaw(month.plusMonths(2)),
-                today.plusMonths(2)).hasData)
+            totals.put(row(other, 40).copy(bucket = "2026-12"))
+            repository.close()
+            repository = ListeningStatsRepository(context, db, pendingFile = file, dateProvider = { today })
+            val archiveFile = directory.resolve("2026-11.json")
+            val archivedBytes = archiveFile.readBytes()
+            val noLiveHistory = { error("A stored Replay must not reopen or refresh its history") }
+            val reopened = PulseReplayStore.load(directory, december.atDay(6), noLiveHistory)
+            assertEquals(snapshot, reopened)
+            assertArrayEquals(archivedBytes, archiveFile.readBytes())
+            assertEquals(snapshot, PulseReplayStore.load(directory, december.atEndOfMonth(), noLiveHistory))
+
+            val january = december.plusMonths(1)
+            val next = PulseReplayStore.load(directory, january.atDay(1)) { repository }
+            assertEquals("2026-12", next.snapshotMonth)
+            assertEquals(40L, next.totalPlays)
+            val empty = PulseReplayStore.load(directory, january.plusMonths(1).atDay(1)) { repository }
+            assertEquals("2027-01", empty.snapshotMonth)
+            assertFalse(empty.hasData)
 
             val weeks = replayMonthWeeks(month)
             assertEquals(6, weeks.size)
@@ -152,7 +180,39 @@ class AiPulseTest {
             assertEquals(today, weeks.last().first())
             assertEquals((1..30).map(month::atDay), weeks.flatten().filterNotNull())
         } finally {
-            repository.close(); db.close(); file.delete()
+            repository.close(); db.close(); file.delete(); directory.deleteRecursively()
+        }
+    }
+
+    @Test fun replayRolloverIsTheEndOfTheLocalFinalDayIncludingLeapDay() {
+        val zone = java.time.ZoneId.of("Asia/Kolkata")
+        val leapDay = java.time.ZonedDateTime.of(2028, 2, 29, 23, 59, 59, 0, zone)
+        assertEquals(java.time.ZonedDateTime.of(2028, 3, 1, 0, 0, 0, 0, zone), nextReplayRollover(leapDay))
+        val december = java.time.ZonedDateTime.of(2026, 12, 6, 9, 30, 0, 0, zone)
+        assertEquals(java.time.ZonedDateTime.of(2027, 1, 1, 0, 0, 0, 0, zone), nextReplayRollover(december))
+    }
+
+    @Test fun openingReplayTwiceKeepsOneMonthEndJobAndAnEarlyWorkerCannotFinalizeIt() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        WorkManagerTestInitHelper.initializeTestWorkManager(context,
+            Configuration.Builder().setExecutor(SynchronousExecutor()).build())
+        val manager = WorkManager.getInstance(context)
+        val december = java.time.ZonedDateTime.parse("2026-12-06T09:30:00+05:30[Asia/Kolkata]")
+        val name = "wavtape-pulse-replay-2026-12"
+        try {
+            schedulePulseReplay(context, december)
+            val first = manager.getWorkInfosForUniqueWork(name).get().single()
+            schedulePulseReplay(context, december.plusDays(1))
+            val reopened = manager.getWorkInfosForUniqueWork(name).get().single()
+            assertEquals(first.id, reopened.id)
+            assertEquals(WorkInfo.State.ENQUEUED, reopened.state)
+            val worker = TestListenableWorkerBuilder.from(context, PulseReplayWorker::class.java)
+                .setInputData(workDataOf("month" to YearMonth.now().plusMonths(1).toString()))
+                .build() as PulseReplayWorker
+            assertEquals(ListenableWorker.Result.retry(), worker.doWork())
+            assertFalse(pulseReplayArchiveDirectory(context).exists())
+        } finally {
+            manager.cancelAllWork().await()
         }
     }
 
@@ -161,7 +221,7 @@ class AiPulseTest {
         val songRows = listOf(row(other, 8, 720_000), row(song, 3, 220_000), row(opener, 2, 280_000))
         val artistRows = listOf(artist(song).copy(listenedMs = 900_000), artist(other).copy(listenedMs = 720_000))
         val raw = PulseReplayRaw(songRows, artistRows, emptyList(), emptyList(), emptyMap())
-        val snapshot = PulseReplayStore.buildSnapshot(raw, today)
+        val snapshot = PulseReplayStore.buildSnapshot(raw, YearMonth.from(today))
 
         assertEquals(song.artist, snapshot.topArtists.first().name)
         assertEquals(song.id, snapshot.topArtists.first().artworkTrackId)

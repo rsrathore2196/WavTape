@@ -73,12 +73,12 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.example.R
 import com.example.assistant.PulseReplaySnapshot
 import com.example.assistant.PulseReplayStore
+import com.example.assistant.schedulePulseReplay
 import com.example.data.local.LocalMusicCatalog
 import com.example.data.model.MusicTrack
 import com.example.data.model.isLocalRecording
 import com.example.data.remote.YouTubeAudioStreamService
 import com.example.data.remote.YouTubeMusicApiService
-import com.example.data.repository.ListeningStatsRepository
 import com.example.playback.AudioQuality
 import com.example.service.YouTubeMediaDataSource
 import com.example.ui.theme.LocalAppColors
@@ -123,7 +123,6 @@ internal fun PulseReplayDialog(
     val context = LocalContext.current
     val app = context.applicationContext
     val colors = LocalAppColors.current
-    val repository = remember(app) { ListeningStatsRepository.get(app) }
     val scope = rememberCoroutineScope()
 
     var snapshot by remember { mutableStateOf<PulseReplaySnapshot?>(null) }
@@ -134,12 +133,21 @@ internal fun PulseReplayDialog(
     var isMuted by remember { mutableStateOf(false) }
     var isSharing by remember { mutableStateOf(false) }
 
-    // Load the current calendar month’s listening history.
-    LaunchedEffect(repository) {
+    LaunchedEffect(app) {
+        try {
+            schedulePulseReplay(app)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            android.util.Log.w("PulseReplay", "Could not schedule monthly Replay", error)
+        }
+    }
+
+    LaunchedEffect(app) {
         loading = true
         val startMs = System.currentTimeMillis()
         val loaded = try {
-            PulseReplayStore.load(repository)
+            PulseReplayStore.load(app)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -558,7 +566,7 @@ private fun PulseReplayEmptyState(loadFailed: Boolean, landscape: Boolean) {
         }
         Spacer(Modifier.height(20.dp))
         Text(
-            text = if (loadFailed) "Couldn’t load Pulse Replay" else "No listening this month yet",
+            text = if (loadFailed) "Couldn’t load Pulse Replay" else "No listening last month",
             color = Color.White,
             fontSize = 24.sp,
             fontWeight = FontWeight.ExtraBold,
@@ -566,7 +574,7 @@ private fun PulseReplayEmptyState(loadFailed: Boolean, landscape: Boolean) {
         )
         Spacer(Modifier.height(10.dp))
         Text(
-            text = if (loadFailed) "Close Replay and try again." else "Play a few songs to build your Replay.",
+            text = if (loadFailed) "Close Replay and try again." else "Your next Replay will be ready at month-end.",
             color = Color.White.copy(alpha = 0.80f),
             fontSize = 15.sp,
             lineHeight = 22.sp,
