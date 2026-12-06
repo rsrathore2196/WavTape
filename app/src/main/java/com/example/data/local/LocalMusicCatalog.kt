@@ -384,22 +384,28 @@ internal class LocalMusicCatalog internal constructor(private val context: Conte
 
     suspend fun tracks(query: String, grouping: String, group: String, sort: String, limit: Int, offset: Int,
         filter: LocalAudioFilter = LocalAudioFilter()) = withContext(AppDispatchers.Io) {
-        dao.page(readableScopes(), search(query), grouping, group, sort, filter.musicOnly, filter.minDurationMs,
-            filter.folder, filter.excludedFolders, limit.coerceIn(1, 256), offset).map { row ->
+        val tokens = localSearchTokens(query)
+        dao.page(readableScopes(), tokens.getOrElse(0) { "" }, grouping, group, sort, filter.musicOnly, filter.minDurationMs,
+            filter.folder, filter.excludedFolders, limit.coerceIn(1, 256), offset,
+            tokens.getOrElse(1) { "" }, tokens.getOrElse(2) { "" }, tokens.getOrElse(3) { "" }).map { row ->
             if (LocalAudioMetadata.missingArtwork(row.artwork)) row.copy(artwork = "") else row
         }
     }
 
     suspend fun count(query: String, grouping: String, group: String, filter: LocalAudioFilter) =
         withContext(AppDispatchers.Io) {
-            dao.count(readableScopes(), search(query), grouping, group, filter.musicOnly, filter.minDurationMs,
-                filter.folder, filter.excludedFolders)
+            val tokens = localSearchTokens(query)
+            dao.count(readableScopes(), tokens.getOrElse(0) { "" }, grouping, group, filter.musicOnly, filter.minDurationMs,
+                filter.folder, filter.excludedFolders,
+                tokens.getOrElse(1) { "" }, tokens.getOrElse(2) { "" }, tokens.getOrElse(3) { "" })
         }
 
     suspend fun groups(query: String, grouping: String, limit: Int, offset: Int,
         filter: LocalAudioFilter = LocalAudioFilter()) = withContext(AppDispatchers.Io) {
-        dao.groups(readableScopes(), search(query), grouping, filter.musicOnly, filter.minDurationMs,
-            filter.folder, filter.excludedFolders, limit.coerceIn(1, 256), offset).map { group ->
+        val tokens = localSearchTokens(query)
+        dao.groups(readableScopes(), tokens.getOrElse(0) { "" }, grouping, filter.musicOnly, filter.minDurationMs,
+            filter.folder, filter.excludedFolders, limit.coerceIn(1, 256), offset,
+            tokens.getOrElse(1) { "" }, tokens.getOrElse(2) { "" }, tokens.getOrElse(3) { "" }).map { group ->
             if (LocalAudioMetadata.missingArtwork(group.artwork)) group.copy(artwork = "") else group
         }
     }
@@ -407,21 +413,21 @@ internal class LocalMusicCatalog internal constructor(private val context: Conte
     suspend fun collection(query: String, grouping: String, group: String, sort: String, filter: LocalAudioFilter,
         shuffle: Boolean = false) = withContext(AppDispatchers.Io) {
         val scopes = readableScopes()
+        val tokens = localSearchTokens(query)
         // Keep a coherent database snapshot while loading only a bounded projection per batch.
         database.withTransaction {
             val queue = ArrayList<MusicTrack>()
             do {
                 currentCoroutineContext().ensureActive()
-                val rows = dao.queue(scopes, search(query), grouping, group, sort, filter.musicOnly,
-                    filter.minDurationMs, filter.folder, filter.excludedFolders, PAGE * 2, queue.size)
+                val rows = dao.queue(scopes, tokens.getOrElse(0) { "" }, grouping, group, sort, filter.musicOnly,
+                    filter.minDurationMs, filter.folder, filter.excludedFolders, PAGE * 2, queue.size,
+                    tokens.getOrElse(1) { "" }, tokens.getOrElse(2) { "" }, tokens.getOrElse(3) { "" })
                 for (row in rows) queue.add(row.track())
             } while (rows.size == PAGE * 2)
             if (shuffle) queue.shuffle()
             queue
         }
     }
-
-    private fun search(query: String) = localSearchText(query.take(200).trim())
 
     internal suspend fun refresh(full: Boolean = true, reconcile: Boolean = true, changedRows: List<Uri> = emptyList(),
         resetAccess: Boolean = false, retryIncomplete: Boolean = false) =

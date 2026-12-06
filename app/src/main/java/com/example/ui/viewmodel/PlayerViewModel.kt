@@ -109,6 +109,7 @@ data class SearchUiState(
     val selectedSource: String = "All", // "All", "HD Stream", "Extended Stream"
     val result: SearchResultCategory = SearchResultCategory(),
     val recentSearches: List<String> = emptyList(),
+    val recentSearchEntries: List<com.example.search.RecentSearchEntry> = emptyList(),
     val displayDirectTracks: List<MusicTrack>? = null,
     val matchingPlaylistGenres: List<String>? = null,
     internal val requestId: Long = 0L,
@@ -242,9 +243,23 @@ class PlayerViewModel(
     private val _catalogTracks = MutableStateFlow<List<MusicTrack>>(emptyList())
     val catalogTracks: StateFlow<List<MusicTrack>> = _catalogTracks.asStateFlow()
 
-    val catalogBrowser = CatalogBrowserState(repository.catalogBrowser, viewModelScope,
+    val catalogBrowser = CatalogBrowserState(
+        repository = repository.catalogBrowser,
+        scope = viewModelScope,
         initialQuality = playbackManager.uiState.value.selectedQuality,
-        addonSearch = { query, policy -> com.example.data.remote.StreamingAddons.search(application, query, policy) })
+        addonSearch = { query, policy -> com.example.data.remote.StreamingAddons.search(application, query, policy) },
+        personalizationProvider = {
+            com.example.search.SearchPersonalizationProfile.fromTracks(
+                favoriteTracks = repository.retainedFavoriteTracks,
+                recentTracks = repository.retainedRecentlyPlayed
+            )
+        },
+        regionProvider = { userProfile.value.countryCode.ifBlank { "US" } },
+        languageProvider = { com.example.data.local.AppLanguage.catalogTag },
+        recentEntriesProvider = { _searchState.value.recentSearchEntries },
+        appContext = application,
+        isPlaybackBuffering = { playbackManager.uiState.value.isLoading }
+    )
 
     private val _searchState = MutableStateFlow(SearchUiState())
     fun hasActiveSearch(): Boolean = _searchState.value.let {
@@ -460,9 +475,10 @@ class PlayerViewModel(
     private suspend fun restoreRecentSearches() = recentSearchMutex.withLock {
         val revision = recentSearchRevision.get()
         if (restoredRecentSearchRevision == revision) return@withLock
+        val entries = com.example.data.local.RecentSearchPreferences.getRecentSearchEntries(application)
         val recent = com.example.data.local.RecentSearchPreferences.getRecentSearches(application)
         if (recentSearchRevision.get() == revision) {
-            _searchState.update { it.copy(recentSearches = recent) }
+            _searchState.update { it.copy(recentSearches = recent, recentSearchEntries = entries) }
             restoredRecentSearchRevision = revision
         }
     }
@@ -1272,6 +1288,22 @@ class PlayerViewModel(
         if (newQuery.isBlank()) selectGenre(_searchState.value.selectedGenre)
     }
 
+    /** Immediate full search with zero additional debounce (button, IME submit, suggestion/recent click, voice search). */
+    fun onSubmitSearch(query: String, recordRawQuery: Boolean = true) {
+        val trimmed = query.trim()
+        val generation = legacySearchGeneration.incrementAndGet()
+        searchJob?.cancel()
+        if (trimmed.isNotBlank()) setExploreVisible(false)
+        _searchState.update { it.copy(query = trimmed, isSearching = false, requestId = generation) }
+        if (trimmed.isBlank()) {
+            catalogBrowser.queryChanged("")
+            selectGenre(_searchState.value.selectedGenre)
+            return
+        }
+        if (recordRawQuery) rememberSearch(trimmed)
+        catalogBrowser.submitSearch(trimmed)
+    }
+
     /** Hidden tabs reuse initial preparation; subsequent requests belong to visible Explore. */
     fun setExploreVisible(visible: Boolean) {
         exploreVisible = visible
@@ -1534,32 +1566,61 @@ class PlayerViewModel(
 
     // Serial IO operations preserve history order and survive Search tab disposal.
     fun rememberSearch(query: String) {
+        val trimmed = query.trim()
+        if (trimmed.isBlank()) return
         recentSearchRevision.incrementAndGet()
         viewModelScope.launch(recentSearchDispatcher) {
-          recentSearchMutex.withLock {
-            val recent = com.example.data.local.RecentSearchPreferences.addRecentSearch(application, query)
-            _searchState.update { it.copy(recentSearches = recent) }
-          }
+            recentSearchMutex.withLock {
+                val entries = com.example.data.local.RecentSearchPreferences.addRecentEntry(
+                    application,
+                    com.example.search.RecentSearchEntry.rawQuery(trimmed)
+                )
+                val recent = com.example.data.local.RecentSearchPreferences.getRecentSearches(application)
+                _searchState.update { it.copy(recentSearches = recent, recentSearchEntries = entries) }
+            }
+        }
+    }
+
+    fun rememberRecentEntry(entry: com.example.search.RecentSearchEntry) {
+        recentSearchRevision.incrementAndGet()
+        viewModelScope.launch(recentSearchDispatcher) {
+            recentSearchMutex.withLock {
+                val entries = com.example.data.local.RecentSearchPreferences.addRecentEntry(application, entry)
+                val recent = com.example.data.local.RecentSearchPreferences.getRecentSearches(application)
+                _searchState.update { it.copy(recentSearches = recent, recentSearchEntries = entries) }
+            }
         }
     }
 
     fun removeRecentSearch(query: String) {
         recentSearchRevision.incrementAndGet()
         viewModelScope.launch(recentSearchDispatcher) {
-          recentSearchMutex.withLock {
-            val recent = com.example.data.local.RecentSearchPreferences.removeRecentSearch(application, query)
-            _searchState.update { it.copy(recentSearches = recent) }
-          }
+            recentSearchMutex.withLock {
+                val recent = com.example.data.local.RecentSearchPreferences.removeRecentSearch(application, query)
+                val entries = com.example.data.local.RecentSearchPreferences.getRecentSearchEntries(application)
+                _searchState.update { it.copy(recentSearches = recent, recentSearchEntries = entries) }
+            }
+        }
+    }
+
+    fun removeRecentEntry(entry: com.example.search.RecentSearchEntry) {
+        recentSearchRevision.incrementAndGet()
+        viewModelScope.launch(recentSearchDispatcher) {
+            recentSearchMutex.withLock {
+                val entries = com.example.data.local.RecentSearchPreferences.removeRecentEntry(application, entry)
+                val recent = com.example.data.local.RecentSearchPreferences.getRecentSearches(application)
+                _searchState.update { it.copy(recentSearches = recent, recentSearchEntries = entries) }
+            }
         }
     }
 
     fun clearRecentSearches() {
         recentSearchRevision.incrementAndGet()
         viewModelScope.launch(recentSearchDispatcher) {
-          recentSearchMutex.withLock {
-            com.example.data.local.RecentSearchPreferences.clearRecentSearches(application)
-            _searchState.update { it.copy(recentSearches = emptyList()) }
-          }
+            recentSearchMutex.withLock {
+                com.example.data.local.RecentSearchPreferences.clearRecentSearches(application)
+                _searchState.update { it.copy(recentSearches = emptyList(), recentSearchEntries = emptyList()) }
+            }
         }
     }
 

@@ -63,6 +63,13 @@
     <string name="filter_tracks">Tracks</string>
     <string name="filter_artists">Artists</string>
     <string name="filter_albums">Albums</string>
+    <string name="filter_playlists" tools:ignore="MissingTranslation">Playlists</string>
+    <string name="filter_versions" tools:ignore="MissingTranslation">Versions</string>
+    <string name="search_view_all" tools:ignore="MissingTranslation">View all</string>
+    <string name="search_suggestions" tools:ignore="MissingTranslation">Suggestions</string>
+    <string name="search_live_matches" tools:ignore="MissingTranslation">Instant matches</string>
+    <string name="search_cached_matches" tools:ignore="MissingTranslation">Cached matches</string>
+    <string name="search_retry_more" tools:ignore="MissingTranslation">Retry loading more</string>
     <string name="settings_accounts">Accounts &amp; Connections</string>
     <string name="settings_appearance">Appearance</string>
     <string name="settings_playback">Music &amp; Playback</string>

@@ -95,6 +95,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import com.example.search.RecentSearchEntry
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -143,66 +147,6 @@ import com.example.ui.theme.XtremePurple
 import com.example.ui.theme.XtremeRose
 import com.example.ui.viewmodel.SearchUiState
 
-/** History belongs to the focused field rather than the Explore content below it. */
-@Composable
-private fun RecentSearchList(
-    queries: List<String>, onSearch: (String) -> Unit,
-    onRemove: (String) -> Unit, onClear: () -> Unit,
-    listState: LazyListState = rememberLazyListState()
-) {
-    val colors = LocalAppColors.current
-    val maxHeight = minOf(300.dp, LocalConfiguration.current.screenHeightDp.dp * 0.4f)
-    // Keep vertical boundary drags/flings inside the history list so swiping down
-    // does not bubble to the parent Search LazyColumn and dismiss the keyboard.
-    val keepScrollInsideHistory = remember {
-        object : NestedScrollConnection {
-            override fun onPostScroll(
-                consumed: Offset,
-                available: Offset,
-                source: NestedScrollSource
-            ): Offset = Offset(0f, available.y)
-
-            override suspend fun onPostFling(
-                consumed: Velocity,
-                available: Velocity
-            ): Velocity = Velocity(0f, available.y)
-        }
-    }
-    LazyColumn(
-        state = listState,
-        modifier = Modifier.fillMaxWidth().padding(top = 4.dp).heightIn(max = maxHeight)
-            .clip(RoundedCornerShape(12.dp)).background(colors.inputBackground)
-            .nestedScroll(keepScrollInsideHistory)
-            .testTag("recent_searches_list")
-    ) {
-        item(key = "history_heading") {
-            Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 10.dp, top = 4.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.search_recent), Modifier.weight(1f), color = colors.textMuted,
-                    fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                Text(stringResource(R.string.clear_all), color = colors.textMuted, fontSize = 11.5.sp,
-                    modifier = Modifier.clickable(onClick = onClear).padding(8.dp)
-                        .testTag("clear_recent_searches_button"))
-            }
-        }
-        items(queries, key = { "query:$it" }) { query ->
-            Row(Modifier.fillMaxWidth().heightIn(min = 44.dp)
-                .clickable { onSearch(query) }.padding(start = 14.dp, end = 6.dp)
-                .testTag("recent_search_item_$query"), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.History, contentDescription = null, tint = colors.textMuted,
-                    modifier = Modifier.size(18.dp))
-                Text(query, Modifier.weight(1f).padding(horizontal = 10.dp),
-                    color = colors.textPrimary, fontSize = 14.sp, maxLines = 1,
-                    overflow = TextOverflow.Ellipsis)
-                Box(Modifier.size(32.dp).clip(CircleShape).clickable { onRemove(query) }
-                    .testTag("remove_recent_search_$query"), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Default.Clear, "Remove $query", tint = colors.textMuted,
-                        modifier = Modifier.size(14.dp))
-                }
-            }
-        }
-    }
-}
 
 /** A separate genre destination; the parent Search list keeps its own scroll state. */
 @Composable
@@ -627,7 +571,11 @@ fun SearchScreen(
     onExploreVisibilityChanged: (Boolean) -> Unit = {},
     onSelectExploreCategory: ((ExploreCategory, Boolean) -> Unit)? = null,
     onShuffleGenre: (() -> Unit)? = null,
-    isShufflingGenre: Boolean = false
+    isShufflingGenre: Boolean = false,
+    onSubmitSearch: ((String) -> Unit)? = null,
+    onRememberRecentEntry: ((RecentSearchEntry) -> Unit)? = null,
+    onRemoveRecentEntry: ((RecentSearchEntry) -> Unit)? = null,
+    onRetryPagination: (() -> Unit)? = null
 ) {
     val currentPlayingId = currentPlayingTrackId ?: playerUiState?.currentTrack?.id
     val isCurrentlyPlaying = isPlaying || (playerUiState?.isPlaying == true)
@@ -784,16 +732,61 @@ fun SearchScreen(
         }
     }
 
-    val recentSearches = searchState.recentSearches.take(com.example.data.local.RecentSearchPreferences.MAX_RECENT_SEARCHES)
+    val recentEntries = remember(searchState.recentSearchEntries, searchState.recentSearches) {
+        if (searchState.recentSearchEntries.isNotEmpty()) {
+            searchState.recentSearchEntries.take(com.example.data.local.RecentSearchPreferences.MAX_RECENT_SEARCHES)
+        } else {
+            searchState.recentSearches
+                .take(com.example.data.local.RecentSearchPreferences.MAX_RECENT_SEARCHES)
+                .map { RecentSearchEntry.rawQuery(it) }
+        }
+    }
 
     val triggerSearch: (String) -> Unit = { queryText ->
         val clean = queryText.trim()
         keyboardController?.hide()
         focusManager.clearFocus()
         if (clean.isNotEmpty()) {
-            onRememberSearch(clean)
-            setExplicitQuery(clean)
+            queryFieldValue = TextFieldValue(text = clean, selection = TextRange(clean.length))
+            if (onSubmitSearch != null) {
+                if (pendingLocalQueries.size >= 32) pendingLocalQueries.removeFirst()
+                pendingLocalQueries.addLast(clean)
+                onSubmitSearch(clean)
+            } else {
+                onRememberSearch(clean)
+                setExplicitQuery(clean)
+            }
         }
+    }
+
+    val latestLoadMore by rememberUpdatedState(onLoadMore)
+    LaunchedEffect(
+        listState,
+        hasQuery,
+        catalogState.isTypingPreview,
+        catalogState.page.nextPage,
+        catalogState.loading,
+        catalogState.loadingMore,
+        catalogState.paginationError
+    ) {
+        if (!hasQuery ||
+            catalogState.isTypingPreview ||
+            catalogState.page.nextPage == null ||
+            catalogState.loading ||
+            catalogState.loadingMore ||
+            catalogState.paginationError != null
+        ) return@LaunchedEffect
+        snapshotFlow {
+            val info = listState.layoutInfo
+            val total = info.totalItemsCount
+            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+            total > 0 && lastVisible >= total - 5
+        }
+            .distinctUntilChanged()
+            .filter { it }
+            .collect {
+                latestLoadMore()
+            }
     }
 
     val context = LocalContext.current
@@ -890,9 +883,13 @@ fun SearchScreen(
                         val previousText = queryFieldValue.text
                         if (newValue.text.contains('\n')) {
                             val clean = newValue.text.replace("\n", "").trim()
-                            keyboardController?.hide()
-                            focusManager.clearFocus()
-                            setExplicitQuery(clean)
+                            if (clean.isNotEmpty()) {
+                                triggerSearch(clean)
+                            } else {
+                                keyboardController?.hide()
+                                focusManager.clearFocus()
+                                setExplicitQuery("")
+                            }
                         } else {
                             queryFieldValue = newValue
                             if (newValue.text != previousText) {
@@ -1053,11 +1050,30 @@ fun SearchScreen(
                         .testTag("search_query_input")
                 )
 
-                if (isScreenActive && searchFocused && !hasQuery && recentSearches.isNotEmpty()) {
-                    RecentSearchList(
-                        queries = recentSearches,
-                        onSearch = triggerSearch,
-                        onRemove = onRemoveRecentSearch,
+                if (isScreenActive && searchFocused && !hasQuery && recentEntries.isNotEmpty()) {
+                    RichRecentSearchList(
+                        entries = recentEntries,
+                        onSelectQuery = triggerSearch,
+                        onSelectTrack = { track, entry ->
+                            keyboardController?.hide()
+                            focusManager.clearFocus()
+                            onRememberRecentEntry?.invoke(entry)
+                            pendingLoadingTrackId = track.id
+                            onTrackClick(track, listOf(track))
+                        },
+                        onSelectDestination = { destination, entry ->
+                            keyboardController?.hide()
+                            focusManager.clearFocus()
+                            onRememberRecentEntry?.invoke(entry)
+                            onOpenCatalog(destination)
+                        },
+                        onRemove = { entry ->
+                            if (onRemoveRecentEntry != null) {
+                                onRemoveRecentEntry(entry)
+                            } else {
+                                onRemoveRecentSearch(entry.query.ifBlank { entry.title })
+                            }
+                        },
                         onClear = onClearRecentSearches,
                         listState = recentSearchesListState
                     )
@@ -1065,28 +1081,12 @@ fun SearchScreen(
 
                 Spacer(modifier = Modifier.height(10.dp))
 
-                // Pill-shaped category filter buttons attached under the search bar
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("search_type_filters"),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    val filterCategories = listOf("All", "Tracks", "Artists", "Albums")
-                    filterCategories.forEach { filterName ->
-                        SearchCategoryPill(
-                            text = when (filterName) {
-                                "Tracks" -> stringResource(R.string.filter_tracks)
-                                "Artists" -> stringResource(R.string.filter_artists)
-                                "Albums" -> stringResource(R.string.filter_albums)
-                                else -> stringResource(R.string.filter_all)
-                            },
-                            selected = catalogState.type == filterName,
-                            colors = appColors,
-                            modifier = Modifier.weight(1f).testTag("filter_pill_${filterName.lowercase()}")
-                        ) { onSelectType(filterName) }
-                    }
-                }
+                // Horizontally scrollable compact Liquid Glass category filter pills
+                SearchCategoryFilterBar(
+                    selectedType = catalogState.type,
+                    colors = appColors,
+                    onSelectType = onSelectType
+                )
             }
         }
 
@@ -1185,17 +1185,58 @@ fun SearchScreen(
         // IF QUERY ACTIVE OR FILTER SELECTED -> SHOW CATEGORIZED RESULTS
         if (hasQuery || searchState.selectedGenre != "All") {
             if (hasQuery) {
-                catalogSearchResults(catalogState, currentPlayingId, isCurrentlyPlaying, isCurrentlyLoading,
-                    onPlay = { song, queue ->
-                        keyboardController?.hide()
-                        focusManager.clearFocus()
-                        pendingLoadingTrackId = song.id
-                        onTrackClick(song, queue)
-                    }, onFavorite = onToggleFavorite, onOpen = { destination ->
-                        keyboardController?.hide()
-                        focusManager.clearFocus()
-                        onOpenCatalog(destination)
-                    }, onMore = onLoadMore, onRetry = onRetrySearch, onArchiveMore = onArchiveMore)
+                if (catalogState.isTypingPreview) {
+                    smartTypingPreviewItems(
+                        state = catalogState,
+                        onSubmitSuggestion = triggerSearch,
+                        onFillSuggestion = { text ->
+                            setExplicitQuery(text)
+                        },
+                        onSelectLiveTrack = { song, queue ->
+                            keyboardController?.hide()
+                            focusManager.clearFocus()
+                            onRememberRecentEntry?.invoke(RecentSearchEntry.fromTrack(song))
+                            pendingLoadingTrackId = song.id
+                            onTrackClick(song, queue)
+                        },
+                        onSelectLiveDestination = { destination ->
+                            keyboardController?.hide()
+                            focusManager.clearFocus()
+                            RecentSearchEntry.fromDestination(destination)?.let { entry ->
+                                onRememberRecentEntry?.invoke(entry)
+                            }
+                            onOpenCatalog(destination)
+                        }
+                    )
+                } else {
+                    catalogSearchResults(
+                        state = catalogState,
+                        playingId = currentPlayingId,
+                        isPlaying = isCurrentlyPlaying,
+                        isLoading = isCurrentlyLoading,
+                        onPlay = { song, queue ->
+                            keyboardController?.hide()
+                            focusManager.clearFocus()
+                            onRememberRecentEntry?.invoke(RecentSearchEntry.fromTrack(song))
+                            pendingLoadingTrackId = song.id
+                            onTrackClick(song, queue)
+                        },
+                        onFavorite = onToggleFavorite,
+                        onOpen = { destination ->
+                            keyboardController?.hide()
+                            focusManager.clearFocus()
+                            RecentSearchEntry.fromDestination(destination)?.let { entry ->
+                                onRememberRecentEntry?.invoke(entry)
+                            }
+                            onOpenCatalog(destination)
+                        },
+                        onMore = onLoadMore,
+                        onRetry = onRetrySearch,
+                        onArchiveMore = onArchiveMore,
+                        onSelectCategory = onSelectType,
+                        onRetryMore = onRetryPagination ?: onLoadMore
+                    )
+                }
             } else {
             val results = searchState.result
             val showTracks = selectedTypeFilter == null || selectedTypeFilter == "Tracks"

@@ -49,7 +49,10 @@ data class TrackSearchContinuation(
     val query: String, val standardPage: Int? = null,
     val pendingTracks: List<MusicTrack> = emptyList(),
     val youtubeContinuation: String? = null, val youtubeHasMore: Boolean = true,
-    val youtubeVideoContinuation: String? = null, val youtubeVideoHasMore: Boolean = true, val localOffset: Int? = 0
+    val youtubeVideoContinuation: String? = null, val youtubeVideoHasMore: Boolean = true,
+    val localOffset: Int? = null,
+    val seenYoutubeTokens: Set<String> = emptySet(),
+    val seenYoutubeVideoTokens: Set<String> = emptySet()
 )
 /** Opaque YouTube Music cursor, kept independent of JioSaavn's numeric pages. */
 @androidx.compose.runtime.Immutable
@@ -63,7 +66,10 @@ data class CatalogPage(
     val resolvedArtist: CatalogArtist? = null,
     val browseContinuation: CatalogBrowseContinuation? = null,
     val artistProfile: CatalogArtistProfile? = null,
-    val exploreShelfLinks: List<ExploreShelfLink> = emptyList()
+    val exploreShelfLinks: List<ExploreShelfLink> = emptyList(),
+    val nativeTopTrack: MusicTrack? = null,
+    val nativeTopDestination: CatalogDestination? = null,
+    val catalogueSongIds: Set<String> = emptySet()
 )
 sealed interface CatalogDestination {
     val key: String

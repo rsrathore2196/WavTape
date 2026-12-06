@@ -414,12 +414,22 @@ internal fun MainNavigationScaffold(
                                     onSelectType = viewModel.catalogBrowser::selectType,
                                     onLoadMore = viewModel.catalogBrowser::loadMoreSearch,
                                     onArchiveMore = viewModel.catalogBrowser::loadMoreArchiveSearch,
-                                    onRetrySearch = { if (catalogSearch.page.nextPage != null && catalogSearch.error != null) viewModel.catalogBrowser.loadMoreSearch() else viewModel.catalogBrowser.retrySearch() },
+                                    onRetrySearch = {
+                                        when {
+                                            catalogSearch.paginationError != null -> viewModel.catalogBrowser.retryPagination()
+                                            catalogSearch.page.nextPage != null && catalogSearch.error != null -> viewModel.catalogBrowser.loadMoreSearch()
+                                            else -> viewModel.catalogBrowser.retrySearch()
+                                        }
+                                    },
+                                    onRetryPagination = viewModel.catalogBrowser::retryPagination,
                                     onOpenCatalog = viewModel.catalogBrowser::open,
                                     onOpenAlbumByName = viewModel::openAlbumByName,
                                     onRememberSearch = viewModel::rememberSearch,
+                                    onRememberRecentEntry = viewModel::rememberRecentEntry,
                                     onRemoveRecentSearch = viewModel::removeRecentSearch,
+                                    onRemoveRecentEntry = viewModel::removeRecentEntry,
                                     onClearRecentSearches = viewModel::clearRecentSearches,
+                                    onSubmitSearch = viewModel::onSubmitSearch,
                                     currentPlayingTrackId = currentPlayingTrackId,
                                     isPlaying = navigationPlayer.value.isPlaying,
                                     isLoading = navigationPlayer.value.isLoading,

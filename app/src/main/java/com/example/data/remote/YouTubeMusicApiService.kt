@@ -97,21 +97,50 @@ object YouTubeMusicApiService {
     /** Videos includes user-uploaded mixes and edits absent from the licensed Songs catalog. */
     suspend fun searchMusicPage(query: String, continuation: String? = null, filter: SearchFilter = SearchFilter.SONGS,
         useInnerTubeX: Boolean = true, forceRefresh: Boolean = false, countryCode: String? = null, languageCode: String? = null,
-        transportTimeoutMs: Long? = null): SongSearchPage = withContext(Dispatchers.IO) {
+        transportTimeoutMs: Long? = null, useAccountSession: Boolean = false): SongSearchPage = withContext(Dispatchers.IO) {
         if (query.isBlank()) return@withContext SongSearchPage(emptyList(), null)
         val validLang = languageCode?.let { LanguageCodeMapper.toBcp47(it) } ?: com.example.data.local.AppLanguage.catalogTag
-        val key = "${filter.name}|${query.trim().lowercase(java.util.Locale.ROOT)}|${continuation.orEmpty()}|$useInnerTubeX|${countryCode.orEmpty()}|$validLang"
+        val region = countryCode?.takeIf { it.matches(Regex("[A-Za-z]{2}")) }?.uppercase(java.util.Locale.ROOT)
+        val account = if (useAccountSession) YouTubeAudioStreamService.discoveryAccountSession() else null
+        val accountId = YouTubeAudioStreamService.accountIdentity(account)
+        val key = "${filter.name}|${query.trim().lowercase(java.util.Locale.ROOT)}|${continuation.orEmpty()}|$useInnerTubeX|${region.orEmpty()}|$validLang|$accountId"
         artistSearchLocks[(key.hashCode() and Int.MAX_VALUE) % artistSearchLocks.size].withLock {
             if (forceRefresh) artistSearchCache.remove(key)
             artistSearchCache.get(key)?.takeIf { System.currentTimeMillis() - it.first < 300_000L }
                 ?.let { return@withLock it.second }
+            if (account != null) {
+                val personalized = try {
+                    val body = com.example.recommendation.DiscoveryRequestCoordinator.network(
+                        essential = com.example.recommendation.DiscoveryRequestCoordinator.requestUrgency() == null, timeoutMillis = null) {
+                        timedSearchTransport(transportTimeoutMs) {
+                            YouTubeAudioStreamService.connectedDiscoveryResponse(
+                                account = account,
+                                operation = "search",
+                                value = query.trim(),
+                                continuation = continuation,
+                                countryCode = region ?: "US",
+                                languageCode = validLang,
+                                params = filter.params
+                            )
+                        }
+                    }
+                    withContext(AppDispatchers.CpuBounded) { parseSongSearchPage(body) }
+                } catch (e: CancellationException) { throw e }
+                catch (_: Exception) { null }
+                if (personalized != null) {
+                    val result = personalized.copy(continuation = personalized.continuation?.takeUnless { it == continuation })
+                    artistSearchCache.put(key, System.currentTimeMillis() to result)
+                    return@withLock result
+                }
+                // Expired or unavailable account auth gracefully falls back to anonymous search below.
+            }
             if (useInnerTubeX) {
                 val page = try {
                     val body = com.example.recommendation.DiscoveryRequestCoordinator.network(
                         essential = com.example.recommendation.DiscoveryRequestCoordinator.requestUrgency() == null, timeoutMillis = null) {
                         timedSearchTransport(transportTimeoutMs) {
                             YouTubeAudioStreamService.searchMusicResponse(query.trim(), continuation, filter.params,
-                                countryCode = countryCode, languageCode = validLang)
+                                countryCode = region, languageCode = validLang)
                         }
                     }
                     withContext(AppDispatchers.CpuBounded) { parseSongSearchPage(body) }
@@ -705,7 +734,7 @@ object YouTubeMusicApiService {
         return tracks
     }
 
-    private fun parseListItemRenderer(r: JSONObject): MusicTrack? {
+    internal fun parseListItemRenderer(r: JSONObject): MusicTrack? {
         try {
             val flexCols = r.optJSONArray("flexColumns") ?: return null
             if (flexCols.length() == 0) return null

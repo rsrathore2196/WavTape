@@ -66,13 +66,15 @@ class SearchGenreNavigationTest {
         for (theme in listOf(DarkAppColors, LightAppColors)) {
             compose.runOnIdle { colors = theme.copy(dynamicGlassEnabled = false) }
             val field = compose.onNodeWithTag("search_query_input").fetchSemanticsNode().boundsInRoot
-            val filters = listOf("all", "tracks", "artists", "albums").map { tag ->
+            val filterBar = compose.onNodeWithTag("search_type_filters").assertIsDisplayed()
+            val filterBarBounds = filterBar.fetchSemanticsNode().boundsInRoot
+            assertEquals(field.left, filterBarBounds.left, 1f)
+            assertEquals(field.right, filterBarBounds.right, 1f)
+            assertTrue(filterBarBounds.top >= field.bottom)
+            val initialVisiblePills = listOf("all", "tracks", "artists").map { tag ->
                 compose.onNodeWithTag("filter_pill_$tag").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
             }
-            assertEquals(field.left, filters.first().left, 1f)
-            assertEquals(field.right, filters.last().right, 1f)
-            assertTrue(filters.all { kotlin.math.abs(it.width - filters.first().width) <= 1f && it.top >= field.bottom })
-            filters.zipWithNext().forEach { (left, right) -> assertTrue(left.right < right.left) }
+            initialVisiblePills.zipWithNext().forEach { (left, right) -> assertTrue(left.right < right.left) }
             val action = compose.onNodeWithTag("finish_search_button").assertIsDisplayed()
                 .assertWidthIsAtLeast(54.dp).assertHeightIsAtLeast(40.dp)
             val bounds = action.fetchSemanticsNode().boundsInRoot
@@ -86,7 +88,8 @@ class SearchGenreNavigationTest {
             compose.onNodeWithContentDescription("Search").assertIsDisplayed()
             action.performClick()
             compose.runOnIdle { assertEquals("track title", searched); assertEquals("track title", remembered) }
-            listOf("Tracks", "Artists", "Albums", "All").forEach { type ->
+            listOf("Tracks", "Artists", "Albums", "Playlists", "Versions", "All").forEach { type ->
+                filterBar.performScrollToNode(hasTestTag("filter_pill_${type.lowercase()}"))
                 compose.onNodeWithTag("filter_pill_${type.lowercase()}").performClick()
                 compose.runOnIdle { assertEquals(type, catalog.type) }
             }

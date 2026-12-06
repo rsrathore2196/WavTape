@@ -476,35 +476,296 @@ internal object YouTubeExploreParser {
         !isUnknownArtist(name) && (pageType(target) == "MUSIC_PAGE_TYPE_ARTIST" ||
             pageType(target).isEmpty() && id.startsWith("UC")) && id.isNotBlank()
 
-    /** Search shelves and links on matching songs both carry real browse destinations. */
-    internal fun searchEntities(root: JSONObject, checkpoint: () -> Unit = {}): CatalogPage {
+    internal data class UnfilteredSearchResult(
+        val topResultTrack: MusicTrack? = null,
+        val topResultDestination: CatalogDestination? = null,
+        val tracks: List<MusicTrack> = emptyList(),
+        val albums: List<CatalogAlbum> = emptyList(),
+        val artists: List<CatalogArtist> = emptyList(),
+        val playlists: List<CatalogPlaylist> = emptyList(),
+        val catalogueSongIds: Set<String> = emptySet()
+    ) {
+        fun toCatalogPage(): CatalogPage = CatalogPage(
+            tracks = tracks,
+            albums = albums,
+            artists = artists,
+            playlists = playlists
+        )
+    }
+
+    /**
+     * Parses YouTube Music's native unfiltered search response ("searchAll") in a single pass,
+     * extracting top results, tracks, artists, albums, playlists, and valid linked entities.
+     */
+    internal fun parseUnfilteredSearch(
+        root: JSONObject,
+        country: String = "US",
+        language: String = "en",
+        checkpoint: () -> Unit = {}
+    ): UnfilteredSearchResult {
         validate(root)
+        var topTrack: MusicTrack? = null
+        var topDestination: CatalogDestination? = null
+        val tracks = linkedMapOf<String, MusicTrack>()
+        val catalogueSongIds = linkedSetOf<String>()
         val albums = linkedMapOf<String, CatalogAlbum>()
         val linkedAlbums = linkedMapOf<String, CatalogAlbum>()
         val primaryArtists = linkedMapOf<String, CatalogArtist>()
         val linkedArtists = linkedMapOf<String, CatalogArtist>()
+        val playlists = linkedMapOf<String, CatalogPlaylist>()
+
+        fun parseCardTopTrack(card: JSONObject): MusicTrack? {
+            val onTap = card.optJSONObject("onTap")
+            val titleRuns = runs(card.optJSONObject("title"))
+            val buttonCommands = buildList {
+                val buttons = card.optJSONArray("buttons")
+                for (i in 0 until (buttons?.length() ?: 0)) {
+                    val btn = buttons?.optJSONObject(i)?.optJSONObject("buttonRenderer") ?: continue
+                    btn.optJSONObject("command")?.let(::add)
+                    btn.optJSONObject("navigationEndpoint")?.let(::add)
+                }
+            }
+            val commands = listOfNotNull(onTap) + titleRuns.mapNotNull { it.optJSONObject("navigationEndpoint") } + buttonCommands
+            val videoId = commands.firstNotNullOfOrNull { cmd ->
+                val watch = cmd.optJSONObject("watchEndpoint")
+                    ?: cmd.optJSONObject("innertubeCommand")?.optJSONObject("watchEndpoint")
+                watch?.let { nullable(it, "videoId") }?.takeIf(YouTubeAudioStreamService::isVideoId)
+            } ?: return null
+            val name = text(card.optJSONObject("title"))
+            if (name.isBlank()) return null
+            val credits = artists(card, searchArtistsOnly = true)
+            val creditNames = credits.map { it.name }
+            val display = displayArtists(card, creditNames)
+            val subtitleText = text(card.optJSONObject("subtitle"))
+            val durationMs = Regex("""\b(\d{1,2}):(\d{2})(?::(\d{2}))?\b""").find(subtitleText)?.let { m ->
+                val parts = m.groupValues.drop(1).filter { it.isNotBlank() }.mapNotNull { it.toLongOrNull() }
+                when (parts.size) {
+                    2 -> (parts[0] * 60 + parts[1]) * 1000L
+                    3 -> (parts[0] * 3600 + parts[1] * 60 + parts[2]) * 1000L
+                    else -> 0L
+                }
+            } ?: 0L
+            val albumName = trackAlbum(card, country, language)?.title.orEmpty().ifBlank { "Single" }
+            val track = MusicTrack(
+                id = "yt_$videoId",
+                title = name,
+                artist = display.joinToString(", ").ifBlank { "Unknown" },
+                album = albumName,
+                durationMs = durationMs,
+                coverUrl = thumbnail(card),
+                audioUrl = "",
+                bitrateKbps = 0,
+                qualityBadge = "",
+                source = "YouTube Music",
+                primaryArtists = creditNames,
+                originalProviderTitle = name,
+                singers = singerCredits(display, creditNames)
+            )
+            if (subtitleText.contains("song", ignoreCase = true)) {
+                catalogueSongIds.add(track.id)
+            }
+            return track
+        }
+
         walk(root.opt("contents"), checkpoint) { node ->
             val card = node.optJSONObject("musicCardShelfRenderer")
-            val item = card ?: node.optJSONObject("musicResponsiveListItemRenderer")
-                ?: node.optJSONObject("musicTwoRowItemRenderer") ?: return@walk true
-            val destination = collection(item, "US", "en")
+            if (card != null) {
+                val cardTarget = browseEndpoint(card) ?: endpoint(card.optJSONObject("onTap"))
+                val cardId = cardTarget?.let { string(it, "browseId") }.orEmpty()
+                val cardTitle = text(card.optJSONObject("title"))
+                val cardCollection = collection(card, country, language)
+                when {
+                    cardCollection is CatalogDestination.Album -> {
+                        albums.putIfAbsent(cardCollection.album.id, cardCollection.album)
+                        if (topDestination == null && topTrack == null) topDestination = cardCollection
+                    }
+                    cardCollection is CatalogDestination.Playlist -> {
+                        playlists.putIfAbsent(cardCollection.playlist.id, cardCollection.playlist)
+                        if (topDestination == null && topTrack == null) topDestination = cardCollection
+                    }
+                    cardTarget != null && isSearchArtist(cardTarget, cardId, cardTitle) -> {
+                        val artist = CatalogArtist(cardId, cardTitle, image = thumbnail(card))
+                        primaryArtists.putIfAbsent(cardId, artist)
+                        if (topDestination == null && topTrack == null) topDestination = CatalogDestination.Artist(artist)
+                    }
+                    else -> {
+                        parseCardTopTrack(card)?.let { parsed ->
+                            tracks.putIfAbsent(parsed.id, parsed)
+                            if (topTrack == null && topDestination == null) topTrack = parsed
+                        }
+                    }
+                }
+                // Continue descending into card.contents to parse related tracks/entities inside the top card.
+                return@walk true
+            }
+
+            val listItem = node.optJSONObject("musicResponsiveListItemRenderer")
+            val twoRow = node.optJSONObject("musicTwoRowItemRenderer")
+            val item = listItem ?: twoRow ?: return@walk true
+            val destination = collection(item, country, language)
             val target = browseEndpoint(item)
             val id = target?.let { string(it, "browseId") }.orEmpty()
             val name = text(title(item))
+
             when {
-                destination is CatalogDestination.Album -> albums.putIfAbsent(destination.album.id, destination.album)
-                target != null && isSearchArtist(target, id, name) ->
+                destination is CatalogDestination.Album -> {
+                    albums.putIfAbsent(destination.album.id, destination.album)
+                }
+                destination is CatalogDestination.Playlist -> {
+                    if (!destination.playlist.isAppLikedSongs()) {
+                        playlists.putIfAbsent(destination.playlist.id, destination.playlist)
+                    }
+                }
+                target != null && isSearchArtist(target, id, name) -> {
                     primaryArtists.putIfAbsent(id, CatalogArtist(id, name, image = thumbnail(item)))
-                destination == null && YouTubeMusicApiService.parseAnyRenderer(node) != null -> {
-                    val credits = artists(item, searchArtistsOnly = true)
-                    trackAlbum(item, "US", "en")?.let { linkedAlbums.putIfAbsent(it.id, it.copy(artists = credits)) }
-                    credits.forEach { linkedArtists.putIfAbsent(it.id, it) }
+                }
+                else -> {
+                    val parsedTrack = if (listItem != null) {
+                        YouTubeMusicApiService.parseListItemRenderer(listItem)?.also { t ->
+                            if (isYouTubeCatalogueSong(listItem, t)) {
+                                catalogueSongIds.add(t.id)
+                            }
+                        }
+                    } else {
+                        twoRow?.let(::twoRowTrack)
+                    }
+                    if (parsedTrack != null) {
+                        tracks.putIfAbsent(parsedTrack.id, parsedTrack.copy(audioUrl = "", bitrateKbps = 0, qualityBadge = ""))
+                        val credits = artists(item, searchArtistsOnly = true)
+                        trackAlbum(item, country, language)?.let {
+                            linkedAlbums.putIfAbsent(it.id, it.copy(artists = credits))
+                        }
+                        credits.forEach { linkedArtists.putIfAbsent(it.id, it) }
+                    }
                 }
             }
-            card != null
+            false
         }
-        return CatalogPage(albums = (albums.values + linkedAlbums.values).distinctBy { it.id },
-            artists = (primaryArtists.values + linkedArtists.values).distinctBy { it.id })
+
+        return UnfilteredSearchResult(
+            topResultTrack = topTrack,
+            topResultDestination = topDestination,
+            tracks = tracks.values.toList(),
+            albums = (albums.values + linkedAlbums.values).distinctBy { it.id },
+            artists = (primaryArtists.values + linkedArtists.values).distinctBy { it.id },
+            playlists = playlists.values.toList(),
+            catalogueSongIds = catalogueSongIds
+        )
+    }
+
+    /**
+     * Parses YouTube Music's anonymous `music/get_search_suggestions` response into both
+     * lightweight text autocomplete suggestions and live media preview items (capped at maxMedia).
+     */
+    internal fun parseSearchSuggestions(
+        query: String,
+        root: JSONObject,
+        country: String = "US",
+        language: String = "en",
+        maxText: Int = 8,
+        maxMedia: Int = 15
+    ): com.example.search.SearchSuggestionsSnapshot {
+        val textSuggestions = linkedMapOf<String, com.example.search.SearchTextSuggestion>()
+        val mediaItems = linkedMapOf<String, com.example.search.SearchLiveMediaItem>()
+
+        walk(root.opt("contents"), {}) { node ->
+            val suggestionRenderer = node.optJSONObject("searchSuggestionRenderer")
+                ?: node.optJSONObject("historySuggestionRenderer")
+            if (suggestionRenderer != null) {
+                val raw = text(suggestionRenderer.optJSONObject("suggestion"))
+                    .ifBlank {
+                        suggestionRenderer.optJSONObject("navigationEndpoint")
+                            ?.optJSONObject("searchEndpoint")
+                            ?.optString("query")
+                            .orEmpty()
+                    }
+                    .trim()
+                val key = CatalogNames.normalize(raw)
+                if (raw.isNotBlank() && key.isNotBlank() && textSuggestions.size < maxText) {
+                    textSuggestions.putIfAbsent(key, com.example.search.SearchTextSuggestion(text = raw, isRecent = false))
+                }
+                return@walk false
+            }
+
+            val item = node.optJSONObject("musicResponsiveListItemRenderer") ?: return@walk true
+            if (mediaItems.size >= maxMedia) return@walk false
+
+            val destination = collection(item, country, language)
+            val target = browseEndpoint(item)
+            val id = target?.let { string(it, "browseId") }.orEmpty()
+            val name = text(title(item))
+
+            when {
+                destination is CatalogDestination.Album -> {
+                    val album = destination.album
+                    val itemKey = "album:${album.id}"
+                    val artistLine = album.artists.joinToString(", ") { it.name }
+                    val subtitle = listOfNotNull(artistLine.takeIf { it.isNotBlank() }, "Album").joinToString(" • ")
+                    mediaItems.putIfAbsent(
+                        itemKey,
+                        com.example.search.SearchLiveMediaItem(
+                            key = itemKey,
+                            kind = com.example.search.SearchMediaKind.ALBUM,
+                            title = album.title,
+                            subtitle = subtitle,
+                            artworkUrl = album.image,
+                            destination = destination
+                        )
+                    )
+                }
+                target != null && isSearchArtist(target, id, name) -> {
+                    val artist = CatalogArtist(id, name, image = thumbnail(item))
+                    val itemKey = "artist:${artist.id}"
+                    mediaItems.putIfAbsent(
+                        itemKey,
+                        com.example.search.SearchLiveMediaItem(
+                            key = itemKey,
+                            kind = com.example.search.SearchMediaKind.ARTIST,
+                            title = artist.name,
+                            subtitle = "Artist",
+                            artworkUrl = artist.image,
+                            destination = CatalogDestination.Artist(artist)
+                        )
+                    )
+                }
+                else -> {
+                    YouTubeMusicApiService.parseListItemRenderer(item)?.let { parsed ->
+                        val track = parsed.copy(audioUrl = "", bitrateKbps = 0, qualityBadge = "")
+                        val itemKey = "song:${track.id}"
+                        val subtitle = listOfNotNull(
+                            track.artist.takeIf { it.isNotBlank() && !it.equals("Unknown", true) },
+                            "Song"
+                        ).joinToString(" • ")
+                        mediaItems.putIfAbsent(
+                            itemKey,
+                            com.example.search.SearchLiveMediaItem(
+                                key = itemKey,
+                                kind = com.example.search.SearchMediaKind.TRACK,
+                                title = track.title,
+                                subtitle = subtitle,
+                                artworkUrl = track.coverUrl,
+                                track = track
+                            )
+                        )
+                    }
+                }
+            }
+            false
+        }
+
+        return com.example.search.SearchSuggestionsSnapshot(
+            query = query,
+            textSuggestions = textSuggestions.values.toList(),
+            mediaSuggestions = mediaItems.values.take(maxMedia),
+            fromFallback = false,
+            isComplete = true
+        )
+    }
+
+    /** Search shelves and links on matching songs both carry real browse destinations. */
+    internal fun searchEntities(root: JSONObject, checkpoint: () -> Unit = {}): CatalogPage {
+        val parsed = parseUnfilteredSearch(root, "US", "en", checkpoint)
+        return CatalogPage(albums = parsed.albums, artists = parsed.artists)
     }
 
     /** Artist identity is verified before this response is parsed. Only its own

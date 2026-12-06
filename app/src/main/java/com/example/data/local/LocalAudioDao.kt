@@ -90,6 +90,13 @@ internal data class LocalAudioFilter(
 
 internal fun localSearchText(vararg fields: String) = fields.joinToString("\u001f").lowercase(Locale.ROOT)
 
+internal fun localSearchTokens(rawQuery: String): List<String> =
+    rawQuery.take(200).trim().lowercase(Locale.ROOT)
+        .split(Regex("\\s+"))
+        .filter { it.isNotBlank() }
+        .distinct()
+        .take(4)
+
 private const val FILTER = """
     EXISTS (SELECT 1 FROM local_audio_locations AS location WHERE location.trackId = local_audio.id
         AND location.state = 0 AND location.scope IN (:scopes))
@@ -97,6 +104,9 @@ private const val FILTER = """
       AND (:musicOnly = 0 OR nonMusic = 0) AND durationMs >= :minDuration
       AND (:folder = '' OR folder = :folder) AND folder NOT IN (:excluded)
       AND (:query = '' OR instr(searchText, :query) > 0)
+      AND (:q2 = '' OR instr(searchText, :q2) > 0)
+      AND (:q3 = '' OR instr(searchText, :q3) > 0)
+      AND (:q4 = '' OR instr(searchText, :q4) > 0)
 """
 private const val GROUP = """CASE :groupBy
     WHEN 'Albums' THEN album || char(31) || coalesce(nullif(albumArtist, ''), artist)
@@ -203,16 +213,19 @@ internal interface LocalAudioDao {
 
     @Query("SELECT COUNT(*) FROM local_audio WHERE " + SELECTION)
     suspend fun count(scopes: List<String>, query: String, groupBy: String, group: String, musicOnly: Boolean,
-        minDuration: Long, folder: String, excluded: List<String>): Int
+        minDuration: Long, folder: String, excluded: List<String>,
+        q2: String = "", q3: String = "", q4: String = ""): Int
 
     @Query("SELECT * FROM local_audio WHERE " + SELECTION + ORDER + " LIMIT :limit OFFSET :offset")
     suspend fun page(scopes: List<String>, query: String, groupBy: String, group: String, sort: String, musicOnly: Boolean,
-        minDuration: Long, folder: String, excluded: List<String>, limit: Int, offset: Int): List<LocalAudioEntry>
+        minDuration: Long, folder: String, excluded: List<String>, limit: Int, offset: Int,
+        q2: String = "", q3: String = "", q4: String = ""): List<LocalAudioEntry>
 
     @Query("SELECT id, title, artist, album, durationMs, artwork, uri, bitrate, codec, genre, year, lossless FROM local_audio WHERE "
         + SELECTION + ORDER + " LIMIT :limit OFFSET :offset")
     suspend fun queue(scopes: List<String>, query: String, groupBy: String, group: String, sort: String, musicOnly: Boolean,
-        minDuration: Long, folder: String, excluded: List<String>, limit: Int, offset: Int): List<LocalQueueTrack>
+        minDuration: Long, folder: String, excluded: List<String>, limit: Int, offset: Int,
+        q2: String = "", q3: String = "", q4: String = ""): List<LocalQueueTrack>
 
     @Query("SELECT " + GROUP + """ AS id,
         CASE :groupBy WHEN 'Albums' THEN album WHEN 'Artists' THEN artist ELSE folder END AS label,
@@ -221,7 +234,8 @@ internal interface LocalAudioDao {
             MIN(CASE WHEN embeddedArtwork = 1 THEN local_audio.id END)) AS coverCandidate
         FROM local_audio WHERE """ + FILTER + " GROUP BY 1 ORDER BY label COLLATE NOCASE, id LIMIT :limit OFFSET :offset")
     suspend fun groups(scopes: List<String>, query: String, groupBy: String, musicOnly: Boolean, minDuration: Long,
-        folder: String, excluded: List<String>, limit: Int, offset: Int): List<LocalAudioGroup>
+        folder: String, excluded: List<String>, limit: Int, offset: Int,
+        q2: String = "", q3: String = "", q4: String = ""): List<LocalAudioGroup>
 }
 
 internal data class LocalQueueTrack(

@@ -1,0 +1,302 @@
+package com.example.search
+
+import androidx.compose.runtime.Immutable
+import com.example.data.model.MusicTrack
+import com.example.data.repository.CatalogAlbum
+import com.example.data.repository.CatalogArtist
+import com.example.data.repository.CatalogDestination
+import com.example.data.repository.CatalogNames
+import com.example.data.repository.CatalogPlaylist
+import com.example.data.repository.CatalogProvider
+
+object SearchCategories {
+    const val ALL = "All"
+    const val TRACKS = "Tracks"
+    const val ARTISTS = "Artists"
+    const val ALBUMS = "Albums"
+    const val PLAYLISTS = "Playlists"
+    const val VERSIONS = "Versions"
+
+    val ORDERED: List<String> = listOf(ALL, TRACKS, ARTISTS, ALBUMS, PLAYLISTS, VERSIONS)
+
+    fun isTrackBearing(category: String): Boolean =
+        category == ALL || category == TRACKS || category == VERSIONS
+}
+
+@Immutable
+data class SearchTextSuggestion(
+    val text: String,
+    val isRecent: Boolean = false
+)
+
+enum class SearchMediaKind {
+    TRACK,
+    ARTIST,
+    ALBUM,
+    PLAYLIST
+}
+
+@Immutable
+data class SearchLiveMediaItem(
+    val key: String,
+    val kind: SearchMediaKind,
+    val title: String,
+    val subtitle: String,
+    val artworkUrl: String = "",
+    val track: MusicTrack? = null,
+    val destination: CatalogDestination? = null
+)
+
+@Immutable
+data class SearchSuggestionsSnapshot(
+    val query: String = "",
+    val textSuggestions: List<SearchTextSuggestion> = emptyList(),
+    val mediaSuggestions: List<SearchLiveMediaItem> = emptyList(),
+    val fromFallback: Boolean = false,
+    val isComplete: Boolean = false
+)
+
+@Immutable
+data class SearchPersonalizationProfile(
+    val favoriteTrackIds: Set<String> = emptySet(),
+    val recentTrackIds: Set<String> = emptySet(),
+    val favoriteArtists: Map<String, Float> = emptyMap(),
+    val recentArtists: Map<String, Float> = emptyMap()
+) {
+    val isEmpty: Boolean
+        get() = favoriteTrackIds.isEmpty() && recentTrackIds.isEmpty() &&
+            favoriteArtists.isEmpty() && recentArtists.isEmpty()
+
+    companion object {
+        val EMPTY = SearchPersonalizationProfile()
+
+        fun fromTracks(
+            favoriteTracks: List<MusicTrack>,
+            recentTracks: List<MusicTrack>,
+            topArtistNames: List<String> = emptyList()
+        ): SearchPersonalizationProfile {
+            val favIds = favoriteTracks.mapTo(LinkedHashSet()) { it.id }
+            val recentIds = recentTracks.take(40).mapTo(LinkedHashSet()) { it.id }
+            val favArtists = LinkedHashMap<String, Float>()
+            val recArtists = LinkedHashMap<String, Float>()
+
+            fun addArtistWeight(target: MutableMap<String, Float>, raw: String, weight: Float) {
+                if (raw.isBlank()) return
+                raw.split(",", "&", " feat. ", " ft. ", " x ", "×")
+                    .asSequence()
+                    .map { CatalogNames.normalize(it) }
+                    .filter { it.length >= 2 }
+                    .forEach { norm ->
+                        val existing = target[norm] ?: 0f
+                        target[norm] = (existing + weight).coerceAtMost(1f)
+                    }
+            }
+
+            favoriteTracks.take(80).forEach { track ->
+                addArtistWeight(favArtists, track.artist, 0.35f)
+                track.primaryArtists.forEach { addArtistWeight(favArtists, it, 0.35f) }
+            }
+            recentTracks.take(40).forEachIndexed { idx, track ->
+                val decay = (1f - idx / 50f).coerceIn(0.2f, 1f) * 0.30f
+                addArtistWeight(recArtists, track.artist, decay)
+                track.primaryArtists.forEach { addArtistWeight(recArtists, it, decay) }
+            }
+            topArtistNames.take(20).forEachIndexed { idx, artist ->
+                val weight = (1f - idx / 25f).coerceIn(0.3f, 1f) * 0.5f
+                addArtistWeight(favArtists, artist, weight)
+            }
+            return SearchPersonalizationProfile(favIds, recentIds, favArtists, recArtists)
+        }
+    }
+}
+
+data class SearchContextKey(
+    val normalizedQuery: String,
+    val category: String,
+    val language: String,
+    val region: String,
+    val accountIdentity: String,
+    val configKey: String
+) {
+    companion object {
+        fun of(
+            query: String,
+            category: String,
+            language: String,
+            region: String,
+            accountIdentity: String,
+            configKey: String
+        ): SearchContextKey = SearchContextKey(
+            normalizedQuery = CatalogNames.normalize(query),
+            category = category,
+            language = language.trim().lowercase().ifBlank { "en" },
+            region = region.trim().uppercase().ifBlank { "US" },
+            accountIdentity = accountIdentity.ifBlank { "anonymous" },
+            configKey = configKey
+        )
+    }
+}
+
+enum class RecentSearchEntryType {
+    QUERY,
+    TRACK,
+    ALBUM,
+    ARTIST,
+    PLAYLIST
+}
+
+@Immutable
+data class RecentSearchEntry(
+    val id: String,
+    val type: RecentSearchEntryType,
+    val query: String,
+    val title: String,
+    val subtitle: String = "",
+    val artworkUrl: String = "",
+    val entityId: String = "",
+    val provider: CatalogProvider = CatalogProvider.YOUTUBE_MUSIC,
+    val browseParams: String? = null,
+    val countryCode: String = "US",
+    val languageCode: String = "en",
+    val artistName: String = "",
+    val albumName: String = "",
+    val durationMs: Long = 0L,
+    val source: String = "YouTube Music",
+    val timestampMs: Long = 0L
+) {
+    fun dedupKey(): String = when (type) {
+        RecentSearchEntryType.QUERY -> "q:${CatalogNames.normalize(query).ifBlank { query.trim().lowercase() }}"
+        else -> "${type.name}:${entityId.ifBlank { CatalogNames.normalize(title) }}"
+    }
+
+    fun toTrackOrNull(): MusicTrack? {
+        if (type != RecentSearchEntryType.TRACK || entityId.isBlank()) return null
+        return MusicTrack(
+            id = entityId,
+            title = title,
+            artist = artistName.ifBlank { subtitle.substringBefore(" • ").ifBlank { "Unknown" } },
+            album = albumName.ifBlank { "Single" },
+            durationMs = durationMs,
+            coverUrl = artworkUrl,
+            audioUrl = "",
+            source = source.ifBlank { "YouTube Music" }
+        )
+    }
+
+    fun toDestinationOrNull(): CatalogDestination? = when (type) {
+        RecentSearchEntryType.ALBUM -> CatalogDestination.Album(
+            CatalogAlbum(
+                id = entityId,
+                title = title,
+                artists = artistName.takeIf { it.isNotBlank() }?.let { listOf(CatalogArtist("", it)) }.orEmpty(),
+                image = artworkUrl,
+                year = "",
+                provider = provider,
+                browseParams = browseParams,
+                countryCode = countryCode,
+                languageCode = languageCode
+            )
+        )
+        RecentSearchEntryType.ARTIST -> CatalogDestination.Artist(
+            CatalogArtist(
+                id = entityId,
+                name = title,
+                image = artworkUrl
+            )
+        )
+        RecentSearchEntryType.PLAYLIST -> CatalogDestination.Playlist(
+            CatalogPlaylist(
+                id = entityId,
+                title = title,
+                image = artworkUrl,
+                provider = provider,
+                browseParams = browseParams,
+                countryCode = countryCode,
+                languageCode = languageCode
+            )
+        )
+        else -> null
+    }
+
+    companion object {
+        fun rawQuery(query: String, timestampMs: Long = System.currentTimeMillis()): RecentSearchEntry {
+            val clean = query.trim()
+            return RecentSearchEntry(
+                id = "query:${CatalogNames.normalize(clean).ifBlank { clean.lowercase() }}",
+                type = RecentSearchEntryType.QUERY,
+                query = clean,
+                title = clean,
+                subtitle = "",
+                timestampMs = timestampMs
+            )
+        }
+
+        fun fromTrack(track: MusicTrack, timestampMs: Long = System.currentTimeMillis()): RecentSearchEntry =
+            RecentSearchEntry(
+                id = "track:${track.id}",
+                type = RecentSearchEntryType.TRACK,
+                query = track.title,
+                title = track.title,
+                subtitle = listOfNotNull(
+                    track.artist.takeIf { it.isNotBlank() && !it.equals("Unknown", true) },
+                    "Song"
+                ).joinToString(" • "),
+                artworkUrl = track.coverUrl,
+                entityId = track.id,
+                provider = if (track.id.startsWith("yt_")) CatalogProvider.YOUTUBE_MUSIC else CatalogProvider.JIOSAAVN,
+                artistName = track.artist,
+                albumName = track.album,
+                durationMs = track.durationMs,
+                source = track.source,
+                timestampMs = timestampMs
+            )
+
+        fun fromDestination(destination: CatalogDestination, timestampMs: Long = System.currentTimeMillis()): RecentSearchEntry? =
+            when (destination) {
+                is CatalogDestination.Album -> RecentSearchEntry(
+                    id = "album:${destination.album.id}",
+                    type = RecentSearchEntryType.ALBUM,
+                    query = destination.album.title,
+                    title = destination.album.title,
+                    subtitle = listOfNotNull(
+                        destination.album.artists.joinToString(", ") { it.name }.takeIf { it.isNotBlank() },
+                        "Album"
+                    ).joinToString(" • "),
+                    artworkUrl = destination.album.image,
+                    entityId = destination.album.id,
+                    provider = destination.album.provider,
+                    browseParams = destination.album.browseParams,
+                    countryCode = destination.album.countryCode,
+                    languageCode = destination.album.languageCode,
+                    artistName = destination.album.artists.joinToString(", ") { it.name },
+                    timestampMs = timestampMs
+                )
+                is CatalogDestination.Artist -> RecentSearchEntry(
+                    id = "artist:${destination.artist.id.ifBlank { CatalogNames.normalize(destination.artist.name) }}",
+                    type = RecentSearchEntryType.ARTIST,
+                    query = destination.artist.name,
+                    title = destination.artist.name,
+                    subtitle = "Artist",
+                    artworkUrl = destination.artist.image,
+                    entityId = destination.artist.id,
+                    provider = if (destination.artist.id.startsWith("UC")) CatalogProvider.YOUTUBE_MUSIC else CatalogProvider.JIOSAAVN,
+                    timestampMs = timestampMs
+                )
+                is CatalogDestination.Playlist -> RecentSearchEntry(
+                    id = "playlist:${destination.playlist.id}",
+                    type = RecentSearchEntryType.PLAYLIST,
+                    query = destination.playlist.title,
+                    title = destination.playlist.title,
+                    subtitle = "Playlist",
+                    artworkUrl = destination.playlist.image,
+                    entityId = destination.playlist.id,
+                    provider = destination.playlist.provider,
+                    browseParams = destination.playlist.browseParams,
+                    countryCode = destination.playlist.countryCode,
+                    languageCode = destination.playlist.languageCode,
+                    timestampMs = timestampMs
+                )
+                else -> null
+            }
+    }
+}
