@@ -57,7 +57,8 @@ fun ArtistPortrait(artist: CatalogArtist, modifier: Modifier = Modifier,
             } }
             // The repository serves saved portraits first, resolves visible misses
             // with bounded IO, and schedules stale-image upgrades independently.
-            if (photo == null) {
+            // When enrichment is already allowed, photo() handles the disk lookup itself.
+            if (photo == null && !mayEnrich) {
                 ArtistPhotoRepository.restoreSaved(context, listOf(currentArtist))
                 photo = ArtistPhotoRepository.initialPhoto(currentArtist) ?: photo
             }

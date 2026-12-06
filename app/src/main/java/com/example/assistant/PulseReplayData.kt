@@ -111,7 +111,9 @@ internal fun completedReplayMonth(today: LocalDate): YearMonth = YearMonth.from(
 /** The displayed edition is always the most recently completed calendar month. */
 internal object PulseReplayStore {
     suspend fun load(context: Context, today: LocalDate = LocalDate.now()): PulseReplaySnapshot =
-        load(pulseReplayArchiveDirectory(context), today) { ListeningStatsRepository.get(context) }
+        withContext(AppDispatchers.Io) {
+            load(pulseReplayArchiveDirectory(context), today) { ListeningStatsRepository.get(context) }
+        }
 
     internal suspend fun load(
         directory: File, today: LocalDate, repository: () -> ListeningStatsRepository
@@ -352,14 +354,13 @@ internal object PulseReplayStore {
             .take(5)
 
         // Collage artworks: unique covers from top songs, albums, and merged history.
-        val collageUrls = buildList {
-            topSongs.forEach { if (it.coverUrl.isNotBlank()) add(it.coverUrl) }
-            topAlbums.forEach { if (it.coverUrl.isNotBlank()) add(it.coverUrl) }
+        val collageUrls = sequence {
+            topSongs.forEach { yield(it.coverUrl) }
+            topAlbums.forEach { yield(it.coverUrl) }
             mergedSongRows.forEach { row ->
-                val c = row.coverUrl.ifBlank { raw.tracksById[row.trackId]?.coverUrl.orEmpty() }
-                if (c.isNotBlank()) add(c)
+                yield(row.coverUrl.ifBlank { raw.tracksById[row.trackId]?.coverUrl.orEmpty() })
             }
-        }.distinct().take(15)
+        }.filter(String::isNotBlank).distinct().take(15).toList()
 
         return PulseReplaySnapshot(
             snapshotMonth = month.toString(),

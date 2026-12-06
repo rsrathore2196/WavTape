@@ -158,7 +158,7 @@ class PulseReplayLayoutUiTest {
                 Box(Modifier.width(width).height(height)) {
                     PulseReplayStory(snapshot, PulseReplaySlide.entries, active.value.ordinal, { .6f },
                         loading = false, paused = true, muted = true, sharing = false,
-                        background = Brush.linearGradient(pulseReplayGradientFor(active.value, currentReplayPalette())),
+                        background = pulseReplayTestBackground(active.value),
                         onMute = {}, onClose = {}, onShare = {})
                 }
             }
@@ -228,6 +228,33 @@ class PulseReplayLayoutUiTest {
         }
     }
 
+    @Test fun repeatedCoverTilesLoadOneArtworkAndDisplayEveryCopy() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<Application>()
+        val previous = coil.Coil.imageLoader(context)
+        val count = java.util.concurrent.atomic.AtomicInteger()
+        val bitmap = android.graphics.Bitmap.createBitmap(32, 32, android.graphics.Bitmap.Config.ARGB_8888)
+        val loader = coil.ImageLoader.Builder(context).networkObserverEnabled(false).components {
+            add(coil.intercept.Interceptor { chain ->
+                count.incrementAndGet()
+                coil.request.SuccessResult(android.graphics.drawable.BitmapDrawable(context.resources, bitmap),
+                    chain.request, coil.decode.DataSource.MEMORY_CACHE)
+            })
+        }.build()
+        coil.Coil.setImageLoader(loader)
+        try {
+            val url = "https://artwork.example/replay-fixture.jpg"
+            val snapshot = replayFixture().copy(collageArtworkUrls = listOf(url), topSongs = emptyList())
+            render(393, 830, PulseReplaySlide.COVER, snapshot)
+            compose.waitUntil(8_000) {
+                compose.onAllNodesWithTag("pulse_replay_loaded_artwork").fetchSemanticsNodes().size == 15
+            }
+            assertEquals(1, count.get())
+        } finally {
+            coil.Coil.setImageLoader(previous)
+            loader.shutdown()
+        }
+    }
+
     @Test fun coverNamesTheMonthWithoutADailyUpdateOrFutureDateBadge() {
         render(320, 504, PulseReplaySlide.COVER)
         compose.mainClock.advanceTimeBy(1_650)
@@ -284,12 +311,18 @@ class PulseReplayLayoutUiTest {
                 Box(Modifier.width(width.dp).height(height.dp)) {
                     PulseReplayStory(snapshot, listOf(slide), 0, { .6f }, loading = false,
                         paused = true, muted = true, sharing = false,
-                        background = Brush.linearGradient(pulseReplayGradientFor(slide, currentReplayPalette())),
+                        background = pulseReplayTestBackground(slide),
                         onMute = {}, onClose = {}, onShare = onShare)
                 }
             }
         }
     }
+}
+
+@androidx.compose.runtime.Composable
+private fun pulseReplayTestBackground(slide: PulseReplaySlide): () -> Brush {
+    val colors = pulseReplayGradientFor(slide, currentReplayPalette())
+    return { Brush.linearGradient(colors) }
 }
 
 internal fun replayFixture(artwork: String = "") = PulseReplaySnapshot(

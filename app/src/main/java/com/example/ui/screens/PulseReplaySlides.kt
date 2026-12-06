@@ -27,6 +27,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -54,6 +55,8 @@ import com.example.assistant.PulseReplayPeakHour
 import com.example.assistant.PulseReplaySnapshot
 import com.example.assistant.PulseReplayTrack
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import java.time.DayOfWeek
 import java.time.format.TextStyle
 import java.util.Locale
@@ -290,6 +293,23 @@ internal fun CoverReplaySlide(
         if (base.isEmpty()) List(12) { "" to null } else List(15) { base[it % base.size] }
     }
 
+    val context = LocalContext.current
+    val artworkActive = LocalArtworkRequestsActive.current
+    val collage = remember(covers, context, artworkActive) { mutableStateMapOf<Pair<String, PulseReplayTrack?>, ImageBitmap>() }
+    LaunchedEffect(covers, context, artworkActive) {
+        if (!artworkActive) return@LaunchedEffect
+        coroutineScope {
+            covers.distinct().forEach { cover ->
+                val (url, song) = cover
+                if (url.isNotBlank() || song != null) launch {
+                    loadListeningArtwork(context, url, 240, song?.let(::replayTrack))?.let { image ->
+                        collage[cover] = image.asImageBitmap()
+                    }
+                }
+            }
+        }
+    }
+
     val landscapeHeight = LocalReplayLandscapeHeight.current
     val heading: @Composable () -> Unit = {
         Column(
@@ -358,7 +378,7 @@ internal fun CoverReplaySlide(
                         modifier = Modifier.graphicsLayer { translationX = shiftX * dir },
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        rowUrls.forEach { (url, song) ->
+                        rowUrls.forEach { cover ->
                             Box(
                                 modifier = Modifier
                                     .size(if (isCompactHeight) 62.dp else 94.dp)
@@ -367,7 +387,7 @@ internal fun CoverReplaySlide(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(Icons.Rounded.MusicNote, null, tint = Color.White.copy(alpha = 0.45f))
-                                ReplayArtworkImage(url, 240, song?.let(::replayTrack))
+                                ReplayLoadedArtwork(collage[cover])
                             }
                         }
                     }
@@ -1699,10 +1719,14 @@ internal fun ReplayArtworkImage(url: String, targetSize: Int, track: MusicTrack?
         val image by produceState<android.graphics.Bitmap?>(null, context) {
             if (active) value = loadListeningArtwork(context, url, targetSize, track, artist = artist)
         }
-        val artwork = remember(image) { image?.asImageBitmap() }
-        if (artwork != null) {
-            Image(artwork, contentDescription = null, contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize().testTag("pulse_replay_loaded_artwork"))
-        }
+        ReplayLoadedArtwork(remember(image) { image?.asImageBitmap() })
+    }
+}
+
+@Composable
+private fun ReplayLoadedArtwork(artwork: ImageBitmap?) {
+    if (artwork != null) {
+        Image(artwork, contentDescription = null, contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize().testTag("pulse_replay_loaded_artwork"))
     }
 }

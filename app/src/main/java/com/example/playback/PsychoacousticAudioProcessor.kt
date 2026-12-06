@@ -461,18 +461,25 @@ class PsychoacousticAudioProcessor : BaseAudioProcessor() {
 
     override fun queueInput(inputBuffer: ByteBuffer) = queueInputFor(inputBuffer, settings.get())
 
-    internal fun queueInputFor(inputBuffer: ByteBuffer, state: AudioEffectsState) {
-        val processing = synchronize(state)
+    internal fun processForSink(inputBuffer: ByteBuffer, state: AudioEffectsState): ByteBuffer {
+        if (!synchronize(state)) return inputBuffer
+        processInput(inputBuffer, processing = true)
+        return output
+    }
+
+    internal fun queueInputFor(inputBuffer: ByteBuffer, state: AudioEffectsState) =
+        processInput(inputBuffer, synchronize(state))
+
+    private fun processInput(inputBuffer: ByteBuffer, processing: Boolean) {
         val frameBytes = inputAudioFormat.bytesPerFrame
         val frames = inputBuffer.remaining() / frameBytes
         if (frames == 0) return
         val bytes = frames * frameBytes
-        val bigEndian = inputAudioFormat.encoding in intArrayOf(
-            C.ENCODING_PCM_16BIT_BIG_ENDIAN,
-            C.ENCODING_PCM_24BIT_BIG_ENDIAN,
-            C.ENCODING_PCM_32BIT_BIG_ENDIAN
-        )
-        val order = if (bigEndian) ByteOrder.BIG_ENDIAN else ByteOrder.LITTLE_ENDIAN
+        val order = when (inputAudioFormat.encoding) {
+            C.ENCODING_PCM_16BIT_BIG_ENDIAN, C.ENCODING_PCM_24BIT_BIG_ENDIAN,
+            C.ENCODING_PCM_32BIT_BIG_ENDIAN -> ByteOrder.BIG_ENDIAN
+            else -> ByteOrder.LITTLE_ENDIAN
+        }
         val output = replaceOutputBuffer(bytes).order(order)
         if (!processing) {
             val limit = inputBuffer.limit()

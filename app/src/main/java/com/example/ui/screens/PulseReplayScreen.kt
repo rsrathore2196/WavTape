@@ -40,12 +40,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -80,6 +82,7 @@ import com.example.data.model.isLocalRecording
 import com.example.data.remote.YouTubeAudioStreamService
 import com.example.data.remote.YouTubeMusicApiService
 import com.example.playback.AudioQuality
+import com.example.performance.AppDispatchers
 import com.example.service.YouTubeMediaDataSource
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.brandGradientMask
@@ -91,6 +94,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 
 internal fun PulseReplaySnapshot.soundtrackFor(slide: PulseReplaySlide?): MusicTrack? = when {
     slide == null -> null
@@ -98,15 +103,15 @@ internal fun PulseReplaySnapshot.soundtrackFor(slide: PulseReplaySlide?): MusicT
     else -> monthSongSoundtrack ?: topArtistSoundtrack
 }
 
-private suspend fun resolveReplayMediaItem(context: Context, track: MusicTrack): MediaItem? {
+private suspend fun resolveReplayMediaItem(context: Context, track: MusicTrack): MediaItem? = withContext(AppDispatchers.Io) {
     val item = MediaItem.Builder().setMediaId(track.id)
     if (isLocalRecording(track.id)) {
-        val local = LocalMusicCatalog.get(context).resolve(track) ?: return null
-        return item.setUri(local.audioUrl).build()
+        val local = LocalMusicCatalog.get(context).resolve(track) ?: return@withContext null
+        return@withContext item.setUri(local.audioUrl).build()
     }
-    val videoId = YouTubeMusicApiService.resolveSeedVideoId(track) ?: return null
+    val videoId = YouTubeMusicApiService.resolveSeedVideoId(track) ?: return@withContext null
     val stream = YouTubeAudioStreamService.resolve(videoId, AudioQuality.MEDIUM_96)
-    return item.setUri(stream.url).setMimeType(MimeTypes.APPLICATION_M3U8.takeIf { stream.isHls }).build()
+    item.setUri(stream.url).setMimeType(MimeTypes.APPLICATION_M3U8.takeIf { stream.isHls }).build()
 }
 
 /**
@@ -187,54 +192,62 @@ internal fun PulseReplayDialog(
 
     // Dedicated lightweight preview player so Replay soundtrack never overwrites the user's main queue.
     val previewPlayer = remember(app) {
-        val http = DefaultHttpDataSource.Factory()
-        val upstream = DefaultDataSource.Factory(app, http)
-        val sources = DataSource.Factory { YouTubeMediaDataSource(app, upstream, http) }
-        ExoPlayer.Builder(app)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(sources))
-            .setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
-                    .setUsage(C.USAGE_MEDIA)
-                    .build(),
-                true
-            )
-            .build()
-            .apply {
-                repeatMode = Player.REPEAT_MODE_ONE
-                volume = 0.85f
-            }
+        lazy {
+            val http = DefaultHttpDataSource.Factory()
+            val upstream = DefaultDataSource.Factory(app, http)
+            val sources = DataSource.Factory { YouTubeMediaDataSource(app, upstream, http) }
+            ExoPlayer.Builder(app)
+                .setMediaSourceFactory(DefaultMediaSourceFactory(sources))
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                        .setUsage(C.USAGE_MEDIA)
+                        .build(),
+                    true
+                )
+                .build()
+                .apply {
+                    repeatMode = Player.REPEAT_MODE_ONE
+                    volume = 0.85f
+                }
+        }
     }
     DisposableEffect(previewPlayer) {
         onDispose {
-            runCatching {
-                previewPlayer.stop()
-                previewPlayer.release()
+            if (previewPlayer.isInitialized()) {
+                runCatching {
+                    previewPlayer.value.stop()
+                    previewPlayer.value.release()
+                }
             }
         }
     }
 
     LaunchedEffect(soundtrack?.id, isMuted, isPaused) {
-        previewPlayer.volume = if (isMuted) 0f else 0.85f
-        previewPlayer.playWhenReady = !isMuted && !isPaused && soundtrack != null &&
-            previewPlayer.currentMediaItem?.mediaId == soundtrack.id
+        if (!previewPlayer.isInitialized()) return@LaunchedEffect
+        val player = previewPlayer.value
+        player.volume = if (isMuted) 0f else 0.85f
+        player.playWhenReady = !isMuted && !isPaused && soundtrack != null &&
+            player.currentMediaItem?.mediaId == soundtrack.id
     }
 
     // The effect survives slide changes within each soundtrack segment.
     LaunchedEffect(soundtrack, isMuted) {
-        if (previewPlayer.currentMediaItem?.mediaId != soundtrack?.id) {
-            previewPlayer.pause()
-            previewPlayer.clearMediaItems()
+        val current = previewPlayer.takeIf { it.isInitialized() }?.value
+        if (current?.currentMediaItem?.mediaId != soundtrack?.id) {
+            current?.pause()
+            current?.clearMediaItems()
         }
-        if (isMuted || soundtrack == null || previewPlayer.currentMediaItem != null) return@LaunchedEffect
+        if (isMuted || soundtrack == null || current?.currentMediaItem != null) return@LaunchedEffect
         try {
             val item = resolveReplayMediaItem(app, soundtrack) ?: return@LaunchedEffect
             ensureActive()
             if (isMuted || snapshot?.soundtrackFor(slides.getOrNull(activeIndex))?.id != soundtrack.id) return@LaunchedEffect
             val startMs = if (soundtrack.durationMs in 1L..35_000L) 0L else 35_000L
-            previewPlayer.setMediaItem(item, startMs)
-            previewPlayer.playWhenReady = !isPaused
-            previewPlayer.prepare()
+            val player = previewPlayer.value
+            player.setMediaItem(item, startMs)
+            player.playWhenReady = !isPaused
+            player.prepare()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -309,7 +322,7 @@ internal fun PulseReplayDialog(
             paused = isPaused,
             muted = isMuted,
             sharing = isSharing,
-            background = Brush.linearGradient(listOf(bgTop, bgMid, bgBot)),
+            background = { Brush.linearGradient(listOf(bgTop, bgMid, bgBot)) },
             onMute = { isMuted = !isMuted },
             onClose = onDismiss,
             onShare = share,
@@ -354,7 +367,7 @@ internal fun PulseReplayStory(
     paused: Boolean,
     muted: Boolean,
     sharing: Boolean,
-    background: Brush,
+    background: () -> Brush,
     onMute: () -> Unit,
     onClose: () -> Unit,
     onShare: (() -> Unit)?,
@@ -367,7 +380,10 @@ internal fun PulseReplayStory(
     }
     val logoGradient = rememberBrandGradient(logoSurface)
     BoxWithConstraints(
-        modifier.fillMaxSize().background(background).safeDrawingPadding().testTag("pulse_replay_dialog"),
+        modifier.fillMaxSize().drawWithCache {
+            val brush = background()
+            onDrawBehind { drawRect(brush) }
+        }.safeDrawingPadding().testTag("pulse_replay_dialog"),
         contentAlignment = Alignment.TopCenter
     ) {
         val shortScreen = maxHeight < 520.dp
@@ -445,15 +461,18 @@ private fun ReplayProgress(slideCount: Int, loading: Boolean, activeIndex: Int, 
     val progressBrush = remember(palette) { palette.accentGradient() }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         repeat(slideCount.coerceAtLeast(10)) { index ->
-            val fill = when {
-                loading -> 0f
-                index < activeIndex -> 1f
-                index == activeIndex -> progress()
-                else -> 0f
-            }
             Box(Modifier.weight(1f).height(3.dp).clip(CircleShape)
                 .background(Color.White.copy(alpha = .24f))) {
-                if (fill > 0f) Box(Modifier.fillMaxHeight().fillMaxWidth(fill).clip(CircleShape).background(progressBrush))
+                if (!loading && index <= activeIndex) {
+                    val bounds = if (index < activeIndex) Modifier.fillMaxSize() else
+                        Modifier.fillMaxHeight().layout { measurable, constraints ->
+                            // Keep per-tick progress reads in measurement, outside composition.
+                            val width = (constraints.maxWidth * progress().coerceIn(0f, 1f)).roundToInt()
+                            val fill = measurable.measure(constraints.copy(minWidth = width, maxWidth = width))
+                            layout(fill.width, fill.height) { fill.placeRelative(0, 0) }
+                        }
+                    Box(bounds.clip(CircleShape).background(progressBrush))
+                }
             }
         }
     }

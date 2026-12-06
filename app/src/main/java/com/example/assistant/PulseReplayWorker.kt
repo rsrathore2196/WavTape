@@ -12,6 +12,8 @@ import androidx.work.workDataOf
 import com.example.performance.AppDispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.time.Duration
 import java.time.YearMonth
 import java.time.ZonedDateTime
@@ -21,16 +23,24 @@ import java.util.concurrent.TimeUnit
 internal fun nextReplayRollover(now: ZonedDateTime): ZonedDateTime =
     YearMonth.from(now).plusMonths(1).atDay(1).atStartOfDay(now.zone)
 
+private val replayScheduleLock = Mutex()
+private var registeredReplay: Pair<WorkManager, YearMonth>? = null
+
 internal suspend fun schedulePulseReplay(context: Context, now: ZonedDateTime = ZonedDateTime.now()) =
     withContext(AppDispatchers.Io) {
         val month = YearMonth.from(now)
-        val delay = Duration.between(now, nextReplayRollover(now)).toMillis().coerceAtLeast(0)
-        val request = OneTimeWorkRequestBuilder<PulseReplayWorker>()
-            .setInputData(workDataOf("month" to month.toString()))
-            .setInitialDelay(delay, TimeUnit.MILLISECONDS)
-            .build()
-        WorkManager.getInstance(context)
-            .enqueueUniqueWork("wavtape-pulse-replay-$month", ExistingWorkPolicy.KEEP, request).await()
+        val manager = WorkManager.getInstance(context)
+        replayScheduleLock.withLock {
+            val registered = registeredReplay
+            if (registered != null && registered.first === manager && registered.second == month) return@withLock
+            val delay = Duration.between(now, nextReplayRollover(now)).toMillis().coerceAtLeast(0)
+            val request = OneTimeWorkRequestBuilder<PulseReplayWorker>()
+                .setInputData(workDataOf("month" to month.toString()))
+                .setInitialDelay(delay, TimeUnit.MILLISECONDS)
+                .build()
+            manager.enqueueUniqueWork("wavtape-pulse-replay-$month", ExistingWorkPolicy.KEEP, request).await()
+            registeredReplay = manager to month
+        }
     }
 
 class PulseReplayWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {

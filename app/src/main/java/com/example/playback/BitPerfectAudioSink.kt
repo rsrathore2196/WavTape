@@ -652,12 +652,7 @@ class BitPerfectAudioSink private constructor(
                     analyzePcm(buffer)
                     renderEffects()
                 } else null
-                val processed = if (effects != null) {
-                    if (processor.isProcessingFor(effects)) {
-                        processor.queueInputFor(buffer, effects)
-                        processor.output
-                    } else buffer
-                } else buffer
+                val processed = if (effects != null) processor.processForSink(buffer, effects) else buffer
                 if (hasInput && effects != null) publishProcessingState(effects)
                 pending = outputConverter.convert(processed, format.pcmEncoding, sharedEncoding)
                 pendingEncoding = sharedEncoding

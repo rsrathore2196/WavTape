@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.content.Context
 import android.content.res.Configuration
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.assistant.aiToolAvailability
@@ -45,6 +46,7 @@ import coil.compose.AsyncImage
 import com.example.data.local.*
 import com.example.data.model.MusicTrack
 import com.example.data.repository.*
+import com.example.performance.AppDispatchers
 import com.example.ui.components.ArtistPortrait
 import com.example.ui.components.AppDynamicLogo
 import com.example.ui.theme.LocalAppColors
@@ -62,6 +64,7 @@ import com.example.ui.util.statsCardDecorAccent
 import com.example.ui.util.statsCardBase
 import com.example.ui.util.statsCardHighlight
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.catch
 import java.util.Locale
 
@@ -74,20 +77,27 @@ internal fun listeningTime(millis: Long): Pair<String, String> {
 }
 
 @Composable
+internal fun rememberListeningStatsRepository(app: Context): State<ListeningStatsRepository?> =
+    produceState(ListeningStatsRepository.peekInstance(), app) {
+        if (value == null) value = withContext(AppDispatchers.Io) { ListeningStatsRepository.get(app) }
+    }
+
+@Composable
 fun ListeningStatsScreen(period: ListeningPeriod, onPeriod: (ListeningPeriod) -> Unit, onBack: () -> Unit,
     onTrack: (MusicTrack, List<MusicTrack>) -> Unit, onArtist: (CatalogArtist) -> Unit,
     listState: LazyListState = rememberLazyListState(), embedded: Boolean = false, modifier: Modifier = Modifier,
     onOpenPulse: (() -> Unit)? = null) {
     val context = LocalContext.current.applicationContext
-    val repository = remember(context) { ListeningStatsRepository.get(context) }
+    val repository by rememberListeningStatsRepository(context)
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var reloadRevision by remember { mutableIntStateOf(0) }
     var failure by remember(period, reloadRevision) { mutableStateOf<String?>(null) }
-    val summary by key(period, reloadRevision, lifecycle) {
-        produceState(repository.peek(period)) {
+    val summary by key(period, reloadRevision, lifecycle, repository) {
+        produceState(repository?.peek(period)) {
+            val stats = repository ?: return@produceState
             lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 failure = null
-                repository.observe(period).catch { failure = "Listening stats couldn't load. Please retry." }
+                stats.observe(period).catch { failure = "Listening stats couldn't load. Please retry." }
                     .collect { value = it }
             }
         }
@@ -102,7 +112,7 @@ fun ListeningStatsScreen(period: ListeningPeriod, onPeriod: (ListeningPeriod) ->
     ListeningStatsContent(summary, period, onPeriod, onBack, { track, queue ->
         playback?.cancel()
         playback = scope.launch {
-            val resolved = repository.playbackTracks(queue)
+            val resolved = repository?.playbackTracks(queue) ?: queue
             onTrack(resolved.firstOrNull { it.id == track.id } ?: track, resolved)
         }
     }, onArtist, listState, failure, { reloadRevision++ }, embedded, modifier,

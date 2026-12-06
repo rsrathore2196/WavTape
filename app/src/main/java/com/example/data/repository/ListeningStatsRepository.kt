@@ -466,6 +466,8 @@ class ListeningStatsRepository internal constructor(context: Context, suppliedDa
         internal fun invalidateDatabase(database: MusicDatabase) {
             synchronized(this) { repositories[database]?.get() }?.invalidate()
         }
+        internal fun peekInstance(): ListeningStatsRepository? = instance
+
         fun get(context: Context): ListeningStatsRepository = instance ?: synchronized(this) {
             instance ?: run {
                 val database = MusicDatabase.getDatabase(context)

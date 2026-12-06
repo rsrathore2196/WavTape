@@ -16,13 +16,13 @@ import com.example.connections.ConnectionStore
 import com.example.data.local.ListeningPeriod
 import com.example.data.local.UserProfile
 import com.example.data.model.MusicTrack
-import com.example.data.repository.ListeningStatsRepository
 import com.example.performance.AppDispatchers
 import com.example.ui.components.CreatePlaylistDialog
 import com.example.ui.theme.LocalAppColors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -44,8 +44,10 @@ internal fun AiPulseRoute(
     val connection = remember(app) { ConnectionStore.get(app) }
     val revision by remember(connection) { connection.aiToolAvailability() }
         .collectAsStateWithLifecycle(connection.state.value.assistant.takeIf { it.available }?.revision)
-    val history = remember(app) { ListeningStatsRepository.get(app) }
-    val replayMonth by remember(history) { history.calendarDates.map(::completedReplayMonth).distinctUntilChanged() }
+    val history = rememberListeningStatsRepository(app).value
+    val replayMonth by remember(history) {
+        history?.calendarDates?.map(::completedReplayMonth)?.distinctUntilChanged() ?: emptyFlow()
+    }
         .collectAsStateWithLifecycle(completedReplayMonth(LocalDate.now()))
     val profile = profileState?.collectAsStateWithLifecycle()?.value ?: UserProfile()
     val language = LocalConfiguration.current.locales[0].toLanguageTag()
@@ -61,8 +63,8 @@ internal fun AiPulseRoute(
     var discoveryRetry by remember(mode, preferences, language) { mutableIntStateOf(0) }
     val local = remember(period, localRetry) { mutableStateOf<PulseFacts?>(null) }
     var localFailed by remember(period, localRetry) { mutableStateOf(false) }
-    LaunchedEffect(isVisible, lifecycle, revision, period, localRetry) {
-        if (!isVisible || revision == null || local.value != null) return@LaunchedEffect
+    LaunchedEffect(isVisible, lifecycle, revision, history, period, localRetry) {
+        if (!isVisible || revision == null || history == null || local.value != null) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             if (local.value == null) {
                 try {
@@ -96,8 +98,8 @@ internal fun AiPulseRoute(
     val results = remember(revision, preferences, language) { mutableStateMapOf<PulseMode, PulseResult<List<PulseSuggestion>>>() }
     val savedResults = remember(revision, preferences, language) { mutableStateMapOf<PulseMode, List<PulseSuggestion>>() }
     val refreshes = remember(revision, preferences, language) { mutableStateMapOf<PulseMode, Int>() }
-    LaunchedEffect(isVisible, lifecycle, revision, mode, preferences, language, discover, discoveryRetry) {
-        if (!isVisible || revision == null || !discover) return@LaunchedEffect
+    LaunchedEffect(isVisible, lifecycle, revision, history, mode, preferences, language, discover, discoveryRetry) {
+        if (!isVisible || revision == null || history == null || !discover) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             val refresh = discoveryRetry > (refreshes[mode] ?: 0)
             if (results[mode] == null || refresh) {
@@ -126,7 +128,7 @@ internal fun AiPulseRoute(
         available = revision != null, period = period,
         onPeriod = { period = it },
         onClose = onClose, handleBack = isVisible && !showReplay,
-        facts = facts, cachedSummary = history.peek(period), localFailed = localFailed, insight = insight,
+        facts = facts, cachedSummary = history?.peek(period), localFailed = localFailed, insight = insight,
         onRetryInsight = { if (localFailed) localRetry++ else insightRetry++ },
         mode = mode, onMode = { mode = it; discover = true },
         suggestions = savedResults[mode].orEmpty(), discovery = activeDiscovery,

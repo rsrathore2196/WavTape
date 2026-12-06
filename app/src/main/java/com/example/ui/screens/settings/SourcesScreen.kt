@@ -81,18 +81,20 @@ fun SourcesScreen(
 
 
     val storageUnavailable by PlaybackSourcesPreferences.addonStorageUnavailable.collectAsStateWithLifecycle()
-    val canAddAddon = loadedSources != null && sources.count { it.iconType == PlaybackSourcesPreferences.ID_ADDON } < 16
+    val addonCount = remember(sources) { sources.count { it.iconType == PlaybackSourcesPreferences.ID_ADDON } }
+    val canAddAddon = loadedSources != null && addonCount < 16
     var showAddAddonDialog by remember { mutableStateOf(false) }
     var editingAddon by remember { mutableStateOf<PlaybackSourcesPreferences.SourceItem?>(null) }
-    val addonIds = sources.filter { it.isReorderable }.map { it.id }
+    val addonIds = remember(sources) { sources.filter { it.isReorderable }.map { it.id } }
     var liveAddonOrder by remember(addonIds) { mutableStateOf(addonIds) }
     var draggedId by remember { mutableStateOf<String?>(null) }
     var totalDrag by remember { mutableFloatStateOf(0f) }
     var startTop by remember { mutableFloatStateOf(0f) }
     val rowHeights = remember { mutableMapOf<String, Float>() }
     var lockedHeights by remember { mutableStateOf<Map<String, Float>>(emptyMap()) }
-    val displayedSources = liveAddonOrder.mapNotNull { id -> sources.firstOrNull { it.id == id } } +
-        sources.filterNot { it.isReorderable }
+    val displayedSources = remember(sources, liveAddonOrder) {
+        liveAddonOrder.mapNotNull { id -> sources.firstOrNull { it.id == id } } + sources.filterNot { it.isReorderable }
+    }
 
     fun finishDrag(commit: Boolean) {
         if (draggedId == null) return

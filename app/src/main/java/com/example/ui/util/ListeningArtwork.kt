@@ -10,8 +10,10 @@ import com.example.data.model.MusicTrack
 import com.example.data.remote.resolveNativeSongCover
 import com.example.data.repository.ArtistPhotoRepository
 import com.example.data.repository.CatalogArtist
+import com.example.performance.AppDispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.withContext
 
 /** Use the same artwork rendition fallback as the player, including for blank history URLs. */
 internal suspend fun listeningCoverUrl(track: MusicTrack): String? = try {
@@ -42,7 +44,7 @@ internal suspend fun loadListeningArtwork(
     track: MusicTrack? = null,
     savedCover: String? = null,
     artist: CatalogArtist? = null
-): Bitmap? {
+): Bitmap? = withContext(AppDispatchers.Io) {
     suspend fun decode(source: String, videoFallback: Boolean): Bitmap? {
         if (source.isBlank() && !videoFallback) return null
         return try {
@@ -62,10 +64,10 @@ internal suspend fun loadListeningArtwork(
     suspend fun tryUrl(candidate: String?): Bitmap? =
         if (!candidate.isNullOrBlank() && tried.add(candidate)) decode(candidate, false) else null
 
-    tryUrl(url)?.let { return it }
-    if (artist != null) tryUrl(listeningArtistPhotoUrl(context, artist, url))?.let { return it }
-    if (track == null || track.id.isBlank()) return null
-    tryUrl(track.coverUrl)?.let { return it }
+    tryUrl(url)?.let { return@withContext it }
+    if (artist != null) tryUrl(listeningArtistPhotoUrl(context, artist, url))?.let { return@withContext it }
+    if (track == null || track.id.isBlank()) return@withContext null
+    tryUrl(track.coverUrl)?.let { return@withContext it }
     val stored = savedCover ?: try {
         MusicDatabase.getDatabase(context).musicDao().getTrackById(track.id)?.coverUrl
     } catch (cancelled: CancellationException) {
@@ -73,7 +75,7 @@ internal suspend fun loadListeningArtwork(
     } catch (_: Exception) {
         null
     }
-    tryUrl(stored)?.let { return it }
-    tryUrl(listeningCoverUrl(track))?.let { return it }
-    return if (track.id.startsWith("yt_")) decode("", true) else null
+    tryUrl(stored)?.let { return@withContext it }
+    tryUrl(listeningCoverUrl(track))?.let { return@withContext it }
+    if (track.id.startsWith("yt_")) decode("", true) else null
 }
