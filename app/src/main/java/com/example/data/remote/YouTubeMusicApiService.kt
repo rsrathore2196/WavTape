@@ -162,12 +162,13 @@ object YouTubeMusicApiService {
         }
         return withContext(AppDispatchers.CpuBounded) {
             val job = kotlinx.coroutines.currentCoroutineContext()
-            val parsed = YouTubeExploreParser.parseUnfilteredSearch(
-                JSONObject(body), countryCode ?: "US", languageCode ?: "en"
-            ) { job.ensureActive() }
             val category = if (filter == SearchFilter.SONGS) "Tracks" else "Videos"
-            SongSearchPage(parsed.tracks, parsed.continuationFor(category),
-                catalogueSongIds = parsed.catalogueSongIds)
+            val parsed = YouTubeExploreParser.parseUnfilteredSearch(
+                JSONObject(body), countryCode ?: "US", languageCode ?: "en", requestedCategory = category
+            ) { job.ensureActive() }
+            val tracks = if (filter == SearchFilter.SONGS) parsed.tracks.filterNot { it.id in parsed.videoIds }
+                else parsed.tracks
+            SongSearchPage(tracks, parsed.continuationFor(category), catalogueSongIds = parsed.catalogueSongIds)
         }
     }
 

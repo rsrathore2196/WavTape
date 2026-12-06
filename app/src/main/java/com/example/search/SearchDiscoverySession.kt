@@ -7,7 +7,8 @@ internal class SearchAuthenticationExpired : IOException("Search sign-in expired
 
 /** A single immutable credential snapshot for a committed search and all its continuations. */
 internal class SearchDiscoverySession private constructor(
-    private val connectedRequest: (suspend (String, String, String, String?, String?) -> String)?
+    private val connectedRequest: (suspend (String, String, String, String?, String?) -> String)?,
+    val cursorIdentity: Long
 ) {
     val authenticated: Boolean get() = connectedRequest != null
 
@@ -19,9 +20,10 @@ internal class SearchDiscoverySession private constructor(
     }
 
     companion object {
-        val Anonymous = SearchDiscoverySession(null)
+        private val sessionIds = java.util.concurrent.atomic.AtomicLong()
+        val Anonymous = SearchDiscoverySession(null, 0L)
 
         fun connected(transport: suspend (String, String, String, String?, String?) -> String) =
-            SearchDiscoverySession(transport)
+            SearchDiscoverySession(transport, sessionIds.incrementAndGet())
     }
 }

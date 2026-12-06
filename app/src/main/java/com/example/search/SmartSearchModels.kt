@@ -137,6 +137,30 @@ data class SearchContextKey(
     }
 }
 
+internal fun searchTrackKey(id: String, source: String): String {
+    val provider = searchTrackProvider(id, source)
+    return "song:$provider:$id"
+}
+
+internal fun searchTrackProvider(id: String, source: String): String {
+    if (id.startsWith("addon_") && ':' in id) return id.substringBefore(':')
+    return when (val name = source.trim().uppercase(java.util.Locale.ROOT)) {
+        "YOUTUBE MUSIC", "YOUTUBE_MUSIC", "YOUTUBE" -> "YOUTUBE_MUSIC"
+        "JIOSAAVN", "JIO SAAVN" -> "JIOSAAVN"
+        "INTERNET ARCHIVE", "INTERNET_ARCHIVE" -> "INTERNET_ARCHIVE"
+        else -> name.ifBlank { RecentTrackProvider.of(id, source).name }
+    }
+}
+
+internal fun MusicTrack.searchKey(): String = searchTrackKey(id, source)
+
+internal fun CatalogDestination.searchKey(): String = when (this) {
+    is CatalogDestination.Album -> "album:${album.provider}:${album.id}"
+    is CatalogDestination.Artist -> "artist:${artist.provider}:${artist.id.ifBlank { CatalogNames.normalize(artist.name) }}"
+    is CatalogDestination.Playlist -> "playlist:${playlist.provider}:${playlist.id}"
+    else -> key
+}
+
 enum class RecentSearchEntryType {
     QUERY,
     TRACK,
@@ -183,13 +207,13 @@ data class RecentSearchEntry(
 
     fun dedupKey(): String = when (type) {
         RecentSearchEntryType.QUERY -> "q:${CatalogNames.normalize(query).ifBlank { query.trim().lowercase() }}"
-        RecentSearchEntryType.TRACK -> "${type.name}:$trackProvider:${entityId.ifBlank { CatalogNames.normalize(title) }}"
+        RecentSearchEntryType.TRACK -> searchTrackKey(entityId.ifBlank { CatalogNames.normalize(title) }, source)
         else -> "${type.name}:$provider:${entityId.ifBlank { CatalogNames.normalize(title) }}"
     }
 
     fun toTrackOrNull(): MusicTrack? = recording?.takeIf {
         type == RecentSearchEntryType.TRACK && entityId.isNotBlank() && it.id == entityId &&
-            RecentTrackProvider.of(it.id, it.source) == trackProvider
+            it.searchKey() == searchTrackKey(entityId, source)
     }
 
     fun toDestinationOrNull(): CatalogDestination? = when (type) {
@@ -210,7 +234,8 @@ data class RecentSearchEntry(
             CatalogArtist(
                 id = entityId,
                 name = title,
-                image = artworkUrl
+                image = artworkUrl,
+                provider = provider ?: CatalogProvider.JIOSAAVN
             )
         )
         RecentSearchEntryType.PLAYLIST -> CatalogDestination.Playlist(
@@ -228,7 +253,7 @@ data class RecentSearchEntry(
     }
 
     internal fun acceptsRecording(track: MusicTrack): Boolean =
-        track.id == entityId && RecentTrackProvider.of(track.id, track.source) == trackProvider &&
+        track.searchKey() == searchTrackKey(entityId, source) &&
             track.title.isNotBlank() && !track.source.equals("LOCAL", true)
 
     companion object {
@@ -246,7 +271,7 @@ data class RecentSearchEntry(
 
         fun fromTrack(track: MusicTrack, timestampMs: Long = System.currentTimeMillis()): RecentSearchEntry =
             RecentSearchEntry(
-                id = "track:${RecentTrackProvider.of(track.id, track.source)}:${track.id}",
+                id = track.searchKey(),
                 type = RecentSearchEntryType.TRACK,
                 query = track.title,
                 title = track.title,
@@ -277,7 +302,7 @@ data class RecentSearchEntry(
         fun fromDestination(destination: CatalogDestination, timestampMs: Long = System.currentTimeMillis()): RecentSearchEntry? =
             when (destination) {
                 is CatalogDestination.Album -> RecentSearchEntry(
-                    id = destination.key,
+                    id = destination.searchKey(),
                     type = RecentSearchEntryType.ALBUM,
                     query = destination.album.title,
                     title = destination.album.title,
@@ -295,18 +320,18 @@ data class RecentSearchEntry(
                     timestampMs = timestampMs
                 )
                 is CatalogDestination.Artist -> RecentSearchEntry(
-                    id = "artist:${destination.artist.id.ifBlank { CatalogNames.normalize(destination.artist.name) }}",
+                    id = destination.searchKey(),
                     type = RecentSearchEntryType.ARTIST,
                     query = destination.artist.name,
                     title = destination.artist.name,
                     subtitle = "Artist",
                     artworkUrl = destination.artist.image,
                     entityId = destination.artist.id,
-                    provider = if (destination.artist.id.startsWith("UC")) CatalogProvider.YOUTUBE_MUSIC else CatalogProvider.JIOSAAVN,
+                    provider = destination.artist.provider,
                     timestampMs = timestampMs
                 )
                 is CatalogDestination.Playlist -> RecentSearchEntry(
-                    id = destination.key,
+                    id = destination.searchKey(),
                     type = RecentSearchEntryType.PLAYLIST,
                     query = destination.playlist.title,
                     title = destination.playlist.title,

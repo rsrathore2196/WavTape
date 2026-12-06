@@ -6,6 +6,8 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import coil.imageLoader
 import coil.request.ImageRequest
+import coil.request.ImageResult
+import coil.request.SuccessResult
 import com.example.data.model.MusicTrack
 import com.example.playback.PlaybackSourcePolicy
 
@@ -81,17 +83,17 @@ object TopResultPreparationPolicy {
         val env = inspectEnvironment(app, isPlaybackBuffering)
         if (!canPrepare(topTrack, confidenceScore, policy, env)) return false
         val coverUrl = topTrack?.coverUrl?.takeIf { it.startsWith("https://") } ?: return false
-        try {
-            val request = ImageRequest.Builder(app)
-                .data(coverUrl)
-                .size(256, 256)
-                .build()
-            app.imageLoader.execute(request)
-        } catch (cancelled: kotlinx.coroutines.CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            return false
-        }
-        return true
+        val request = ImageRequest.Builder(app)
+            .data(coverUrl)
+            .size(256, 256)
+            .build()
+        return executeArtwork { app.imageLoader.execute(request) }
+    }
+    internal suspend fun executeArtwork(load: suspend () -> ImageResult): Boolean = try {
+        load() is SuccessResult
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        false
     }
 }

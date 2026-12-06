@@ -7,6 +7,10 @@ import com.example.data.repository.CatalogArtist
 import com.example.data.repository.TrackSearchContinuation
 import com.example.data.repository.loadSearchCategories
 import com.example.ui.viewmodel.CatalogSearchState
+import com.example.ui.viewmodel.isConfirmedEmpty
+import com.example.data.repository.CatalogPlaylist
+import com.example.data.repository.CatalogProvider
+import com.example.search.searchKey
 import com.example.ui.viewmodel.withPage
 import kotlinx.coroutines.*
 import kotlinx.coroutines.test.runTest
@@ -96,5 +100,37 @@ class ProgressiveSearchCategoriesTest {
         val paged = initial.withPage(initial.page.copy(tracks = initialRows + next), keepTop = true)
         assertEquals(initial.display.top.map { it.key }, paged.display.top.map { it.key })
         assertEquals(initial.display.songs + next, paged.display.songs)
+    }
+    @Test fun promotingRowsOnlyHidesTheMatchingProviderIdentity() {
+        val jioAlbum = CatalogAlbum("shared", "Match", emptyList(), "", "", CatalogProvider.JIOSAAVN)
+        val jioArtist = CatalogArtist("shared", "Match", provider = CatalogProvider.JIOSAAVN)
+        val jioPlaylist = CatalogPlaylist("shared", "Match", "", CatalogProvider.JIOSAAVN)
+        val ytm = CatalogProvider.YOUTUBE_MUSIC
+        val state = CatalogSearchState(query = "Match").withPage(CatalogPage(
+            albums = listOf(jioAlbum, jioAlbum.copy(provider = ytm)),
+            artists = listOf(jioArtist, jioArtist.copy(provider = ytm)),
+            playlists = listOf(jioPlaylist, jioPlaylist.copy(provider = ytm))
+        ))
+        assertEquals(3, state.display.top.map { it.key }.toSet().size)
+        assertEquals(ytm, state.display.albums.single().provider)
+        assertEquals(ytm, state.display.artists.single().provider)
+        assertEquals(ytm, state.display.playlists.single().provider)
+        val rows = listOf(track.copy(id = "shared", source = "YouTube Music"),
+            track.copy(id = "shared", source = "JIOSAAVN"))
+        assertEquals(2, rows.map { it.searchKey() }.toSet().size)
+    }
+
+    @Test fun onlySettledSuccessfulSearchesShowTheEmptyState() {
+        val state = CatalogSearchState(query = "Search", initialCompleted = true)
+        assertTrue(state.isConfirmedEmpty())
+        assertFalse(state.copy(initialCompleted = false).isConfirmedEmpty())
+        assertFalse(state.copy(loading = true).isConfirmedEmpty())
+        assertFalse(state.copy(archiveLoading = true).isConfirmedEmpty())
+        assertFalse(state.copy(addonLoading = true).isConfirmedEmpty())
+        assertFalse(state.copy(error = "Offline").isConfirmedEmpty())
+        assertFalse(state.copy(paginationError = "Retry").isConfirmedEmpty())
+        assertFalse(state.copy(page = CatalogPage(warning = "Offline")).isConfirmedEmpty())
+        assertFalse(state.copy(page = CatalogPage(nextPage = 2)).isConfirmedEmpty())
+        assertFalse(state.copy(page = CatalogPage(tracks = listOf(track))).isConfirmedEmpty())
     }
 }

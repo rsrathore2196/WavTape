@@ -29,6 +29,7 @@ import com.example.R
 import com.example.data.model.CollectionPlaybackTarget
 import com.example.data.model.MusicTrack
 import com.example.data.repository.*
+import com.example.search.searchKey
 import com.example.search.SearchCategories
 import com.example.ui.components.ArtistPortrait
 import com.example.ui.components.CollectionTargetPlayButton
@@ -37,6 +38,7 @@ import com.example.ui.components.VisibleCircularProgressIndicator
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.XtremeLightBlue
 import com.example.ui.theme.accentTextStyle
+import com.example.ui.viewmodel.isConfirmedEmpty
 import com.example.ui.viewmodel.CatalogSearchState
 
 /** Entity rows retain the artist/album row dimensions and styling already used by Search. */
@@ -234,7 +236,7 @@ internal fun LazyListScope.catalogSearchResults(
                 viewAllTag = "view_all_tracks"
             )
         }
-        songs.forEach { song("song:${it.id}", it) }
+        songs.forEach { song(it.searchKey(), it) }
     }
     if (albums.isNotEmpty()) {
         item("albums_header", contentType = "header") {
@@ -244,7 +246,10 @@ internal fun LazyListScope.catalogSearchResults(
                 viewAllTag = "view_all_albums"
             )
         }
-        albums.forEach { entity("album:${it.provider}:${it.id}", CatalogDestination.Album(it)) }
+        albums.forEach {
+            val destination = CatalogDestination.Album(it)
+            entity(destination.searchKey(), destination)
+        }
     }
     if (artists.isNotEmpty()) {
         item("artists_header", contentType = "header") {
@@ -254,7 +259,10 @@ internal fun LazyListScope.catalogSearchResults(
                 viewAllTag = "view_all_artists"
             )
         }
-        artists.forEach { entity("artist:${it.id.ifBlank { it.name }}", CatalogDestination.Artist(it)) }
+        artists.forEach {
+            val destination = CatalogDestination.Artist(it)
+            entity(destination.searchKey(), destination)
+        }
     }
     if (playlists.isNotEmpty()) {
         item("playlists_header", contentType = "header") {
@@ -264,12 +272,15 @@ internal fun LazyListScope.catalogSearchResults(
                 viewAllTag = "view_all_playlists"
             )
         }
-        playlists.forEach { entity("playlist:${it.provider}:${it.id}", CatalogDestination.Playlist(it)) }
+        playlists.forEach {
+            val destination = CatalogDestination.Playlist(it)
+            entity(destination.searchKey(), destination)
+        }
     }
 
     val hasAnyContent = result.tracks.isNotEmpty() || result.albums.isNotEmpty() ||
         result.artists.isNotEmpty() || result.playlists.isNotEmpty()
-    if (!state.loading && !state.archiveLoading && state.archiveMessage == null && state.error == null && !hasAnyContent) {
+    if (state.isConfirmedEmpty()) {
         item("empty", contentType = "empty") {
             Text(
                 text = if (state.type == SearchCategories.VERSIONS) "No alternate versions found" else "No results found",
@@ -293,7 +304,7 @@ internal fun LazyListScope.catalogSearchResults(
     }
 
     // Automatic pagination footer: lightweight spinner while loading, compact retry pill on pagination error.
-    if (state.loading || state.loadingMore) {
+    if (state.loading || state.loadingMore || (state.addonLoading && !hasAnyContent)) {
         item("loading", contentType = "loading") {
             Box(
                 Modifier

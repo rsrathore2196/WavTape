@@ -328,4 +328,141 @@ class SearchDiscoveryRegressionTest {
         }
     }
 
+    @Test fun videosPublishWhenSongsAreBlockedAndSatisfyingResultsAvoidFallbackAfterFailure() = runBlocking {
+        val videos = listOf(track("yt_abcdefghijk", "Song"), track("yt_bcdefghijkl", "Song Again"),
+            track("yt_cdefghijklm", "Song Extended"))
+        val failSongs = CompletableDeferred<Unit>()
+        val partial = CompletableDeferred<AudioRoutingService.SearchPage>()
+        var fallbacks = 0
+        val result = async {
+            AudioRoutingService.discoveryPage("Song",
+                searchYouTube = { _, _, filter ->
+                    if (filter == YouTubeMusicApiService.SearchFilter.SONGS) {
+                        failSongs.await()
+                        throw java.io.IOException("Songs temporarily failed")
+                    }
+                    YouTubeMusicApiService.SongSearchPage(videos, "videos-next")
+                },
+                searchStandard = { _, _, _ -> fallbacks++; OnlineMusicApiService.SongSearchPage(emptyList(), null) },
+                onNativePartial = { partial.complete(it) })
+        }
+        try {
+            val early = withTimeout(5_000L) { partial.await() }
+            assertEquals(videos.map { it.id }, early.tracks.map { it.id })
+            assertFalse(result.isCompleted)
+        } finally { failSongs.complete(Unit) }
+        val complete = result.await()
+        assertTrue(complete.youtubeFailed)
+        assertFalse(complete.youtubeVideoFailed)
+        assertEquals("videos-next", complete.youtubeVideoNext)
+        assertFalse(complete.standardRequested)
+        assertEquals(0, fallbacks)
+    }
+
+    @Test fun standaloneVersionIntentDoesNotClassifyOrdinaryProviderTitles() {
+        val versions = listOf("live", "mix", "remix", "edit", "extended", "demo", "concert", "acoustic",
+            "instrumental", "karaoke", "cover", "unplugged", "slowed", "sped-up", "reverb", "nightcore",
+            "mashup", "bootleg", "8D", "16D", "official video", "music video", "lyric video")
+        val official = track("yt_exact", "Morning Song")
+        for (label in versions) {
+            val variant = track("yt_variant", "Morning Song ($label)")
+            val query = "Morning Song $label"
+            assertTrue(query, SearchRanking.queryRequestsVersion(query))
+            assertTrue(label, SearchRanking.isAlternativeVersion(variant))
+            val results = AudioRoutingService.rankDiscoveryTracks(query, listOf(official, variant))
+            assertEquals(label, variant.id, results.first().id)
+        }
+        for (title in listOf("Born to Live", "The Mix", "Last Edit", "Cover Me", "Under Cover")) {
+            assertFalse(title, SearchRanking.isAlternativeVersion(track("yt_real", title)))
+        }
+    }
+
+    @Test fun multilingualShelvesAndCommandContinuationsAreScopedToTheirCategory() {
+        fun continuation(id: String) = JSONObject().put("continuationItemViewModel", JSONObject().put("button",
+            JSONObject().put("buttonViewModel", JSONObject().put("onTap", JSONObject().put("innertubeCommand",
+                JSONObject().put("continuationCommand", JSONObject().put("token", id)))))))
+        val artistEndpoint = JSONObject().put("browseEndpoint", JSONObject().put("browseId", "UCfixture"))
+        val artist = JSONObject().put("musicTwoRowItemRenderer", JSONObject().put("navigationEndpoint", artistEndpoint)
+            .put("title", JSONObject().put("simpleText", "Fixture Artist")))
+        val root = JSONObject().put("contents", JSONArray().put(
+            shelf("Álbumes", JSONArray().put(albumRow("MPREfixture", "Fixture Album")).put(continuation("album-next")))
+        )).put("onResponseReceivedCommands", JSONArray().put(JSONObject().put("appendContinuationItemsCommand",
+            JSONObject().put("continuationItems", JSONArray().put(artist).put(continuation("artist-next"))))))
+        val parsed = com.example.data.remote.YouTubeExploreParser.parseUnfilteredSearch(root, requestedCategory = SearchCategories.ARTISTS)
+        assertEquals("album-next", parsed.continuationFor(SearchCategories.ALBUMS))
+        assertEquals("artist-next", parsed.continuationFor(SearchCategories.ARTISTS))
+        assertNull(parsed.continuationFor(SearchCategories.PLAYLISTS))
+
+        val emptyContinuation = JSONObject().put("continuationContents", JSONObject().put("musicShelfContinuation",
+            JSONObject().put("contents", JSONArray().put(continuation("filtered-next")))))
+        val filtered = com.example.data.remote.YouTubeExploreParser.parseUnfilteredSearch(emptyContinuation,
+            requestedCategory = "Videos")
+        assertEquals("filtered-next", filtered.continuationFor("Videos"))
+        assertNull(filtered.continuationFor(SearchCategories.TRACKS))
+    }
+
+    @Test fun retryRequestsFailedNativeProviderWithoutConsumingHealthyStandardCursor() = runTest {
+        val requestedTokens = mutableListOf<String?>()
+        var jioCalls = 0
+        val repository = CatalogRepository(nativeEntitySearchLoader = { _, _, token ->
+            requestedTokens += token
+            if (requestedTokens.size == 1) throw java.io.IOException("Native catalogue offline")
+            searchBody(shelf("Álbumes", JSONArray().put(albumRow("MPREfixture", "Search Edition")), "recovered"))
+        }, standardEntitySearchLoader = { _, _, page ->
+            jioCalls++
+            assertEquals(1, page)
+            CatalogPage(albums = listOf(CatalogAlbum("standard", "Search Release", emptyList(), "", "")), nextPage = 2)
+        })
+        val first = repository.discover("Search", SearchCategories.ALBUMS)
+        assertNotNull(first.warning)
+        val retry = repository.discover("Search", SearchCategories.ALBUMS, 2, first, retryFailed = true)
+        assertEquals(listOf(null, null), requestedTokens)
+        assertEquals(1, jioCalls)
+        assertEquals(2, retry.entitySearchContinuations[SearchCategories.ALBUMS]?.standardPage)
+        assertEquals("recovered", retry.entitySearchContinuations[SearchCategories.ALBUMS]?.nativeToken)
+        assertNull(retry.warning)
+    }
+
+    @Test fun categoryAndLocaleChangesCannotConsumeAnotherSearchCursor() = runTest {
+        val requests = mutableListOf<String?>()
+        val repository = CatalogRepository(nativeEntitySearchLoader = { _, _, token ->
+            requests += token
+            searchBody(shelf("Albums", JSONArray().put(albumRow("MPREfixture", "Search Edition")), "album-next"))
+        })
+        val first = repository.discover("Search", SearchCategories.ALBUMS, standardEnabled = false)
+        assertEquals("album-next", first.entitySearchContinuations[SearchCategories.ALBUMS]?.nativeToken)
+        val other = repository.discover("Search", SearchCategories.ALBUMS, 2, first,
+            countryCode = "IN", languageCode = "hi", standardEnabled = false)
+        assertEquals(2, other.nextPage)
+        val otherAccount = com.example.search.SearchDiscoverySession.connected { _, _, _, _, _ ->
+            error("The deterministic catalogue fixture must own the request")
+        }
+        repository.discover("Search", SearchCategories.ALBUMS, 2, first,
+            session = otherAccount, standardEnabled = false)
+        assertEquals(listOf(null, null, null), requests)
+    }
+
+    @Test fun artworkPreparationUsesCoilsResultAndPropagatesCancellation() = runTest {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<Application>()
+        val request = coil.request.ImageRequest.Builder(context).data("https://example.invalid/cover.png").build()
+        val failure = coil.request.ErrorResult(null, request, java.io.IOException("Artwork unavailable"))
+        val success = coil.request.SuccessResult(android.graphics.drawable.ColorDrawable(android.graphics.Color.BLUE),
+            request, coil.decode.DataSource.MEMORY)
+        val policy = com.example.search.TopResultPreparationPolicy
+        assertFalse(policy.executeArtwork { failure })
+        assertTrue(policy.executeArtwork { success })
+        val entered = CompletableDeferred<Unit>()
+        val exited = CompletableDeferred<Unit>()
+        val job = launch {
+            policy.executeArtwork {
+                try { entered.complete(Unit); awaitCancellation() }
+                finally { exited.complete(Unit) }
+            }
+        }
+        entered.await()
+        job.cancelAndJoin()
+        assertTrue(job.isCancelled)
+        assertTrue(exited.isCompleted)
+    }
+
 }

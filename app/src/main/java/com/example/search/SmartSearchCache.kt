@@ -2,6 +2,7 @@ package com.example.search
 
 import com.example.data.model.MusicTrack
 import com.example.data.repository.CatalogAlbum
+import com.example.data.repository.CatalogDestination
 import com.example.data.repository.CatalogArtist
 import com.example.data.repository.CatalogNames
 import com.example.data.repository.CatalogPage
@@ -92,7 +93,9 @@ class SmartSearchCache(
             cursor?.seenYoutubeVideoTokens.orEmpty().sumOf { text(it) } +
             text(cursor?.youtubeContinuation.orEmpty(), cursor?.youtubeVideoContinuation.orEmpty()) +
             page.catalogueSongIds.sumOf { text(it) } + page.searchVideoIds.sumOf { text(it) } +
-            page.searchNativePositions.size * 72
+            page.searchNativePositions.size * 72 + (page.searchCursorContext?.let {
+                text(it.normalizedQuery, it.category, it.language, it.region, it.configKey, it.accountIdentity)
+            } ?: 0)
     }
 
     /**
@@ -142,26 +145,30 @@ class SmartSearchCache(
             val page = entry.page
             for (track in page.tracks) {
                 if (tracks.size >= maxTracks) break
-                if (track.id !in tracks && matchesPrefix(query, track.title, listOf(track.artist, track.album))) {
-                    tracks[track.id] = track
+                val identity = track.searchKey()
+                if (identity !in tracks && matchesPrefix(query, track.title, listOf(track.artist, track.album))) {
+                    tracks[identity] = track
                 }
             }
             for (artist in page.artists) {
                 if (artists.size >= maxArtists) break
-                if (artist.id !in artists && matchesPrefix(query, artist.name, artist.aliases)) {
-                    artists[artist.id] = artist
+                val identity = CatalogDestination.Artist(artist).searchKey()
+                if (identity !in artists && matchesPrefix(query, artist.name, artist.aliases)) {
+                    artists[identity] = artist
                 }
             }
             for (album in page.albums) {
                 if (albums.size >= maxAlbums) break
-                if (album.id !in albums && matchesPrefix(query, album.title, album.artists.map { it.name })) {
-                    albums[album.id] = album
+                val identity = CatalogDestination.Album(album).searchKey()
+                if (identity !in albums && matchesPrefix(query, album.title, album.artists.map { it.name })) {
+                    albums[identity] = album
                 }
             }
             for (playlist in page.playlists) {
                 if (playlists.size >= maxPlaylists) break
-                if (playlist.id !in playlists && matchesPrefix(query, playlist.title, emptyList())) {
-                    playlists[playlist.id] = playlist
+                val identity = CatalogDestination.Playlist(playlist).searchKey()
+                if (identity !in playlists && matchesPrefix(query, playlist.title, emptyList())) {
+                    playlists[identity] = playlist
                 }
             }
             if (tracks.size >= maxTracks && artists.size >= maxArtists &&

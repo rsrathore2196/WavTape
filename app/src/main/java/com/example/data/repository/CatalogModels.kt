@@ -6,7 +6,8 @@ import java.util.Locale
 import com.example.data.model.MusicTrack
 
 /** Provider IDs are kept separate from display names. */
-data class CatalogArtist(val id: String, val name: String, val musicBrainzId: String = "", val aliases: List<String> = emptyList(), val image: String = "")
+data class CatalogArtist(val id: String, val name: String, val musicBrainzId: String = "", val aliases: List<String> = emptyList(),
+    val image: String = "", val provider: CatalogProvider = if (id.startsWith("UC")) CatalogProvider.YOUTUBE_MUSIC else CatalogProvider.JIOSAAVN)
 data class ArtistReleaseSection(val title: String, val albums: List<CatalogAlbum>, val moreBrowseId: String? = null,
     val moreParams: String? = null)
 data class CatalogArtistProfile(val artist: CatalogArtist, val description: String = "",
@@ -54,7 +55,9 @@ data class TrackSearchContinuation(
     val seenYoutubeTokens: Set<String> = emptySet(),
     val seenYoutubeVideoTokens: Set<String> = emptySet(),
     val standardState: SearchProviderState = SearchProviderState.NOT_STARTED,
-    val videoIds: Set<String> = emptySet()
+    val videoIds: Set<String> = emptySet(),
+    val songState: SearchProviderState = SearchProviderState.NOT_STARTED,
+    val videoState: SearchProviderState = SearchProviderState.NOT_STARTED
 )
 enum class SearchProviderState { NOT_STARTED, ACTIVE, EXHAUSTED, TEMPORARILY_FAILED }
 
@@ -63,7 +66,8 @@ data class EntitySearchContinuation(
     val nativeHasMore: Boolean = true,
     val standardPage: Int? = 1,
     val standardState: SearchProviderState = SearchProviderState.NOT_STARTED,
-    val seenTokens: Set<String> = emptySet()
+    val seenTokens: Set<String> = emptySet(),
+    val nativeState: SearchProviderState = SearchProviderState.NOT_STARTED
 )
 
 /** Opaque YouTube Music cursor, kept independent of JioSaavn's numeric pages. */
@@ -84,7 +88,8 @@ data class CatalogPage(
     val catalogueSongIds: Set<String> = emptySet(),
     val entitySearchContinuations: Map<String, EntitySearchContinuation> = emptyMap(),
     val searchVideoIds: Set<String> = emptySet(),
-    val searchNativePositions: Map<String, Int> = emptyMap()
+    val searchNativePositions: Map<String, Int> = emptyMap(),
+    val searchCursorContext: com.example.search.SearchContextKey? = null
 )
 sealed interface CatalogDestination {
     val key: String

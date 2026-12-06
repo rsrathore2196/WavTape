@@ -22,7 +22,7 @@ import org.robolectric.annotation.Config
 class SearchSourcePolicyTest {
     private val jio = MusicTrack("online_song", "Song", "Artist", "Album", 180_000, "cover", "https://aac.saavncdn.com/song_320.mp4")
     private val youtube = jio.copy(id = "yt_abcdefghijk", source = "YouTube Music", audioUrl = "")
-    private val archive = jio.copy(id = "ia_album:song.flac", source = "INTERNET_ARCHIVE", isLossless = true,
+    private val archive = jio.copy(id = "ia_album:song.flac", artist = "Archive Performer", source = "INTERNET_ARCHIVE", isLossless = true,
         audioUrl = "https://archive.org/download/album/song.flac")
 
     @Suppress("UNCHECKED_CAST")
@@ -267,7 +267,8 @@ class SearchSourcePolicyTest {
     @Test fun streamingAddonRowsAreIndependentAndOtherSettingsDoNotRepeatTheirLookup() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val calls = java.util.concurrent.atomic.AtomicInteger()
-        val custom = jio.copy(id = com.example.data.remote.StreamingAddons.catalogTrackId("https://personal.example", "song"), source = "Streaming Addon: Personal", audioUrl = "")
+        val custom = jio.copy(id = com.example.data.remote.StreamingAddons.catalogTrackId("https://personal.example", "song"),
+            source = "Streaming Addon: Personal", title = "Song (Acoustic)", audioUrl = "")
         val browser = CatalogBrowserState(CatalogRepository(), scope, addonSearch = { _, _ ->
             calls.incrementAndGet(); listOf(custom)
         })
@@ -332,6 +333,41 @@ class SearchSourcePolicyTest {
             awaitCondition { browser.search.value.error != null }
             assertEquals(archive.id, browser.search.value.page.tracks.single().id)
         } finally { finishCatalog.complete(Unit); scope.cancel() }
+    }
+
+    @Test fun lateSupplementalResultsAppendOnlyRelevantDistinctRecordings() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val extras = CompletableDeferred<Unit>()
+        val server = "https://personal.example"
+        val addon = jio.copy(id = com.example.data.remote.StreamingAddons.catalogTrackId(server, "song"),
+            source = "Streaming Addon: Personal", audioUrl = "")
+        val addonDuplicate = addon.copy(isrc = "USAAA2600001")
+        val original = jio.copy(isrc = "USAAA2600001")
+        val spoken = archive.copy(id = "ia_album:spoken.flac", title = "Weather Bulletin")
+        val archiveDuplicate = archive.copy(id = "ia_album:duplicate.flac", artist = original.artist, isrc = original.isrc)
+        val live = archive.copy(id = "ia_album:live.flac", title = "Song (Live)")
+        val linkPlayed = addon.copy(id = com.example.data.remote.StreamingAddons.catalogTrackId(server, "edit"),
+            title = "Song (Extended)")
+        val browser = CatalogBrowserState(CatalogRepository(), scope,
+            catalogSearch = { _, _, _, _ -> CatalogPage(tracks = listOf(original, youtube.copy(title = "Song Twice"))) },
+            archiveSearch = { _, _, _, _ -> extras.await()
+                InternetArchiveApiService.LosslessSearchPage(listOf(spoken, archiveDuplicate, live))
+            }, addonSearch = { _, _ -> extras.await(); listOf(addonDuplicate, linkPlayed) })
+        try {
+            browser.setSourcePolicy(PlaybackSourcePolicy(AudioQualityCeiling.MAX))
+            browser.setStreamingAddon(com.example.data.local.PlaybackIntegrationSettings(addonEnabled = true, addonUrl = server))
+            browser.submitSearch("Song")
+            awaitCondition { !browser.search.value.loading && browser.search.value.page.tracks.size == 2 }
+            val before = browser.search.value
+            extras.complete(Unit)
+            awaitCondition { !browser.search.value.archiveLoading && browser.search.value.page.tracks.size == 4 }
+            assertEquals(before.page.tracks, browser.search.value.page.tracks.take(2))
+            assertEquals(before.display.top, browser.search.value.display.top)
+            assertEquals(setOf(live.id, linkPlayed.id), browser.search.value.page.tracks.drop(2).map { it.id }.toSet())
+        } finally {
+            extras.complete(Unit)
+            scope.cancel()
+        }
     }
 
 }

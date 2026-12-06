@@ -93,8 +93,12 @@ object YouTubeAudioStreamService {
     @Volatile private var metadataAccount: InnerTube.SessionSnapshot? = null
     /** This snapshot is consumed only by isolated discovery sessions, never by an audio extractor. */
     internal fun setDiscoveryConnection(cookie: String?, visitor: String?, sync: String?, user: String?) {
-        metadataAccount = cookie?.takeIf(String::isNotBlank)?.let { discoveryConnection(it, visitor, sync, user) }
-        accountChanges.value = metadataAccount
+        val snapshot = cookie?.takeIf(String::isNotBlank)?.let { discoveryConnection(it, visitor, sync, user) }
+        synchronized(searchSessionLock) {
+            if (metadataAccount != snapshot) capturedSearchSession = null
+            metadataAccount = snapshot
+        }
+        accountChanges.value = snapshot
     }
     internal fun discoveryConnection(cookie: String, visitor: String?, sync: String?, user: String?) =
         InnerTube.SessionSnapshot(cookie = cookie, visitorData = visitor?.takeIf(String::isNotBlank),
@@ -262,14 +266,21 @@ object YouTubeAudioStreamService {
         response
     }
 
-    internal fun captureSearchSession(account: InnerTube.SessionSnapshot?): com.example.search.SearchDiscoverySession {
-        if (account == null || account.sapisid.isNullOrBlank()) return com.example.search.SearchDiscoverySession.Anonymous
-        return com.example.search.SearchDiscoverySession.connected { query, region, language, params, continuation ->
-            connectedDiscoveryResponse(
-                account, if (params == null) "searchAll" else "search", query, continuation, region, language, params
-            )
+    private val searchSessionLock = Any()
+    private var capturedSearchSession: Pair<InnerTube.SessionSnapshot, com.example.search.SearchDiscoverySession>? = null
+
+    internal fun captureSearchSession(account: InnerTube.SessionSnapshot?): com.example.search.SearchDiscoverySession =
+        synchronized(searchSessionLock) {
+            if (account == null || account.sapisid.isNullOrBlank()) {
+                return@synchronized com.example.search.SearchDiscoverySession.Anonymous
+            }
+            capturedSearchSession?.takeIf { it.first == account }?.second?.let { return@synchronized it }
+            com.example.search.SearchDiscoverySession.connected { query, region, language, params, continuation ->
+                connectedDiscoveryResponse(
+                    account, if (params == null) "searchAll" else "search", query, continuation, region, language, params
+                )
+            }.also { if (account == metadataAccount) capturedSearchSession = account to it }
         }
-    }
 
     /** Does not construct the extractor, read disk, authenticate, or create a network session. */
     internal fun discoveryAccountSession(): InnerTube.SessionSnapshot? = metadataAccount

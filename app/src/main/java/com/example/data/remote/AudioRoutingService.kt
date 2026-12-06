@@ -168,7 +168,7 @@ object AudioRoutingService {
         // Search the user's words verbatim; playback title cleanup is not a search query policy.
         val text = query.trim()
         if (text.isBlank()) return@withContext SearchPage(emptyList(), null, null)
-        supervisorScope {
+        kotlinx.coroutines.coroutineScope {
             suspend fun <T> request(block: suspend () -> T): T? = try {
                 withTimeoutOrNull(12_000L) { discoveryRequests.withPermit { block() } }
             } catch (e: TimeoutCancellationException) {
@@ -182,48 +182,59 @@ object AudioRoutingService {
                 null
             }
 
-            val songs = async {
-                if (fetchYouTube) request {
-                    withContext(AppDispatchers.Io) {
-                        searchYouTube(text, youtubeContinuation, YouTubeMusicApiService.SearchFilter.SONGS)
-                    }
-                } else null
+            val songs = if (fetchYouTube) async {
+                request { withContext(AppDispatchers.Io) {
+                    searchYouTube(text, youtubeContinuation, YouTubeMusicApiService.SearchFilter.SONGS)
+                } }
+            } else null
+            val videos = if (fetchYouTubeVideos) async {
+                request { withContext(AppDispatchers.Io) {
+                    searchYouTube(text, youtubeVideoContinuation, YouTubeMusicApiService.SearchFilter.VIDEOS)
+                } }
+            } else null
+
+            fun nativeSnapshot(songPage: YouTubeMusicApiService.SongSearchPage?,
+                videoPage: YouTubeMusicApiService.SongSearchPage?): SearchPage {
+                val catalogueIds = songPage?.catalogueSongIds.orEmpty() + videoPage?.catalogueSongIds.orEmpty()
+                val videoIds = videoPage?.tracks.orEmpty().mapTo(mutableSetOf()) { it.id } - catalogueIds
+                val positions = (songPage?.tracks.orEmpty().mapIndexed { index, track -> track.id to index } +
+                    videoPage?.tracks.orEmpty().mapIndexed { index, track -> track.id to index })
+                    .distinctBy { it.first }.toMap()
+                return SearchPage(
+                    tracks = rankDiscoveryTracks(query, songPage?.tracks.orEmpty() + videoPage?.tracks.orEmpty(),
+                        versionsOnly = versionsOnly, personalization = personalization,
+                        catalogueSongIds = catalogueIds, nativePositions = positions, videoIds = videoIds),
+                    standardNext = standardPage, youtubeNext = songPage?.continuation,
+                    youtubeVideoNext = videoPage?.continuation, catalogueSongIds = catalogueIds,
+                    standardRequested = false, nativePositions = positions, videoIds = videoIds
+                )
             }
-            val videos = async {
-                if (fetchYouTubeVideos) request {
-                    withContext(AppDispatchers.Io) {
-                        searchYouTube(text, youtubeVideoContinuation, YouTubeMusicApiService.SearchFilter.VIDEOS)
-                    }
-                } else null
+
+            var published: List<MusicTrack> = emptyList()
+            suspend fun publish(page: SearchPage) {
+                if (onNativePartial != null && page.tracks.isNotEmpty() && page.tracks != published) {
+                    coroutineContext.ensureActive()
+                    onNativePartial(page)
+                    published = page.tracks
+                }
             }
-            val songPage = songs.await()
-            val videoPage = videos.await()
-            val catalogueIds = songPage?.catalogueSongIds.orEmpty() + videoPage?.catalogueSongIds.orEmpty()
-            val rawYoutube = songPage?.tracks.orEmpty() + videoPage?.tracks.orEmpty()
-            val videoIds = videoPage?.tracks.orEmpty().mapTo(mutableSetOf()) { it.id } - catalogueIds
-            val positions = (songPage?.tracks.orEmpty().mapIndexed { index, track -> track.id to index } +
-                videoPage?.tracks.orEmpty().mapIndexed { index, track -> track.id to index }).distinctBy { it.first }.toMap()
-            val youtubeTracks = rankDiscoveryTracks(
-                query = query,
-                tracks = rawYoutube,
-                versionsOnly = versionsOnly,
-                personalization = personalization,
-                catalogueSongIds = catalogueIds,
-                nativePositions = positions,
-                videoIds = videoIds
-            )
+            if (onNativePartial != null && songs != null && videos != null) {
+                val first = kotlinx.coroutines.selects.select<SearchPage> {
+                    songs.onAwait { nativeSnapshot(it, null) }
+                    videos.onAwait { nativeSnapshot(null, it) }
+                }
+                publish(first)
+            }
+            val songPage = songs?.await()
+            val videoPage = videos?.await()
+            val native = nativeSnapshot(songPage, videoPage)
+            publish(native)
+
+            val songFailed = fetchYouTube && songPage == null
+            val videoFailed = fetchYouTubeVideos && videoPage == null
             val useStandard = standardPage != null && (retryStandard || SearchRanking.shouldFallbackToStandardCatalog(
-                query, youtubeTracks, limit
-            ))
-            if (useStandard && youtubeTracks.isNotEmpty()) onNativePartial?.invoke(SearchPage(
-                tracks = youtubeTracks,
-                standardNext = standardPage,
-                youtubeNext = songPage?.continuation,
-                youtubeVideoNext = videoPage?.continuation,
-                catalogueSongIds = catalogueIds,
-                standardRequested = false,
-                nativePositions = positions,
-                videoIds = videoIds
+                query, native.tracks, limit, youtubeFailed = songFailed || videoFailed,
+                catalogueSongIds = native.catalogueSongIds, videoIds = native.videoIds
             ))
             val standard = if (useStandard) request {
                 withContext(AppDispatchers.Io) { searchStandard(text, limit, standardPage) }
@@ -232,30 +243,25 @@ object AudioRoutingService {
             val mergedRanked = if (standard != null && standard.tracks.isNotEmpty()) {
                 rankDiscoveryTracks(
                     query = query,
-                    tracks = rawYoutube + standard.tracks,
+                    tracks = songPage?.tracks.orEmpty() + videoPage?.tracks.orEmpty() + standard.tracks,
                     deduplicateRecordings = true,
                     versionsOnly = versionsOnly,
                     personalization = personalization,
-                    catalogueSongIds = catalogueIds,
-                    nativePositions = positions,
-                    videoIds = videoIds
+                    catalogueSongIds = native.catalogueSongIds,
+                    nativePositions = native.nativePositions,
+                    videoIds = native.videoIds
                 )
             } else {
-                youtubeTracks
+                native.tracks
             }
 
-            SearchPage(
+            native.copy(
                 tracks = mergedRanked,
                 standardNext = standard?.nextPage,
-                youtubeNext = songPage?.continuation,
                 standardFailed = useStandard && standard == null,
-                youtubeFailed = fetchYouTube && songPage == null,
-                youtubeVideoNext = videoPage?.continuation,
-                youtubeVideoFailed = fetchYouTubeVideos && videoPage == null,
-                catalogueSongIds = catalogueIds,
-                standardRequested = useStandard,
-                nativePositions = positions,
-                videoIds = videoIds
+                youtubeFailed = songFailed,
+                youtubeVideoFailed = videoFailed,
+                standardRequested = useStandard
             )
         }
     }
