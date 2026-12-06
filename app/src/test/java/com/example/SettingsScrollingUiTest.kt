@@ -182,7 +182,12 @@ class SettingsScrollingUiTest {
         val profile = compose.onNodeWithTag("main_profile_preview_bar").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val accounts = compose.onNodeWithTag(SettingsCategory.ACCOUNTS_CONNECTIONS.tag)
             .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        assertTrue(profile.right < accounts.left)
+        val downloads = compose.onNodeWithTag(SettingsCategory.DOWNLOADS.tag)
+            .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue(profile.bottom <= accounts.top && profile.bottom <= downloads.top)
+        assertEquals(accounts.top, downloads.top, 1f)
+        assertTrue(accounts.right < downloads.left)
+        assertEquals(accounts.width, downloads.width, 1f)
         val screen = compose.onNodeWithTag("settings_screen").fetchSemanticsNode().boundsInRoot
         for (category in SettingsCategory.entries) {
             compose.onNodeWithTag(category.tag).performScrollTo().performClick()
@@ -190,7 +195,7 @@ class SettingsScrollingUiTest {
                 .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
             assertEquals(screen.center.x, panel.center.x, 2f)
             assertTrue("$category detail width should be bounded: $panel",
-                panel.width <= with(compose.density) { 740.dp.toPx() } + 1f)
+                panel.width <= with(compose.density) { 800.dp.toPx() } + 1f)
             androidx.test.espresso.Espresso.pressBack()
         }
     }

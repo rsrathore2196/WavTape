@@ -209,6 +209,34 @@ class ListeningStatsUiTest {
         compose.onNodeWithText("Top Artists").assertExists()
     }
 
+    @Test fun delayedPeriodChangesKeepThePreviousStatsAndSharePeriodUntilTheLatestDataArrives() {
+        var period by mutableStateOf(ListeningPeriod.WEEKLY)
+        val weekly = ListeningSummary(60_000, 7, emptyList(), emptyList())
+        val yearly = ListeningSummary(180_000, 53, emptyList(), emptyList())
+        val loaded = mutableStateMapOf(ListeningPeriod.WEEKLY to weekly)
+        var shared: Pair<ListeningSummary, ListeningPeriod>? = null
+        content {
+            ListeningStatsContent(loaded[period], period, { period = it }, {}, { _, _ -> }, {},
+                embedded = true, listState = scrollingFixture(), onShare = { summary, selected -> shared = summary to selected })
+        }
+        compose.onNodeWithText("Monthly").performClick().assertIsSelected()
+        compose.onNodeWithText("7").assertIsDisplayed()
+        compose.onNodeWithTag("listening_stats_page").performScrollToKey("share_stats")
+        compose.onNodeWithTag("share_listening_stats").performClick()
+        compose.runOnIdle { assertEquals(weekly to ListeningPeriod.WEEKLY, shared) }
+        compose.onNodeWithTag("listening_stats_page").performScrollToKey("stats_periods")
+        compose.onNodeWithText("Yearly").performClick().assertIsSelected()
+        compose.runOnIdle { loaded[ListeningPeriod.MONTHLY] = ListeningSummary(120_000, 29, emptyList(), emptyList()) }
+        compose.onNodeWithText("7").assertIsDisplayed()
+        compose.onNodeWithText("29").assertDoesNotExist()
+        compose.runOnIdle { loaded[ListeningPeriod.YEARLY] = yearly }
+        compose.onNodeWithText("53").assertIsDisplayed()
+        compose.onNodeWithText("7").assertDoesNotExist()
+        compose.onNodeWithTag("listening_stats_page").performScrollToKey("share_stats")
+        compose.onNodeWithTag("share_listening_stats").performClick()
+        compose.runOnIdle { assertEquals(yearly to ListeningPeriod.YEARLY, shared) }
+    }
+
     @Test @OptIn(ExperimentalRoborazziApi::class)
     fun statsCardUsesBothThemeColorsAndKeepsTheLogoOnTheCardSurface() {
         var theme by mutableStateOf(LightAppColors)

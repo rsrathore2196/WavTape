@@ -129,6 +129,9 @@ class MostListenedArtistsAppearanceTest {
             assertNotEquals(radioStart, sample(radio, .18f, .7f))
             assertNotEquals(sample(radio, .18f, .7f), sample(radio, .82f, .7f))
             assertEquals(Color.White, sample("view_artist_${names[0]}", .18f, .7f))
+            val lightArtwork = sample(warm, .18f, .04f)
+            assertTrue("Light mode keeps the backdrop's warm artwork without a white wash",
+                lightArtwork.red > lightArtwork.blue + .12f && lightArtwork.red < top.red + .08f)
             assertEquals("Recomposition never requests a second portrait", 1, requests[sources[0]])
 
             compose.runOnIdle { palette.value = DarkAppColors.copy(primaryAccent = accent) }

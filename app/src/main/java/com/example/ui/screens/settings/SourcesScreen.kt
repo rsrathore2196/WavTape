@@ -1,5 +1,7 @@
 package com.example.ui.screens.settings
 
+import android.content.res.Configuration
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
@@ -30,6 +32,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.zIndex
@@ -98,11 +102,17 @@ fun SourcesScreen(
         else liveAddonOrder = addonIds
     }
 
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val compactHeader = landscape && LocalDensity.current.fontScale <= 1.25f
     Scaffold(
         modifier = modifier,
         topBar = {
             TopAppBar(
-                title = {},
+                title = {
+                    if (landscape) Text("Sources", fontSize = 24.sp, fontWeight = FontWeight.Bold,
+                        color = colors.textPrimary)
+                },
+                modifier = if (compactHeader) Modifier.height(48.dp) else Modifier,
                 actions = {
                     IconButton(
                         onClick = { editingAddon = null; showAddAddonDialog = true },
@@ -131,15 +141,17 @@ fun SourcesScreen(
                 .verticalScroll(rememberScrollState()).testTag("streaming_sources_page")
                 .padding(horizontal = 20.dp, vertical = 8.dp)
         ) {
-            Text(
-                text = "Sources",
-                style = MaterialTheme.typography.headlineLarge.copy(
-                    fontWeight = FontWeight.ExtraBold,
-                    fontSize = 36.sp,
-                    color = colors.textPrimary
-                ),
-                modifier = Modifier.padding(bottom = 16.dp)
-            )
+            if (!landscape) {
+                Text(
+                    text = "Sources",
+                    style = MaterialTheme.typography.headlineLarge.copy(
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 36.sp,
+                        color = colors.textPrimary
+                    ),
+                    modifier = Modifier.padding(bottom = 16.dp)
+                )
+            }
 
             val ceiling = activeQuality.effectiveCeiling
             val qualitySummary = when (ceiling) {

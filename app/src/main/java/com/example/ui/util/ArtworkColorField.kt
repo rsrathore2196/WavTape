@@ -123,18 +123,18 @@ internal fun artworkColorField(sample: PlayerArtworkSample): ArtworkColorField {
 }
 
 /** Apply the popup blur at texture resolution, with no color or luminance adjustment. */
-internal fun PlayerArtworkSample.blurredPopupPixels(blurFraction: Float): IntArray {
+internal fun PlayerArtworkSample.blurredPopupPixels(blurFraction: Float, passes: Int = 3): IntArray {
     val radius = (maxOf(width, height) * blurFraction).roundToInt()
-    return blurPopupPixels(pixels, width, height, radius)
+    return blurPopupPixels(pixels, width, height, radius, passes)
 }
 
-internal fun blurPopupPixels(pixels: IntArray, width: Int, height: Int, radius: Int): IntArray {
-    if (radius <= 0) return pixels
+internal fun blurPopupPixels(pixels: IntArray, width: Int, height: Int, radius: Int, passes: Int = 3): IntArray {
+    if (radius <= 0 || passes <= 0) return pixels
     val scratch = IntArray(pixels.size)
     val blurred = IntArray(pixels.size)
     blurPass(pixels, scratch, width, height, radius, horizontal = true)
     blurPass(scratch, blurred, width, height, radius, horizontal = false)
-    repeat(2) {
+    repeat(passes - 1) {
         blurPass(blurred, scratch, width, height, radius, horizontal = true)
         blurPass(scratch, blurred, width, height, radius, horizontal = false)
     }

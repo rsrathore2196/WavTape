@@ -6,6 +6,7 @@ import com.example.ui.theme.accentTextStyle
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.MutableTransitionState
@@ -133,6 +134,13 @@ internal fun AiPulseEntryCard(onClick: () -> Unit) {
     }
 }
 
+private data class PulsePeriodData(
+    val facts: PulseFacts?,
+    val summary: ListeningSummary?,
+    val failed: Boolean,
+    val insight: PulseResult<PulseInsight>?
+)
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun AiPulseScreen(
@@ -145,6 +153,12 @@ internal fun AiPulseScreen(
     onOpenReplay: () -> Unit = {}, dockHeightPx: State<Int>? = null
 ) {
     BackHandler(enabled = handleBack, onBack = onClose)
+    val transition = rememberPeriodTransition(period, PulsePeriodData(facts, cachedSummary, localFailed, insight),
+        ready = facts != null || localFailed) { scroll.requestScrollToItem(0) }
+    val displayed = transition.content.value
+    val displayedPeriod = transition.content.period
+    val displayedFacts = displayed.facts
+    val writing = (displayed.insight as? PulseResult.Ready)?.value
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val colors = LocalAppColors.current
     val entrance = remember { MutableTransitionState(false).apply { targetState = true } }
@@ -162,7 +176,7 @@ internal fun AiPulseScreen(
                     val gutter = if (landscape && maxWidth < 600.dp) 12.dp else 20.dp
                     val inlinePeriods = landscape && available && maxWidth >= 650.dp &&
                         LocalDensity.current.fontScale <= 1.2f
-                    val splitInsights = landscape && maxWidth >= 650.dp
+                    val splitInsights = landscape && maxWidth >= 680.dp && LocalDensity.current.fontScale <= 1.25f
                     val discoveryColumns = if (landscape && maxWidth >= 800.dp) 4 else 2
                     Column(Modifier.widthIn(max = if (landscape) 1040.dp else 720.dp).fillMaxSize()) {
                         Row(Modifier.fillMaxWidth().padding(horizontal = gutter, vertical = if (landscape) 4.dp else 9.dp),
@@ -171,7 +185,7 @@ internal fun AiPulseScreen(
                             Text(stringResource(R.string.pulse_title), Modifier.weight(1f), color = palette.title,
                                 style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                             if (inlinePeriods) {
-                                PulsePeriods(period, onPeriod, Modifier.widthIn(max = 440.dp).weight(1.7f))
+                                PulsePeriods(period, onPeriod, Modifier.widthIn(max = 440.dp).weight(1.7f), transition.pending)
                             }
                             IconButton(onClick = onClose, modifier = Modifier.testTag("ai_pulse_close"),
                                 colors = IconButtonDefaults.iconButtonColors(containerColor = Color.Transparent)) {
@@ -194,34 +208,47 @@ internal fun AiPulseScreen(
                             }
                         } else {
                             if (!inlinePeriods) {
-                                PulsePeriods(period, onPeriod, Modifier.padding(start = gutter, end = gutter, bottom = 8.dp))
+                                PulsePeriods(period, onPeriod, Modifier.padding(start = gutter, end = gutter, bottom = 8.dp),
+                                    transition.pending)
                             }
-                            val writing = (insight as? PulseResult.Ready)?.value
+                            val highlights: @Composable () -> Unit = {
+                                PulseHighlights(displayedPeriod, displayedFacts, displayed.summary, displayed.failed,
+                                    displayed.insight, writing, onRetryInsight, transition.animation, !transition.pending)
+                            }
                             val queue = remember(suggestions) { suggestions.map(PulseSuggestion::track) }
                             // Keep the viewport behind the floating glass. Only the end of the list
                             // needs extra clearance so the last item can scroll above the dock.
                             LazyColumn(state = scroll, modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds().testTag("ai_pulse_scroll"),
                                 contentPadding = PaddingValues(start = gutter, top = 8.dp, end = gutter, bottom = 14.dp + bottomClearance),
                                 verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                                item("pulse_replay") {
-                                    PulseReplayEntryCard(onClick = onOpenReplay)
-                                }
-                                item("pulse_highlights") {
-                                    PulseHighlights(period, facts, cachedSummary, localFailed, insight, writing,
-                                        onRetryInsight)
-                                }
-                                if (facts?.hasHistory == true) {
-                                    if (splitInsights) {
-                                        item("pulse_dna") {
-                                            Row(Modifier.fillMaxWidth().testTag("pulse_landscape_insights"),
-                                                horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                                                Box(Modifier.weight(1f)) { SonicDna(facts, period, writing?.identity) }
-                                                Box(Modifier.weight(1f)) { TasteEvolution(facts, writing?.evolution) }
+                                if (splitInsights) {
+                                    item("pulse_replay") {
+                                        Row(Modifier.fillMaxWidth().testTag("pulse_landscape_insights"),
+                                            horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                                            Column(Modifier.weight(1.1f), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                                                highlights()
+                                                if (displayedFacts?.hasHistory == true) {
+                                                    SonicDna(displayedFacts, displayedPeriod, writing?.identity, transition.animation)
+                                                }
+                                            }
+                                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                                                PulseReplayEntryCard(onClick = onOpenReplay)
+                                                if (displayedFacts?.hasHistory == true) {
+                                                    TasteEvolution(displayedFacts, writing?.evolution, transition.animation)
+                                                }
                                             }
                                         }
-                                    } else {
-                                        item("pulse_dna") { SonicDna(facts, period, writing?.identity) }
-                                        item("pulse_evolution") { TasteEvolution(facts, writing?.evolution) }
+                                    }
+                                } else {
+                                    item("pulse_replay") { PulseReplayEntryCard(onClick = onOpenReplay) }
+                                    item("pulse_highlights") { highlights() }
+                                    if (displayedFacts?.hasHistory == true) {
+                                        item("pulse_dna") {
+                                            SonicDna(displayedFacts, displayedPeriod, writing?.identity, transition.animation)
+                                        }
+                                        item("pulse_evolution") {
+                                            TasteEvolution(displayedFacts, writing?.evolution, transition.animation)
+                                        }
                                     }
                                 }
                                 item("pulse_discovery_modes") {
@@ -358,7 +385,8 @@ private fun PulseReplayEntryCard(onClick: () -> Unit) {
 }
 
 @Composable
-private fun PulsePeriods(period: ListeningPeriod, onPeriod: (ListeningPeriod) -> Unit, modifier: Modifier = Modifier) {
+private fun PulsePeriods(period: ListeningPeriod, onPeriod: (ListeningPeriod) -> Unit, modifier: Modifier,
+    pending: Boolean) {
     val palette = LocalPulsePagePalette.current
     val style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
     val textMeasurer = rememberTextMeasurer()
@@ -386,6 +414,7 @@ private fun PulsePeriods(period: ListeningPeriod, onPeriod: (ListeningPeriod) ->
                 }
             }
         }
+        PeriodLoadingLine(pending, palette.accent.start)
     }
 }
 
@@ -420,7 +449,8 @@ private fun PulseDiscoveryModes(mode: PulseMode, onMode: (PulseMode) -> Unit, co
 
 @Composable
 private fun PulseHighlights(period: ListeningPeriod, facts: PulseFacts?, cachedSummary: ListeningSummary?,
-    failed: Boolean, status: PulseResult<PulseInsight>?, writing: PulseInsight?, onRetry: () -> Unit) {
+    failed: Boolean, status: PulseResult<PulseInsight>?, writing: PulseInsight?, onRetry: () -> Unit,
+    modifier: Modifier, retryEnabled: Boolean) {
     var expanded by rememberSaveable(period) { mutableStateOf(false) }
     val summary = facts?.summary ?: cachedSummary
     val title = stringResource(when (period) {
@@ -434,7 +464,7 @@ private fun PulseHighlights(period: ListeningPeriod, facts: PulseFacts?, cachedS
     val details = writing?.summary ?: summary?.artists?.firstOrNull()?.artist?.let {
         stringResource(R.string.pulse_top_artist, it)
     }
-    PulseCard(featured = true) {
+    PulseCard(featured = true, modifier = modifier.animateContentSize(tween(200))) {
         PulseSection(title, Icons.Rounded.GraphicEq)
         PulseHeading(headline)
         details?.let { Text(it, color = LocalPulsePagePalette.current.detail, style = MaterialTheme.typography.bodyMedium) }
@@ -463,7 +493,7 @@ private fun PulseHighlights(period: ListeningPeriod, facts: PulseFacts?, cachedS
         when {
             failed || status == PulseResult.Unavailable -> {
                 PulseBody(stringResource(if (failed) R.string.pulse_stats_error else R.string.pulse_insight_error))
-                TextButton(onClick = onRetry, colors = ButtonDefaults.textButtonColors(contentColor = LocalPulsePagePalette.current.accent.start),
+                TextButton(onClick = onRetry, enabled = retryEnabled, colors = ButtonDefaults.textButtonColors(contentColor = LocalPulsePagePalette.current.accent.start),
                     modifier = Modifier.testTag("pulse_retry_insight")) {
                     Text(stringResource(R.string.pulse_retry))
                 }
@@ -476,10 +506,10 @@ private fun PulseHighlights(period: ListeningPeriod, facts: PulseFacts?, cachedS
 }
 
 @Composable
-private fun SonicDna(facts: PulseFacts, period: ListeningPeriod, explanation: String?) {
+private fun SonicDna(facts: PulseFacts, period: ListeningPeriod, explanation: String?, modifier: Modifier) {
     var selected by rememberSaveable(period) { mutableStateOf<String?>(null) }
     val total = facts.genres.sumOf { it.millis }.coerceAtLeast(1L)
-    PulseCard(featured = true) {
+    PulseCard(featured = true, modifier = modifier) {
         PulseSection(stringResource(R.string.pulse_dna), Icons.Rounded.Waves)
         PulseHeading(facts.identity.title)
         PulseBody(explanation ?: facts.identity.description)
@@ -510,8 +540,8 @@ private fun SonicDna(facts: PulseFacts, period: ListeningPeriod, explanation: St
 }
 
 @Composable
-private fun TasteEvolution(facts: PulseFacts, explanation: String?) {
-    PulseCard {
+private fun TasteEvolution(facts: PulseFacts, explanation: String?, modifier: Modifier) {
+    PulseCard(modifier = modifier) {
         PulseSection(stringResource(R.string.pulse_evolution), Icons.Rounded.Timeline)
         val change = facts.evolution
         if (change == null) {
@@ -564,11 +594,11 @@ private fun PulseTrack(suggestion: PulseSuggestion, onPlay: () -> Unit) {
 }
 
 @Composable
-private fun PulseCard(featured: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+private fun PulseCard(featured: Boolean = false, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     val palette = LocalPulsePagePalette.current
     val shape = RoundedCornerShape(25.dp)
     val highlight = if (featured) Modifier.pulseGlow() else Modifier
-    Column(Modifier.fillMaxWidth().pulseGlassFrame(shape, palette.panel)
+    Column(modifier.fillMaxWidth().pulseGlassFrame(shape, palette.panel)
         .then(highlight).padding(16.dp), verticalArrangement = Arrangement.spacedBy(11.dp), content = content)
 }
 

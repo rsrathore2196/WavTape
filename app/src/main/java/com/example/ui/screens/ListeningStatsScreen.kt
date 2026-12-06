@@ -112,6 +112,8 @@ fun ListeningStatsScreen(period: ListeningPeriod, onPeriod: (ListeningPeriod) ->
     sharing?.let { request -> ListeningStatsShareDialog(request, onDismiss = { sharing = null }) }
 }
 
+private data class StatsPeriodData(val summary: ListeningSummary?, val failure: String?)
+
 @Composable
 internal fun ListeningStatsContent(summary: ListeningSummary?, period: ListeningPeriod,
     onPeriod: (ListeningPeriod) -> Unit, onBack: () -> Unit,
@@ -123,23 +125,27 @@ internal fun ListeningStatsContent(summary: ListeningSummary?, period: Listening
     val colors = LocalAppColors.current
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     BackHandler(onBack = onBack)
-    val queue = remember(summary?.songs) { summary?.songs.orEmpty().map { it.track() } }
+    val transition = rememberPeriodTransition(period, StatsPeriodData(summary, failure),
+        ready = summary != null || failure != null) { listState.requestScrollToItem(0) }
+    val displayed = transition.content.value.summary
+    val displayedFailure = transition.content.value.failure
+    val displayedPeriod = transition.content.period
+    val queue = remember(displayed?.songs) { displayed?.songs.orEmpty().map { it.track() } }
 
     if (landscape) {
         LandscapeListeningStatsContent(
-            summary = summary,
             queue = queue,
             period = period,
             onPeriod = onPeriod,
             onTrack = onTrack,
             onArtist = onArtist,
             listState = listState,
-            failure = failure,
             onRetry = onRetry,
             embedded = embedded,
             modifier = modifier,
             onOpenPulse = onOpenPulse,
-            onShare = onShare
+            onShare = onShare,
+            transition = transition
         )
         return
     }
@@ -152,47 +158,41 @@ internal fun ListeningStatsContent(summary: ListeningSummary?, period: Listening
         if (!embedded) item { Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Listening Stats", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = colors.textPrimary)
         } }
-        item(key = "stats_periods") { Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            ListeningPeriod.entries.forEach { choice ->
-                Box(Modifier.weight(1f).animatedAccentGlassFrame(colors, RoundedCornerShape(14.dp), choice == period)
-                    .selectable(choice == period, role = Role.Tab, onClick = { onPeriod(choice) }).padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
-                    Text(choice.label, style = MaterialTheme.typography.labelMedium, maxLines = 1,
-                        color = if (choice == period) colors.onAccentGradient else colors.textSecondary)
-                }
-            }
-        } }
+        item(key = "stats_periods") {
+            StatsPeriodSelector(period, onPeriod, 12.dp, transition.pending, landscape = false)
+        }
         if (onOpenPulse != null) item(key = "ai_pulse") { AiPulseEntryCard(onOpenPulse) }
         item(key = "stats_squares") {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(transition.animation, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    val time = listeningTime(summary?.millis ?: 0)
-                    StatCard(time.second, if (summary == null) "—" else time.first, Modifier.weight(1f))
-                    StatCard("Top Song", summary?.songs?.firstOrNull()?.title ?: "—", Modifier.weight(1f), song = summary?.songs?.firstOrNull())
+                    val time = listeningTime(displayed?.millis ?: 0)
+                    StatCard(time.second, if (displayed == null) "—" else time.first, Modifier.weight(1f))
+                    StatCard("Top Song", displayed?.songs?.firstOrNull()?.title ?: "—", Modifier.weight(1f), song = displayed?.songs?.firstOrNull())
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    StatCard("Top Artist", summary?.artists?.firstOrNull()?.artist ?: "—", Modifier.weight(1f), artist = summary?.artists?.firstOrNull())
-                    StatCard("Songs Played", summary?.plays?.toString() ?: "—", Modifier.weight(1f))
+                    StatCard("Top Artist", displayed?.artists?.firstOrNull()?.artist ?: "—", Modifier.weight(1f), artist = displayed?.artists?.firstOrNull())
+                    StatCard("Songs Played", displayed?.plays?.toString() ?: "—", Modifier.weight(1f))
                 }
             }
         }
-        if (failure != null) item {
-            Text(failure, color = colors.textSecondary, style = MaterialTheme.typography.bodyMedium)
-            TextButton(onClick = onRetry) { Text("Retry", color = colors.textPrimary) }
+        if (displayedFailure != null) item {
+            Text(displayedFailure, modifier = transition.animation, color = colors.textSecondary, style = MaterialTheme.typography.bodyMedium)
+            TextButton(onClick = onRetry, enabled = !transition.pending) { Text("Retry", color = colors.textPrimary) }
         }
-        if (summary?.millis == 0L && summary.plays == 0L) item {
-            Text("No listening activity in this period yet.", color = colors.textSecondary, style = MaterialTheme.typography.bodyMedium)
+        if (displayed?.millis == 0L && displayed.plays == 0L) item {
+            Text("No listening activity in this period yet.", modifier = transition.animation, color = colors.textSecondary, style = MaterialTheme.typography.bodyMedium)
         }
         item { Text("Top Songs", color = colors.textPrimary, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) }
-        itemsIndexed(summary?.songs.orEmpty(), key = { _, row -> "song:${row.identity}" }) { index, row ->
-            StatsRankingRow(index, row, false) { onTrack(row.track(), queue) }
+        itemsIndexed(displayed?.songs.orEmpty(), key = { _, row -> "song:${row.identity}" }) { index, row ->
+            Box(transition.animation) { StatsRankingRow(index, row, false) { onTrack(row.track(), queue) } }
         }
         item { Text("Top Artists", color = colors.textPrimary, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) }
-        itemsIndexed(summary?.artists.orEmpty(), key = { _, row -> "artist:${row.identity}" }) { index, row ->
-            StatsRankingRow(index, row, true) { onArtist(statsArtist(row)) }
+        itemsIndexed(displayed?.artists.orEmpty(), key = { _, row -> "artist:${row.identity}" }) { index, row ->
+            Box(transition.animation) { StatsRankingRow(index, row, true) { onArtist(statsArtist(row)) } }
         }
         item(key = "share_stats") {
-            ShareStatsButton(enabled = summary != null, modifier = Modifier.fillMaxWidth()) {
-                summary?.let { onShare(it, period) }
+            ShareStatsButton(enabled = displayed != null, modifier = Modifier.fillMaxWidth()) {
+                displayed?.let { onShare(it, displayedPeriod) }
             }
         }
     }
@@ -201,21 +201,21 @@ internal fun ListeningStatsContent(summary: ListeningSummary?, period: Listening
 
 @Composable
 private fun LandscapeListeningStatsContent(
-    summary: ListeningSummary?,
     queue: List<MusicTrack>,
     period: ListeningPeriod,
     onPeriod: (ListeningPeriod) -> Unit,
     onTrack: (MusicTrack, List<MusicTrack>) -> Unit,
     onArtist: (CatalogArtist) -> Unit,
     listState: LazyListState,
-    failure: String?,
     onRetry: () -> Unit,
     embedded: Boolean,
     modifier: Modifier,
     onOpenPulse: (() -> Unit)?,
-    onShare: (ListeningSummary, ListeningPeriod) -> Unit
+    onShare: (ListeningSummary, ListeningPeriod) -> Unit,
+    transition: PeriodTransition<StatsPeriodData>
 ) {
     val colors = LocalAppColors.current
+    val (summary, failure) = transition.content.value
     val songs = summary?.songs.orEmpty()
     val artists = summary?.artists.orEmpty()
 
@@ -273,10 +273,11 @@ private fun LandscapeListeningStatsContent(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(0.85f)
                         )
-                        LandscapePeriodSelector(
+                        StatsPeriodSelector(
                             period = period,
                             onPeriod = onPeriod,
                             verticalPadding = periodVerticalPadding,
+                            pending = transition.pending,
                             modifier = Modifier.weight(1.35f)
                         )
                     }
@@ -293,10 +294,11 @@ private fun LandscapeListeningStatsContent(
                     }
                 }
                 item(key = "stats_periods") {
-                    LandscapePeriodSelector(
+                    StatsPeriodSelector(
                         period = period,
                         onPeriod = onPeriod,
                         verticalPadding = periodVerticalPadding,
+                        pending = transition.pending,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -315,7 +317,7 @@ private fun LandscapeListeningStatsContent(
 
                 if (singleRowCards) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().then(transition.animation),
                         horizontalArrangement = Arrangement.spacedBy(cardGap)
                     ) {
                         StatCard(time.second, timeValue, Modifier.weight(1f), landscapeHeight = cardHeight)
@@ -324,7 +326,7 @@ private fun LandscapeListeningStatsContent(
                         StatCard("Songs Played", playsValue, Modifier.weight(1f), landscapeHeight = cardHeight)
                     }
                 } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(cardGap)) {
+                    Column(transition.animation, verticalArrangement = Arrangement.spacedBy(cardGap)) {
                         Row(horizontalArrangement = Arrangement.spacedBy(cardGap)) {
                             StatCard(time.second, timeValue, Modifier.weight(1f), landscapeHeight = cardHeight)
                             StatCard("Top Song", topSong?.title ?: "—", Modifier.weight(1f), song = topSong, landscapeHeight = cardHeight)
@@ -345,7 +347,7 @@ private fun LandscapeListeningStatsContent(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(failure, color = colors.textSecondary, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                        TextButton(onClick = onRetry) { Text("Retry", color = colors.textPrimary) }
+                        TextButton(onClick = onRetry, enabled = !transition.pending) { Text("Retry", color = colors.textPrimary) }
                     }
                 }
             }
@@ -386,7 +388,7 @@ private fun LandscapeListeningStatsContent(
                 }
                 items(pairedCount, key = { index -> "stats_pair_$index" }) { index ->
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().then(transition.animation),
                         horizontalArrangement = Arrangement.spacedBy(rankingGap),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -418,13 +420,13 @@ private fun LandscapeListeningStatsContent(
                     Text("Top Songs", color = colors.textPrimary, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 }
                 itemsIndexed(songs, key = { _, row -> "song:${row.identity}" }) { index, row ->
-                    StatsRankingRow(index, row, false, landscapeCard = true) { onTrack(row.track(), queue) }
+                    Box(transition.animation) { StatsRankingRow(index, row, false, landscapeCard = true) { onTrack(row.track(), queue) } }
                 }
                 item(key = "stats_top_artists_heading") {
                     Text("Top Artists", color = colors.textPrimary, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 }
                 itemsIndexed(artists, key = { _, row -> "artist:${row.identity}" }) { index, row ->
-                    StatsRankingRow(index, row, true, landscapeCard = true) { onArtist(statsArtist(row)) }
+                    Box(transition.animation) { StatsRankingRow(index, row, true, landscapeCard = true) { onArtist(statsArtist(row)) } }
                 }
             }
 
@@ -433,7 +435,7 @@ private fun LandscapeListeningStatsContent(
                     ShareStatsButton(
                         enabled = summary != null,
                         modifier = Modifier.widthIn(max = 360.dp).fillMaxWidth()
-                    ) { summary?.let { onShare(it, period) } }
+                    ) { summary?.let { onShare(it, transition.content.period) } }
                 }
             }
         }
@@ -460,39 +462,45 @@ private fun ShareStatsButton(enabled: Boolean, modifier: Modifier = Modifier, on
 }
 
 @Composable
-private fun LandscapePeriodSelector(
+private fun StatsPeriodSelector(
     period: ListeningPeriod,
     onPeriod: (ListeningPeriod) -> Unit,
     verticalPadding: Dp,
-    modifier: Modifier = Modifier
+    pending: Boolean,
+    modifier: Modifier = Modifier,
+    landscape: Boolean = true
 ) {
     val colors = LocalAppColors.current
-    Row(modifier = modifier, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        ListeningPeriod.entries.forEach { choice ->
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .animatedAccentGlassFrame(colors, RoundedCornerShape(14.dp), choice == period)
-                    .selectable(choice == period, role = Role.Tab, onClick = { onPeriod(choice) })
-                    .padding(horizontal = 6.dp, vertical = verticalPadding),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = choice.label,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = if (choice == period) FontWeight.Bold else FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    color = if (choice == period) colors.onAccentGradient else colors.textSecondary
-                )
+    Box(modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(if (landscape) 6.dp else 4.dp)) {
+            ListeningPeriod.entries.forEach { choice ->
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .animatedAccentGlassFrame(colors, RoundedCornerShape(14.dp), choice == period)
+                        .selectable(choice == period, role = Role.Tab, onClick = { onPeriod(choice) })
+                        .padding(horizontal = if (landscape) 6.dp else 0.dp, vertical = verticalPadding),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = choice.label,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (!landscape) null else if (choice == period) FontWeight.Bold else FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = if (landscape) TextOverflow.Ellipsis else TextOverflow.Clip,
+                        color = if (choice == period) colors.onAccentGradient else colors.textSecondary
+                    )
+                }
             }
         }
+        PeriodLoadingLine(pending, colors.primaryAccent)
     }
 }
 
 private fun statsArtist(row: ListeningTotal): CatalogArtist = ArtistPhotoRepository.cachedArtist(row.artist).let {
     if (it.id.isBlank() && row.artistId.startsWith("UC")) it.copy(id = row.artistId) else it
 }
+
 @Composable
 private fun StatCard(
     label: String,

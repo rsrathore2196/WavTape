@@ -29,7 +29,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -68,6 +67,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontFamily
@@ -143,8 +143,8 @@ internal fun SettingsScreen(
     val pageState = rememberSaveableStateHolder()
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val settingsCanvas = Modifier.fillMaxSize().settingsCanvas(settingsColors)
-    val pageFrame = settingsCanvas.landscapeContentBounds(landscape, maxWidthDp = 1080).statusBarsPadding()
-    val detailWidth = if (landscape) Modifier.wrapContentWidth().widthIn(max = 740.dp) else Modifier
+    val pageFrame = settingsCanvas.landscapeContentBounds(landscape, maxWidthDp = 880).statusBarsPadding()
+    val detailWidth = if (landscape) Modifier.wrapContentWidth().widthIn(max = 800.dp) else Modifier
 
     var showEditProfileSheet by remember { mutableStateOf(false) }
 
@@ -321,7 +321,7 @@ internal fun SettingsScreen(
     }
     SettingsDetailOverlay(sourcesTransition) {
         SourcesScreen(onNavigateBack = { showSourcesScreen = false },
-            modifier = settingsCanvas.landscapeContentBounds(landscape, maxWidthDp = 740).statusBarsPadding())
+            modifier = settingsCanvas.landscapeContentBounds(landscape, maxWidthDp = 800).statusBarsPadding())
     }
     }
 }
@@ -338,13 +338,40 @@ private fun SettingsTopBar(
 ) {
     val isMainSettings = selectedCategory == null && subPageTitle == null
     val appColors = com.example.ui.theme.LocalAppColors.current
+    if (landscape) {
+        val title = subPageTitle ?: selectedCategory?.localizedTitle() ?: stringResource(R.string.nav_settings)
+        val subtitle = if (isMainSettings) null else subPageSubtitle ?: "Tap to customize options"
+        val label: @Composable () -> Unit = {
+            Text(title, fontSize = 24.sp, lineHeight = 28.sp,
+                fontWeight = if (isMainSettings) FontWeight.Black else FontWeight.Bold,
+                color = appColors.textPrimary,
+                modifier = if (isMainSettings) Modifier else Modifier.testTag("settings_subpage_title"))
+        }
+        val detail: @Composable () -> Unit = {
+            if (subtitle != null) Text(subtitle, fontSize = 12.sp, lineHeight = 16.sp, color = appColors.textMuted,
+                modifier = Modifier.testTag("settings_subpage_subtitle"))
+        }
+        BoxWithConstraints(modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp)) {
+            if (subtitle != null && maxWidth >= 520.dp && LocalDensity.current.fontScale <= 1.25f) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) { label() }
+                    Box(Modifier.widthIn(max = 280.dp)) { detail() }
+                }
+            } else {
+                Column { label(); detail() }
+            }
+        }
+        return
+    }
+
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
             .fillMaxWidth()
             .padding(
                 horizontal = 20.dp,
-                vertical = if (landscape) 5.dp else if (isMainSettings) 16.dp else 10.dp
+                vertical = if (isMainSettings) 16.dp else 10.dp
             )
     ) {
         Row(
@@ -355,8 +382,8 @@ private fun SettingsTopBar(
                 Text(
                     text = subPageTitle ?: (selectedCategory?.localizedTitle() ?: stringResource(R.string.nav_settings)),
                     fontWeight = if (isMainSettings) FontWeight.Black else FontWeight.Bold,
-                    fontSize = if (landscape) 24.sp else if (isMainSettings) 34.sp else 27.5.sp,
-                    lineHeight = if (landscape) 28.sp else if (isMainSettings) 40.sp else 33.sp,
+                    fontSize = if (isMainSettings) 34.sp else 27.5.sp,
+                    lineHeight = if (isMainSettings) 40.sp else 33.sp,
                     letterSpacing = if (isMainSettings) (-0.8).sp else (-0.4).sp,
                     color = appColors.textPrimary,
                     maxLines = 1,
@@ -366,8 +393,8 @@ private fun SettingsTopBar(
                 if (!isMainSettings) {
                     Text(
                         text = subPageSubtitle ?: "Tap to customize options",
-                        fontSize = if (landscape) 12.sp else 14.375.sp,
-                        lineHeight = if (landscape) 16.sp else 19.sp,
+                        fontSize = 14.375.sp,
+                        lineHeight = 19.sp,
                         color = appColors.textMuted,
                         modifier = Modifier.testTag("settings_subpage_subtitle")
                     )
@@ -400,30 +427,21 @@ private fun SettingsOverviewList(
         modifier.fillMaxSize().testTag("settings_overview").verticalScroll(scroll)
             .padding(horizontal = 16.dp, vertical = 8.dp)
     ) {
-        val columns = if (!landscape || maxWidth < 536.dp) 1 else if (maxWidth >= 880.dp) 3 else 2
-        val groups: @Composable RowScope.() -> Unit = {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        val split = landscape && maxWidth >= 548.dp && LocalDensity.current.fontScale <= 1.25f
+        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            profile()
+            if (split) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                        categories(appearance)
+                        categories(playback)
+                    }
+                    Box(Modifier.weight(1f)) { categories(storage) }
+                }
+            } else {
                 categories(appearance)
                 categories(playback)
-            }
-            Box(Modifier.weight(1f).align(Alignment.Bottom)) { categories(storage) }
-        }
-        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            when (columns) {
-                3 -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    Box(Modifier.weight(.95f)) { profile() }
-                    groups()
-                }
-                2 -> {
-                    profile()
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp), content = groups)
-                }
-                else -> {
-                    profile()
-                    categories(appearance)
-                    categories(playback)
-                    categories(storage)
-                }
+                categories(storage)
             }
             // The dock overlays the Settings overview.
             Spacer(Modifier.height(144.dp))

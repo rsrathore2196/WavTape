@@ -72,7 +72,7 @@ internal fun AiPulseRoute(
     val facts = local.value
     var insight by remember(revision, period, language, facts) { mutableStateOf<PulseResult<PulseInsight>?>(null) }
     var handledInsightRetry by remember(revision, period, language, facts) { mutableIntStateOf(-1) }
-    LaunchedEffect(isVisible, lifecycle, revision, facts, language, insightRetry) {
+    LaunchedEffect(isVisible, lifecycle, revision, period, facts, language, insightRetry) {
         if (!isVisible || revision == null || facts == null || !facts.canInterpret) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             if (handledInsightRetry != insightRetry) {
@@ -119,12 +119,7 @@ internal fun AiPulseRoute(
     val activeDiscovery = results[mode]
     AiPulseScreen(
         available = revision != null, period = period,
-        onPeriod = { next ->
-            if (period != next) {
-                period = next
-                scope.launch { scroll.scrollToItem(0) }
-            }
-        },
+        onPeriod = { period = it },
         onClose = onClose, handleBack = isVisible && !showReplay,
         facts = facts, cachedSummary = history.peek(period), localFailed = localFailed, insight = insight,
         onRetryInsight = { if (localFailed) localRetry++ else insightRetry++ },

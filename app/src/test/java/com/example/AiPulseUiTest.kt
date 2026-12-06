@@ -138,7 +138,7 @@ class AiPulseUiTest {
     }
 
     @Test
-    @Config(qualifiers = "w1000dp-h430dp-land")
+    @Config(qualifiers = "w1000dp-h550dp-land")
     fun landscapeUsesInlinePeriodsAndSideBySideInsights() {
         var period by mutableStateOf(ListeningPeriod.WEEKLY)
         compose.setContent { MaterialTheme {
@@ -153,11 +153,33 @@ class AiPulseUiTest {
         val bounds = lifetime.fetchSemanticsNode().boundsInRoot
         assertTrue(bounds.top < close.center.y && bounds.bottom > close.center.y && bounds.right < close.left)
         lifetime.performClick().assertIsSelected()
-        compose.onNodeWithTag("ai_pulse_scroll").performScrollToKey("pulse_dna")
-        val dna = compose.onNodeWithText("Sonic DNA").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        val evolution = compose.onNodeWithText("Taste Evolution").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        assertEquals(dna.top, evolution.top, 1f)
-        assertTrue(dna.right < evolution.left)
+        val highlight = compose.onNodeWithText("Your Lifetime in Sound").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val replay = compose.onNodeWithTag("pulse_replay_entry").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue(highlight.right < replay.left)
+        compose.onNodeWithText("Sonic DNA").assertIsDisplayed()
+        compose.onNodeWithText("Taste Evolution").assertIsDisplayed()
+    }
+
+    @Test fun switchingAnUncachedPeriodRetainsOneCoherentSetOfInsights() {
+        var period by mutableStateOf(ListeningPeriod.WEEKLY)
+        var monthlyReady by mutableStateOf(false)
+        compose.setContent { MaterialTheme {
+            val selected = if (period == ListeningPeriod.WEEKLY) facts
+                else if (period == ListeningPeriod.MONTHLY && monthlyReady) facts.copy(summary = history.copy(plays = 38))
+                else null
+            AiPulseScreen(true, period, { period = it }, {}, selected, null, localFailed = false, insight = null,
+                onRetryInsight = {}, mode = PulseMode.COMFORT, onMode = {}, suggestions = emptyList(),
+                discovery = null, discoveryLoading = false, onRefresh = {}, onPlay = { _, _ -> }, onSave = {},
+                saving = false, snackbar = remember { SnackbarHostState() }, scroll = rememberLazyListState())
+        } }
+        compose.onNodeWithTag("pulse_period_YEARLY").performClick().assertIsSelected()
+        compose.onNodeWithText("Your Week in Sound").assertIsDisplayed()
+        compose.onNodeWithText("Your Year in Sound").assertDoesNotExist()
+        compose.onNodeWithTag("pulse_period_MONTHLY").performClick().assertIsSelected()
+        compose.onNodeWithText("Your Week in Sound").assertIsDisplayed()
+        compose.runOnIdle { monthlyReady = true }
+        compose.onNodeWithText("Your Month in Sound").assertIsDisplayed()
+        compose.onNodeWithText("Your Week in Sound").assertDoesNotExist()
     }
 
     @Test fun discoveryPlaybackShuffleSaveAndRefreshUseVerifiedTracks() {
