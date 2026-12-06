@@ -228,16 +228,53 @@ class ListeningStatsRepository internal constructor(context: Context, suppliedDa
         }
         // Reuse rich catalog metadata already owned by the library. The service's
         // decoder metadata must not replace credits, language, artwork or favorites.
+        CanonicalArtistIdentity.hydrate(app)
         val saved = database.musicDao().getTrackById(snapshot.track.id)
         val (track, artists) = withContext(AppDispatchers.CpuBounded) {
             val original = saved?.toMusicTrack() ?: snapshot.track
+            val mergedCredits = CanonicalArtistIdentity.mergeTrackArtistCredits(
+                original.artistCredits.ifEmpty { CanonicalArtistIdentity.creditsForTrack(original.id) },
+                snapshot.track.artistCredits.ifEmpty { CanonicalArtistIdentity.creditsForTrack(snapshot.track.id) }
+            )
             val metadata = original.copy(
                 durationMs = snapshot.track.durationMs.takeIf { it > 0 } ?: original.durationMs,
                 isrc = RecordingIdentity.isrc(snapshot.track.isrc) ?: original.isrc,
-                primaryArtists = original.primaryArtists.ifEmpty { snapshot.track.primaryArtists })
-            metadata to HomeRecommendationPolicy.listeningArtists(original, snapshot.track)
-                .map(ArtistPhotoRepository::cachedArtist)
-                .distinctBy { it.id.ifBlank { CatalogNames.normalize(it.name) } }
+                primaryArtists = original.primaryArtists.ifEmpty { snapshot.track.primaryArtists },
+                artistCredits = mergedCredits
+            )
+            val verifiedCredits = mergedCredits.filter {
+                it.verified && CanonicalArtistIdentity.isVerifiedBrowseId(it.browseId)
+            }
+            val resolvedArtists = if (verifiedCredits.isNotEmpty()) {
+                verifiedCredits.map { credit ->
+                    CanonicalArtistIdentity.canonicalize(
+                        CatalogArtist(
+                            id = credit.browseId,
+                            name = credit.name,
+                            provider = CatalogProvider.YOUTUBE_MUSIC,
+                            verified = true,
+                            sourceTrackId = metadata.id
+                        )
+                    )
+                }.distinctBy { it.id }
+            } else {
+                HomeRecommendationPolicy.listeningArtists(original, snapshot.track).map { name ->
+                    val canonical = CanonicalArtistIdentity.canonicalize(
+                        CatalogArtist(
+                            id = "",
+                            name = name,
+                            provider = CatalogProvider.YOUTUBE_MUSIC,
+                            verified = false,
+                            sourceTrackId = metadata.id
+                        )
+                    )
+                    if (canonical.verified) canonical else ArtistPhotoRepository.cachedArtist(name)
+                }.distinctBy { artist ->
+                    if (artist.verified && CanonicalArtistIdentity.isVerifiedBrowseId(artist.id)) "id:${artist.id}"
+                    else "name:${CatalogNames.normalize(artist.name)}"
+                }
+            }
+            metadata to resolvedArtists
         }
         val key = ListeningClock.songKey(track)
         val credits = artists.joinToString(", ") { it.name }
@@ -281,10 +318,13 @@ class ListeningStatsRepository internal constructor(context: Context, suppliedDa
                             artist, artistId, track.coverUrl, track.durationMs, track.isrc,
                             (existing?.listenedMs ?: 0) + millis, (existing?.plays ?: 0) + plays))
                     }
-                    addTotal("song", key, credits.ifBlank { track.artist }, artists.firstOrNull()?.id.orEmpty())
+                    val primaryVerifiedId = artists.firstOrNull()
+                        ?.takeIf { it.verified && CanonicalArtistIdentity.isVerifiedBrowseId(it.id) }?.id.orEmpty()
+                    addTotal("song", key, credits.ifBlank { track.artist }, primaryVerifiedId)
                     for (artist in artists) {
-                        val id = artist.id.ifBlank { CatalogNames.normalize(artist.name) }
-                        addTotal("artist", id, artist.name, artist.id)
+                        val verifiedId = artist.id.takeIf { artist.verified && CanonicalArtistIdentity.isVerifiedBrowseId(it) }.orEmpty()
+                        val id = verifiedId.ifBlank { CatalogNames.normalize(artist.name) }
+                        addTotal("artist", id, artist.name, verifiedId)
                     }
                 }
             }
@@ -523,16 +563,47 @@ data class ListeningSummary(val millis: Long, val plays: Long, val songs: List<L
                     it.identity.startsWith("catalog:local-dsd-")
             }
             val filteredArtists = artists.filterNot { com.example.data.model.isLocalRecording(it.trackId) }
-            val artistIds = filteredArtists.filter { it.artistId.startsWith("UC") }
-                .associate { CatalogNames.normalize(it.artist) to it.artistId }
-            fun merge(rows: List<ListeningTotal>, artist: Boolean) = rows.groupBy {
-                if (artist) ArtistPhotoRepository.cachedArtist(it.artist).let { a ->
-                    it.artistId.takeIf { id -> id.startsWith("UC") } ?: a.id.ifBlank {
-                        artistIds[CatalogNames.normalize(a.name)] ?: CatalogNames.normalize(a.name)
-                    }
-                } else it.identity
-            }.values.map { group -> group.first().copy(listenedMs = group.sumOf { it.listenedMs }, plays = group.sumOf { it.plays },
-                artistId = group.firstOrNull { it.artistId.startsWith("UC") }?.artistId.orEmpty()) }
+            // Map normalized artist names to a verified browseId ONLY when unambiguous (never merge homonyms).
+            val idsByName = linkedMapOf<String, MutableSet<String>>()
+            for (row in filteredArtists) {
+                val verifiedId = row.artistId.takeIf { CanonicalArtistIdentity.isRegisteredVerifiedBrowseId(it) }
+                    ?: CanonicalArtistIdentity.resolveFromTracks(row.artist, listOf(row.track()))?.browseId
+                if (!verifiedId.isNullOrBlank()) {
+                    val norm = CatalogNames.normalize(row.artist)
+                    if (norm.isNotBlank()) idsByName.getOrPut(norm) { LinkedHashSet() }.add(verifiedId)
+                }
+            }
+            val uniqueArtistIds = idsByName.mapNotNull { (norm, ids) ->
+                ids.singleOrNull()?.let { norm to it }
+            }.toMap()
+            fun resolveVerifiedId(row: ListeningTotal): String {
+                if (CanonicalArtistIdentity.isRegisteredVerifiedBrowseId(row.artistId)) return row.artistId
+                CanonicalArtistIdentity.resolveFromTracks(row.artist, listOf(row.track()))?.browseId
+                    ?.takeIf(String::isNotBlank)?.let { return it }
+                val norm = CatalogNames.normalize(row.artist)
+                uniqueArtistIds[norm]?.let { return it }
+                val cached = ArtistPhotoRepository.cachedArtist(row.artist)
+                return cached.id.takeIf { cached.verified && CanonicalArtistIdentity.isVerifiedBrowseId(it) }.orEmpty()
+            }
+            fun merge(rows: List<ListeningTotal>, artist: Boolean) = rows.groupBy { row ->
+                if (artist) {
+                    val verifiedId = resolveVerifiedId(row)
+                    if (verifiedId.isNotBlank()) "id:$verifiedId"
+                    else "name:${CatalogNames.normalize(row.artist)}"
+                } else row.identity
+            }.values.map { group ->
+                val verifiedId = if (artist) group.firstNotNullOfOrNull { resolveVerifiedId(it).takeIf(String::isNotBlank) }.orEmpty()
+                else group.firstOrNull { CanonicalArtistIdentity.isRegisteredVerifiedBrowseId(it.artistId) }?.artistId.orEmpty()
+                val canonicalName = if (artist && verifiedId.isNotBlank()) {
+                    CanonicalArtistIdentity.byBrowseId(verifiedId)?.canonicalName ?: group.first().artist
+                } else group.first().artist
+                group.first().copy(
+                    artist = canonicalName,
+                    listenedMs = group.sumOf { it.listenedMs },
+                    plays = group.sumOf { it.plays },
+                    artistId = verifiedId
+                )
+            }
             val mergedSongs = merge(filteredSongs, false)
             val mergedArtists = merge(filteredArtists, true).filter { it.listenedMs > 0 }
             return ListeningSummary(filteredSongs.sumOf { it.listenedMs }, filteredSongs.sumOf { it.plays },

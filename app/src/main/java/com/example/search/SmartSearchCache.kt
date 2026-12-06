@@ -145,6 +145,8 @@ class SmartSearchCache(
             val page = entry.page
             for (track in page.tracks) {
                 if (tracks.size >= maxTracks) break
+                if (track.id in page.searchVideoIds) continue
+                if (track.id.startsWith("yt_") && page.catalogueSongIds.isNotEmpty() && track.id !in page.catalogueSongIds) continue
                 val identity = track.searchKey()
                 if (identity !in tracks && matchesPrefix(query, track.title, listOf(track.artist, track.album))) {
                     tracks[identity] = track
@@ -152,6 +154,7 @@ class SmartSearchCache(
             }
             for (artist in page.artists) {
                 if (artists.size >= maxArtists) break
+                if (!com.example.data.repository.CanonicalArtistIdentity.isVerifiedBrowseId(artist)) continue
                 val identity = CatalogDestination.Artist(artist).searchKey()
                 if (identity !in artists && matchesPrefix(query, artist.name, artist.aliases)) {
                     artists[identity] = artist

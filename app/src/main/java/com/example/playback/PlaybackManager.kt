@@ -183,6 +183,7 @@ class PlaybackManager(
     private var recoveryJob: Job? = null
     private var youtubeQualityJob: Job? = null
     private var losslessDiscoveryJob: Job? = null
+    private var artistMetadataRecoveryJob: Job? = null
     private var losslessDiscoveryKey: String? = null
     private val fastStartUpgrade = FastStartUpgrade()
     private var appliedSourcePolicyKey: String? = null
@@ -912,6 +913,74 @@ class PlaybackManager(
         _uiState.update { it.copy(currentTrack = updated, queue = queueSnapshot()) }
     }
 
+    /** Metadata-only recovery for YouTube recordings missing artist credits; never touches audio transport. */
+    private fun recoverUnknownArtistMetadata(track: MusicTrack) {
+        if (!track.id.startsWith("yt_")) return
+        val needsArtist = com.example.data.remote.YouTubeExploreParser.isUnknownArtist(track.artist)
+        val hasVerifiedCredits = track.artistCredits.any { it.verified } ||
+            com.example.data.repository.CanonicalArtistIdentity.creditsForTrack(track.id).any { it.verified }
+        if (!needsArtist && hasVerifiedCredits) return
+        val videoId = track.id.removePrefix("yt_").takeIf { it.length == 11 } ?: return
+        artistMetadataRecoveryJob?.cancel()
+        artistMetadataRecoveryJob = scope.launch(AppDispatchers.Io) {
+            val recovered = try {
+                com.example.data.remote.YouTubeMusicApiService.fetchRecordingMetadata(videoId, context)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            } ?: return@launch
+            val recoveredPrimary = recovered.artistCredits
+                .map { it.name.trim() }
+                .filter { !com.example.data.remote.YouTubeExploreParser.isUnknownArtist(it) }
+                .distinctBy { com.example.data.repository.CatalogNames.normalize(it) }
+            val recoveredArtist = recoveredPrimary.joinToString(", ")
+            if (recoveredArtist.isBlank() && recovered.artistCredits.none { it.verified }) return@launch
+
+            val recoveredTrack = track.copy(
+                artist = recoveredArtist.ifBlank { track.artist },
+                album = recovered.album.ifBlank { track.album },
+                primaryArtists = recoveredPrimary.ifEmpty { track.primaryArtists },
+                artistCredits = recovered.artistCredits.ifEmpty { track.artistCredits },
+                coverUrl = recovered.coverUrl.ifBlank { track.coverUrl }
+            )
+            val merged = com.example.data.repository.TrackMetadataMerger.merge(track, recoveredTrack)
+            if (merged.artist == track.artist &&
+                merged.primaryArtists == track.primaryArtists &&
+                merged.artistCredits == track.artistCredits
+            ) return@launch
+
+            withContext(AppDispatchers.Main) {
+                var queueChanged = false
+                for (idx in activeQueue.indices) {
+                    val item = activeQueue[idx]
+                    if (item.id == track.id) {
+                        val updatedItem = com.example.data.repository.TrackMetadataMerger.merge(item, merged)
+                        if (updatedItem != item) {
+                            replaceQueueTrack(idx, updatedItem)
+                            queueChanged = true
+                        }
+                    }
+                }
+                _uiState.update { state ->
+                    val cur = state.currentTrack
+                    val nextCurrent = if (cur?.id == track.id) {
+                        com.example.data.repository.TrackMetadataMerger.merge(cur, merged)
+                    } else cur
+                    if (nextCurrent == cur && !queueChanged) state
+                    else state.copy(currentTrack = nextCurrent, queue = queueSnapshot())
+                }
+            }
+            if (!com.example.data.model.isLocalTrackIdOrSource(merged.id, merged.source)) {
+                runCatching {
+                    withContext(AppDispatchers.Database) {
+                        database.musicDao().mergeTrackMetadata(TrackEntity.fromMusicTrack(merged))
+                    }
+                }
+            }
+        }
+    }
+
     private var queueSyncJob: Job? = null
     private var queueSyncEpoch = 0L
 
@@ -989,6 +1058,7 @@ class PlaybackManager(
                 durationMs = player.duration.takeIf { duration -> duration > 0L } ?: track.durationMs) }
             updateProgressValues()
             publishListeningState(player, newPlay = true)
+            recoverUnknownArtistMetadata(track)
             if (player.isPlaying) {
                 startProgressTicker()
             }
@@ -1211,6 +1281,7 @@ class PlaybackManager(
                     listeningPlayRestart = listeningPlayRestart || newListeningPlay
                     // Changing only the transport preserves the listening session and lyrics identity.
                     if (sourceOnlyTransition) return
+                    recoverUnknownArtistMetadata(matchedTrack)
 
                     // Keep player/queue access on Main; only persistence runs on IO.
                     scope.launch {
@@ -1876,6 +1947,7 @@ class PlaybackManager(
         // up the requested song. Publish selection ownership and clear the old
         // queue first, so an immediately resumed connection cannot hydrate it.
         sessionRestored.complete(Unit)
+        recoverUnknownArtistMetadata(track)
         return generation
     }
 

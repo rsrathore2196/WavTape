@@ -84,19 +84,34 @@ data class SectionState(
 data class MostListenedArtist(
     val name: String,
     val playCount: Int,
-    val tracks: List<MusicTrack>
+    val tracks: List<MusicTrack>,
+    val browseId: String = ""
 )
 
 /** Preserve long-term cached counts until the complete historical baseline is ready. */
 internal fun addPendingArtistPlays(cached: List<MostListenedArtist>, tracks: Collection<MusicTrack>): List<MostListenedArtist> {
     if (tracks.isEmpty()) return cached
-    val artists = cached.associateByTo(linkedMapOf()) { HomeRecommendationPolicy.mainArtistKey(it.name) }
+    val artists = cached.associateByTo(linkedMapOf()) { artist ->
+        artist.browseId.takeIf { com.example.data.repository.CanonicalArtistIdentity.isVerifiedBrowseId(it) }
+            ?: HomeRecommendationPolicy.mainArtistKey(artist.name)
+    }
     for (track in tracks) for (name in HomeRecommendationPolicy.mainArtists(track)) {
-        val key = HomeRecommendationPolicy.mainArtistKey(name)
-        val previous = artists[key]
-        val display = previous?.name ?: name
-        artists[key] = MostListenedArtist(display, (previous?.playCount ?: 0) + 1,
-            (listOf(track) + previous?.tracks.orEmpty()).distinctBy { it.id }.take(3))
+        val resolved = com.example.data.repository.CanonicalArtistIdentity.resolveFromTracks(name, listOf(track))
+        val verifiedId = resolved?.browseId.orEmpty()
+        val key = verifiedId.ifBlank { HomeRecommendationPolicy.mainArtistKey(name) }
+        val previous = artists[key] ?: artists[HomeRecommendationPolicy.mainArtistKey(name)]
+            ?.takeIf { it.browseId.isBlank() || it.browseId == verifiedId }
+        val display = resolved?.canonicalName ?: previous?.name ?: name
+        val mergedId = verifiedId.ifBlank { previous?.browseId.orEmpty() }
+        if (previous != null && verifiedId.isNotBlank()) {
+            artists.remove(HomeRecommendationPolicy.mainArtistKey(name))
+        }
+        artists[key] = MostListenedArtist(
+            name = display,
+            playCount = (previous?.playCount ?: 0) + 1,
+            tracks = (listOf(track) + previous?.tracks.orEmpty()).distinctBy { it.id }.take(3),
+            browseId = mergedId
+        )
     }
     return artists.values.sortedByDescending { it.playCount }.take(15)
 }

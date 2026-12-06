@@ -507,8 +507,27 @@ private fun StatsPeriodSelector(
     }
 }
 
-private fun statsArtist(row: ListeningTotal): CatalogArtist = ArtistPhotoRepository.cachedArtist(row.artist).let {
-    if (it.id.isBlank() && row.artistId.startsWith("UC")) it.copy(id = row.artistId) else it
+private fun statsArtist(row: ListeningTotal): CatalogArtist {
+    val verifiedId = row.artistId.takeIf {
+        com.example.data.repository.CanonicalArtistIdentity.isRegisteredVerifiedBrowseId(it)
+    }.orEmpty()
+    val canonical = com.example.data.repository.CanonicalArtistIdentity.canonicalize(
+        CatalogArtist(
+            id = verifiedId,
+            name = row.artist,
+            provider = com.example.data.repository.CatalogProvider.YOUTUBE_MUSIC,
+            verified = verifiedId.isNotBlank(),
+            sourceTrackId = row.trackId
+        )
+    )
+    val cached = ArtistPhotoRepository.cachedArtist(canonical.name)
+    return when {
+        canonical.verified -> canonical.copy(
+            image = canonical.image.ifBlank { if (cached.id == canonical.id) cached.image else "" }
+        )
+        cached.verified -> cached.copy(sourceTrackId = row.trackId)
+        else -> canonical
+    }
 }
 
 @Composable

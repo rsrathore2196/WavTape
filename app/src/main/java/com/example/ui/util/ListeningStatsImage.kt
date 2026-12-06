@@ -101,8 +101,16 @@ internal object ListeningStatsImage {
                     } }
                     artists.getOrNull(index)?.let { row -> launch {
                         portraitPermits.withPermit {
+                            val verifiedId = row.artistId.takeIf {
+                                com.example.data.repository.CanonicalArtistIdentity.isRegisteredVerifiedBrowseId(it)
+                            }.orEmpty()
                             val cached = ArtistPhotoRepository.cachedArtist(row.artist)
-                            val artist = if (cached.id.isBlank() && row.artistId.startsWith("UC")) cached.copy(id = row.artistId) else cached
+                            val artist = if (cached.verified) cached
+                                else if (verifiedId.isNotBlank()) cached.copy(
+                                    id = verifiedId,
+                                    provider = com.example.data.repository.CatalogProvider.YOUTUBE_MUSIC,
+                                    verified = true
+                                ) else cached
                             val initial = ArtistPhotoRepository.initialPhoto(artist).orEmpty()
                             val photo = loadListeningArtwork(context, initial, 240, row.track(),
                                 savedCovers[row.trackId].orEmpty(), artist)

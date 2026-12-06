@@ -218,7 +218,29 @@ object TrackMetadataResolver {
                 hasVerifiedSquareCover = upgradedVerified
             )
         }
-        val artists = performers(track).map { CatalogArtist(id = "", name = it) }
+        val storedCredits = track.artistCredits.ifEmpty { CanonicalArtistIdentity.creditsForTrack(track.id) }
+        val artists = if (storedCredits.isNotEmpty()) {
+            storedCredits.mapNotNull { credit ->
+                val name = CatalogNames.clean(credit.name).trim()
+                if (name.isBlank() || CatalogNames.normalize(name) in placeholderArtists) return@mapNotNull null
+                val verified = credit.verified && CanonicalArtistIdentity.isVerifiedBrowseId(credit.browseId)
+                CanonicalArtistIdentity.canonicalize(
+                    CatalogArtist(
+                        id = if (verified) credit.browseId else "",
+                        name = name,
+                        provider = CatalogProvider.YOUTUBE_MUSIC,
+                        verified = verified,
+                        sourceTrackId = track.id
+                    )
+                )
+            }
+        } else {
+            performers(track).map { name ->
+                CanonicalArtistIdentity.canonicalize(
+                    CatalogArtist(id = "", name = name, sourceTrackId = track.id)
+                )
+            }
+        }
         val initialCover = instantSquare ?: track.coverUrl
         val albumTitle = sanitizeAlbumName(track.album, sourcePlaylistTitle)
         val album = albumTitle?.let {
@@ -261,6 +283,7 @@ object TrackMetadataResolver {
         sourcePlaylistTitle: String? = null,
         resolveSquareCover: suspend (MusicTrack) -> String? = ::resolveYouTubePlayerCover
     ): ResolvedTrackMetadata = withContext(AppDispatchers.Io) {
+        CanonicalArtistIdentity.hydrate(context)
         val cacheKey = track.id
         locks[(cacheKey.hashCode() and Int.MAX_VALUE) % locks.size].withLock {
             cached(cacheKey)?.takeIf { it.isEnriched }?.let { hit ->
@@ -284,7 +307,8 @@ object TrackMetadataResolver {
                         current,
                         PartialMetadata(coverUrl = squareAudioCover, isSquareAudioCover = true),
                         preferIncomingAlbum = false,
-                        preferIncomingCover = true
+                        preferIncomingCover = true,
+                        allowArtistUpdate = false
                     )
                 }
             }
@@ -292,22 +316,32 @@ object TrackMetadataResolver {
             // 1. Direct provider detail lookup
             if (track.id.startsWith("online_")) {
                 val songId = track.id.removePrefix("online_")
-                val jio = withTimeoutOrNull(6_000L) { fetchJioSaavnSongMetadata(songId, sourcePlaylistTitle) }
-                if (jio != null) current = merge(current, jio, preferIncomingAlbum = true, preferIncomingCover = jio.isSquareAudioCover)
+                val jio = withTimeoutOrNull(6_000L) { fetchJioSaavnSongMetadata(songId, sourcePlaylistTitle, track.id) }
+                if (jio != null) {
+                    current = merge(
+                        current,
+                        jio,
+                        preferIncomingAlbum = true,
+                        preferIncomingCover = jio.isSquareAudioCover,
+                        allowArtistUpdate = current.artists.none { it.verified }
+                    )
+                }
             } else if (track.id.startsWith("yt_")) {
                 val videoId = track.id.removePrefix("yt_")
-                val yt = withTimeoutOrNull(6_000L) { fetchYouTubeNextMetadata(videoId, track, sourcePlaylistTitle) }
+                val yt = withTimeoutOrNull(6_000L) { fetchYouTubeNextMetadata(videoId, track, sourcePlaylistTitle, context) }
                 if (yt != null) {
                     current = merge(
                         current,
                         yt,
                         preferIncomingAlbum = true,
-                        preferIncomingCover = !current.hasVerifiedSquareCover && yt.isSquareAudioCover
+                        preferIncomingCover = !current.hasVerifiedSquareCover && yt.isSquareAudioCover,
+                        allowArtistUpdate = true
                     )
                 }
             }
 
-            // 2. If album ID, composer, language, ISRC, or square cover are missing, verify a JioSaavn match
+            // 2. If album ID, composer, language, ISRC, or square cover are missing, verify a JioSaavn match.
+            // Never allow JioSaavn enrichment to replace original YouTube Music artist identities.
             val needsJioEnrichment = !track.id.startsWith("online_") &&
                 (current.composers.isEmpty() || current.album == null || current.language == null ||
                     current.isrc == null || !current.hasVerifiedSquareCover)
@@ -320,12 +354,14 @@ object TrackMetadataResolver {
                         current,
                         jioMatch,
                         preferIncomingAlbum = current.album?.id.isNullOrBlank(),
-                        preferIncomingCover = !current.hasVerifiedSquareCover && jioMatch.isSquareAudioCover
+                        preferIncomingCover = !current.hasVerifiedSquareCover && jioMatch.isSquareAudioCover,
+                        allowArtistUpdate = current.artists.isEmpty()
                     )
                 }
             }
 
-            // 3. If specific genre, real album, year, or square cover is still missing, verify an iTunes match
+            // 3. If specific genre, real album, year, or square cover is still missing, verify an iTunes match.
+            // Never allow iTunes enrichment to replace original YouTube Music artist identities.
             if (current.genre == null || current.album == null || current.year == null || !current.hasVerifiedSquareCover) {
                 val itunes = withTimeoutOrNull(5_000L) {
                     findVerifiedItunesMetadata(track, current, sourcePlaylistTitle)
@@ -335,7 +371,8 @@ object TrackMetadataResolver {
                         current,
                         itunes,
                         preferIncomingAlbum = current.album == null,
-                        preferIncomingCover = !current.hasVerifiedSquareCover && itunes.isSquareAudioCover
+                        preferIncomingCover = !current.hasVerifiedSquareCover && itunes.isSquareAudioCover,
+                        allowArtistUpdate = false
                     )
                 }
             }
@@ -372,9 +409,10 @@ object TrackMetadataResolver {
         base: ResolvedTrackMetadata,
         incoming: PartialMetadata,
         preferIncomingAlbum: Boolean,
-        preferIncomingCover: Boolean = false
+        preferIncomingCover: Boolean = false,
+        allowArtistUpdate: Boolean = true
     ): ResolvedTrackMetadata {
-        val mergedArtists = mergeArtists(base.artists, incoming.artists)
+        val mergedArtists = if (allowArtistUpdate) mergeArtists(base.artists, incoming.artists) else base.artists
         val (resolvedCover, verifiedSquare) = selectPreferredCover(
             baseCover = base.coverUrl,
             baseVerifiedSquare = base.hasVerifiedSquareCover,
@@ -386,7 +424,7 @@ object TrackMetadataResolver {
             incoming.album != null && (preferIncomingAlbum || base.album == null || (base.album.id.isBlank() && incoming.album.id.isNotBlank())) ->
                 incoming.album.copy(
                     image = incoming.album.image.ifBlank { base.album?.image.orEmpty().ifBlank { resolvedCover } },
-                    artists = incoming.album.artists.ifEmpty { mergedArtists }
+                    artists = if (mergedArtists.any { it.verified }) mergedArtists else incoming.album.artists.ifEmpty { mergedArtists }
                 )
             else -> base.album
         }
@@ -414,27 +452,43 @@ object TrackMetadataResolver {
         )
     }
 
+    private fun isVerifiedYouTubeArtist(artist: CatalogArtist): Boolean =
+        artist.provider == CatalogProvider.YOUTUBE_MUSIC && artist.verified &&
+            CanonicalArtistIdentity.isVerifiedBrowseId(artist.id)
+
     private fun mergeArtists(base: List<CatalogArtist>, incoming: List<CatalogArtist>): List<CatalogArtist> {
         if (incoming.isEmpty()) return base
-        if (base.isEmpty()) return incoming
-        val byNorm = LinkedHashMap<String, CatalogArtist>()
-        // Prefer incoming artists that carry real provider IDs and photos.
-        val primaryList = if (incoming.any { it.id.isNotBlank() }) incoming else base
-        val secondaryList = if (primaryList === incoming) base else incoming
-        for (artist in primaryList + secondaryList) {
-            val key = CatalogNames.normalize(artist.name)
-            if (key.isBlank() || key in placeholderArtists) continue
-            val existing = byNorm[key]
+        if (base.isEmpty()) return incoming.map(CanonicalArtistIdentity::canonicalize)
+        val baseHasVerifiedYt = base.any(::isVerifiedYouTubeArtist)
+        val incomingHasVerifiedYt = incoming.any(::isVerifiedYouTubeArtist)
+        // Never allow non-YouTube providers (e.g. JioSaavn) to replace original YouTube Music artist identities.
+        if (baseHasVerifiedYt && !incomingHasVerifiedYt) return base
+        val ordered = if (incomingHasVerifiedYt) incoming + base else base + incoming
+        val merged = LinkedHashMap<String, CatalogArtist>()
+        val nameIndex = mutableMapOf<String, String>()
+        for (raw in ordered) {
+            val artist = CanonicalArtistIdentity.canonicalize(raw)
+            val norm = CatalogNames.normalize(artist.name)
+            if (norm.isBlank() || norm in placeholderArtists) continue
+            val verified = isVerifiedYouTubeArtist(artist)
+            val key = if (verified) "id:${artist.id}" else nameIndex[norm] ?: "name:$norm"
+            val existing = merged[key]
             if (existing == null) {
-                byNorm[key] = artist
+                merged[key] = artist
+                nameIndex.putIfAbsent(norm, key)
+            } else if (!isVerifiedYouTubeArtist(existing) && verified) {
+                merged[key] = artist.copy(
+                    image = artist.image.ifBlank { existing.image },
+                    sourceTrackId = artist.sourceTrackId.ifBlank { existing.sourceTrackId }
+                )
             } else {
-                byNorm[key] = existing.copy(
-                    id = existing.id.ifBlank { artist.id },
-                    image = existing.image.ifBlank { artist.image }
+                merged[key] = existing.copy(
+                    image = existing.image.ifBlank { artist.image },
+                    sourceTrackId = existing.sourceTrackId.ifBlank { artist.sourceTrackId }
                 )
             }
         }
-        return byNorm.values.toList()
+        return merged.values.toList()
     }
 
     private data class PartialMetadata(
@@ -454,7 +508,8 @@ object TrackMetadataResolver {
 
     private suspend fun fetchJioSaavnSongMetadata(
         songId: String,
-        sourcePlaylistTitle: String?
+        sourcePlaylistTitle: String?,
+        sourceTrackId: String = ""
     ): PartialMetadata? {
         if (songId.isBlank()) return null
         return try {
@@ -474,7 +529,7 @@ object TrackMetadataResolver {
                     .firstOrNull { it.optString("id") == songId }
                 ?: root.takeIf { it.optString("id") == songId }
                 ?: return null
-            parseJioSaavnSongObject(item, sourcePlaylistTitle)
+            parseJioSaavnSongObject(item, sourcePlaylistTitle, sourceTrackId)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -482,7 +537,11 @@ object TrackMetadataResolver {
         }
     }
 
-    private fun parseJioSaavnSongObject(item: JSONObject, sourcePlaylistTitle: String?): PartialMetadata {
+    private fun parseJioSaavnSongObject(
+        item: JSONObject,
+        sourcePlaylistTitle: String?,
+        sourceTrackId: String = ""
+    ): PartialMetadata {
         fun value(obj: JSONObject?, key: String): String =
             obj?.optString(key)?.takeUnless { it == "null" }?.let(CatalogNames::clean).orEmpty().trim()
         val info = item.optJSONObject("more_info")
@@ -504,12 +563,19 @@ object TrackMetadataResolver {
                 if (roleFilter != null && role !in roleFilter) continue
                 val name = value(obj, "name").ifBlank { value(obj, "title") }
                 if (name.isBlank() || CatalogNames.normalize(name) in placeholderArtists) continue
-                val id = value(obj, "id")
-                val img = value(obj, "image")
-                    .replace("150x150", "500x500")
-                    .replace("50x50", "500x500")
-                    .replaceFirst("http://", "https://")
-                list.add(CatalogArtist(id = id, name = name, image = img))
+                // Never propagate JioSaavn numeric IDs as artist navigation identities;
+                // artist profiles are resolved exclusively via YouTube Music.
+                list.add(
+                    CanonicalArtistIdentity.canonicalize(
+                        CatalogArtist(
+                            id = "",
+                            name = name,
+                            provider = CatalogProvider.JIOSAAVN,
+                            verified = false,
+                            sourceTrackId = sourceTrackId
+                        )
+                    )
+                )
             }
             return list
         }
@@ -569,7 +635,8 @@ object TrackMetadataResolver {
     private suspend fun fetchYouTubeNextMetadata(
         videoId: String,
         track: MusicTrack,
-        sourcePlaylistTitle: String?
+        sourcePlaylistTitle: String?,
+        context: Context? = null
     ): PartialMetadata? {
         if (!YouTubeAudioStreamService.isVideoId(videoId)) return null
         return try {
@@ -615,6 +682,7 @@ object TrackMetadataResolver {
             val panel = matchedRenderer ?: return null
             val runs = panel.optJSONObject("longBylineText")?.optJSONArray("runs") ?: return null
             val artists = mutableListOf<CatalogArtist>()
+            val verifiedCredits = mutableListOf<com.example.data.model.TrackArtistCredit>()
             var albumId = ""
             var albumName: String? = null
             var year: String? = null
@@ -628,9 +696,25 @@ object TrackMetadataResolver {
                     ?.optJSONObject("browseEndpointContextMusicConfig")
                     ?.optString("pageType").orEmpty()
                 when {
-                    pageType == "MUSIC_PAGE_TYPE_ARTIST" || browseId.startsWith("UC") -> {
+                    pageType == "MUSIC_PAGE_TYPE_ARTIST" && CanonicalArtistIdentity.isValidBrowseIdFormat(browseId) -> {
                         if (CatalogNames.normalize(text) !in placeholderArtists) {
-                            artists.add(CatalogArtist(id = browseId, name = text))
+                            CanonicalArtistIdentity.register(browseId, text, context = context)
+                            artists.add(
+                                CatalogArtist(
+                                    id = browseId,
+                                    name = text,
+                                    provider = CatalogProvider.YOUTUBE_MUSIC,
+                                    verified = true,
+                                    sourceTrackId = track.id
+                                )
+                            )
+                            verifiedCredits.add(
+                                com.example.data.model.TrackArtistCredit(
+                                    name = text,
+                                    browseId = browseId,
+                                    verified = true
+                                )
+                            )
                         }
                     }
                     pageType == "MUSIC_PAGE_TYPE_ALBUM" || browseId.startsWith("MPRE") -> {
@@ -640,6 +724,10 @@ object TrackMetadataResolver {
                     text.matches(Regex("(?:19|20)[0-9]{2}")) -> year = text
                 }
             }
+            if (verifiedCredits.isNotEmpty()) {
+                CanonicalArtistIdentity.rememberTrackCredits(track.id, verifiedCredits)
+            }
+            val dedupedArtists = artists.distinctBy { it.id }
             val squareCover = YouTubePlayerArtworkResolver.counterpartCover(root, videoId, track)
             val thumb = squareCover
                 ?: YouTubeExploreParser.thumbnail(panel).ifBlank { track.coverUrl }
@@ -647,7 +735,7 @@ object TrackMetadataResolver {
                 CatalogAlbum(
                     id = albumId,
                     title = it,
-                    artists = artists.distinctBy { a -> CatalogNames.normalize(a.name) },
+                    artists = dedupedArtists,
                     image = thumb,
                     year = year.orEmpty(),
                     provider = CatalogProvider.YOUTUBE_MUSIC
@@ -656,7 +744,7 @@ object TrackMetadataResolver {
             PartialMetadata(
                 coverUrl = thumb.takeIf { it.isNotBlank() },
                 isSquareAudioCover = squareCover != null,
-                artists = artists.distinctBy { CatalogNames.normalize(it.name) },
+                artists = dedupedArtists,
                 album = album,
                 year = year
             )
@@ -704,7 +792,7 @@ object TrackMetadataResolver {
                     bestId = id
                 }
             }
-            bestId?.let { fetchJioSaavnSongMetadata(it, sourcePlaylistTitle) }
+            bestId?.let { fetchJioSaavnSongMetadata(it, sourcePlaylistTitle, track.id) }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {

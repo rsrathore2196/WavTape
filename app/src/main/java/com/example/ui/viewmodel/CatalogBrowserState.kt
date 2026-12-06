@@ -15,12 +15,12 @@ import com.example.search.RecentTrackProvider
 import com.example.search.SearchCategories
 import com.example.search.SearchAuthenticationExpired
 import com.example.search.SearchDiscoverySession
-import com.example.search.SearchTrackVersions
-import com.example.search.isYouTubeSearchArtist
+import com.example.search.SearchRanking
 import com.example.search.searchKey
 import com.example.search.SearchContextKey
 import com.example.search.SearchLiveMediaItem
 import com.example.search.SearchMediaKind
+import com.example.search.SearchPersonalizationProfile
 import com.example.search.SearchSuggestionService
 import com.example.search.SearchTextSuggestion
 import com.example.search.SmartSearchCache
@@ -64,6 +64,7 @@ internal fun CatalogSearchState.isConfirmedEmpty(): Boolean =
 
 data class CatalogTopResult(
     val key: String,
+    val score: Int,
     val track: MusicTrack? = null,
     val destination: CatalogDestination? = null
 )
@@ -77,41 +78,127 @@ data class CatalogSearchDisplay(
 )
 
 /** Calculated only when search data changes, on the browser's Default/CpuBounded dispatcher. */
-internal fun CatalogSearchState.withPage(result: CatalogPage): CatalogSearchState {
-    val limit = SearchCategories.MAX_RESULTS_PER_CATEGORY
-    val page = result.copy(
-        tracks = result.tracks.take(limit),
-        artists = result.artists.take(limit),
-        albums = result.albums.take(limit),
-        playlists = result.playlists.take(limit),
-        nextPage = result.nextPage.takeUnless {
-            type != SearchCategories.ALL &&
-                result.tracks.size + result.artists.size + result.albums.size + result.playlists.size >= limit
-        }
-    )
-    val top = if (type != SearchCategories.ALL) emptyList() else buildList {
-        page.nativeTopTrack?.takeIf { it.id.startsWith("yt_") }?.let { promoted ->
-            val track = page.tracks.firstOrNull { it.searchKey() == promoted.searchKey() } ?: promoted
-            add(CatalogTopResult(track.searchKey(), track = track))
-        }
-        val destination = page.nativeTopDestination
-        val native = when (destination) {
-            is CatalogDestination.Artist -> destination.artist.isYouTubeSearchArtist()
-            is CatalogDestination.Album -> destination.album.provider == CatalogProvider.YOUTUBE_MUSIC
-            is CatalogDestination.Playlist -> destination.playlist.provider == CatalogProvider.YOUTUBE_MUSIC
-            else -> false
-        }
-        if (native && destination != null) add(CatalogTopResult(destination.searchKey(), destination = destination))
+internal fun CatalogSearchState.withPage(page: CatalogPage, keepTop: Boolean = false): CatalogSearchState {
+    if (type != SearchCategories.ALL) {
+        return copy(
+            page = page,
+            display = CatalogSearchDisplay(
+                top = emptyList(),
+                songs = page.tracks,
+                albums = page.albums,
+                artists = page.artists,
+                playlists = page.playlists
+            )
+        )
     }
+
+    val byTrackKey = page.tracks.associateBy(MusicTrack::searchKey)
+    val top = if (keepTop && display.top.isNotEmpty()) {
+        display.top.mapNotNull { row ->
+            val track = row.track ?: return@mapNotNull row
+            byTrackKey[track.searchKey()]?.let { row.copy(track = it) } ?: row
+        }.take(3)
+    } else if (page.nativeTopResults.isNotEmpty()) {
+        page.nativeTopResults.mapIndexedNotNull { index, item ->
+            val score = (100 - index).coerceAtLeast(1)
+            when {
+                item.track != null -> {
+                    val resolved = byTrackKey[item.track.searchKey()] ?: item.track
+                    CatalogTopResult(resolved.searchKey(), score, track = resolved)
+                }
+                item.destination is CatalogDestination.Artist -> {
+                    val artist = item.destination.artist
+                    if (artist.provider != CatalogProvider.YOUTUBE_MUSIC || !artist.verified ||
+                        !CanonicalArtistIdentity.isVerifiedBrowseId(artist.id)) null
+                    else {
+                        val canonical = CatalogDestination.Artist(CanonicalArtistIdentity.canonicalize(artist))
+                        CatalogTopResult(canonical.searchKey(), score, destination = canonical)
+                    }
+                }
+                item.destination != null -> CatalogTopResult(item.destination.searchKey(), score, destination = item.destination)
+                else -> null
+            }
+        }.distinctBy { it.key }.take(3)
+    } else {
+        buildList {
+            val seen = mutableSetOf<String>()
+            fun push(result: CatalogTopResult) {
+                if (size < 3 && seen.add(result.key)) add(result)
+            }
+            page.nativeTopDestination?.let { dest ->
+                val valid = dest !is CatalogDestination.Artist ||
+                    (dest.artist.provider == CatalogProvider.YOUTUBE_MUSIC && dest.artist.verified &&
+                        CanonicalArtistIdentity.isVerifiedBrowseId(dest.artist.id))
+                if (valid) push(CatalogTopResult(dest.searchKey(), 100, destination = dest))
+            }
+            page.nativeTopTrack?.let { track ->
+                val resolved = byTrackKey[track.searchKey()] ?: track
+                push(CatalogTopResult(resolved.searchKey(), 99, track = resolved))
+            }
+            page.tracks.forEachIndexed { index, track ->
+                push(CatalogTopResult(track.searchKey(), (98 - index).coerceAtLeast(1), track = track))
+            }
+        }
+    }
+
     val topKeys = top.mapTo(mutableSetOf()) { it.key }
     val songs = page.tracks.filterNot { it.searchKey() in topKeys }
-        .let { if (type == SearchCategories.ALL) it.take(10) else it }
-    val albums = page.albums.filterNot { CatalogDestination.Album(it).searchKey() in topKeys }
-        .let { if (type == SearchCategories.ALL) it.take(5) else it }
-    val artists = page.artists.filterNot { CatalogDestination.Artist(it).searchKey() in topKeys }
-        .let { if (type == SearchCategories.ALL) it.take(5) else it }
-    val playlists = page.playlists.filterNot { CatalogDestination.Playlist(it).searchKey() in topKeys }
-        .let { if (type == SearchCategories.ALL) it.take(5) else it }
+    val albums = page.albums.filterNot { CatalogDestination.Album(it).searchKey() in topKeys }.take(5)
+    val playlists = page.playlists.filterNot { CatalogDestination.Playlist(it).searchKey() in topKeys }.take(5)
+
+    // Derive All's Artists section exclusively from the original verified artist credits of Top Results,
+    // deduplicated by canonical browse ID in order of relevance.
+    val portraitsById = page.artists
+        .filter { it.provider == CatalogProvider.YOUTUBE_MUSIC && it.verified && CanonicalArtistIdentity.isVerifiedBrowseId(it.id) }
+        .associateBy { it.id }
+    val derivedArtists = LinkedHashMap<String, CatalogArtist>()
+    fun addDerivedArtist(raw: CatalogArtist) {
+        if (raw.provider != CatalogProvider.YOUTUBE_MUSIC || !raw.verified ||
+            !CanonicalArtistIdentity.isVerifiedBrowseId(raw.id)) return
+        val canonical = CanonicalArtistIdentity.canonicalize(raw)
+        val portrait = canonical.image.ifBlank { portraitsById[canonical.id]?.image.orEmpty() }
+        val enriched = if (portrait != canonical.image) canonical.copy(image = portrait) else canonical
+        val existing = derivedArtists[enriched.id]
+        if (existing == null) derivedArtists[enriched.id] = enriched
+        else if (existing.image.isBlank() && enriched.image.isNotBlank()) {
+            derivedArtists[enriched.id] = existing.copy(image = enriched.image)
+        }
+    }
+    top.forEach { item ->
+        when (val dest = item.destination) {
+            is CatalogDestination.Artist -> addDerivedArtist(dest.artist)
+            is CatalogDestination.Album -> dest.album.artists.forEach(::addDerivedArtist)
+            else -> Unit
+        }
+        item.track?.let { track ->
+            val credits = track.artistCredits.ifEmpty { CanonicalArtistIdentity.creditsForTrack(track.id) }
+            credits.forEach { credit ->
+                if (credit.verified && CanonicalArtistIdentity.isVerifiedBrowseId(credit.browseId)) {
+                    val known = portraitsById[credit.browseId]
+                    addDerivedArtist(
+                        CatalogArtist(
+                            id = credit.browseId,
+                            name = known?.name?.ifBlank { credit.name } ?: credit.name,
+                            aliases = known?.aliases.orEmpty(),
+                            image = known?.image.orEmpty(),
+                            provider = CatalogProvider.YOUTUBE_MUSIC,
+                            verified = true,
+                            sourceTrackId = track.id
+                        )
+                    )
+                }
+            }
+        }
+    }
+    val artists = derivedArtists.values.toList()
+        .ifEmpty {
+            page.artists.filter {
+                it.provider == CatalogProvider.YOUTUBE_MUSIC && it.verified &&
+                    CanonicalArtistIdentity.isVerifiedBrowseId(it.id)
+            }.map(CanonicalArtistIdentity::canonicalize).distinctBy { it.id }
+        }
+        .take(5)
+
     return copy(page = page, display = CatalogSearchDisplay(top, songs, albums, artists, playlists))
 }
 
@@ -126,6 +213,7 @@ data class CatalogDetailState(
     val scrollIndex: Int = 0,
     val scrollOffset: Int = 0,
     val initialized: Boolean = false,
+    val artistContinuation: ArtistCatalogContinuation? = null,
     val browseContinuation: CatalogBrowseContinuation? = null,
     internal val requestId: Int = 0,
     val playlistContent: com.example.data.local.PlaylistWithTracks? = null,
@@ -183,6 +271,7 @@ class CatalogBrowserState(
     preparationDispatcher: CoroutineDispatcher = AppDispatchers.CpuBounded,
     internal val smartCache: SmartSearchCache = SmartSearchCache(),
     internal val suggestionService: SearchSuggestionService = SearchSuggestionService(),
+    private val personalizationProvider: () -> SearchPersonalizationProfile = { SearchPersonalizationProfile.EMPTY },
     private val regionProvider: () -> String = { "US" },
     private val languageProvider: () -> String = { AppLanguage.catalogTag },
     private val accountIdentityProvider: () -> String = {
@@ -192,8 +281,7 @@ class CatalogBrowserState(
     private val recentEntriesProvider: () -> List<RecentSearchEntry> = { emptyList() },
     private val appContext: Context? = null,
     private val isPlaybackBuffering: () -> Boolean = { false },
-    observeAccountChanges: Boolean = true,
-    private val allowSupplementalDiscovery: Boolean = true
+    observeAccountChanges: Boolean = true
 ) {
     // CPU preparation shares the process budget; generation checks and atomic state
     // updates protect publication. UI control stays on the caller's application scope.
@@ -231,7 +319,7 @@ class CatalogBrowserState(
     @Volatile private var catalogNext: Int? = null
     private val searchPublicationLock = Any()
     private data class RequestContext(
-        val key: SearchContextKey, val session: SearchDiscoverySession
+        val key: SearchContextKey, val session: SearchDiscoverySession, val standardEnabled: Boolean
     )
 
     @Volatile private var activeRequest: RequestContext? = null
@@ -305,7 +393,7 @@ class CatalogBrowserState(
             (context == null || context.key.accountIdentity == "anonymous" ||
                 YouTubeAudioStreamService.discoveryAccountChanges.value == observedAccount)
 
-    @Volatile private var addonSettings = com.example.data.local.PlaybackIntegrationSettings()
+    private var addonSettings = com.example.data.local.PlaybackIntegrationSettings()
 
     private fun addonEligible(track: MusicTrack, policy: com.example.playback.PlaybackSourcePolicy): Boolean =
         addonSettings.sourceList(policy.ceiling).any { source ->
@@ -345,7 +433,6 @@ class CatalogBrowserState(
 
     private fun applyStreamingAddon(settings: com.example.data.local.PlaybackIntegrationSettings) {
         addonSettings = settings
-        if (!allowSupplementalDiscovery) return
         val key = settings.sourceList(sourcePolicy.ceiling).filter {
             it.kind == com.example.playback.PlaybackSourceKind.ADDON && it.enabled && it.available(sourcePolicy.ceiling)
         }.joinToString(",") { it.id }
@@ -444,7 +531,8 @@ class CatalogBrowserState(
         val request = activeRequest ?: return false
         val key = cacheKeyFor(state.query, state.type, state.isTypingPreview)
         if (request.key == key) return false
-        if (state.isTypingPreview || state.loading) {
+        val standardEnabled = standardDiscoveryEnabled(sourcePolicy)
+        if (state.isTypingPreview || state.loading || standardEnabled != request.standardEnabled) {
             restartContext()
             return true
         }
@@ -467,25 +555,6 @@ class CatalogBrowserState(
             currentCoroutineContext().ensureActive()
             val state = _search.value
             if (state.isTypingPreview || !SearchCategories.isTrackBearing(state.type)) return
-            if (!allowSupplementalDiscovery) {
-                val version = candidateRevision
-                val policy = sourcePolicy
-                val prepared = state.withPage((page ?: state.page).copy(
-                    tracks = liked(catalogCandidates), nextPage = catalogNext
-                )).copy(
-                    sourcePolicyKey = policy.key,
-                    loading = loading ?: state.loading,
-                    loadingMore = loadingMore ?: state.loadingMore,
-                    isCachedResult = isCachedResult ?: state.isCachedResult,
-                    initialCompleted = state.initialCompleted || loading == false
-                )
-                if (synchronized(searchPublicationLock) {
-                    isCurrent(generation) && candidateRevision == version &&
-                        sourcePolicy.key == policy.key && _search.compareAndSet(state, prepared)
-                }) return
-                yield()
-                continue
-            }
             val version = candidateRevision
             val revision = policyRevision
             val policy = sourcePolicy
@@ -504,7 +573,7 @@ class CatalogBrowserState(
                 val publishedSupplements = state.page.tracks.filter { row ->
                     (archiveTrack(row) || row.id.startsWith("addon_")) && row.searchKey() in available
                 }
-                val accepted = SearchTrackVersions.appendUniqueTracks(
+                val accepted = SearchRanking.appendUniqueTracks(
                     publishedSupplements, catalog, effectivePage.searchVideoIds, effectivePage.catalogueSongIds
                 )
                 accepted + publishedSupplements
@@ -513,14 +582,16 @@ class CatalogBrowserState(
             }
             val visible = retained.mapTo(HashSet(), MusicTrack::searchKey)
             val additions = available.values.filterNot { it.searchKey() in visible }
-            val ordered = retained + SearchTrackVersions.appendUniqueTracks(
+            val ordered = retained + SearchRanking.appendUniqueTracks(
                 retained, additions, effectivePage.searchVideoIds, effectivePage.catalogueSongIds
             ) + archive.takeIf { archiveLink }.orEmpty()
             val prepared = state.withPage(
                 effectivePage.copy(
                     tracks = liked(ordered),
                     nextPage = catalogNext ?: archiveNext.takeIf { archiveSearch != null && policy.allowsArchive && !versionsOnly }
-                )
+                ),
+                keepTop = !settlingCatalog && (state.display.top.isNotEmpty() || state.page.tracks.isNotEmpty() ||
+                    state.page.artists.isNotEmpty() || state.page.albums.isNotEmpty() || state.page.playlists.isNotEmpty())
             ).copy(
                 sourcePolicyKey = policy.key,
                 loading = loading ?: state.loading,
@@ -539,8 +610,11 @@ class CatalogBrowserState(
         }
     }
 
-    private fun relevantSupplement(query: String, tracks: List<MusicTrack>): List<MusicTrack> =
-        tracks.filter { CatalogNames.score(query, it.title, listOf(it.artist, it.album)) > 0 }
+    private fun rankSupplement(query: String, tracks: List<MusicTrack>): List<MusicTrack> =
+        com.example.data.remote.AudioRoutingService.rankDiscoveryTracks(
+            query, tracks, includeArchive = true, personalization = personalizationProvider(),
+            nativePositions = emptyMap()
+        )
 
     private fun archiveBlockedMessage(query: String, policy: com.example.playback.PlaybackSourcePolicy): String? {
         if (archiveSearch == null || ArchiveFileKey.itemLink(query) == null) return null
@@ -556,7 +630,6 @@ class CatalogBrowserState(
     }
 
     private fun enrichSearchLocked(generation: Int, loadArchivePage: Boolean, moreArchive: Boolean) {
-        if (!allowSupplementalDiscovery) return
         val state = _search.value
         if (!isCurrent(generation) || typingGeneration == generation ||
             state.query.isBlank() || state.type !in setOf(SearchCategories.ALL, SearchCategories.TRACKS)
@@ -573,7 +646,7 @@ class CatalogBrowserState(
             addonSearchJob = dataScope.launch(start = CoroutineStart.LAZY) {
                 try {
                     val tracks = withContext(AppDispatchers.Io) { addonSearch.invoke(state.query, policy) }
-                    val ranked = relevantSupplement(state.query, tracks.filter { eligible(it, policy) })
+                    val ranked = rankSupplement(state.query, tracks.filter { eligible(it, policy) })
                     ensureActive()
                     synchronized(searchPublicationLock) {
                         if (!current() || addonRequestKey != addonKey) return@launch
@@ -624,8 +697,8 @@ class CatalogBrowserState(
                 val accepted = if (ArchiveFileKey.itemLink(state.query) != null) {
                     (existing + page.tracks).distinctBy(MusicTrack::searchKey)
                 } else {
-                    val ranked = relevantSupplement(state.query, page.tracks)
-                    existing + SearchTrackVersions.appendUniqueTracks(existing, ranked)
+                    val ranked = rankSupplement(state.query, page.tracks)
+                    existing + SearchRanking.appendUniqueTracks(existing, ranked)
                 }
                 ensureActive()
                 synchronized(searchPublicationLock) {
@@ -803,7 +876,7 @@ class CatalogBrowserState(
         } ?: return emptyList()
 
         val items = LinkedHashMap<String, SearchLiveMediaItem>()
-        preview.artists.filter(CatalogArtist::isYouTubeSearchArtist).forEach { artist ->
+        preview.artists.forEach { artist ->
             items.putIfAbsent(
                 CatalogDestination.Artist(artist).searchKey(),
                 SearchLiveMediaItem(
@@ -816,7 +889,7 @@ class CatalogBrowserState(
                 )
             )
         }
-        preview.albums.filter { it.provider == CatalogProvider.YOUTUBE_MUSIC }.forEach { album ->
+        preview.albums.forEach { album ->
             val artistLine = album.artists.joinToString(", ") { it.name }
             items.putIfAbsent(
                 CatalogDestination.Album(album).searchKey(),
@@ -830,7 +903,7 @@ class CatalogBrowserState(
                 )
             )
         }
-        preview.tracks.filter { it.id.startsWith("yt_") }.forEach { track ->
+        preview.tracks.forEach { track ->
             items.putIfAbsent(
                 track.searchKey(),
                 SearchLiveMediaItem(
@@ -901,7 +974,8 @@ class CatalogBrowserState(
         }
 
         val trimmed = query.trim()
-        val context = RequestContext(cacheKeyFor(trimmed, type, anonymous = true), SearchDiscoverySession.Anonymous)
+        val context = RequestContext(cacheKeyFor(trimmed, type, anonymous = true), SearchDiscoverySession.Anonymous,
+            standardDiscoveryEnabled(sourcePolicy))
         activeRequest = context
         val region = context.key.region
         val language = context.key.language
@@ -1040,7 +1114,7 @@ class CatalogBrowserState(
         val cacheKey = cacheKeyFor(trimmed, type)
         val session = if (cacheKey.accountIdentity != "anonymous")
             YouTubeAudioStreamService.captureSearchSession(observedAccount) else SearchDiscoverySession.Anonymous
-        val context = RequestContext(cacheKey, session)
+        val context = RequestContext(cacheKey, session, standardDiscoveryEnabled(sourcePolicy))
         activeRequest = context
         val cachedHit = if (!forceRefresh && catalogSearch == null) smartCache.getFresh(cacheKey) else null
         val seeds = if (cachedHit == null && !forceRefresh && catalogSearch == null && type != SearchCategories.ALL) {
@@ -1066,6 +1140,7 @@ class CatalogBrowserState(
         val quality = audioQuality
         searchJob = dataScope.launch {
             try {
+                val personalization = personalizationProvider()
                 enrichSearch(generation)
                 suspend fun publishResult(result: CatalogPage, complete: Boolean) {
                     ensureActive()
@@ -1077,16 +1152,14 @@ class CatalogBrowserState(
                         return
                     }
                     if (!isCurrent(generation, context)) return
-                    val merge = preserve != null && allowSupplementalDiscovery
                     val tracksChanged = synchronized(searchPublicationLock) {
                         if (!isCurrent(generation, context)) return
-                        val tracks = if (!merge) result.tracks else
-                            catalogCandidates + SearchTrackVersions.appendUniqueTracks(
+                        val tracks = if (preserve == null) result.tracks else
+                            catalogCandidates + SearchRanking.appendUniqueTracks(
                                 catalogCandidates, result.tracks, result.searchVideoIds, result.catalogueSongIds
                             )
-                        val bounded = tracks.take(SearchCategories.MAX_RESULTS_PER_CATEGORY)
-                        val changed = catalogCandidates != bounded
-                        catalogCandidates = bounded
+                        val changed = catalogCandidates != tracks
+                        catalogCandidates = tracks
                         catalogNext = result.nextPage
                         if (changed) candidateRevision++
                         changed
@@ -1102,12 +1175,12 @@ class CatalogBrowserState(
                         _search.update {
                             if (it.requestId != generation) it
                             else {
-                                val page = if (!merge) result else result.copy(
+                                val page = if (preserve == null) result else result.copy(
                                     artists = (it.page.artists + result.artists).distinctBy { artist -> CatalogDestination.Artist(artist).searchKey() },
                                     albums = (it.page.albums + result.albums).distinctBy { album -> CatalogDestination.Album(album).searchKey() },
                                     playlists = (it.page.playlists + result.playlists).distinctBy { playlist -> CatalogDestination.Playlist(playlist).searchKey() }
                                 )
-                                it.withPage(page).copy(
+                                it.withPage(page, keepTop = it.initialCompleted).copy(
                                     loading = !complete, isTypingPreview = false, isCachedResult = false,
                                     initialCompleted = complete || it.initialCompleted)
                             }
@@ -1116,7 +1189,7 @@ class CatalogBrowserState(
                     if (complete || tracksChanged) enrichSearch(generation, loadArchivePage = complete)
                 }
                 val partial: suspend (CatalogPage) -> Unit = { publishResult(it, complete = false) }
-                val cachedPage = cachedHit?.page ?: seeds.firstNotNullOfOrNull { it.forCategory(type) }
+                val cachedPage = cachedHit?.page ?: seeds.firstNotNullOfOrNull { it.forCategory(trimmed, type) }
                 val result = if (cachedPage != null) {
                     cachedPage
                 } else if (catalogSearch != null) {
@@ -1127,9 +1200,11 @@ class CatalogBrowserState(
                             query = trimmed,
                             type = type,
                             onPartial = partial,
+                            personalization = personalization,
                             countryCode = cacheKey.region,
                             languageCode = cacheKey.language,
-                            session = context.session
+                            session = context.session,
+                            standardEnabled = context.standardEnabled
                         )
                     }
                 }
@@ -1158,37 +1233,32 @@ class CatalogBrowserState(
         }
     }
 
-    private fun CatalogPage.forCategory(type: String): CatalogPage? {
+    private fun CatalogPage.forCategory(query: String, type: String): CatalogPage? {
         val cursorContext = searchCursorContext?.copy(category = type) ?: return null
         if (type == SearchCategories.TRACKS || type == SearchCategories.VERSIONS) {
             val cursor = trackSearchContinuation ?: return null
             val versionsOnly = type == SearchCategories.VERSIONS
-            fun filter(rows: List<MusicTrack>) = if (!versionsOnly) rows else rows.filter {
-                SearchTrackVersions.isAlternativeVersion(it, catalogueSongIds, searchVideoIds)
-            }
+            fun filter(rows: List<MusicTrack>) = if (!versionsOnly) rows else
+                com.example.data.remote.AudioRoutingService.rankDiscoveryTracks(
+                    query, rows, versionsOnly = true, catalogueSongIds = catalogueSongIds,
+                    videoIds = searchVideoIds, nativePositions = searchNativePositions
+                )
             val matches = filter(tracks)
             if (matches.isEmpty()) return null
-            val pending = filter(cursor.pendingTracks)
-            val hasMore = pending.isNotEmpty() || cursor.youtubeHasMore ||
-                cursor.youtubeVideoHasMore
             return copy(tracks = matches, albums = emptyList(), artists = emptyList(), playlists = emptyList(),
-                nextPage = 2.takeIf { hasMore && matches.size < SearchCategories.MAX_RESULTS_PER_CATEGORY },
                 nativeTopDestination = null, entitySearchContinuations = emptyMap(), searchCursorContext = cursorContext,
-                trackSearchContinuation = cursor.copy(pendingTracks = pending))
+                trackSearchContinuation = cursor.copy(pendingTracks = filter(cursor.pendingTracks)))
         }
+        if (type == SearchCategories.ARTISTS) return null
         val entityCursor = entitySearchContinuations[type] ?: return null
         val page = when (type) {
-            SearchCategories.ARTISTS -> CatalogPage(artists = artists)
             SearchCategories.ALBUMS -> CatalogPage(albums = albums)
             SearchCategories.PLAYLISTS -> CatalogPage(playlists = playlists)
             else -> return null
         }
         if (page.albums.isEmpty() && page.artists.isEmpty() && page.playlists.isEmpty()) return null
         return page.copy(
-            nextPage = 2.takeIf {
-                page.albums.size + page.artists.size + page.playlists.size < SearchCategories.MAX_RESULTS_PER_CATEGORY &&
-                    entityCursor.nativeHasMore
-            },
+            nextPage = 2.takeIf { entityCursor.nativeHasMore || entityCursor.standardPage != null },
             entitySearchContinuations = mapOf(type to entityCursor), searchCursorContext = cursorContext
         )
     }
@@ -1197,11 +1267,14 @@ class CatalogBrowserState(
         if (!searchActive || !isCurrent(generation, context)) return
         val state = _search.value
         if (state.isTypingPreview || state.query.isBlank()) return
-        val candidateTrack = state.display.top.firstNotNullOfOrNull { it.track } ?: return
+        val topTrackResult = state.display.top.firstOrNull { it.track != null }
+        val candidateTrack = topTrackResult?.track ?: state.display.songs.firstOrNull() ?: return
+        val confidence = topTrackResult?.score
+            ?: CatalogNames.score(state.query, candidateTrack.title, listOf(candidateTrack.artist))
         artworkJob?.cancel()
         artworkJob = dataScope.launch(AppDispatchers.Io) {
             if (searchActive && isCurrent(generation, context)) TopResultPreparationPolicy.prepareTopResultArtworkIfAllowed(
-                context = appContext, topTrack = candidateTrack, confidenceScore = 100,
+                context = appContext, topTrack = candidateTrack, confidenceScore = confidence,
                 policy = sourcePolicy, isPlaybackBuffering = isPlaybackBuffering
             )
         }
@@ -1274,9 +1347,9 @@ class CatalogBrowserState(
             try {
                 val result = repository.discover(
                     query = state.query.trim(), type = state.type, page = page, previousPage = previous,
-                    countryCode = context.key.region,
+                    personalization = personalizationProvider(), countryCode = context.key.region,
                     languageCode = context.key.language, session = context.session,
-                    retryFailed = manual
+                    standardEnabled = context.standardEnabled, retryFailed = manual
                 )
                 ensureActive()
                 if (!current()) return@launch
@@ -1316,7 +1389,7 @@ class CatalogBrowserState(
                 if (SearchCategories.isTrackBearing(state.type)) {
                     publishEligibleSearch(merged, generation = generation)
                 } else {
-                    _search.update { if (current() && it.requestId == generation) it.withPage(merged) else it }
+                    _search.update { if (current() && it.requestId == generation) it.withPage(merged, keepTop = true) else it }
                 }
             } catch (_: SearchAuthenticationExpired) {
                 expireSearchAccount(context, generation)
@@ -1354,17 +1427,17 @@ class CatalogBrowserState(
             RecentTrackProvider.YOUTUBE_MUSIC -> {
                 if (!YouTubeAudioStreamService.isVideoId(entry.entityId.removePrefix("yt_"))) return@withContext null
                 current ?: stored ?: persisted() ?: withTimeoutOrNull(8_000L) {
-                    listOf(com.example.data.remote.YouTubeMusicApiService.SearchFilter.SONGS,
-                        com.example.data.remote.YouTubeMusicApiService.SearchFilter.VIDEOS).firstNotNullOfOrNull { filter ->
-                        try {
-                            com.example.data.remote.YouTubeMusicApiService.searchMusicPage(
-                                entry.title, filter = filter, countryCode = region, languageCode = language,
-                                transportTimeoutMs = 3_500L
-                            ).tracks.firstOrNull(entry::acceptsRecording)
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (_: Exception) { null }
-                    }
+                    try {
+                        com.example.data.remote.YouTubeMusicApiService.searchMusicPage(
+                            entry.title,
+                            filter = com.example.data.remote.YouTubeMusicApiService.SearchFilter.SONGS,
+                            countryCode = region,
+                            languageCode = language,
+                            transportTimeoutMs = 3_500L
+                        ).tracks.firstOrNull(entry::acceptsRecording)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) { null }
                 }
             }
             RecentTrackProvider.JIOSAAVN -> if (!standardDiscoveryEnabled(policy)) null else
@@ -1412,13 +1485,16 @@ class CatalogBrowserState(
     }
 
     fun open(destination: CatalogDestination) {
-        _detail.value?.takeIf { it.destination.key != destination.key }?.let {
+        val canonicalDestination = if (destination is CatalogDestination.Artist) {
+            CatalogDestination.Artist(CanonicalArtistIdentity.canonicalize(destination.artist))
+        } else destination
+        _detail.value?.takeIf { it.destination.key != canonicalDestination.key }?.let {
             if (detailBackStack.size == 20) detailBackStack.removeFirst()
             detailBackStack.addLast(it)
         }
         saveDetail()
         detailJob?.cancel(); detailGeneration++
-        val key = detailAliases[destination.key] ?: destination.key
+        val key = detailAliases[canonicalDestination.key] ?: canonicalDestination.key
         val position = scrollPositions.get(key)
         _detail.value = details[key]?.let {
             it.copy(
@@ -1427,8 +1503,8 @@ class CatalogBrowserState(
                 scrollOffset = position?.second ?: it.scrollOffset,
                 requestId = detailGeneration
             )
-        } ?: CatalogDetailState(destination, requestId = detailGeneration)
-        if (_detail.value?.initialized != true || destination.isAppLikedSongs()) loadMoreDetail()
+        } ?: CatalogDetailState(canonicalDestination, requestId = detailGeneration)
+        if (_detail.value?.initialized != true || canonicalDestination.isAppLikedSongs()) loadMoreDetail()
     }
 
     /** Playback continuation captures catalog identity only; closing the page cannot cancel music. */
@@ -1519,24 +1595,29 @@ class CatalogBrowserState(
                     tracks = state.pending,
                     nextPage = state.nextPage,
                     warning = state.warning,
+                    artistContinuation = state.artistContinuation,
                     browseContinuation = state.browseContinuation
                 )
                 else when (val selected = destination) {
                     is CatalogDestination.Artist -> {
+                        val canonicalArtist = CanonicalArtistIdentity.canonicalize(selected.artist)
                         val profile = state.artistProfile ?: try {
-                            withTimeout(6_000L) { repository.artistProfile(selected.artist) }
-                        } catch (timeout: TimeoutCancellationException) {
-                            ensureActive()
-                            throw java.io.IOException("YouTube artist profile timed out", timeout)
+                            withTimeoutOrNull(8_000L) { repository.artistProfile(canonicalArtist) }
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            null
+                        } ?: throw java.io.IOException("Couldn't load artist profile. Tap to retry.")
+                        _detail.update { current ->
+                            if (current?.requestId != generation) current else current.copy(
+                                destination = CatalogDestination.Artist(profile.artist), artistProfile = profile
+                            )
                         }
-                        if (profile == null) CatalogPage() else {
-                            destination = CatalogDestination.Artist(profile.artist)
-                            _detail.update { current ->
-                                if (current?.requestId != generation) current else current.copy(
-                                    destination = destination, artistProfile = profile
-                                )
-                            }
-                            repository.artistSongs(profile, state.browseContinuation)
+                        repository.artistSongs(
+                            profile.artist, state.nextPage ?: 0, null, state.tracks,
+                            state.browseContinuation
+                        ).let { it.copy(artistProfile = profile) }.also {
+                            destination = CatalogDestination.Artist(it.resolvedArtist ?: profile.artist)
                         }
                     }
                     is CatalogDestination.Album -> repository.albumSongs(selected.album, state.browseContinuation)
@@ -1554,7 +1635,7 @@ class CatalogBrowserState(
                 val added = if (album) fresh else fresh.take(10)
                 val pending = if (album) emptyList() else fresh.drop(10)
                 val repeated = page.tracks.isNotEmpty() && fresh.isEmpty() && (page.nextPage ?: 0) >= 0 &&
-                    page.browseContinuation == null
+                    page.artistContinuation == null && page.browseContinuation == null
                 ensureActive()
                 _detail.update { current ->
                     if (current?.requestId != generation) current else current.copy(
@@ -1564,6 +1645,7 @@ class CatalogBrowserState(
                         initialized = true,
                         error = null,
                         warning = page.warning,
+                        artistContinuation = page.artistContinuation,
                         browseContinuation = page.browseContinuation,
                         artistProfile = page.artistProfile ?: current.artistProfile,
                         genreAlbums = if (page.albums.isNotEmpty()) page.albums else current.genreAlbums,

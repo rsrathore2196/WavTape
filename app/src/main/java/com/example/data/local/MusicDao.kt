@@ -24,13 +24,7 @@ interface MusicDao {
     @Transaction
     suspend fun mergeTrackMetadata(track: TrackEntity) {
         val existing = getTrackById(track.id)
-        val merged = if (existing == null) track else track.copy(
-            primaryArtists = track.primaryArtists.takeUnless { it == "[]" } ?: existing.primaryArtists,
-            isLiked = existing.isLiked,
-            isCached = existing.isCached || track.isCached,
-            lastPlayedAt = existing.lastPlayedAt,
-            addedAt = existing.addedAt
-        )
+        val merged = if (existing == null) track else mergeSavedTrackEntity(existing, track)
         if (merged != existing) insertOrUpdateTrack(merged)
     }
 
@@ -40,9 +34,7 @@ interface MusicDao {
         val existing = rows.map { it.id }.chunked(900).flatMap { getTracksByIds(it) }.associateBy { it.id }
         val changed = rows.mapNotNull { track ->
             val local = existing[track.id]
-            val merged = if (local == null) track else track.copy(isLiked = local.isLiked,
-                primaryArtists = track.primaryArtists.takeUnless { it == "[]" } ?: local.primaryArtists,
-                isCached = local.isCached || track.isCached, lastPlayedAt = local.lastPlayedAt, addedAt = local.addedAt)
+            val merged = if (local == null) track else mergeSavedTrackEntity(local, track)
             merged.takeIf { it != local }
         }
         if (changed.isNotEmpty()) insertOrUpdateTracks(changed)
@@ -270,3 +262,34 @@ interface MusicDao {
     @Query("DELETE FROM playlist_track_cross_ref")
     suspend fun deleteAllPlaylistCrossRefs()
 }
+
+private fun mergeSavedTrackEntity(existing: TrackEntity, incoming: TrackEntity): TrackEntity {
+    val mergedTrack = com.example.data.repository.TrackMetadataMerger.merge(
+        existing.toMusicTrack(),
+        incoming.toMusicTrack()
+    )
+    val mergedEntity = TrackEntity.fromMusicTrack(mergedTrack)
+    return existing.copy(
+        title = mergedEntity.title.ifBlank { existing.title },
+        artist = mergedEntity.artist.ifBlank { existing.artist },
+        album = mergedEntity.album.ifBlank { existing.album },
+        durationMs = mergedEntity.durationMs.takeIf { it > 0L } ?: existing.durationMs,
+        coverUrl = mergedEntity.coverUrl.ifBlank { existing.coverUrl },
+        audioUrl = existing.audioUrl.ifBlank { mergedEntity.audioUrl },
+        bitrateKbps = maxOf(existing.bitrateKbps, mergedEntity.bitrateKbps),
+        qualityBadge = existing.qualityBadge.ifBlank { mergedEntity.qualityBadge },
+        genre = if (existing.genre.equals("Unknown", true) || existing.genre.isBlank()) mergedEntity.genre else existing.genre,
+        singers = mergedEntity.singers.ifBlank { existing.singers },
+        writer = mergedEntity.writer.ifBlank { existing.writer },
+        primaryArtists = mergedEntity.primaryArtists.takeUnless { it == "[]" || it.isBlank() } ?: existing.primaryArtists,
+        language = if (existing.language.equals("Unknown", true) || existing.language.isBlank()) mergedEntity.language else existing.language,
+        year = mergedEntity.year.ifBlank { existing.year },
+        isrc = mergedEntity.isrc.ifBlank { existing.isrc },
+        source = existing.source.ifBlank { mergedEntity.source },
+        isLiked = existing.isLiked,
+        isCached = existing.isCached,
+        lastPlayedAt = existing.lastPlayedAt,
+        addedAt = existing.addedAt
+    )
+}
+

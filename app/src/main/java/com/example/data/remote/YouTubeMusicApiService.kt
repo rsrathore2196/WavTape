@@ -34,13 +34,37 @@ object YouTubeMusicApiService {
             .readTimeout(10, TimeUnit.SECONDS)
             .build()
     }
-    data class SongSearchPage(val tracks: List<MusicTrack>, val continuation: String?,
+    data class SongSearchPage(
+        val tracks: List<MusicTrack>,
+        val continuation: String?,
         val artistCredits: Map<String, List<String>> = emptyMap(),
-        val catalogueSongIds: Set<String> = emptySet())
+        val catalogueSongIds: Set<String> = emptySet(),
+        val ambiguousTrackIds: Set<String> = emptySet()
+    )
     enum class SearchFilter(val params: String) {
         SONGS("EgWKAQIIAWoKEAkQBRAKEAMQBA=="),
         VIDEOS("EgWKAQIQAWoKEAkQChAFEAMQBA==")
     }
+
+    data class RecordingYouTubeMetadata(
+        val videoId: String,
+        val musicVideoType: String,
+        val title: String,
+        val artistCredits: List<com.example.data.model.TrackArtistCredit>,
+        val album: String,
+        val durationMs: Long,
+        val coverUrl: String
+    ) {
+        val isCatalogueAudioTrack: Boolean
+            get() = musicVideoType == YOUTUBE_AUDIO_TRACK ||
+                (musicVideoType.isBlank() && artistCredits.any { it.verified } &&
+                    album.isNotBlank() && album.lowercase(java.util.Locale.ROOT) !in setOf(
+                        "unknown", "unknown album", "single", "youtube music", "youtube playlist", "online stream"
+                    ))
+    }
+
+    private val recordingMetaCache = android.util.LruCache<String, RecordingYouTubeMetadata>(512)
+    private val recordingMetaLocks = Array(8) { Mutex() }
     private val artistSearchClient by lazy { httpClient.newBuilder().callTimeout(15, TimeUnit.SECONDS).build() }
     private val artistSearchCache = android.util.LruCache<String, Pair<Long, SongSearchPage>>(48)
     private val artistSearchLocks = Array(8) { Mutex() }
@@ -157,18 +181,22 @@ object YouTubeMusicApiService {
         query: String, continuation: String?, filter: SearchFilter, countryCode: String?,
         languageCode: String?, session: com.example.search.SearchDiscoverySession
     ): SongSearchPage {
+        if (filter == SearchFilter.VIDEOS) return SongSearchPage(emptyList(), null)
         val body = com.example.recommendation.DiscoveryRequestCoordinator.network(essential = true) {
             session.request(query, countryCode ?: "US", languageCode ?: "en", filter.params, continuation)
         }
         return withContext(AppDispatchers.CpuBounded) {
             val job = kotlinx.coroutines.currentCoroutineContext()
-            val category = if (filter == SearchFilter.SONGS) "Tracks" else "Videos"
             val parsed = YouTubeExploreParser.parseUnfilteredSearch(
-                JSONObject(body), countryCode ?: "US", languageCode ?: "en", requestedCategory = category
+                JSONObject(body), countryCode ?: "US", languageCode ?: "en", requestedCategory = "Tracks"
             ) { job.ensureActive() }
-            val tracks = if (filter == SearchFilter.SONGS) parsed.tracks.filterNot { it.id in parsed.videoIds }
-                else parsed.tracks
-            SongSearchPage(tracks, parsed.continuationFor(category), catalogueSongIds = parsed.catalogueSongIds)
+            val tracks = parsed.tracks.filterNot { it.id in parsed.videoIds }
+            SongSearchPage(
+                tracks = tracks,
+                continuation = parsed.continuationFor("Tracks"),
+                catalogueSongIds = parsed.catalogueSongIds,
+                ambiguousTrackIds = parsed.ambiguousTrackIds
+            )
         }
     }
 
@@ -181,33 +209,42 @@ object YouTubeMusicApiService {
         if (root.has("error") || listOf("contents", "continuationContents", "onResponseReceivedActions",
                 "onResponseReceivedCommands", "onResponseReceivedEndpoints").none(root::has))
             throw IOException("YouTube Music song catalogue unavailable")
-        val tracks = mutableListOf<MusicTrack>()
+        val tracks = linkedMapOf<String, MusicTrack>()
         val credits = mutableMapOf<String, List<String>>()
-        val catalogue = mutableSetOf<String>()
+        val catalogue = linkedSetOf<String>()
+        val ambiguous = linkedSetOf<String>()
         var continuation: String? = null
+
+        fun addSongRow(item: JSONObject, parentArtist: com.example.data.repository.CatalogArtist? = null) {
+            val track = parseListItemRenderer(item, parentArtist = parentArtist) ?: return
+            val verdict = classifyYouTubeTrack(item, track)
+            if (verdict == YouTubeTrackVerdict.REJECTED_VIDEO) return
+            val existing = tracks[track.id]
+            val merged = if (existing == null) track else com.example.data.repository.TrackMetadataMerger.merge(existing, track)
+            tracks[merged.id] = merged
+            when (verdict) {
+                YouTubeTrackVerdict.VERIFIED_CATALOGUE_SONG -> {
+                    catalogue.add(merged.id)
+                    ambiguous.remove(merged.id)
+                }
+                YouTubeTrackVerdict.AMBIGUOUS -> {
+                    if (merged.id !in catalogue) ambiguous.add(merged.id)
+                }
+                YouTubeTrackVerdict.REJECTED_VIDEO -> Unit
+            }
+            val verifiedNames = merged.artistCredits.filter { it.verified }.map { it.name }.distinct()
+            if (verifiedNames.isNotEmpty()) {
+                credits[merged.id] = verifiedNames
+            } else if (merged.primaryArtists.isNotEmpty()) {
+                credits.putIfAbsent(merged.id, merged.primaryArtists)
+            }
+        }
+
         fun shelf(value: JSONObject) {
             val contents = value.optJSONArray("contents") ?: value.optJSONArray("continuationItems")
             for (i in 0 until (contents?.length() ?: 0)) {
                 val item = contents?.optJSONObject(i)?.optJSONObject("musicResponsiveListItemRenderer") ?: continue
-                val track = parseListItemRenderer(item) ?: continue
-                tracks.add(track)
-                if (isYouTubeCatalogueSong(item, track)) catalogue.add(track.id)
-                val columns = item.optJSONArray("flexColumns")
-                val names = mutableListOf<String>()
-                for (column in 1 until (columns?.length() ?: 0)) {
-                    val runs = columns?.optJSONObject(column)?.optJSONObject("musicResponsiveListItemFlexColumnRenderer")
-                        ?.optJSONObject("text")?.optJSONArray("runs")
-                    for (run in 0 until (runs?.length() ?: 0)) {
-                        val value = runs?.optJSONObject(run) ?: continue
-                        val endpoint = value.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint") ?: continue
-                        val type = endpoint.optJSONObject("browseEndpointContextSupportedConfigs")
-                            ?.optJSONObject("browseEndpointContextMusicConfig")?.optString("pageType")
-                        if (type == "MUSIC_PAGE_TYPE_ARTIST" ||
-                            type.isNullOrBlank() && endpoint.optString("browseId").startsWith("UC"))
-                            names.add(value.optString("text").trim())
-                    }
-                }
-                credits[track.id] = names.distinct()
+                addSongRow(item)
             }
             extractContinuationToken(value)?.let { continuation = it }
         }
@@ -215,16 +252,48 @@ object YouTubeMusicApiService {
             if (depth > 24) return
             when (node) {
                 is JSONObject -> {
+                    val card = node.optJSONObject("musicCardShelfRenderer")
+                    if (card != null) {
+                        val cardTarget = card.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint")
+                            ?: card.optJSONObject("onTap")?.optJSONObject("browseEndpoint")
+                            ?: card.optJSONObject("title")?.optJSONArray("runs")?.optJSONObject(0)
+                                ?.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint")
+                        val cardId = cardTarget?.optString("browseId").orEmpty()
+                        val cardType = cardTarget?.optJSONObject("browseEndpointContextSupportedConfigs")
+                            ?.optJSONObject("browseEndpointContextMusicConfig")?.optString("pageType").orEmpty()
+                        val cardTitle = card.optJSONObject("title")?.optJSONArray("runs")?.let { runs ->
+                            (0 until runs.length()).joinToString("") { runs.optJSONObject(it)?.optString("text").orEmpty() }.trim()
+                        }.orEmpty()
+                        val parentArtist = if (cardType == "MUSIC_PAGE_TYPE_ARTIST" &&
+                            com.example.data.repository.CanonicalArtistIdentity.isValidBrowseIdFormat(cardId) &&
+                            !YouTubeExploreParser.isUnknownArtist(cardTitle)
+                        ) {
+                            com.example.data.repository.CanonicalArtistIdentity.registerVerifiedArtist(
+                                com.example.data.repository.CatalogArtist(
+                                    id = cardId,
+                                    name = cardTitle,
+                                    image = YouTubeExploreParser.thumbnail(card),
+                                    provider = com.example.data.repository.CatalogProvider.YOUTUBE_MUSIC,
+                                    verified = true
+                                )
+                            )
+                        } else null
+                        val cardContents = card.optJSONArray("contents")
+                        for (i in 0 until (cardContents?.length() ?: 0)) {
+                            cardContents?.optJSONObject(i)?.optJSONObject("musicResponsiveListItemRenderer")?.let { row ->
+                                addSongRow(row, parentArtist = parentArtist)
+                            }
+                        }
+                        return
+                    }
                     val page = node.optJSONObject("musicShelfRenderer") ?: node.optJSONObject("musicShelfContinuation")
                         ?: node.optJSONObject("appendContinuationItemsAction")
                     if (page != null) shelf(page)
                     else {
                         // Corrected searches and Top Results can wrap songs outside musicShelfRenderer.
                         node.optJSONObject("musicResponsiveListItemRenderer")?.let { item ->
-                            parseListItemRenderer(item)?.let { track ->
-                                tracks.add(track)
-                                if (isYouTubeCatalogueSong(item, track)) catalogue.add(track.id)
-                            }
+                            addSongRow(item)
+                            return
                         }
                         node.keys().forEach { visit(node.opt(it), depth + 1) }
                         if (continuation == null && node.has("continuations"))
@@ -235,7 +304,234 @@ object YouTubeMusicApiService {
             }
         }
         visit(root)
-        return SongSearchPage(tracks.distinctBy { it.id }, continuation, credits, catalogue)
+        return SongSearchPage(tracks.values.toList(), continuation, credits, catalogue, ambiguous)
+    }
+
+    /**
+     * Fetches authoritative recording metadata directly from YouTube Music's `next` endpoint
+     * for a specific videoId. Used to recover missing/"Unknown" artist credits, verify ambiguous
+     * content types (ATV vs OMV/UGC), and resolve shortened/stage artist aliases from exact credits.
+     */
+    suspend fun fetchRecordingMetadata(
+        videoId: String,
+        context: android.content.Context? = null
+    ): RecordingYouTubeMetadata? = withContext(AppDispatchers.Io) {
+        if (!YouTubeAudioStreamService.isVideoId(videoId)) return@withContext null
+        recordingMetaCache.get(videoId)?.let { return@withContext it }
+        recordingMetaLocks[(videoId.hashCode() and Int.MAX_VALUE) % recordingMetaLocks.size].withLock {
+            recordingMetaCache.get(videoId)?.let { return@withLock it }
+            val profile = YouTubeClient.WEB_REMIX
+            val payload = JSONObject().put("context", JSONObject().put("client", JSONObject()
+                .put("clientName", profile.clientName).put("clientVersion", profile.clientVersion)
+                .put("hl", "en").put("gl", "US")))
+                .put("videoId", videoId)
+                .put("isAudioOnly", true)
+            val request = Request.Builder().url("https://music.youtube.com/youtubei/v1/next")
+                .post(payload.toString().toRequestBody(jsonMediaType))
+                .header("User-Agent", profile.userAgent)
+                .header("Referer", "https://music.youtube.com/")
+                .header("Origin", "https://music.youtube.com")
+                .header("X-YouTube-Client-Name", profile.clientId)
+                .header("X-YouTube-Client-Version", profile.clientVersion)
+                .build()
+            val body = try {
+                com.example.recommendation.DiscoveryRequestCoordinator.network(essential = false) {
+                    timedSearchTransport(3_500L) { httpClient.catalogRequest(request) }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                return@withLock null
+            }
+            val parsed = withContext(AppDispatchers.CpuBounded) {
+                parseRecordingMetadata(videoId, body)
+            } ?: return@withLock null
+            if (parsed.artistCredits.isNotEmpty()) {
+                com.example.data.repository.CanonicalArtistIdentity.registerTrackCredits(
+                    "yt_$videoId",
+                    parsed.artistCredits,
+                    context
+                )
+            }
+            recordingMetaCache.put(videoId, parsed)
+            parsed
+        }
+    }
+
+    internal fun parseRecordingMetadata(videoId: String, body: String): RecordingYouTubeMetadata? {
+        val root = try { JSONObject(body) } catch (_: Exception) { return null }
+        var renderer: JSONObject? = null
+        fun findRenderer(node: Any?, depth: Int = 0) {
+            if (renderer != null || depth > 24) return
+            when (node) {
+                is JSONObject -> {
+                    val panel = node.optJSONObject("playlistPanelVideoRenderer")
+                    if (panel != null && panel.optString("videoId") == videoId) {
+                        renderer = panel
+                        return
+                    }
+                    node.keys().forEach { findRenderer(node.opt(it), depth + 1) }
+                }
+                is JSONArray -> for (i in 0 until node.length()) findRenderer(node.opt(i), depth + 1)
+            }
+        }
+        findRenderer(root)
+        val item = renderer ?: return null
+        val musicVideoType = youtubeMusicVideoType(item)
+        val titleRuns = item.optJSONObject("title")?.optJSONArray("runs")
+        val title = if (titleRuns != null) {
+            (0 until titleRuns.length()).joinToString("") { titleRuns.optJSONObject(it)?.optString("text").orEmpty() }.trim()
+        } else item.optJSONObject("title")?.optString("simpleText").orEmpty().trim()
+        val artistCredits = YouTubeExploreParser.trackArtistCredits(item)
+        var album = ""
+        val bylineRuns = (item.optJSONObject("longBylineText") ?: item.optJSONObject("shortBylineText"))?.optJSONArray("runs")
+        for (i in 0 until (bylineRuns?.length() ?: 0)) {
+            val run = bylineRuns?.optJSONObject(i) ?: continue
+            val endpoint = run.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint") ?: continue
+            val browseId = endpoint.optString("browseId")
+            val pageType = endpoint.optJSONObject("browseEndpointContextSupportedConfigs")
+                ?.optJSONObject("browseEndpointContextMusicConfig")?.optString("pageType").orEmpty()
+            if (pageType == "MUSIC_PAGE_TYPE_ALBUM" || browseId.startsWith("MPRE") || browseId.startsWith("OLAK5uy_")) {
+                album = run.optString("text").trim()
+                break
+            }
+        }
+        val lengthText = item.optJSONObject("lengthText")?.let { lt ->
+            lt.optJSONArray("runs")?.optJSONObject(0)?.optString("text") ?: lt.optString("simpleText")
+        }.orEmpty()
+        val durationMs = parseDurationText(lengthText)
+        val coverUrl = YouTubeExploreParser.thumbnail(item, squareOnly = true)
+            .ifBlank { YouTubeExploreParser.thumbnail(item) }
+        return RecordingYouTubeMetadata(
+            videoId = videoId,
+            musicVideoType = musicVideoType,
+            title = title,
+            artistCredits = artistCredits,
+            album = album,
+            durationMs = durationMs,
+            coverUrl = coverUrl
+        )
+    }
+
+    private fun applyRecordingMetadata(track: MusicTrack, meta: RecordingYouTubeMetadata): MusicTrack {
+        val mergedCredits = com.example.data.repository.CanonicalArtistIdentity.mergeTrackArtistCredits(
+            meta.artistCredits,
+            track.artistCredits
+        )
+        val creditNames = mergedCredits.map { it.name }.filterNot(YouTubeExploreParser::isUnknownArtist)
+            .distinctBy(com.example.data.repository.CatalogNames::normalize)
+        val verifiedNames = mergedCredits.filter { it.verified }.map { it.name }
+            .distinctBy(com.example.data.repository.CatalogNames::normalize)
+        val resolvedArtist = when {
+            creditNames.isNotEmpty() && (YouTubeExploreParser.isUnknownArtist(track.artist) ||
+                creditNames.size > track.artist.split(',', '&').size) -> creditNames.joinToString(", ")
+            !YouTubeExploreParser.isUnknownArtist(track.artist) -> track.artist
+            else -> creditNames.joinToString(", ").ifBlank { track.artist }
+        }
+        val resolvedAlbum = if (track.album.isBlank() || track.album.equals("Unknown", true) || track.album.equals("Single", true)) {
+            meta.album.ifBlank { track.album }
+        } else track.album
+        val resolvedCover = if (track.coverUrl.isBlank() ||
+            (com.example.data.repository.TrackMetadataResolver.isVideoThumbnailUrl(track.coverUrl) &&
+                meta.coverUrl.isNotBlank() && !com.example.data.repository.TrackMetadataResolver.isVideoThumbnailUrl(meta.coverUrl))
+        ) meta.coverUrl else track.coverUrl
+        return track.copy(
+            artist = resolvedArtist,
+            album = resolvedAlbum,
+            durationMs = if (track.durationMs > 0L) track.durationMs else meta.durationMs,
+            coverUrl = resolvedCover,
+            primaryArtists = verifiedNames.ifEmpty { creditNames }.ifEmpty { track.primaryArtists },
+            singers = YouTubeExploreParser.singerCredits(creditNames, verifiedNames).ifBlank { track.singers },
+            artistCredits = mergedCredits
+        )
+    }
+
+    /**
+     * Verifies ambiguous tracks via exact recording metadata (rejecting non-catalogue videos) and
+     * recovers missing/"Unknown" artist metadata while preserving original recording ID and durationMs.
+     */
+    suspend fun verifyAndRecoverTracks(
+        tracks: List<MusicTrack>,
+        ambiguousIds: Set<String> = emptySet(),
+        context: android.content.Context? = null,
+        maxNetworkCalls: Int = 10
+    ): List<MusicTrack> {
+        if (tracks.isEmpty()) return emptyList()
+        com.example.data.repository.CanonicalArtistIdentity.hydrate(context)
+        val needsLookupIds = linkedSetOf<String>()
+        for (track in tracks) {
+            if (!track.id.startsWith("yt_")) continue
+            val isAmbiguous = track.id in ambiguousIds
+            val unknownArtist = YouTubeExploreParser.isUnknownArtist(track.artist)
+            if (isAmbiguous || unknownArtist) {
+                if (needsLookupIds.size < maxNetworkCalls) needsLookupIds.add(track.id)
+            }
+        }
+        val fetched = if (needsLookupIds.isEmpty()) emptyMap() else coroutineScope {
+            val semaphore = kotlinx.coroutines.sync.Semaphore(4)
+            needsLookupIds.map { trackId ->
+                async {
+                    val videoId = trackId.removePrefix("yt_")
+                    val meta = semaphore.acquire().let {
+                        try {
+                            fetchRecordingMetadata(videoId, context)
+                        } finally {
+                            semaphore.release()
+                        }
+                    }
+                    trackId to meta
+                }
+            }.awaitAll().toMap()
+        }
+        return tracks.mapNotNull { track ->
+            val cachedCredits = com.example.data.repository.CanonicalArtistIdentity.creditsForTrack(track.id)
+            val withCachedCredits = if (cachedCredits.isNotEmpty()) {
+                val merged = com.example.data.repository.CanonicalArtistIdentity.mergeTrackArtistCredits(track.artistCredits, cachedCredits)
+                val names = merged.map { it.name }.filterNot(YouTubeExploreParser::isUnknownArtist)
+                val verifiedNames = merged.filter { it.verified }.map { it.name }
+                track.copy(
+                    artist = if (YouTubeExploreParser.isUnknownArtist(track.artist) && names.isNotEmpty()) names.joinToString(", ") else track.artist,
+                    primaryArtists = verifiedNames.ifEmpty { track.primaryArtists },
+                    artistCredits = merged
+                )
+            } else track
+            val isAmbiguous = track.id in ambiguousIds
+            val meta = fetched[track.id] ?: if (track.id.startsWith("yt_")) recordingMetaCache.get(track.id.removePrefix("yt_")) else null
+            if (isAmbiguous) {
+                if (meta == null || !meta.isCatalogueAudioTrack) return@mapNotNull null
+                applyRecordingMetadata(withCachedCredits, meta)
+            } else if (meta != null && (YouTubeExploreParser.isUnknownArtist(withCachedCredits.artist) ||
+                    withCachedCredits.artistCredits.none { it.verified })) {
+                applyRecordingMetadata(withCachedCredits, meta)
+            } else {
+                withCachedCredits
+            }
+        }
+    }
+
+    /** Ensures Top Results carry verified artist browse IDs by checking exact recording metadata when missing. */
+    suspend fun ensureVerifiedArtistCredits(
+        tracks: List<MusicTrack>,
+        context: android.content.Context? = null
+    ): List<MusicTrack> {
+        if (tracks.isEmpty()) return emptyList()
+        com.example.data.repository.CanonicalArtistIdentity.hydrate(context)
+        return coroutineScope {
+            tracks.map { track ->
+                async {
+                    if (!track.id.startsWith("yt_")) return@async track
+                    val existing = com.example.data.repository.CanonicalArtistIdentity.mergeTrackArtistCredits(
+                        track.artistCredits,
+                        com.example.data.repository.CanonicalArtistIdentity.creditsForTrack(track.id)
+                    )
+                    if (existing.any { it.verified } && !YouTubeExploreParser.isUnknownArtist(track.artist)) {
+                        return@async track.copy(artistCredits = existing)
+                    }
+                    val meta = fetchRecordingMetadata(track.id.removePrefix("yt_"), context)
+                    if (meta != null) applyRecordingMetadata(track, meta) else track
+                }
+            }.awaitAll()
+        }
     }
 
     /** Resolve the selected video itself, retaining its identity and metadata. */
@@ -271,11 +567,14 @@ object YouTubeMusicApiService {
 
     private suspend fun lookupArtistIdentity(selected: com.example.data.repository.CatalogArtist,
         context: android.content.Context?): com.example.data.repository.CatalogArtist? {
-        val name = com.example.data.repository.CatalogNames.normalize(selected.name)
+        com.example.data.repository.CanonicalArtistIdentity.hydrate(context)
+        val canonical = com.example.data.repository.CanonicalArtistIdentity.canonicalize(selected)
+        val lockKey = canonical.id.takeIf { it.isNotBlank() }
+            ?: com.example.data.repository.CatalogNames.normalize(canonical.name)
         // Identity requests share each other, without parking a visible portrait
         // behind a profile mutex held through a slow biography/discography browse.
-        return artistIdentityLocks[(name.hashCode() and Int.MAX_VALUE) % artistIdentityLocks.size].withLock {
-            loadArtistIdentity(selected, context)
+        return artistIdentityLocks[(lockKey.hashCode() and Int.MAX_VALUE) % artistIdentityLocks.size].withLock {
+            loadArtistIdentity(canonical, context)
         }
     }
 
@@ -283,19 +582,49 @@ object YouTubeMusicApiService {
         context: android.content.Context?): com.example.data.repository.CatalogArtist? {
         val name = com.example.data.repository.CatalogNames.normalize(selected.name)
         val now = System.currentTimeMillis()
-        fun compatible(artist: com.example.data.repository.CatalogArtist) =
-            !selected.id.startsWith("UC") || artist.id == selected.id
-        val key = selected.id.takeIf { it.startsWith("UC") } ?: name
+        val verifiedSelected = com.example.data.repository.CanonicalArtistIdentity.isVerifiedBrowseId(selected)
+        val key = if (verifiedSelected) "id:${selected.id}" else "name:$name"
+        fun compatible(artist: com.example.data.repository.CatalogArtist): Boolean =
+            com.example.data.repository.CanonicalArtistIdentity.isVerifiedBrowseId(artist) &&
+                (!verifiedSelected || artist.id == selected.id)
         artistIdentityCache.get(key)?.takeIf { it.first > now && compatible(it.second) }?.let { return it.second }
+
         val metadata = context?.let(com.example.data.cache.RecommendationCache::get)
-        val channelKey = "artist-channel-v1:$name"
+        val channelKey = if (verifiedSelected) "artist-channel-v2:id:${selected.id}" else "artist-channel-v2:name:$name"
         var expires = now + TimeUnit.DAYS.toMillis(7)
         val saved = metadata?.get(channelKey)?.takeIf { it.expiresAt > now }?.let { row ->
             expires = row.expiresAt
             try { withContext(AppDispatchers.CpuBounded) { YouTubeExploreParser.decodeArtistIdentity(row.body, selected) } }
             catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { null }
         }
-        val artist = saved ?: if (selected.id.startsWith("UC")) selected else {
+
+        // If navigated from a specific YouTube recording, resolve the exact credited YouTube Music
+        // artist from that recording first (dynamically handles shortened/stage names and homonyms).
+        val fromRecording = if (saved == null && !verifiedSelected && selected.sourceTrackId.startsWith("yt_")) {
+            val meta = fetchRecordingMetadata(selected.sourceTrackId.removePrefix("yt_"), context)
+            val verifiedCredits = meta?.artistCredits.orEmpty().filter { it.verified && it.browseId.isNotBlank() }
+            val matchedCredit = verifiedCredits.firstOrNull {
+                com.example.data.repository.CatalogNames.same(selected.name, it.name)
+            } ?: verifiedCredits.singleOrNull {
+                com.example.data.repository.CanonicalArtistIdentity.matchesCreditAlias(selected.name, it.name)
+            }
+            matchedCredit?.let { credit ->
+                com.example.data.repository.CanonicalArtistIdentity.registerVerifiedArtist(
+                    com.example.data.repository.CatalogArtist(
+                        id = credit.browseId,
+                        name = credit.name,
+                        aliases = listOf(selected.name).filterNot { com.example.data.repository.CatalogNames.same(it, credit.name) },
+                        provider = com.example.data.repository.CatalogProvider.YOUTUBE_MUSIC,
+                        verified = true,
+                        sourceTrackId = selected.sourceTrackId
+                    ),
+                    extraAliases = listOf(selected.name) + selected.aliases,
+                    context = context
+                )
+            }
+        } else null
+
+        val artist = saved ?: fromRecording ?: if (verifiedSelected) selected else {
             suspend fun search(operation: String, params: String?): com.example.data.repository.CatalogArtist? {
                 val body = com.example.recommendation.DiscoveryRequestCoordinator.network(essential = true) {
                     YouTubeAudioStreamService.discoveryResponse(operation, selected.name, "US", params)
@@ -304,13 +633,24 @@ object YouTubeMusicApiService {
             }
             search("search", "EgWKAQIgAWoKEAkQChAFEAMQBA==") ?: search("searchAll", null)
         } ?: return null
-        artistIdentityCache.put(key, expires to artist)
-        artistIdentityCache.put(artist.id, expires to artist)
-        artistIdentityCache.put(name, expires to artist)
-        if (saved == null) metadata?.putBody(channelKey, withContext(AppDispatchers.CpuBounded) {
-            YouTubeExploreParser.encodeArtistIdentity(artist)
-        }, TimeUnit.DAYS.toMillis(7), checkpoint = true)
-        return artist
+
+        val registered = com.example.data.repository.CanonicalArtistIdentity.registerVerifiedArtist(
+            artist,
+            extraAliases = listOf(selected.name) + selected.aliases,
+            context = context
+        )
+        artistIdentityCache.put(key, expires to registered)
+        artistIdentityCache.put("id:${registered.id}", expires to registered)
+        if (saved == null) {
+            val encoded = withContext(AppDispatchers.CpuBounded) {
+                YouTubeExploreParser.encodeArtistIdentity(registered)
+            }
+            metadata?.putBody("artist-channel-v2:id:${registered.id}", encoded, TimeUnit.DAYS.toMillis(7), checkpoint = true)
+            if (!verifiedSelected) {
+                metadata?.putBody(channelKey, encoded, TimeUnit.DAYS.toMillis(7), checkpoint = true)
+            }
+        }
+        return registered
     }
 
     /** Shared artist-filtered search and channel browse, independent of song artwork.
@@ -318,19 +658,25 @@ object YouTubeMusicApiService {
     suspend fun artistProfile(selected: com.example.data.repository.CatalogArtist,
         context: android.content.Context? = null): com.example.data.repository.CatalogArtistProfile? =
         withContext(AppDispatchers.Io) {
-            val name = com.example.data.repository.CatalogNames.normalize(selected.name)
-            if (name.isBlank()) return@withContext null
-            profileLocks[(name.hashCode() and Int.MAX_VALUE) % profileLocks.size].withLock {
-                val key = selected.id.takeIf { it.startsWith("UC") } ?: name
-                val cached = profileCache.get(key) ?: profileCache.get(name)?.takeIf {
-                    !selected.id.startsWith("UC") || it.profile?.artist?.id == selected.id }
+            com.example.data.repository.CanonicalArtistIdentity.hydrate(context)
+            val canonical = com.example.data.repository.CanonicalArtistIdentity.canonicalize(selected)
+            val name = com.example.data.repository.CatalogNames.normalize(canonical.name)
+            val verifiedSelected = com.example.data.repository.CanonicalArtistIdentity.isVerifiedBrowseId(canonical)
+            if (name.isBlank() && !verifiedSelected) return@withContext null
+            val lockKey = if (verifiedSelected) canonical.id else name
+            profileLocks[(lockKey.hashCode() and Int.MAX_VALUE) % profileLocks.size].withLock {
+                val key = if (verifiedSelected) "id:${canonical.id}" else "name:$name"
+                val cached = profileCache.get(key)
+                    ?: if (!verifiedSelected) null else profileCache.get("name:$name")?.takeIf {
+                        it.profile?.artist?.id == canonical.id
+                    }
                 val now = System.currentTimeMillis()
                 if (cached != null && cached.expires > now) {
                     if (cached.temporaryFailure) throw IOException("Artist profile temporarily unavailable")
                     return@withLock cached.profile
                 }
                 val metadata = context?.let(com.example.data.cache.RecommendationCache::get)
-                val profileKey = "artist-profile-v1:$name"
+                val profileKey = if (verifiedSelected) "artist-profile-v2:id:${canonical.id}" else "artist-profile-v2:name:$name"
                 var fallback = cached?.profile
                 suspend fun <T> restored(cacheKey: String, decode: (String) -> T): Pair<Long, T>? {
                     val entry = metadata?.get(cacheKey)?.takeIf {
@@ -341,31 +687,49 @@ object YouTubeMusicApiService {
                     catch (_: Exception) { null }
                 }
                 val saved = restored(profileKey) {
-                    YouTubeExploreParser.decodeArtistProfile(it, selected) to (JSONObject(it).optInt("profileVersion") >= 2)
+                    YouTubeExploreParser.decodeArtistProfile(it, canonical)
                 }
                 if (saved != null) {
-                    val profile = saved.second.first
+                    val profile = saved.second
                     fallback = profile
-                    val completeLegacy = profile.artist.image.isNotBlank() && profile.description.isNotBlank() &&
-                        profile.subscriberCount.isNotBlank() && profile.monthlyListeners.isNotBlank() && profile.releases.isNotEmpty()
-                    if (saved.first > now && (saved.second.second || completeLegacy)) {
+                    if (saved.first > now) {
                         val entry = ProfileLookup(saved.first, profile)
-                        profileCache.put(key, entry); profileCache.put(profile.artist.id, entry)
-                        profileCache.put(name, entry)
+                        profileCache.put(key, entry)
+                        profileCache.put("id:${profile.artist.id}", entry)
                         return@withLock profile
                     }
                 }
                 try {
-                    val artist = fallback?.artist ?: lookupArtistIdentity(selected, context)
+                    val artist = fallback?.artist ?: lookupArtistIdentity(canonical, context)
                         ?: return@withLock null.also { profileCache.put(key, ProfileLookup(now + 60_000L, null)) }
+                    val idProfileKey = "artist-profile-v2:id:${artist.id}"
+                    if (fallback == null && idProfileKey != profileKey) {
+                        restored(idProfileKey) { YouTubeExploreParser.decodeArtistProfile(it, artist) }?.let { byIdSaved ->
+                            fallback = byIdSaved.second
+                            if (byIdSaved.first > now) {
+                                val entry = ProfileLookup(byIdSaved.first, byIdSaved.second)
+                                profileCache.put(key, entry)
+                                profileCache.put("id:${artist.id}", entry)
+                                return@withLock byIdSaved.second
+                            }
+                        }
+                    }
                     val body = com.example.recommendation.DiscoveryRequestCoordinator.network(essential = true) {
                         YouTubeAudioStreamService.discoveryResponse("browse", artist.id, "US")
                     }
                     val profile = withContext(AppDispatchers.CpuBounded) { YouTubeExploreParser.artistProfile(JSONObject(body), artist) }
+                    com.example.data.repository.CanonicalArtistIdentity.registerVerifiedArtist(
+                        profile.artist,
+                        extraAliases = listOf(selected.name, canonical.name) + selected.aliases + canonical.aliases,
+                        context = context
+                    )
                     val entry = ProfileLookup(System.currentTimeMillis() + 3_600_000L, profile)
-                    profileCache.put(key, entry); profileCache.put(artist.id, entry); profileCache.put(name, entry)
+                    profileCache.put(key, entry)
+                    profileCache.put("id:${profile.artist.id}", entry)
                     val encoded = withContext(AppDispatchers.CpuBounded) { YouTubeExploreParser.encodeArtistProfile(profile) }
-                    if (encoded.length <= 512 * 1024) metadata?.putBody(profileKey, encoded, 3_600_000L, checkpoint = true)
+                    if (encoded.length <= 512 * 1024) {
+                        metadata?.putBody("artist-profile-v2:id:${profile.artist.id}", encoded, 3_600_000L, checkpoint = true)
+                    }
                     profile
                 } catch (timeout: kotlinx.coroutines.TimeoutCancellationException) {
                     kotlinx.coroutines.currentCoroutineContext().ensureActive()
@@ -725,7 +1089,10 @@ object YouTubeMusicApiService {
         return tracks
     }
 
-    internal fun parseListItemRenderer(r: JSONObject): MusicTrack? {
+    internal fun parseListItemRenderer(
+        r: JSONObject,
+        parentArtist: com.example.data.repository.CatalogArtist? = null
+    ): MusicTrack? {
         try {
             val flexCols = r.optJSONArray("flexColumns") ?: return null
             if (flexCols.length() == 0) return null
@@ -740,9 +1107,7 @@ object YouTubeMusicApiService {
             }.trim()
             if (rawTitle.isBlank()) return null
 
-            // Only artist/album browse endpoints identify these fields reliably. A plain
-            // subtitle may be a channel, view count, or type label instead of an artist.
-            val artists = mutableListOf<String>()
+            // Only verified MUSIC_PAGE_TYPE_ARTIST / album browse endpoints identify structured fields.
             var album = "Unknown"
             var durationMs = 0L
             var releaseYear = ""
@@ -760,8 +1125,7 @@ object YouTubeMusicApiService {
                         ?.optJSONObject("browseEndpointContextMusicConfig")?.optString("pageType").orEmpty()
                     val browseId = endpoint?.optString("browseId").orEmpty()
                     when {
-                        text.isNotBlank() && (type == "MUSIC_PAGE_TYPE_ARTIST" || type == "MUSIC_PAGE_TYPE_USER_CHANNEL" || browseId.startsWith("UC")) -> artists.add(text)
-                        text.isNotBlank() && (type == "MUSIC_PAGE_TYPE_ALBUM" || browseId.startsWith("MPRE")) -> album = text
+                        text.isNotBlank() && (type == "MUSIC_PAGE_TYPE_ALBUM" || browseId.startsWith("MPRE") || browseId.startsWith("OLAK5uy_")) -> album = text
                         text.matches(Regex("[0-9]{1,2}:[0-9]{2}(?::[0-9]{2})?")) -> durationMs = parseDurationText(text)
                         text.matches(Regex("(?:19|20)[0-9]{2}")) -> releaseYear = text
                     }
@@ -773,10 +1137,6 @@ object YouTubeMusicApiService {
                     ?.optJSONObject("text")?.optJSONArray("runs")?.optJSONObject(0)?.optString("text").orEmpty()
                 if (text.matches(Regex("[0-9]{1,2}:[0-9]{2}(?::[0-9]{2})?"))) durationMs = parseDurationText(text)
             }
-            val performingArtists = YouTubeExploreParser.performingArtists(r)
-            val linkedArtists = performingArtists.ifEmpty { artists.distinct() }
-            val displayArtists = YouTubeExploreParser.displayArtists(r, linkedArtists)
-            val artist = displayArtists.joinToString(", ").ifBlank { "Unknown" }
 
             // Video ID
             var videoId = r.optJSONObject("playlistItemData")?.optString("videoId", "") ?: ""
@@ -796,6 +1156,15 @@ object YouTubeMusicApiService {
             }
             if (!YouTubeAudioStreamService.isVideoId(videoId)) return null
 
+            val trackCredits = YouTubeExploreParser.trackArtistCredits(r, parentArtist)
+            val verifiedArtistNames = trackCredits.filter { it.verified }.map { it.name }
+                .distinctBy(com.example.data.repository.CatalogNames::normalize)
+            val displayArtists = trackCredits.map { it.name }
+                .distinctBy(com.example.data.repository.CatalogNames::normalize)
+            if (trackCredits.isNotEmpty()) {
+                com.example.data.repository.CanonicalArtistIdentity.registerTrackCredits("yt_$videoId", trackCredits)
+            }
+
             // Thumbnail
             var thumbUrl = YouTubeExploreParser.thumbnail(r, squareOnly = true).ifBlank { YouTubeExploreParser.thumbnail(r) }
             if (thumbUrl.isBlank()) {
@@ -808,8 +1177,10 @@ object YouTubeMusicApiService {
                 .replace(Regex("(?i)\\b(?:youtube\\s*music|youtube|jiosaavn|saavn)\\b"), "")
                 .trim()
 
-            val cleanArtist = artist.replace(Regex("(?i)\\b(?:youtube\\s*music|youtube|jiosaavn|saavn)\\b"), "")
-                .trim().ifBlank { "Various Artists" }
+            val artistJoined = displayArtists.joinToString(", ")
+                .replace(Regex("(?i)\\b(?:youtube\\s*music|youtube|jiosaavn|saavn)\\b"), "")
+                .trim()
+            val cleanArtist = artistJoined.ifBlank { "Unknown" }
 
             val cleanAlbum = album.replace(Regex("(?i)\\b(?:youtube\\s*music|youtube|jiosaavn|saavn)\\b"), "")
                 .trim().ifBlank { "Single" }
@@ -830,8 +1201,9 @@ object YouTubeMusicApiService {
                 year = releaseYear,
                 isrc = r.optString("isrc", ""),
                 source = "YouTube Music",
-                singers = YouTubeExploreParser.singerCredits(displayArtists, linkedArtists),
-                primaryArtists = performingArtists
+                singers = YouTubeExploreParser.singerCredits(displayArtists, verifiedArtistNames),
+                primaryArtists = verifiedArtistNames.ifEmpty { displayArtists },
+                artistCredits = trackCredits
             )
         } catch (e: Exception) {
             return null
@@ -1030,9 +1402,12 @@ object YouTubeMusicApiService {
         }
     }
 
-    internal fun parseAnyRenderer(item: JSONObject): MusicTrack? {
+    internal fun parseAnyRenderer(
+        item: JSONObject,
+        parentArtist: com.example.data.repository.CatalogArtist? = null
+    ): MusicTrack? {
         val r = item.optJSONObject("musicResponsiveListItemRenderer")
-        if (r != null) return parseListItemRenderer(r)
+        if (r != null) return parseListItemRenderer(r, parentArtist = parentArtist)
 
         val pvr = item.optJSONObject("playlistVideoRenderer") ?: item.optJSONObject("playlistPanelVideoRenderer")
         if (pvr != null) {
@@ -1043,8 +1418,9 @@ object YouTubeMusicApiService {
                 titleRuns.optJSONObject(it)?.optString("text").orEmpty()
             } else title?.optString("simpleText").orEmpty()
             val byline = pvr.optJSONObject("longBylineText") ?: pvr.optJSONObject("shortBylineText")
-            val credits = YouTubeExploreParser.performingArtists(pvr)
-            val displayArtists = if (credits.isEmpty()) emptyList() else YouTubeExploreParser.displayArtists(pvr, credits)
+            val trackCredits = YouTubeExploreParser.trackArtistCredits(pvr, parentArtist)
+            val verifiedNames = trackCredits.filter { it.verified }.map { it.name }
+            val displayArtists = trackCredits.map { it.name }
             val bylineRuns = byline?.optJSONArray("runs")
             val rawArtist = displayArtists.joinToString(", ").ifBlank {
                 // Preserve the complete leading byline, excluding view/like counts.
@@ -1056,8 +1432,11 @@ object YouTubeMusicApiService {
             val thumbUrl = YouTubeExploreParser.thumbnail(pvr)
 
             if (YouTubeAudioStreamService.isVideoId(vid) && rawTitle.isNotBlank() && rawTitle != "Private video" && rawTitle != "Deleted video") {
+                if (trackCredits.isNotEmpty()) {
+                    com.example.data.repository.CanonicalArtistIdentity.registerTrackCredits("yt_$vid", trackCredits)
+                }
                 val cleanTitle = cleanTitle(rawTitle)
-                val cleanArtist = rawArtist.ifBlank { "YouTube Artist" }
+                val cleanArtist = rawArtist.ifBlank { parentArtist?.name.orEmpty().ifBlank { "Unknown" } }
                 return MusicTrack(
                     id = "yt_$vid",
                     title = cleanTitle,
@@ -1071,8 +1450,9 @@ object YouTubeMusicApiService {
                     qualityBadge = "HQ Stream",
                     genre = "Unknown",
                     source = "YouTube Music",
-                    singers = YouTubeExploreParser.singerCredits(displayArtists, credits),
-                    primaryArtists = credits
+                    singers = YouTubeExploreParser.singerCredits(displayArtists, verifiedNames),
+                    primaryArtists = verifiedNames.ifEmpty { displayArtists },
+                    artistCredits = trackCredits
                 )
             }
         }

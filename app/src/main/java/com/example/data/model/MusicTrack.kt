@@ -3,6 +3,13 @@ package com.example.data.model
 import androidx.compose.runtime.Immutable
 
 @Immutable
+data class TrackArtistCredit(
+    val name: String,
+    val browseId: String = "",
+    val verified: Boolean = false
+)
+
+@Immutable
 data class MusicTrack(
     val id: String,
     val title: String,
@@ -31,7 +38,9 @@ data class MusicTrack(
     /** Playlist occurrence identity; catalog/song IDs and provider matching stay unchanged. */
     val playlistEntryId: Long = 0L,
     /** Original provider metadata, including recording/version labels. */
-    val originalProviderTitle: String = ""
+    val originalProviderTitle: String = "",
+    /** Provider-verified per-artist credits with canonical YouTube Music browse IDs when available. */
+    val artistCredits: List<TrackArtistCredit> = emptyList()
 ) {
     val streamUrl: String get() = audioUrl
     val coverArtUrl: String get() = coverUrl

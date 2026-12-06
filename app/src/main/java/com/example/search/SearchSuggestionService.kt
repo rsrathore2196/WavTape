@@ -3,7 +3,6 @@ package com.example.search
 import com.example.data.remote.YouTubeAudioStreamService
 import com.example.data.remote.YouTubeExploreParser
 import com.example.data.remote.catalogRequest
-import com.example.data.repository.CatalogArtist
 import com.example.data.repository.CatalogDestination
 import com.example.data.repository.CatalogNames
 import com.example.performance.AppDispatchers
@@ -281,9 +280,13 @@ class SearchSuggestionService(
             limit: Int = MAX_LIVE_MEDIA_SUGGESTIONS
         ): List<SearchLiveMediaItem> {
             val out = linkedMapOf<String, SearchLiveMediaItem>()
+            fun isVerifiedSong(track: com.example.data.model.MusicTrack): Boolean =
+                track.id in parsed.catalogueSongIds &&
+                    track.id !in parsed.videoIds &&
+                    track.id !in parsed.ambiguousTrackIds
 
-            // Promote top result first if present
-            parsed.topResultTrack?.let { track ->
+            // Promote top result first if present and verified
+            parsed.topResultTrack?.takeIf(::isVerifiedSong)?.let { track ->
                 out.putIfAbsent(
                     "song:${track.id}",
                     SearchLiveMediaItem(
@@ -291,7 +294,7 @@ class SearchSuggestionService(
                         kind = SearchMediaKind.TRACK,
                         title = track.title,
                         subtitle = listOfNotNull(
-                            track.artist.takeIf { it.isNotBlank() && !it.equals("Unknown", true) },
+                            track.artist.takeIf { !YouTubeExploreParser.isUnknownArtist(it) },
                             "Song"
                         ).joinToString(" • "),
                         artworkUrl = track.coverUrl,
@@ -300,18 +303,20 @@ class SearchSuggestionService(
                 )
             }
             when (val topDest = parsed.topResultDestination) {
-                is CatalogDestination.Artist -> if (topDest.artist.isYouTubeSearchArtist()) {
-                    out.putIfAbsent(
-                        "artist:${topDest.artist.id}",
-                        SearchLiveMediaItem(
-                            key = "artist:${topDest.artist.id}",
-                            kind = SearchMediaKind.ARTIST,
-                            title = topDest.artist.name,
-                            subtitle = "Artist",
-                            artworkUrl = topDest.artist.image,
-                            destination = topDest
+                is CatalogDestination.Artist -> {
+                    if (com.example.data.repository.CanonicalArtistIdentity.isVerifiedBrowseId(topDest.artist)) {
+                        out.putIfAbsent(
+                            "artist:${topDest.artist.id}",
+                            SearchLiveMediaItem(
+                                key = "artist:${topDest.artist.id}",
+                                kind = SearchMediaKind.ARTIST,
+                                title = topDest.artist.name,
+                                subtitle = "Artist",
+                                artworkUrl = topDest.artist.image,
+                                destination = topDest
+                            )
                         )
-                    )
+                    }
                 }
                 is CatalogDestination.Album -> {
                     val artistLine = topDest.album.artists.joinToString(", ") { it.name }
@@ -330,8 +335,9 @@ class SearchSuggestionService(
                 else -> Unit
             }
 
-            // Balanced mix of artists, albums, and tracks capped at 15 total
-            parsed.artists.asSequence().filter(CatalogArtist::isYouTubeSearchArtist).take(3).forEach { artist ->
+            // Balanced mix of verified artists, albums, and verified catalogue audio tracks capped at 15 total
+            parsed.artists.filter { com.example.data.repository.CanonicalArtistIdentity.isVerifiedBrowseId(it) }
+                .take(3).forEach { artist ->
                 if (out.size >= limit) return@forEach
                 out.putIfAbsent(
                     "artist:${artist.id}",
@@ -360,7 +366,7 @@ class SearchSuggestionService(
                     )
                 )
             }
-            parsed.tracks.forEach { track ->
+            parsed.tracks.filter(::isVerifiedSong).forEach { track ->
                 if (out.size >= limit) return@forEach
                 out.putIfAbsent(
                     "song:${track.id}",
@@ -369,7 +375,7 @@ class SearchSuggestionService(
                         kind = SearchMediaKind.TRACK,
                         title = track.title,
                         subtitle = listOfNotNull(
-                            track.artist.takeIf { it.isNotBlank() && !it.equals("Unknown", true) },
+                            track.artist.takeIf { !YouTubeExploreParser.isUnknownArtist(it) },
                             "Song"
                         ).joinToString(" • "),
                         artworkUrl = track.coverUrl,

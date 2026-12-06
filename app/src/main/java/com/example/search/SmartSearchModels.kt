@@ -107,7 +107,14 @@ internal fun MusicTrack.searchKey(): String = searchTrackKey(id, source)
 
 internal fun CatalogDestination.searchKey(): String = when (this) {
     is CatalogDestination.Album -> "album:${album.provider}:${album.id}"
-    is CatalogDestination.Artist -> "artist:${artist.provider}:${artist.id.ifBlank { CatalogNames.normalize(artist.name) }}"
+    is CatalogDestination.Artist -> {
+        val canonical = com.example.data.repository.CanonicalArtistIdentity.canonicalize(artist)
+        if (canonical.verified && com.example.data.repository.CanonicalArtistIdentity.isVerifiedBrowseId(canonical.id)) {
+            "artist:YOUTUBE_MUSIC:${canonical.id}"
+        } else {
+            "artist:YOUTUBE_MUSIC:${CatalogNames.normalize(canonical.name)}"
+        }
+    }
     is CatalogDestination.Playlist -> "playlist:${playlist.provider}:${playlist.id}"
     else -> key
 }
@@ -181,14 +188,21 @@ data class RecentSearchEntry(
                 languageCode = languageCode
             )
         )
-        RecentSearchEntryType.ARTIST -> CatalogDestination.Artist(
-            CatalogArtist(
-                id = entityId,
-                name = title,
-                image = artworkUrl,
-                provider = provider ?: CatalogProvider.JIOSAAVN
+        RecentSearchEntryType.ARTIST -> {
+            val verified = provider == CatalogProvider.YOUTUBE_MUSIC &&
+                com.example.data.repository.CanonicalArtistIdentity.isRegisteredVerifiedBrowseId(entityId)
+            CatalogDestination.Artist(
+                com.example.data.repository.CanonicalArtistIdentity.canonicalize(
+                    CatalogArtist(
+                        id = if (verified) entityId else "",
+                        name = title,
+                        image = artworkUrl,
+                        provider = CatalogProvider.YOUTUBE_MUSIC,
+                        verified = verified
+                    )
+                )
             )
-        )
+        }
         RecentSearchEntryType.PLAYLIST -> CatalogDestination.Playlist(
             CatalogPlaylist(
                 id = entityId,
@@ -270,17 +284,24 @@ data class RecentSearchEntry(
                     artistName = destination.album.artists.joinToString(", ") { it.name },
                     timestampMs = timestampMs
                 )
-                is CatalogDestination.Artist -> RecentSearchEntry(
-                    id = destination.searchKey(),
-                    type = RecentSearchEntryType.ARTIST,
-                    query = destination.artist.name,
-                    title = destination.artist.name,
-                    subtitle = "Artist",
-                    artworkUrl = destination.artist.image,
-                    entityId = destination.artist.id,
-                    provider = destination.artist.provider,
-                    timestampMs = timestampMs
-                )
+                is CatalogDestination.Artist -> {
+                    val canonical = com.example.data.repository.CanonicalArtistIdentity.canonicalize(destination.artist)
+                    val verifiedId = canonical.id.takeIf {
+                        canonical.provider == CatalogProvider.YOUTUBE_MUSIC && canonical.verified &&
+                            com.example.data.repository.CanonicalArtistIdentity.isVerifiedBrowseId(it)
+                    }.orEmpty()
+                    RecentSearchEntry(
+                        id = CatalogDestination.Artist(canonical).searchKey(),
+                        type = RecentSearchEntryType.ARTIST,
+                        query = canonical.name,
+                        title = canonical.name,
+                        subtitle = "Artist",
+                        artworkUrl = canonical.image,
+                        entityId = verifiedId,
+                        provider = CatalogProvider.YOUTUBE_MUSIC,
+                        timestampMs = timestampMs
+                    )
+                }
                 is CatalogDestination.Playlist -> RecentSearchEntry(
                     id = destination.searchKey(),
                     type = RecentSearchEntryType.PLAYLIST,

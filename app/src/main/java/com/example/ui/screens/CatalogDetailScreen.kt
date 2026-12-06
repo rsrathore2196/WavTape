@@ -57,6 +57,7 @@ import com.example.data.repository.CatalogAlbum
 import com.example.data.repository.CatalogArtist
 import com.example.data.repository.CatalogPlaylist
 import com.example.ui.util.rememberOptimizedImageRequest
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import com.example.playback.PlayerUiState
 import com.example.ui.components.ArtistPortrait
@@ -199,6 +200,40 @@ fun CatalogDetailScreen(state: CatalogDetailState, player: PlayerUiState, onBack
             onShuffleCollection = onShuffleCollection,
             downloadStore = downloadStore
         )
+        return
+    }
+    if (state.destination is CatalogDestination.Artist && state.artistProfile == null && !state.loading && state.error != null) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(colors.scaffoldBackground)
+                .statusBarsPadding()
+                .padding(horizontal = 24.dp)
+                .testTag("artist_profile_retry_state"),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Text(
+                    text = state.error,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = colors.textSecondary,
+                    textAlign = TextAlign.Center
+                )
+                Button(
+                    onClick = onMore,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.primaryAccent,
+                        contentColor = colors.onAccentGradient
+                    ),
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("artist_profile_retry_button")
+                ) {
+                    Text("Retry", style = MaterialTheme.typography.labelLarge)
+                }
+            }
+        }
         return
     }
     if (landscape && state.destination is CatalogDestination.Artist) {

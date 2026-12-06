@@ -7,7 +7,8 @@ import com.example.data.model.MusicTrack
 
 /** Provider IDs are kept separate from display names. */
 data class CatalogArtist(val id: String, val name: String, val musicBrainzId: String = "", val aliases: List<String> = emptyList(),
-    val image: String = "", val provider: CatalogProvider = if (id.startsWith("UC")) CatalogProvider.YOUTUBE_MUSIC else CatalogProvider.JIOSAAVN)
+    val image: String = "", val provider: CatalogProvider = CatalogProvider.YOUTUBE_MUSIC,
+    val verified: Boolean = false, val sourceTrackId: String = "")
 data class ArtistReleaseSection(val title: String, val albums: List<CatalogAlbum>, val moreBrowseId: String? = null,
     val moreParams: String? = null)
 data class CatalogArtistProfile(val artist: CatalogArtist, val description: String = "",
@@ -54,6 +55,7 @@ data class TrackSearchContinuation(
     val localOffset: Int? = null,
     val seenYoutubeTokens: Set<String> = emptySet(),
     val seenYoutubeVideoTokens: Set<String> = emptySet(),
+    val standardState: SearchProviderState = SearchProviderState.NOT_STARTED,
     val videoIds: Set<String> = emptySet(),
     val songState: SearchProviderState = SearchProviderState.NOT_STARTED,
     val videoState: SearchProviderState = SearchProviderState.NOT_STARTED
@@ -63,8 +65,18 @@ enum class SearchProviderState { NOT_STARTED, ACTIVE, EXHAUSTED, TEMPORARILY_FAI
 data class EntitySearchContinuation(
     val nativeToken: String? = null,
     val nativeHasMore: Boolean = true,
+    val standardPage: Int? = 1,
+    val standardState: SearchProviderState = SearchProviderState.NOT_STARTED,
     val seenTokens: Set<String> = emptySet(),
     val nativeState: SearchProviderState = SearchProviderState.NOT_STARTED
+)
+
+/** Opaque YouTube Music cursor, kept independent of JioSaavn's numeric pages. */
+@androidx.compose.runtime.Immutable
+data class ArtistCatalogContinuation(val query: String, val token: String)
+data class NativeSearchResult(
+    val track: MusicTrack? = null,
+    val destination: CatalogDestination? = null
 )
 
 data class CatalogPage(
@@ -72,20 +84,27 @@ data class CatalogPage(
     val artists: List<CatalogArtist> = emptyList(), val playlists: List<CatalogPlaylist> = emptyList(),
     val nextPage: Int? = null, val warning: String? = null,
     val trackSearchContinuation: TrackSearchContinuation? = null,
+    val artistContinuation: ArtistCatalogContinuation? = null,
     val resolvedArtist: CatalogArtist? = null,
     val browseContinuation: CatalogBrowseContinuation? = null,
     val artistProfile: CatalogArtistProfile? = null,
     val exploreShelfLinks: List<ExploreShelfLink> = emptyList(),
     val nativeTopTrack: MusicTrack? = null,
     val nativeTopDestination: CatalogDestination? = null,
+    val nativeTopResults: List<NativeSearchResult> = emptyList(),
     val catalogueSongIds: Set<String> = emptySet(),
     val entitySearchContinuations: Map<String, EntitySearchContinuation> = emptyMap(),
     val searchVideoIds: Set<String> = emptySet(),
+    val searchNativePositions: Map<String, Int> = emptyMap(),
     val searchCursorContext: com.example.search.SearchContextKey? = null
 )
 sealed interface CatalogDestination {
     val key: String
-    data class Artist(val artist: CatalogArtist) : CatalogDestination { override val key = "artist:${artist.id.ifBlank { CatalogNames.normalize(artist.name) }}" }
+    data class Artist(val artist: CatalogArtist) : CatalogDestination {
+        override val key: String = if (artist.provider == CatalogProvider.YOUTUBE_MUSIC &&
+            artist.verified && CanonicalArtistIdentity.isVerifiedBrowseId(artist.id)
+        ) "artist:ytm:${artist.id}" else "artist:name:${CatalogNames.normalize(artist.name)}"
+    }
     data class Album(val album: CatalogAlbum) : CatalogDestination { override val key =
         if (album.provider == CatalogProvider.JIOSAAVN) "album:${album.id}" else "album:${album.provider}:${album.id}:${album.browseParams.orEmpty()}" }
     data class Playlist(val playlist: CatalogPlaylist) : CatalogDestination { override val key =

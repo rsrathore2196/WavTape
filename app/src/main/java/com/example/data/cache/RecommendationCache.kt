@@ -144,13 +144,31 @@ internal object RecommendationTrackCodec {
         .put("singers", t.singers).put("primaryArtists", JSONArray(t.primaryArtists)).put("language", t.language).put("year", t.year)
         .put("source", t.source).put("isrc", t.isrc).put("writer", t.writer)
         .put("liked", t.isLiked).put("cached", t.isCached).put("lossless", t.isLossless)
-        .put("motion", t.motionArtworkUrl).put("recommendationOnly", t.recommendationOnly) })
+        .put("motion", t.motionArtworkUrl).put("recommendationOnly", t.recommendationOnly)
+        .put("artistCredits", JSONArray(t.artistCredits.map { c ->
+            JSONObject().put("n", c.name).put("id", c.browseId).put("v", c.verified)
+        })) })
     fun decode(body: String, maxTracks: Int = 80): List<MusicTrack> = try {
         decode(JSONArray(body), maxTracks)
     } catch (_: Exception) { emptyList() }
     fun decode(rows: JSONArray, maxTracks: Int = 80): List<MusicTrack> =
         (0 until minOf(rows.length(), maxTracks.coerceAtLeast(0))).mapNotNull { i -> try { rows.optJSONObject(i)?.let { t ->
-            MusicTrack(id = t.getString("id"), title = com.example.data.repository.CatalogNames.clean(t.optString("originalProviderTitle").ifBlank { t.getString("title") }), artist = t.getString("artist"),
+            val decodedCredits = t.optJSONArray("artistCredits")?.let { arr ->
+                (0 until arr.length()).mapNotNull { idx ->
+                    val o = arr.optJSONObject(idx) ?: return@mapNotNull null
+                    val n = o.optString("n").trim()
+                    if (n.isBlank()) null else com.example.data.model.TrackArtistCredit(
+                        name = n,
+                        browseId = o.optString("id").trim(),
+                        verified = o.optBoolean("v", false)
+                    )
+                }
+            }.orEmpty()
+            val id = t.getString("id")
+            if (decodedCredits.isNotEmpty()) {
+                com.example.data.repository.CanonicalArtistIdentity.registerTrackCredits(id, decodedCredits)
+            }
+            MusicTrack(id = id, title = com.example.data.repository.CatalogNames.clean(t.optString("originalProviderTitle").ifBlank { t.getString("title") }), artist = t.getString("artist"),
                 originalProviderTitle = t.optString("originalProviderTitle"),
                 album = t.optString("album"), durationMs = t.optLong("duration"), coverUrl = t.optString("cover"),
                 audioUrl = t.optString("audio"), bitrateKbps = t.optInt("bitrate"), qualityBadge = t.optString("badge"),
@@ -161,6 +179,7 @@ internal object RecommendationTrackCodec {
                 motionArtworkUrl = t.optString("motion").takeIf { it.isNotBlank() && it != "null" },
                 recommendationOnly = t.optBoolean("recommendationOnly"), primaryArtists = t.optJSONArray("primaryArtists")?.let { names ->
                     (0 until names.length()).map { names.optString(it) }.filter(String::isNotBlank)
-                }.orEmpty())
+                }.orEmpty(),
+                artistCredits = decodedCredits)
         } } catch (_: org.json.JSONException) { null } }
 }

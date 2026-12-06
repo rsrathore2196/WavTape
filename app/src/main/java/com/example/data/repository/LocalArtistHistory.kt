@@ -27,7 +27,18 @@ internal object LocalArtistHistory {
             val aliases = ArtistPhotoRepository.identities.value
             val next = if (rows == totals && identities == aliases) ranked else withContext(AppDispatchers.CpuBounded) {
                 ListeningSummary.from(emptyList(), totals, artistLimit = 15).artists.map { artist ->
-                    MostListenedArtist(artist.artist, artist.plays.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(), listOf(artist.track()))
+                    val repTrack = artist.track()
+                    val verifiedId = artist.artistId.takeIf { CanonicalArtistIdentity.isRegisteredVerifiedBrowseId(it) }
+                        ?: CanonicalArtistIdentity.resolveFromTracks(artist.artist, listOf(repTrack))?.browseId.orEmpty()
+                    val canonicalName = verifiedId.takeIf(String::isNotBlank)
+                        ?.let { CanonicalArtistIdentity.byBrowseId(it)?.canonicalName }
+                        ?: artist.artist
+                    MostListenedArtist(
+                        name = canonicalName,
+                        playCount = artist.plays.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
+                        tracks = listOf(repTrack),
+                        browseId = verifiedId
+                    )
                 }
             }
             val resolved = loadRepresentatives(database, next, retainFallback = true)
@@ -85,12 +96,26 @@ internal object LocalArtistHistory {
         }
         return withContext(AppDispatchers.CpuBounded) {
             val byId = representatives.associate { it.id to it.toMusicTrack() }
-            ranked.map { artist -> artist.copy(tracks = artist.tracks.mapNotNull { byId[it.id] ?: it.takeIf { retainFallback } }) }
+            ranked.map { artist ->
+                val repTracks = artist.tracks.mapNotNull { byId[it.id] ?: it.takeIf { retainFallback } }
+                val resolvedId = artist.browseId.takeIf { CanonicalArtistIdentity.isVerifiedBrowseId(it) }
+                    ?: CanonicalArtistIdentity.resolveFromTracks(artist.name, repTracks)?.browseId.orEmpty()
+                val canonicalName = resolvedId.takeIf(String::isNotBlank)
+                    ?.let { CanonicalArtistIdentity.byBrowseId(it)?.canonicalName }
+                    ?: artist.name
+                artist.copy(name = canonicalName, tracks = repTracks, browseId = resolvedId)
+            }
         }
     }
 
     internal fun rank(counts: List<ActualTrackPlayCount>, tracks: List<MusicTrack>): List<MostListenedArtist> {
-        data class Artist(val name: String, var count: Int = 0, var lastPlayed: Long = 0, val tracks: MutableList<MusicTrack> = mutableListOf())
+        data class Artist(
+            val name: String,
+            var browseId: String = "",
+            var count: Int = 0,
+            var lastPlayed: Long = 0,
+            val tracks: MutableList<MusicTrack> = mutableListOf()
+        )
         val byId = tracks.associateBy { it.id }
         val artists = linkedMapOf<String, Artist>()
         for (row in counts.sortedWith(compareByDescending<ActualTrackPlayCount> { it.lastPlayed }.thenBy { it.trackId })) {
@@ -99,14 +124,18 @@ internal object LocalArtistHistory {
             if (track != null && com.example.data.model.isLocalTrackIdOrSource(track.id, track.source)) continue
             val credits = track ?: MusicTrack(row.trackId, "", row.artistName, "", 0L, "", "")
             for (name in HomeRecommendationPolicy.mainArtists(credits)) {
-                val key = HomeRecommendationPolicy.mainArtistKey(name)
-                val artist = artists.getOrPut(key) { Artist(ArtistPhotoRepository.canonicalName(name)) }
+                val resolved = CanonicalArtistIdentity.resolveFromTracks(name, listOf(credits))
+                val verifiedId = resolved?.browseId.orEmpty()
+                val key = verifiedId.ifBlank { HomeRecommendationPolicy.mainArtistKey(name) }
+                val displayName = resolved?.canonicalName ?: ArtistPhotoRepository.canonicalName(name)
+                val artist = artists.getOrPut(key) { Artist(displayName, browseId = verifiedId) }
+                if (artist.browseId.isBlank() && verifiedId.isNotBlank()) artist.browseId = verifiedId
                 artist.count += row.playCount
                 artist.lastPlayed = maxOf(artist.lastPlayed, row.lastPlayed)
                 if (track != null && artist.tracks.size < 3 && artist.tracks.none { it.id == track.id }) artist.tracks.add(track)
             }
         }
         return artists.values.sortedWith(compareByDescending<Artist> { it.count }.thenByDescending { it.lastPlayed }.thenBy { it.name })
-            .take(15).map { MostListenedArtist(it.name, it.count, it.tracks.toList()) }
+            .take(15).map { MostListenedArtist(it.name, it.count, it.tracks.toList(), it.browseId) }
     }
 }

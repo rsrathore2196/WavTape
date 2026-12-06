@@ -346,7 +346,13 @@ internal object PulseReplayStore {
             else {
                 val normName = CatalogNames.normalize(artist.name)
                 val cached = ArtistPhotoRepository.cachedArtist(artist.name).let {
-                    if (it.id.isBlank() && artist.artistId.startsWith("UC")) it.copy(id = artist.artistId) else it
+                    if (!it.verified && com.example.data.repository.CanonicalArtistIdentity.isRegisteredVerifiedBrowseId(artist.artistId)) {
+                        it.copy(
+                            id = artist.artistId,
+                            provider = com.example.data.repository.CatalogProvider.YOUTUBE_MUSIC,
+                            verified = true
+                        )
+                    } else it
                 }
                 val resolvedTrackId = artist.artworkTrackId.ifBlank { trackIdByArtist[normName].orEmpty() }
                 val resolvedImage = artist.imageUrl.ifBlank {
@@ -580,8 +586,12 @@ internal object PulseReplayStore {
 
         val topArtists = summary.artists.take(5).map { row ->
             val cached = ArtistPhotoRepository.cachedArtist(row.artist)
-            val resolvedArtist = if (cached.id.isBlank() && row.artistId.startsWith("UC")) {
-                cached.copy(id = row.artistId)
+            val resolvedArtist = if (!cached.verified && com.example.data.repository.CanonicalArtistIdentity.isRegisteredVerifiedBrowseId(row.artistId)) {
+                cached.copy(
+                    id = row.artistId,
+                    provider = com.example.data.repository.CatalogProvider.YOUTUBE_MUSIC,
+                    verified = true
+                )
             } else {
                 cached
             }

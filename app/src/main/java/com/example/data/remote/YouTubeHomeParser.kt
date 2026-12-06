@@ -99,7 +99,8 @@ object YouTubeHomeParser {
             if (rawTitle.isBlank() || rawTitle == "Private video" || rawTitle == "Deleted video") return null
 
             val subtitleObj = twoRow.optJSONObject("subtitle")
-            val credits = extractCredits(subtitleObj)
+            val verifiedCredits = extractVerifiedCredits(subtitleObj)
+            val credits = verifiedCredits.map { it.name }
             val displayArtists = YouTubeExploreParser.displayArtists(twoRow, credits)
             val rawArtist = displayArtists.joinToString(", ")
                 .ifBlank { text(subtitleObj).takeWhile { it != '•' && it != '·' }.trim() }
@@ -108,6 +109,10 @@ object YouTubeHomeParser {
             val thumbUrl = YouTubeExploreParser.thumbnail(twoRow, squareOnly = true)
                 .ifBlank { YouTubeExploreParser.thumbnail(twoRow) }
                 .ifBlank { "https://i.ytimg.com/vi/$videoId/maxresdefault.jpg" }
+
+            if (verifiedCredits.isNotEmpty()) {
+                com.example.data.repository.CanonicalArtistIdentity.registerTrackCredits("yt_$videoId", verifiedCredits)
+            }
 
             return MusicTrack(
                 id = "yt_$videoId",
@@ -123,7 +128,8 @@ object YouTubeHomeParser {
                 genre = "Unknown",
                 source = "YouTube Music",
                 singers = YouTubeExploreParser.singerCredits(displayArtists, credits),
-                primaryArtists = credits.ifEmpty { listOf(rawArtist).filter { it != "YouTube Music" } }
+                primaryArtists = credits.ifEmpty { listOf(rawArtist).filter { it != "YouTube Music" } },
+                artistCredits = verifiedCredits
             )
         }
 
@@ -144,10 +150,10 @@ object YouTubeHomeParser {
         return null
     }
 
-    private fun extractCredits(subtitleObj: JSONObject?): List<String> {
+    private fun extractVerifiedCredits(subtitleObj: JSONObject?): List<com.example.data.model.TrackArtistCredit> {
         if (subtitleObj == null) return emptyList()
         val runs = subtitleObj.optJSONArray("runs") ?: return emptyList()
-        val artists = mutableListOf<String>()
+        val credits = mutableListOf<com.example.data.model.TrackArtistCredit>()
         for (i in 0 until runs.length()) {
             val run = runs.optJSONObject(i) ?: continue
             val endpoint = run.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint")
@@ -155,11 +161,15 @@ object YouTubeHomeParser {
                 ?.optJSONObject("browseEndpointContextMusicConfig")?.optString("pageType").orEmpty()
             val browseId = endpoint?.optString("browseId").orEmpty()
             val txt = run.optString("text").trim()
-            if (txt.isNotBlank() && txt != "•" && txt != "·" && (browseId.startsWith("UC") || pageType == "MUSIC_PAGE_TYPE_ARTIST")) {
-                artists.add(txt)
+            if (txt.isNotBlank() && txt != "•" && txt != "·" &&
+                pageType == "MUSIC_PAGE_TYPE_ARTIST" &&
+                com.example.data.repository.CanonicalArtistIdentity.isValidBrowseIdFormat(browseId)
+            ) {
+                com.example.data.repository.CanonicalArtistIdentity.register(browseId, txt)
+                credits.add(com.example.data.model.TrackArtistCredit(name = txt, browseId = browseId, verified = true))
             }
         }
-        return artists
+        return credits
     }
 
     private fun cleanTitle(raw: String): String = com.example.data.repository.CatalogNames.clean(raw)

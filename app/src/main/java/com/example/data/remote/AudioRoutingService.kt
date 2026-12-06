@@ -8,7 +8,8 @@ import com.example.data.repository.CatalogNames
 import com.example.data.repository.RecordingIdentity
 import com.example.data.repository.StreamResolver
 import com.example.recommendation.OriginalMusicFilter
-import com.example.search.SearchTrackVersions
+import com.example.search.SearchPersonalizationProfile
+import com.example.search.SearchRanking
 import com.example.search.SearchDiscoverySession
 import com.example.search.SearchAuthenticationExpired
 import kotlinx.coroutines.CancellationException
@@ -37,6 +38,7 @@ object AudioRoutingService {
         val youtubeVideoFailed: Boolean = false,
         val catalogueSongIds: Set<String> = emptySet(),
         val standardRequested: Boolean = true,
+        val nativePositions: Map<String, Int> = emptyMap(),
         val videoIds: Set<String> = emptySet()
     )
 
@@ -62,19 +64,25 @@ object AudioRoutingService {
             val songs = async { if (fetchYouTube) request {
                 withContext(AppDispatchers.Io) { searchYouTube(text, youtubeContinuation, YouTubeMusicApiService.SearchFilter.SONGS) }
             } else null }
-            val videos = async { if (fetchYouTubeVideos) request {
-                withContext(AppDispatchers.Io) { searchYouTube(text, youtubeVideoContinuation, YouTubeMusicApiService.SearchFilter.VIDEOS) }
-            } else null }
             val songPage = songs.await()
-            val videoPage = videos.await()
-            val youtubeTracks = rankTracks(query, songPage?.tracks.orEmpty() + videoPage?.tracks.orEmpty())
+            val verifiedSongTracks = songPage?.let {
+                YouTubeMusicApiService.verifyAndRecoverTracks(it.tracks, it.ambiguousTrackIds)
+            }.orEmpty()
+            val youtubeTracks = rankTracks(query, verifiedSongTracks)
             val useStandard = youtubeTracks.isEmpty() && standardPage != null
             val standard = if (useStandard) request {
                 withContext(AppDispatchers.Io) { searchStandard(text, limit, requireNotNull(standardPage)) }
             } else null
-            SearchPage(youtubeTracks.ifEmpty { rankTracks(query, standard?.tracks.orEmpty()) },
-                standard?.nextPage, songPage?.continuation, useStandard && standard == null,
-                fetchYouTube && songPage == null, videoPage?.continuation, fetchYouTubeVideos && videoPage == null)
+            SearchPage(
+                tracks = youtubeTracks.ifEmpty { rankTracks(query, standard?.tracks.orEmpty()) },
+                standardNext = standard?.nextPage,
+                youtubeNext = songPage?.continuation,
+                standardFailed = useStandard && standard == null,
+                youtubeFailed = fetchYouTube && songPage == null,
+                youtubeVideoNext = null,
+                youtubeVideoFailed = false,
+                catalogueSongIds = verifiedSongTracks.mapTo(linkedSetOf()) { it.id }
+            )
         }
     }
 
@@ -96,7 +104,7 @@ object AudioRoutingService {
             it == "archive.org" || it.endsWith(".archive.org")
         }
 
-    /** Merge equivalent providers, but keep distinct YouTube uploads as the provider returned them. */
+    /** Merge duplicate recordings by preferring complete, verified metadata. */
     fun mergeTracks(tracks: List<MusicTrack>): List<MusicTrack> {
         val result = mutableListOf<MusicTrack>()
         val identities = mutableListOf<RecordingIdentity.Signature>()
@@ -108,9 +116,13 @@ object AudioRoutingService {
                 result[it].source != "LOCAL" && track.source != "LOCAL" &&
                 !(result[it].id.startsWith("yt_") && track.id.startsWith("yt_")) &&
                 RecordingIdentity.same(identities[it], identity, requireAlbum = true) }
-            if (existing == null) { result.add(track); identities.add(identity) }
-            else if (providerRank(track) < providerRank(result[existing])) {
-                result[existing] = track; identities[existing] = identity
+            if (existing == null) {
+                result.add(track)
+                identities.add(identity)
+            } else {
+                val merged = com.example.data.repository.TrackMetadataMerger.merge(result[existing], track)
+                result[existing] = merged
+                identities[existing] = RecordingIdentity.signature(merged)
             }
         }
         return result
@@ -136,14 +148,18 @@ object AudioRoutingService {
 
     internal suspend fun discoveryPage(
         query: String,
+        standardPage: Int? = 1,
         youtubeContinuation: String? = null,
         fetchYouTube: Boolean = true,
+        limit: Int = 10,
         youtubeVideoContinuation: String? = null,
         fetchYouTubeVideos: Boolean = true,
         versionsOnly: Boolean = false,
+        personalization: SearchPersonalizationProfile = SearchPersonalizationProfile.EMPTY,
         countryCode: String? = null,
         languageCode: String? = null,
         session: SearchDiscoverySession = SearchDiscoverySession.Anonymous,
+        retryStandard: Boolean = false,
         onNativePartial: (suspend (SearchPage) -> Unit)? = null,
         searchYouTube: suspend (String, String?, YouTubeMusicApiService.SearchFilter) -> YouTubeMusicApiService.SongSearchPage =
             { text, token, filter ->
@@ -155,7 +171,9 @@ object AudioRoutingService {
                     languageCode = languageCode,
                     session = session
                 )
-            }
+            },
+        searchStandard: suspend (String, Int, Int) -> OnlineMusicApiService.SongSearchPage =
+            { text, count, page -> OnlineMusicApiService.searchSongPage(text, limit = count, page = page) }
     ): SearchPage = withContext(AppDispatchers.CpuBounded) {
         // Search the user's words verbatim; playback title cleanup is not a search query policy.
         val text = query.trim()
@@ -179,49 +197,96 @@ object AudioRoutingService {
                     searchYouTube(text, youtubeContinuation, YouTubeMusicApiService.SearchFilter.SONGS)
                 } }
             } else null
-            val videos = if (fetchYouTubeVideos) async {
-                request { withContext(AppDispatchers.Io) {
-                    searchYouTube(text, youtubeVideoContinuation, YouTubeMusicApiService.SearchFilter.VIDEOS)
-                } }
+
+            val songPage = songs?.await()
+            val verifiedSongTracks = songPage?.let {
+                YouTubeMusicApiService.verifyAndRecoverTracks(it.tracks, it.ambiguousTrackIds)
+            }.orEmpty()
+            val catalogueIds = verifiedSongTracks.mapTo(linkedSetOf()) { it.id } +
+                songPage?.catalogueSongIds.orEmpty().filter { id -> verifiedSongTracks.any { it.id == id } }
+            val positions = verifiedSongTracks.mapIndexed { index, track -> track.id to index }
+                .distinctBy { it.first }.toMap()
+            val native = SearchPage(
+                tracks = rankDiscoveryTracks(
+                    query = query,
+                    tracks = verifiedSongTracks,
+                    versionsOnly = versionsOnly,
+                    personalization = personalization,
+                    catalogueSongIds = catalogueIds,
+                    nativePositions = positions,
+                    videoIds = emptySet()
+                ),
+                standardNext = standardPage,
+                youtubeNext = songPage?.continuation,
+                youtubeVideoNext = null,
+                youtubeVideoFailed = false,
+                catalogueSongIds = catalogueIds,
+                standardRequested = false,
+                nativePositions = positions,
+                videoIds = emptySet()
+            )
+            if (onNativePartial != null && native.tracks.isNotEmpty()) {
+                coroutineContext.ensureActive()
+                onNativePartial(native)
+            }
+
+            val songFailed = fetchYouTube && songPage == null
+            val useStandard = standardPage != null && (retryStandard || SearchRanking.shouldFallbackToStandardCatalog(
+                query, native.tracks, limit, youtubeFailed = songFailed,
+                catalogueSongIds = native.catalogueSongIds, videoIds = emptySet()
+            ))
+            val standard = if (useStandard) request {
+                withContext(AppDispatchers.Io) { searchStandard(text, limit, standardPage) }
             } else null
 
-            fun nativeSnapshot(songPage: YouTubeMusicApiService.SongSearchPage?,
-                videoPage: YouTubeMusicApiService.SongSearchPage?): SearchPage {
-                val catalogueIds = songPage?.catalogueSongIds.orEmpty() + videoPage?.catalogueSongIds.orEmpty()
-                val videoIds = videoPage?.tracks.orEmpty().mapTo(mutableSetOf()) { it.id } - catalogueIds
-                val tracks = (songPage?.tracks.orEmpty() + videoPage?.tracks.orEmpty())
-                    .filter { it.id.startsWith("yt_") &&
-                        (!versionsOnly || SearchTrackVersions.isAlternativeVersion(it, catalogueIds, videoIds)) }
-                    .distinctBy(MusicTrack::id)
-                return SearchPage(
-                    tracks = tracks, standardNext = null, youtubeNext = songPage?.continuation,
-                    youtubeVideoNext = videoPage?.continuation, catalogueSongIds = catalogueIds,
-                    standardRequested = false, videoIds = videoIds
+            val mergedRanked = if (standard != null && standard.tracks.isNotEmpty()) {
+                rankDiscoveryTracks(
+                    query = query,
+                    tracks = verifiedSongTracks + standard.tracks,
+                    deduplicateRecordings = true,
+                    versionsOnly = versionsOnly,
+                    personalization = personalization,
+                    catalogueSongIds = native.catalogueSongIds,
+                    nativePositions = native.nativePositions,
+                    videoIds = emptySet()
                 )
+            } else {
+                native.tracks
             }
 
-            var published: List<MusicTrack> = emptyList()
-            suspend fun publish(page: SearchPage) {
-                if (onNativePartial != null && page.tracks.isNotEmpty() && page.tracks != published) {
-                    coroutineContext.ensureActive()
-                    onNativePartial(page)
-                    published = page.tracks
-                }
-            }
-            if (onNativePartial != null && songs != null && videos != null) {
-                val first = kotlinx.coroutines.selects.select<SearchPage> {
-                    songs.onAwait { nativeSnapshot(it, null) }
-                    videos.onAwait { nativeSnapshot(null, it) }
-                }
-                publish(first)
-            }
-            val songPage = songs?.await()
-            val videoPage = videos?.await()
-            val native = nativeSnapshot(songPage, videoPage)
-            publish(native)
-
-            native.copy(youtubeFailed = fetchYouTube && songPage == null,
-                youtubeVideoFailed = fetchYouTubeVideos && videoPage == null)
+            native.copy(
+                tracks = mergedRanked,
+                standardNext = standard?.nextPage,
+                standardFailed = useStandard && standard == null,
+                youtubeFailed = songFailed,
+                youtubeVideoNext = null,
+                youtubeVideoFailed = false,
+                standardRequested = useStandard
+            )
         }
     }
+
+    internal fun rankDiscoveryTracks(
+        query: String,
+        tracks: List<MusicTrack>,
+        includeArchive: Boolean = false,
+        deduplicateRecordings: Boolean = true,
+        versionsOnly: Boolean = false,
+        personalization: SearchPersonalizationProfile = SearchPersonalizationProfile.EMPTY,
+        catalogueSongIds: Set<String> = emptySet(),
+        nativePositions: Map<String, Int>? = null,
+        videoIds: Set<String> = emptySet()
+    ): List<MusicTrack> = SearchRanking.rankTracks(
+        query = query,
+        tracks = tracks,
+        includeArchive = includeArchive,
+        deduplicateRecordings = deduplicateRecordings,
+        versionsOnly = versionsOnly,
+        personalization = personalization,
+        catalogueSongIds = catalogueSongIds,
+        nativePositions = nativePositions,
+        videoIds = videoIds,
+        providerRank = ::providerRank,
+        isArchive = ::isArchiveResult
+    )
 }

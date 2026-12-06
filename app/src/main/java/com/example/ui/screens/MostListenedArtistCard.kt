@@ -156,7 +156,25 @@ internal fun MostListenedArtistCard(
 ) {
     val colors = LocalAppColors.current
     val radioFill = remember(colors) { colors.accentStops.textFill.brush() }
-    val catalogArtist = remember(artist.name) { ArtistPhotoRepository.cachedArtist(artist.name) }
+    val sourceTrackId = artist.tracks.firstOrNull()?.id.orEmpty()
+    val catalogArtist = remember(artist.browseId, artist.name, sourceTrackId) {
+        val verifiedId = artist.browseId.takeIf { com.example.data.repository.CanonicalArtistIdentity.isVerifiedBrowseId(it) }.orEmpty()
+        val base = com.example.data.repository.CanonicalArtistIdentity.canonicalize(
+            CatalogArtist(
+                id = verifiedId,
+                name = artist.name,
+                provider = com.example.data.repository.CatalogProvider.YOUTUBE_MUSIC,
+                verified = verifiedId.isNotBlank(),
+                sourceTrackId = sourceTrackId
+            )
+        )
+        val cached = ArtistPhotoRepository.cachedArtist(base.name)
+        when {
+            base.verified -> base.copy(image = base.image.ifBlank { if (cached.id == base.id) cached.image else "" })
+            cached.verified -> cached.copy(sourceTrackId = sourceTrackId)
+            else -> base
+        }
+    }
     val portraitSize = 88.dp
     val artworkSize = with(LocalDensity.current) { (portraitSize * 2).roundToPx() }
     val viewArtist = stringResource(R.string.view_artist)
@@ -233,7 +251,7 @@ internal fun MostListenedArtistCard(
                         }
                     }
                 }
-                Surface(onClick = { onOpenArtist(ArtistPhotoRepository.cachedArtist(artist.name)) }, shape = CircleShape,
+                Surface(onClick = { onOpenArtist(catalogArtist) }, shape = CircleShape,
                     color = if (colors.isDark) Color.Black else Color.White,
                     contentColor = if (colors.isDark) Color.White else Color.Black,
                     shadowElevation = ArtistActionElevation,

@@ -1,8 +1,9 @@
 package com.example.data.remote
 
 import com.example.data.cache.RecommendationTrackCodec
-import com.example.data.repository.*
 import com.example.data.model.MusicTrack
+import com.example.data.model.TrackArtistCredit
+import com.example.data.repository.*
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
@@ -155,7 +156,7 @@ internal object YouTubeExploreParser {
         val target = endpoint(nav) ?: return false
         val id = string(target, "browseId")
         val type = pageType(target)
-        if (type == "MUSIC_PAGE_TYPE_ARTIST" || type == "MUSIC_PAGE_TYPE_USER_CHANNEL" || id.startsWith("UC")) return false
+        if (type == "MUSIC_PAGE_TYPE_ARTIST" && CanonicalArtistIdentity.isValidBrowseIdFormat(id)) return false
         return id.isNotBlank() || type.isNotBlank()
     }
 
@@ -251,7 +252,12 @@ internal object YouTubeExploreParser {
     internal fun singerCredits(display: List<String>, linked: List<String>): String =
         if (linked.isNotEmpty() && display.size > linked.size) display.joinToString(", ") else ""
 
-    private fun artists(value: JSONObject, searchArtistsOnly: Boolean = false): List<CatalogArtist> {
+    private fun verifiedArtistBrowseId(target: JSONObject): String {
+        val id = string(target, "browseId").trim()
+        return if (pageType(target) == "MUSIC_PAGE_TYPE_ARTIST" && CanonicalArtistIdentity.isValidBrowseIdFormat(id)) id else ""
+    }
+
+    internal fun verifiedArtistCredits(value: JSONObject): List<CatalogArtist> {
         val rows = runs(value.optJSONObject("subtitle")) + value.optJSONArray("flexColumns")?.let { columns ->
             (1 until columns.length()).flatMap { index -> runs(columns.optJSONObject(index)
                 ?.optJSONObject("musicResponsiveListItemFlexColumnRenderer")?.optJSONObject("text")) }
@@ -259,24 +265,89 @@ internal object YouTubeExploreParser {
             .takeWhile { !string(it, "text").contains('•') && !string(it, "text").contains('·') }
         return rows.mapNotNull { row ->
             val target = endpoint(row.optJSONObject("navigationEndpoint")) ?: return@mapNotNull null
-            val id = string(target, "browseId")
+            val id = verifiedArtistBrowseId(target)
             val name = string(row, "text").trim()
-            if (searchArtistsOnly && !isSearchArtist(target, id, name)) return@mapNotNull null
-            if (name.isNotBlank() && (id.startsWith("UC") || pageType(target) == "MUSIC_PAGE_TYPE_ARTIST"))
-                CatalogArtist(id, name) else null
-        }.distinctBy { it.id.ifBlank { it.name } }
+            if (id.isNotBlank() && !isUnknownArtist(name)) {
+                CanonicalArtistIdentity.registerVerifiedArtist(
+                    CatalogArtist(id, name, provider = CatalogProvider.YOUTUBE_MUSIC, verified = true)
+                )
+            } else null
+        }.distinctBy { it.id }
     }
-    /** Linked music-artist entities only; album links and view-count text never become performers. */
-    internal fun performingArtists(value: JSONObject): List<String> = artists(value).map { it.name }
+
+    private fun artists(value: JSONObject, searchArtistsOnly: Boolean = false): List<CatalogArtist> =
+        verifiedArtistCredits(value)
+
+    /** Linked music-artist entities only; album links, user channels, and view-count text never become performers. */
+    internal fun performingArtists(value: JSONObject): List<String> = verifiedArtistCredits(value).map { it.name }
         .distinctBy(CatalogNames::normalize)
+
+    /**
+     * Extracts all credited artists on a track row, preserving both verified YouTube Music artist
+     * browse IDs and corroborated collaborating performers, and inheriting parent artist context
+     * when nested song rows omit inline artist runs.
+     */
+    internal fun trackArtistCredits(
+        value: JSONObject,
+        parentArtist: CatalogArtist? = null
+    ): List<TrackArtistCredit> {
+        val verified = verifiedArtistCredits(value)
+        val linkedNames = verified.map { it.name }
+        val display = displayArtists(value, linkedNames).filterNot(::isUnknownArtist)
+        val byNormName = verified.associateBy { CatalogNames.normalize(it.name) }
+        val credits = mutableListOf<TrackArtistCredit>()
+        val seenKeys = linkedSetOf<String>()
+
+        fun append(credit: TrackArtistCredit) {
+            if (isUnknownArtist(credit.name)) return
+            val key = credit.browseId.ifBlank { "name:${CatalogNames.normalize(credit.name)}" }
+            if (seenKeys.add(key)) credits.add(credit)
+        }
+
+        if (display.isNotEmpty()) {
+            for (name in display) {
+                val matched = byNormName[CatalogNames.normalize(name)]
+                if (matched != null) {
+                    append(TrackArtistCredit(matched.name, matched.id, verified = true))
+                } else if (parentArtist != null && CanonicalArtistIdentity.isVerifiedBrowseId(parentArtist) &&
+                    (CatalogNames.same(name, parentArtist.name) || CanonicalArtistIdentity.matchesCreditAlias(name, parentArtist.name))) {
+                    append(TrackArtistCredit(parentArtist.name, parentArtist.id, verified = true))
+                } else {
+                    append(TrackArtistCredit(name, "", verified = false))
+                }
+            }
+            for (v in verified) {
+                append(TrackArtistCredit(v.name, v.id, verified = true))
+            }
+        } else {
+            for (v in verified) {
+                append(TrackArtistCredit(v.name, v.id, verified = true))
+            }
+        }
+
+        if (credits.isEmpty() && parentArtist != null && !isUnknownArtist(parentArtist.name)) {
+            val verifiedParent = CanonicalArtistIdentity.isVerifiedBrowseId(parentArtist)
+            append(
+                TrackArtistCredit(
+                    name = parentArtist.name,
+                    browseId = if (verifiedParent) parentArtist.id else "",
+                    verified = verifiedParent
+                )
+            )
+        }
+        return credits
+    }
 
     private fun headerLinkedArtists(textObj: JSONObject?): List<CatalogArtist> = runs(textObj).mapNotNull { row ->
         val target = endpoint(row.optJSONObject("navigationEndpoint")) ?: return@mapNotNull null
-        val id = string(target, "browseId")
+        val id = verifiedArtistBrowseId(target)
         val name = string(row, "text").trim()
-        if (!isUnknownArtist(name) && (id.startsWith("UC") || pageType(target) == "MUSIC_PAGE_TYPE_ARTIST"))
-            CatalogArtist(id, name) else null
-    }.distinctBy { it.id.ifBlank { CatalogNames.normalize(it.name) } }
+        if (!isUnknownArtist(name) && id.isNotBlank()) {
+            CanonicalArtistIdentity.registerVerifiedArtist(
+                CatalogArtist(id, name, provider = CatalogProvider.YOUTUBE_MUSIC, verified = true)
+            )
+        } else null
+    }.distinctBy { it.id }
 
     private fun albumHeaderArtists(root: JSONObject, isAlbumCollection: Boolean): List<CatalogArtist> {
         var header: JSONObject? = null
@@ -343,7 +414,7 @@ internal object YouTubeExploreParser {
         }
     }
 
-    private fun twoRowTrack(value: JSONObject): MusicTrack? {
+    private fun twoRowTrack(value: JSONObject, parentArtist: CatalogArtist? = null): MusicTrack? {
         val playButton = value.optJSONObject("overlay")?.optJSONObject("musicItemThumbnailOverlayRenderer")
             ?.optJSONObject("content")?.optJSONObject("musicPlayButtonRenderer")
         val commands = listOf(value.optJSONObject("navigationEndpoint"), playButton?.optJSONObject("playNavigationEndpoint")) +
@@ -355,11 +426,17 @@ internal object YouTubeExploreParser {
         } ?: return null
         val name = text(title(value))
         if (!YouTubeAudioStreamService.isVideoId(id) || name.isBlank()) return null
-        val credits = artists(value).map { it.name }
-        val display = displayArtists(value, credits)
+        val trackCredits = trackArtistCredits(value, parentArtist)
+        val verifiedNames = trackCredits.filter { it.verified }.map { it.name }.distinctBy(CatalogNames::normalize)
+        val display = trackCredits.map { it.name }.distinctBy(CatalogNames::normalize)
+        if (trackCredits.isNotEmpty()) {
+            CanonicalArtistIdentity.registerTrackCredits("yt_$id", trackCredits)
+        }
         return MusicTrack("yt_$id", name, display.joinToString(", ").ifBlank { "Unknown" }, "Unknown",
-            0, thumbnail(value), "", bitrateKbps = 0, qualityBadge = "", source = "YouTube Music", primaryArtists = credits,
-            originalProviderTitle = name, singers = singerCredits(display, credits))
+            0, thumbnail(value), "", bitrateKbps = 0, qualityBadge = "", source = "YouTube Music",
+            primaryArtists = verifiedNames.ifEmpty { display },
+            originalProviderTitle = name, singers = singerCredits(display, verifiedNames),
+            artistCredits = trackCredits)
     }
     private fun containerToken(value: JSONObject): String? {
         val continuations = value.optJSONArray("continuations")
@@ -415,8 +492,13 @@ internal object YouTubeExploreParser {
         validate(root)
         val headerArtists = if (collectionOnly) albumHeaderArtists(root, isAlbumCollection) else emptyList()
         val headerArtistText = headerArtists.joinToString(", ") { it.name }
-        val headerPrimaryArtists = headerArtists.filter { it.id.startsWith("UC") }.map { it.name }
+        val headerCredits = headerArtists.map {
+            val verified = CanonicalArtistIdentity.isVerifiedBrowseId(it)
+            TrackArtistCredit(it.name, if (verified) it.id else "", verified)
+        }
+        val headerPrimaryArtists = headerArtists.filter { CanonicalArtistIdentity.isVerifiedBrowseId(it) }.map { it.name }
             .distinctBy(CatalogNames::normalize)
+        val parentHeaderArtist = headerArtists.firstOrNull { CanonicalArtistIdentity.isVerifiedBrowseId(it) }
         val tracks = linkedMapOf<String, MusicTrack>()
         val albums = linkedMapOf<String, CatalogAlbum>()
         val linkedAlbums = linkedMapOf<String, CatalogAlbum>()
@@ -450,15 +532,21 @@ internal object YouTubeExploreParser {
                 }
             }
             val parsedSong = if (exploreShelves && destination != null) null else
-                YouTubeMusicApiService.parseAnyRenderer(node) ?: node.optJSONObject("musicTwoRowItemRenderer")?.let(::twoRowTrack)
+                YouTubeMusicApiService.parseAnyRenderer(node, parentHeaderArtist)
+                    ?: node.optJSONObject("musicTwoRowItemRenderer")?.let { twoRowTrack(it, parentHeaderArtist) }
             if (parsedSong != null) {
                 val resolvedSong = if (headerArtistText.isNotBlank() && isUnknownArtist(parsedSong.artist)) {
+                    val mergedCredits = CanonicalArtistIdentity.mergeTrackArtistCredits(parsedSong.artistCredits, headerCredits)
+                    if (mergedCredits.isNotEmpty()) CanonicalArtistIdentity.registerTrackCredits(parsedSong.id, mergedCredits)
                     parsedSong.copy(
                         artist = headerArtistText,
-                        primaryArtists = parsedSong.primaryArtists.ifEmpty { headerPrimaryArtists }
+                        primaryArtists = parsedSong.primaryArtists.ifEmpty { headerPrimaryArtists },
+                        artistCredits = mergedCredits
                     )
                 } else parsedSong
-                tracks.putIfAbsent(resolvedSong.id, resolvedSong.copy(audioUrl = "", bitrateKbps = 0, qualityBadge = ""))
+                val normalized = resolvedSong.copy(audioUrl = "", bitrateKbps = 0, qualityBadge = "")
+                val existing = tracks[normalized.id]
+                tracks[normalized.id] = if (existing == null) normalized else TrackMetadataMerger.merge(existing, normalized)
                 if (exploreShelves && item != null) trackAlbum(item, country, language)?.let {
                     linkedAlbums.putIfAbsent(it.id, it)
                 }
@@ -472,18 +560,42 @@ internal object YouTubeExploreParser {
             browseContinuation = (continuation ?: shelfContinuation)?.let { CatalogBrowseContinuation("", null, it, country, language) })
     }
 
-    private fun isSearchArtist(target: JSONObject, id: String, name: String): Boolean =
-        !isUnknownArtist(name) && (pageType(target) == "MUSIC_PAGE_TYPE_ARTIST" ||
-            pageType(target).isEmpty() && id.startsWith("UC")) && id.isNotBlank()
+    private fun subtitleSaysArtist(item: JSONObject): Boolean {
+        val subtitle = text(item.optJSONObject("subtitle"))
+        val flex1 = text(item.optJSONArray("flexColumns")?.optJSONObject(1)
+            ?.optJSONObject("musicResponsiveListItemFlexColumnRenderer")?.optJSONObject("text"))
+        val combined = listOf(subtitle, flex1).filter { it.isNotBlank() }.joinToString(" • ")
+        return combined.split('•', '·').any { it.trim().equals("Artist", ignoreCase = true) }
+    }
+
+    /**
+     * Strict YouTube Music artist verification: a bare "UC" prefix is NEVER sufficient proof.
+     * Requires explicit `MUSIC_PAGE_TYPE_ARTIST`, or (only in artist-labelled cards/shelves)
+     * an explicit "Artist" subtitle paired with a valid channel browse ID.
+     */
+    private fun isSearchArtist(
+        target: JSONObject,
+        id: String,
+        name: String,
+        allowSubtitleArtist: Boolean = false,
+        item: JSONObject? = null
+    ): Boolean {
+        if (isUnknownArtist(name) || !CanonicalArtistIdentity.isValidBrowseIdFormat(id)) return false
+        val type = pageType(target)
+        if (type == "MUSIC_PAGE_TYPE_ARTIST") return true
+        return allowSubtitleArtist && type.isEmpty() && item != null && subtitleSaysArtist(item)
+    }
 
     internal data class UnfilteredSearchResult(
         val topResultTrack: MusicTrack? = null,
         val topResultDestination: CatalogDestination? = null,
+        val nativeTopResults: List<NativeSearchResult> = emptyList(),
         val tracks: List<MusicTrack> = emptyList(),
         val albums: List<CatalogAlbum> = emptyList(),
         val artists: List<CatalogArtist> = emptyList(),
         val playlists: List<CatalogPlaylist> = emptyList(),
         val catalogueSongIds: Set<String> = emptySet(),
+        val ambiguousTrackIds: Set<String> = emptySet(),
         val videoIds: Set<String> = emptySet(),
         val continuations: Map<String, String> = emptyMap()
     ) {
@@ -494,13 +606,16 @@ internal object YouTubeExploreParser {
             tracks = tracks,
             albums = albums,
             artists = artists,
-            playlists = playlists
+            playlists = playlists,
+            nativeTopResults = nativeTopResults
         )
     }
 
     /**
      * Parses YouTube Music's native unfiltered search response ("searchAll") in a single pass,
-     * extracting the provider’s top result and category rows in their original order.
+     * extracting native top results, verified catalogue tracks (excluding OMV/UGC/ordinary videos),
+     * verified YouTube Music artists, albums, playlists, and inheriting parent artist context
+     * on nested song rows.
      */
     internal fun parseUnfilteredSearch(
         root: JSONObject,
@@ -512,13 +627,69 @@ internal object YouTubeExploreParser {
         validate(root)
         var topTrack: MusicTrack? = null
         var topDestination: CatalogDestination? = null
+        val nativeTopResults = mutableListOf<NativeSearchResult>()
+        val nativeTopKeys = linkedSetOf<String>()
         val tracks = linkedMapOf<String, MusicTrack>()
         val catalogueSongIds = linkedSetOf<String>()
+        val ambiguousTrackIds = linkedSetOf<String>()
         val videoIds = linkedSetOf<String>()
         val continuations = linkedMapOf<String, String>()
         val albums = linkedMapOf<String, CatalogAlbum>()
+        val linkedAlbums = linkedMapOf<String, CatalogAlbum>()
         val primaryArtists = linkedMapOf<String, CatalogArtist>()
+        val linkedArtists = linkedMapOf<String, CatalogArtist>()
         val playlists = linkedMapOf<String, CatalogPlaylist>()
+
+        fun recordNativeTop(entry: NativeSearchResult) {
+            val key = entry.track?.let { "track:${it.id}" } ?: entry.destination?.let { "dest:${it.key}" } ?: return
+            if (nativeTopKeys.add(key)) nativeTopResults.add(entry)
+        }
+
+        fun updateNativeTopTrack(updated: MusicTrack) {
+            for (index in nativeTopResults.indices) {
+                if (nativeTopResults[index].track?.id == updated.id) {
+                    nativeTopResults[index] = NativeSearchResult(track = updated)
+                }
+            }
+        }
+
+        fun recordTrack(parsed: MusicTrack, row: JSONObject, isTopCandidate: Boolean = false, fromCardSong: Boolean = false): MusicTrack? {
+            val verdict = if (fromCardSong && youtubeMusicVideoType(row).isEmpty()) {
+                YouTubeTrackVerdict.VERIFIED_CATALOGUE_SONG
+            } else {
+                classifyYouTubeTrack(row, parsed)
+            }
+            if (verdict == YouTubeTrackVerdict.REJECTED_VIDEO) {
+                videoIds.add(parsed.id)
+                return null
+            }
+            val cleaned = parsed.copy(audioUrl = "", bitrateKbps = 0, qualityBadge = "")
+            val merged = tracks[cleaned.id]?.let { TrackMetadataMerger.merge(it, cleaned) } ?: cleaned
+            tracks[merged.id] = merged
+            if (merged.artistCredits.isNotEmpty()) {
+                CanonicalArtistIdentity.registerTrackCredits(merged.id, merged.artistCredits)
+            }
+            when (verdict) {
+                YouTubeTrackVerdict.VERIFIED_CATALOGUE_SONG -> {
+                    catalogueSongIds.add(merged.id)
+                    ambiguousTrackIds.remove(merged.id)
+                }
+                YouTubeTrackVerdict.AMBIGUOUS -> {
+                    if (merged.id !in catalogueSongIds) ambiguousTrackIds.add(merged.id)
+                }
+                YouTubeTrackVerdict.REJECTED_VIDEO -> Unit
+            }
+            val credits = verifiedArtistCredits(row)
+            trackAlbum(row, country, language)?.let {
+                linkedAlbums.putIfAbsent(it.id, it.copy(artists = credits))
+            }
+            credits.forEach { linkedArtists.putIfAbsent(it.id, it) }
+            updateNativeTopTrack(merged)
+            if (isTopCandidate) {
+                recordNativeTop(NativeSearchResult(track = merged))
+            }
+            return merged
+        }
 
         fun parseCardTopTrack(card: JSONObject): MusicTrack? {
             val onTap = card.optJSONObject("onTap")
@@ -539,9 +710,9 @@ internal object YouTubeExploreParser {
             } ?: return null
             val name = text(card.optJSONObject("title"))
             if (name.isBlank()) return null
-            val credits = artists(card, searchArtistsOnly = true)
-            val creditNames = credits.map { it.name }
-            val display = displayArtists(card, creditNames)
+            val trackCredits = trackArtistCredits(card)
+            val verifiedNames = trackCredits.filter { it.verified }.map { it.name }.distinctBy(CatalogNames::normalize)
+            val display = trackCredits.map { it.name }.distinctBy(CatalogNames::normalize)
             val subtitleText = text(card.optJSONObject("subtitle"))
             val durationMs = Regex("""\b(\d{1,2}):(\d{2})(?::(\d{2}))?\b""").find(subtitleText)?.let { m ->
                 val parts = m.groupValues.drop(1).filter { it.isNotBlank() }.mapNotNull { it.toLongOrNull() }
@@ -563,16 +734,57 @@ internal object YouTubeExploreParser {
                 bitrateKbps = 0,
                 qualityBadge = "",
                 source = "YouTube Music",
-                primaryArtists = creditNames,
+                primaryArtists = verifiedNames.ifEmpty { display },
                 originalProviderTitle = name,
-                singers = singerCredits(display, creditNames)
+                singers = singerCredits(display, verifiedNames),
+                artistCredits = trackCredits
             )
-            when (youtubeMusicVideoType(card)) {
-                YOUTUBE_AUDIO_TRACK -> catalogueSongIds.add(track.id)
-                "" -> if (subtitleText.startsWith("song", ignoreCase = true)) catalogueSongIds.add(track.id) else Unit
-                else -> videoIds.add(track.id)
+            val isExplicitSongLabel = subtitleText.split('•', '·').any { it.trim().equals("Song", ignoreCase = true) }
+            return recordTrack(track, card, isTopCandidate = true, fromCardSong = isExplicitSongLabel)
+        }
+
+        fun parseListOrTwoRow(
+            listItem: JSONObject?,
+            twoRow: JSONObject?,
+            parentArtist: CatalogArtist?,
+            isTopCandidate: Boolean
+        ) {
+            val item = listItem ?: twoRow ?: return
+            val destination = collection(item, country, language)
+            val target = browseEndpoint(item)
+            val id = target?.let { string(it, "browseId") }.orEmpty()
+            val name = text(title(item))
+            val allowArtistSubtitle = requestedCategory == "Artists" || isTopCandidate
+
+            when {
+                destination is CatalogDestination.Album -> {
+                    albums.putIfAbsent(destination.album.id, destination.album)
+                    if (isTopCandidate) recordNativeTop(NativeSearchResult(destination = destination))
+                }
+                destination is CatalogDestination.Playlist -> {
+                    if (!destination.playlist.isAppLikedSongs()) {
+                        playlists.putIfAbsent(destination.playlist.id, destination.playlist)
+                        if (isTopCandidate) recordNativeTop(NativeSearchResult(destination = destination))
+                    }
+                }
+                target != null && isSearchArtist(target, id, name, allowSubtitleArtist = allowArtistSubtitle, item = item) -> {
+                    val artist = CanonicalArtistIdentity.registerVerifiedArtist(
+                        CatalogArtist(id, name, image = thumbnail(item), provider = CatalogProvider.YOUTUBE_MUSIC, verified = true)
+                    )
+                    primaryArtists.putIfAbsent(artist.id, artist)
+                    if (isTopCandidate) recordNativeTop(NativeSearchResult(destination = CatalogDestination.Artist(artist)))
+                }
+                else -> {
+                    val parsedTrack = if (listItem != null) {
+                        YouTubeMusicApiService.parseListItemRenderer(listItem, parentArtist = parentArtist)
+                    } else {
+                        twoRow?.let { twoRowTrack(it, parentArtist = parentArtist) }
+                    }
+                    if (parsedTrack != null) {
+                        recordTrack(parsedTrack, item, isTopCandidate = isTopCandidate)
+                    }
+                }
             }
-            return track
         }
 
         fun category(item: JSONObject): String? {
@@ -582,9 +794,9 @@ internal object YouTubeExploreParser {
             return when {
                 type == "MUSIC_PAGE_TYPE_ALBUM" || id.startsWith("MPRE") || id.startsWith("OLAK5uy_") -> "Albums"
                 type == "MUSIC_PAGE_TYPE_PLAYLIST" || id.startsWith("VL") || id.startsWith("PL") -> "Playlists"
-                target != null && isSearchArtist(target, id, text(title(item))) -> "Artists"
+                target != null && isSearchArtist(target, id, text(title(item)), allowSubtitleArtist = requestedCategory == "Artists", item = item) -> "Artists"
                 youtubeMusicVideoType(item) == YOUTUBE_AUDIO_TRACK -> "Tracks"
-                youtubeMusicVideoType(item).isNotBlank() -> "Videos"
+                youtubeMusicVideoType(item).isNotBlank() -> null // Never expose Videos continuation in music search
                 item.has("playlistItemData") && trackAlbum(item, country, language) != null -> "Tracks"
                 else -> null
             }
@@ -611,24 +823,24 @@ internal object YouTubeExploreParser {
                     commandToken(row?.optJSONObject("continuationItemRenderer")
                         ?: row?.optJSONObject("continuationItemViewModel"))
                 } ?: return
+            val label = text(container.optJSONObject("title")).lowercase(java.util.Locale.ROOT)
+            if (label == "videos") return
             val kinds = (0 until (rows?.length() ?: 0)).mapNotNull { index ->
                 val row = rows?.optJSONObject(index)
                 val item = row?.optJSONObject("musicResponsiveListItemRenderer")
                     ?: row?.optJSONObject("musicTwoRowItemRenderer")
                 item?.let(::category)
             }.distinct()
-            val label = text(container.optJSONObject("title")).lowercase(java.util.Locale.ROOT)
             val kind = kinds.singleOrNull() ?: if (kinds.isEmpty()) {
                 when (label) {
                     "songs" -> "Tracks"
-                    "videos" -> "Videos"
                     "artists" -> "Artists"
                     "albums" -> "Albums"
                     "playlists", "community playlists", "featured playlists" -> "Playlists"
-                    else -> requestedCategory
+                    else -> requestedCategory?.takeUnless { it.equals("Videos", ignoreCase = true) }
                 }
             } else null
-            if (kind != null) continuations.putIfAbsent(kind, token)
+            if (kind != null && !kind.equals("Videos", ignoreCase = true)) continuations.putIfAbsent(kind, token)
         }
 
         val sections = listOf("contents", "continuationContents", "onResponseReceivedActions",
@@ -645,90 +857,91 @@ internal object YouTubeExploreParser {
                 val cardId = cardTarget?.let { string(it, "browseId") }.orEmpty()
                 val cardTitle = text(card.optJSONObject("title"))
                 val cardCollection = collection(card, country, language)
+                var cardParentArtist: CatalogArtist? = null
                 when {
                     cardCollection is CatalogDestination.Album -> {
                         albums.putIfAbsent(cardCollection.album.id, cardCollection.album)
+                        cardParentArtist = cardCollection.album.artists.firstOrNull { CanonicalArtistIdentity.isVerifiedBrowseId(it) }
                         if (topDestination == null && topTrack == null) topDestination = cardCollection
+                        recordNativeTop(NativeSearchResult(destination = cardCollection))
                     }
                     cardCollection is CatalogDestination.Playlist -> {
-                        playlists.putIfAbsent(cardCollection.playlist.id, cardCollection.playlist)
-                        if (topDestination == null && topTrack == null) topDestination = cardCollection
+                        if (!cardCollection.playlist.isAppLikedSongs()) {
+                            playlists.putIfAbsent(cardCollection.playlist.id, cardCollection.playlist)
+                            if (topDestination == null && topTrack == null) topDestination = cardCollection
+                            recordNativeTop(NativeSearchResult(destination = cardCollection))
+                        }
                     }
-                    cardTarget != null && isSearchArtist(cardTarget, cardId, cardTitle) -> {
-                        val artist = CatalogArtist(cardId, cardTitle, image = thumbnail(card), provider = CatalogProvider.YOUTUBE_MUSIC)
-                        primaryArtists.putIfAbsent(cardId, artist)
-                        if (topDestination == null && topTrack == null) topDestination = CatalogDestination.Artist(artist)
+                    cardTarget != null && isSearchArtist(cardTarget, cardId, cardTitle, allowSubtitleArtist = true, item = card) -> {
+                        val artist = CanonicalArtistIdentity.registerVerifiedArtist(
+                            CatalogArtist(cardId, cardTitle, image = thumbnail(card), provider = CatalogProvider.YOUTUBE_MUSIC, verified = true)
+                        )
+                        cardParentArtist = artist
+                        primaryArtists.putIfAbsent(artist.id, artist)
+                        val dest = CatalogDestination.Artist(artist)
+                        if (topDestination == null && topTrack == null) topDestination = dest
+                        recordNativeTop(NativeSearchResult(destination = dest))
                     }
                     else -> {
                         parseCardTopTrack(card)?.let { parsed ->
-                            tracks.putIfAbsent(parsed.id, parsed)
                             if (topTrack == null && topDestination == null) topTrack = parsed
                         }
                     }
                 }
-                // Continue descending into card.contents to parse related tracks/entities inside the top card.
-                return@walk true
+                // Parse nested items inside the top card with parentArtist context so nested songs
+                // never fall back to "Unknown" when YouTube Music omits the artist column.
+                val cardContents = card.optJSONArray("contents")
+                for (i in 0 until (cardContents?.length() ?: 0)) {
+                    val nested = cardContents?.optJSONObject(i) ?: continue
+                    val nestedList = nested.optJSONObject("musicResponsiveListItemRenderer")
+                    val nestedTwoRow = nested.optJSONObject("musicTwoRowItemRenderer")
+                    if (nestedList != null || nestedTwoRow != null) {
+                        parseListOrTwoRow(nestedList, nestedTwoRow, parentArtist = cardParentArtist, isTopCandidate = true)
+                    }
+                }
+                return@walk false
+            }
+
+            // Skip explicit "Videos" shelves completely in music search.
+            val shelf = node.optJSONObject("musicShelfRenderer")
+            if (shelf != null) {
+                val shelfTitle = text(shelf.optJSONObject("title")).trim()
+                if (shelfTitle.equals("Videos", ignoreCase = true)) return@walk false
+                if (shelfTitle.equals("Top result", ignoreCase = true) || shelfTitle.equals("Top results", ignoreCase = true)) {
+                    val rows = shelf.optJSONArray("contents")
+                    for (i in 0 until (rows?.length() ?: 0)) {
+                        val row = rows?.optJSONObject(i) ?: continue
+                        val rowList = row.optJSONObject("musicResponsiveListItemRenderer")
+                        val rowTwoRow = row.optJSONObject("musicTwoRowItemRenderer")
+                        if (rowList != null || rowTwoRow != null) {
+                            parseListOrTwoRow(rowList, rowTwoRow, parentArtist = null, isTopCandidate = true)
+                        }
+                    }
+                    return@walk false
+                }
             }
 
             val listItem = node.optJSONObject("musicResponsiveListItemRenderer")
             val twoRow = node.optJSONObject("musicTwoRowItemRenderer")
-            val item = listItem ?: twoRow ?: return@walk true
-            val destination = collection(item, country, language)
-            val target = browseEndpoint(item)
-            val id = target?.let { string(it, "browseId") }.orEmpty()
-            val name = text(title(item))
-
-            when {
-                destination is CatalogDestination.Album -> {
-                    albums.putIfAbsent(destination.album.id, destination.album)
-                }
-                destination is CatalogDestination.Playlist -> {
-                    if (!destination.playlist.isAppLikedSongs()) {
-                        playlists.putIfAbsent(destination.playlist.id, destination.playlist)
-                    }
-                }
-                target != null && isSearchArtist(target, id, name) -> {
-                    primaryArtists.putIfAbsent(id, CatalogArtist(id, name, image = thumbnail(item), provider = CatalogProvider.YOUTUBE_MUSIC))
-                }
-                else -> {
-                    val parsedTrack = if (listItem != null) {
-                        YouTubeMusicApiService.parseListItemRenderer(listItem)?.also { t ->
-                            if (isYouTubeCatalogueSong(listItem, t)) {
-                                catalogueSongIds.add(t.id)
-                            } else if (youtubeMusicVideoType(listItem).isNotBlank()) {
-                                videoIds.add(t.id)
-                            }
-                        }
-                    } else {
-                        twoRow?.let(::twoRowTrack)
-                    }
-                    if (parsedTrack != null) {
-                        if (listItem == null) {
-                            when (youtubeMusicVideoType(item)) {
-                                YOUTUBE_AUDIO_TRACK -> catalogueSongIds.add(parsedTrack.id)
-                                "" -> Unit
-                                else -> videoIds.add(parsedTrack.id)
-                            }
-                        }
-                        val existing = tracks[parsedTrack.id]
-                        if (existing == null || existing.durationMs <= 0 && parsedTrack.durationMs > 0 ||
-                            existing.primaryArtists.isEmpty() && parsedTrack.primaryArtists.isNotEmpty()
-                        ) tracks[parsedTrack.id] = parsedTrack.copy(audioUrl = "", bitrateKbps = 0, qualityBadge = "")
-
-                    }
-                }
+            if (listItem != null || twoRow != null) {
+                parseListOrTwoRow(listItem, twoRow, parentArtist = null, isTopCandidate = false)
+                return@walk false
             }
-            false
+            true
         }
 
         return UnfilteredSearchResult(
-            topResultTrack = topTrack,
+            topResultTrack = topTrack?.let { tracks[it.id] ?: it },
             topResultDestination = topDestination,
+            nativeTopResults = nativeTopResults.map { entry ->
+                entry.track?.let { t -> NativeSearchResult(track = tracks[t.id] ?: t) } ?: entry
+            },
             tracks = tracks.values.toList(),
-            albums = albums.values.toList(),
-            artists = primaryArtists.values.toList(),
+            albums = (albums.values + linkedAlbums.values).distinctBy { it.id },
+            artists = (primaryArtists.values + linkedArtists.values).distinctBy { it.id },
             playlists = playlists.values.toList(),
             catalogueSongIds = catalogueSongIds,
+            ambiguousTrackIds = ambiguousTrackIds,
             videoIds = videoIds,
             continuations = continuations
         )
@@ -794,8 +1007,10 @@ internal object YouTubeExploreParser {
                         )
                     )
                 }
-                target != null && isSearchArtist(target, id, name) -> {
-                    val artist = CatalogArtist(id, name, image = thumbnail(item))
+                target != null && isSearchArtist(target, id, name, allowSubtitleArtist = true, item = item) -> {
+                    val artist = CanonicalArtistIdentity.registerVerifiedArtist(
+                        CatalogArtist(id, name, image = thumbnail(item), provider = CatalogProvider.YOUTUBE_MUSIC, verified = true)
+                    )
                     val itemKey = "artist:${artist.id}"
                     mediaItems.putIfAbsent(
                         itemKey,
@@ -811,10 +1026,11 @@ internal object YouTubeExploreParser {
                 }
                 else -> {
                     YouTubeMusicApiService.parseListItemRenderer(item)?.let { parsed ->
+                        if (classifyYouTubeTrack(item, parsed) != YouTubeTrackVerdict.VERIFIED_CATALOGUE_SONG) return@let
                         val track = parsed.copy(audioUrl = "", bitrateKbps = 0, qualityBadge = "")
                         val itemKey = "song:${track.id}"
                         val subtitle = listOfNotNull(
-                            track.artist.takeIf { it.isNotBlank() && !it.equals("Unknown", true) },
+                            track.artist.takeIf { it.isNotBlank() && !isUnknownArtist(it) },
                             "Song"
                         ).joinToString(" • ")
                         mediaItems.putIfAbsent(
@@ -860,10 +1076,14 @@ internal object YouTubeExploreParser {
             val name = text(title(item))
             when {
                 destination is CatalogDestination.Album -> albums.putIfAbsent(destination.album.id, destination.album)
-                target != null && isSearchArtist(target, id, name) ->
-                    primaryArtists.putIfAbsent(id, CatalogArtist(id, name, image = thumbnail(item)))
+                target != null && isSearchArtist(target, id, name, allowSubtitleArtist = true, item = item) -> {
+                    val artist = CanonicalArtistIdentity.registerVerifiedArtist(
+                        CatalogArtist(id, name, image = thumbnail(item), provider = CatalogProvider.YOUTUBE_MUSIC, verified = true)
+                    )
+                    primaryArtists.putIfAbsent(artist.id, artist)
+                }
                 destination == null && YouTubeMusicApiService.parseAnyRenderer(node) != null -> {
-                    val credits = artists(item, searchArtistsOnly = true)
+                    val credits = verifiedArtistCredits(item)
                     trackAlbum(item, "US", "en")?.let { linkedAlbums.putIfAbsent(it.id, it.copy(artists = credits)) }
                     credits.forEach { linkedArtists.putIfAbsent(it.id, it) }
                 }
@@ -879,22 +1099,51 @@ internal object YouTubeExploreParser {
     fun artistProfile(root: JSONObject, selected: CatalogArtist): CatalogArtistProfile {
         validate(root)
         var header: JSONObject? = null
+        var isDedicatedArtistHeader = false
         for (section in listOf(root.opt("header"), root.opt("contents"))) {
             if (header != null) break
             walk(section, {}) { node ->
-                val found = node.optJSONObject("musicImmersiveHeaderRenderer")
-                    ?: node.optJSONObject("musicVisualHeaderRenderer") ?: node.optJSONObject("musicResponsiveHeaderRenderer")
-                if (found != null && header == null) header = found
-                found == null
+                val dedicated = node.optJSONObject("musicImmersiveHeaderRenderer")
+                    ?: node.optJSONObject("musicVisualHeaderRenderer")
+                val fallbackHeader = node.optJSONObject("musicResponsiveHeaderRenderer")
+                if (dedicated != null && header == null) {
+                    header = dedicated
+                    isDedicatedArtistHeader = true
+                } else if (fallbackHeader != null && header == null) {
+                    val subSegments = text(fallbackHeader.optJSONObject("subtitle"))
+                        .split('•', '·').map { it.trim().lowercase() }
+                    if (subSegments.none { it in setOf("album", "single", "ep", "playlist", "podcast") }) {
+                        header = fallbackHeader
+                    }
+                }
+                header == null
             }
         }
         val artistHeader = header ?: throw IOException("Unsupported artist header")
         val name = text(artistHeader.optJSONObject("title")).ifBlank { selected.name }
-        if ((listOf(selected.name) + selected.aliases).none { CatalogNames.same(it, name) })
+        val knownNames = (listOf(selected.name) + selected.aliases).filterNot(::isUnknownArtist)
+        val browseIdVerified = CanonicalArtistIdentity.isVerifiedBrowseId(selected)
+        val nameMatches = knownNames.any {
+            CatalogNames.same(it, name) || CanonicalArtistIdentity.matchesCreditAlias(it, name)
+        }
+        if (!nameMatches && !(browseIdVerified && isDedicatedArtistHeader)) {
             throw IOException("Artist header identity mismatch")
+        }
         val portrait = artistHeader.optJSONObject("foregroundThumbnail") ?: artistHeader.optJSONObject("thumbnail")
         val image = portrait?.let { thumbnail(JSONObject().put("thumbnail", it)) }.orEmpty().ifBlank { selected.image }
-        val artist = selected.copy(name = name, image = image)
+        val mergedAliases = (selected.aliases + selected.name)
+            .filter { !isUnknownArtist(it) && !CatalogNames.same(it, name) }
+            .distinctBy(CatalogNames::normalize)
+        val artist = CanonicalArtistIdentity.registerVerifiedArtist(
+            selected.copy(
+                name = name,
+                aliases = mergedAliases,
+                image = image,
+                provider = CatalogProvider.YOUTUBE_MUSIC,
+                verified = true
+            ),
+            extraAliases = mergedAliases
+        )
         val buttons = mutableListOf<JSONObject>().apply { addAll(listOfNotNull(artistHeader.optJSONObject("subscriptionButton2")?.optJSONObject("subscribeButtonRenderer"),
             artistHeader.optJSONObject("subscriptionButton")?.optJSONObject("subscribeButtonRenderer"))) }
         val buttonViewModels = mutableListOf<JSONObject>().apply { addAll(listOfNotNull(
@@ -926,10 +1175,10 @@ internal object YouTubeExploreParser {
                 }
                 val rows = shelf.optJSONArray("contents")
                 for (index in 0 until (rows?.length() ?: 0)) rows?.optJSONObject(index)?.let { row ->
-                    YouTubeMusicApiService.parseAnyRenderer(row)?.let { song ->
-                        val credits = row.optJSONObject("musicResponsiveListItemRenderer")?.let(::artists).orEmpty()
-                        val names = song.primaryArtists.ifEmpty { credits.map { it.name } }.ifEmpty { listOf(artist.name) }
-                        songs.putIfAbsent(song.id, song.copy(artist = names.joinToString(", "), primaryArtists = names))
+                    YouTubeMusicApiService.parseAnyRenderer(row, parentArtist = artist)?.let { song ->
+                        val cleaned = song.copy(audioUrl = "", bitrateKbps = 0, qualityBadge = "")
+                        val existing = songs[cleaned.id]
+                        songs[cleaned.id] = if (existing == null) cleaned else TrackMetadataMerger.merge(existing, cleaned)
                     }
                 }
             }
@@ -946,8 +1195,14 @@ internal object YouTubeExploreParser {
                         ?: return@mapNotNull null
                     val destination = browseEndpoint(item) ?: return@mapNotNull null
                     val id = string(destination, "browseId")
-                    if (id.startsWith("UC") || pageType(destination) == "MUSIC_PAGE_TYPE_ARTIST") {
-                        related.putIfAbsent(id, CatalogArtist(id, text(title(item)), image = thumbnail(item)))
+                    if (pageType(destination) == "MUSIC_PAGE_TYPE_ARTIST" && CanonicalArtistIdentity.isValidBrowseIdFormat(id)) {
+                        val relatedName = text(title(item))
+                        if (!isUnknownArtist(relatedName)) {
+                            val relArtist = CanonicalArtistIdentity.registerVerifiedArtist(
+                                CatalogArtist(id, relatedName, image = thumbnail(item), provider = CatalogProvider.YOUTUBE_MUSIC, verified = true)
+                            )
+                            related.putIfAbsent(relArtist.id, relArtist)
+                        }
                         return@mapNotNull null
                     }
                     if (pageType(destination) != "MUSIC_PAGE_TYPE_ALBUM" && !id.startsWith("MPRE") && !id.startsWith("OLAK5uy_")) return@mapNotNull null
@@ -958,6 +1213,9 @@ internal object YouTubeExploreParser {
                     target?.let { nullable(it, "browseId") }, target?.let { nullable(it, "params") }))
             }
             true
+        }
+        if (!isDedicatedArtistHeader && songs.isEmpty() && releases.isEmpty() && subscribers.isBlank()) {
+            throw IOException("Not a verified YouTube Music artist profile")
         }
         val monthly = listOf("monthlyListenerCount", "monthlyListeners", "monthlyAudienceCount")
             .firstNotNullOfOrNull { text(artistHeader.optJSONObject(it)).takeIf(String::isNotBlank) }
@@ -999,47 +1257,125 @@ internal object YouTubeExploreParser {
     fun artistMatches(root: JSONObject, name: String): List<CatalogArtist> {
         val matches = linkedMapOf<String, CatalogArtist>()
         walk(root, {}) { node ->
-            val item = node.optJSONObject("musicResponsiveListItemRenderer") ?: node.optJSONObject("musicTwoRowItemRenderer")
-                ?: node.optJSONObject("musicCardShelfRenderer")
+            val card = node.optJSONObject("musicCardShelfRenderer")
+            val item = card ?: node.optJSONObject("musicResponsiveListItemRenderer") ?: node.optJSONObject("musicTwoRowItemRenderer")
             if (item != null) {
-                val target = browseEndpoint(item)
+                val target = browseEndpoint(item) ?: card?.optJSONObject("onTap")?.let(::endpoint)
                 val id = target?.let { string(it, "browseId") }.orEmpty()
                 val label = text(title(item))
-                if (id.startsWith("UC") && (target?.let(::pageType).isNullOrBlank() || target?.let(::pageType) == "MUSIC_PAGE_TYPE_ARTIST") &&
-                    CatalogNames.same(name, label)) matches.putIfAbsent(id, CatalogArtist(id, label, image = thumbnail(item)))
+                if (target != null && isSearchArtist(target, id, label, allowSubtitleArtist = true, item = item) &&
+                    CatalogNames.same(name, label)) {
+                    matches.putIfAbsent(
+                        id,
+                        CatalogArtist(id, label, image = thumbnail(item), provider = CatalogProvider.YOUTUBE_MUSIC, verified = true)
+                    )
+                }
                 false
             } else true
         }
         return matches.values.toList()
     }
 
-    /** Prefer a unique exact artist explicitly surfaced as the provider's top result.
-     * Ambiguous ordinary rows still cannot choose between unrelated same-name channels. */
+    /**
+     * Prefer a unique exact verified YouTube Music artist explicitly surfaced as the provider's
+     * top result, or a unique exact artist match. For shortened names / stage names (without
+     * hardcoding any artist names), accept a unique featured Top Result verified artist card
+     * whose canonical name dynamically matches the requested alias via `matchesCreditAlias`.
+     * Ambiguous same-name artists are NEVER merged or guessed.
+     */
     internal fun artistMatch(root: JSONObject, name: String): CatalogArtist? {
-        val featured = linkedMapOf<String, CatalogArtist>()
+        val featuredExact = linkedMapOf<String, CatalogArtist>()
+        val featuredAlias = linkedMapOf<String, CatalogArtist>()
+        val listAlias = linkedMapOf<String, CatalogArtist>()
         walk(root, {}) { node ->
             val card = node.optJSONObject("musicCardShelfRenderer")
             if (card != null) {
-                artistMatches(JSONObject().put("musicCardShelfRenderer", card), name).forEach { featured[it.id] = it }
-                false
-            } else true
+                val target = browseEndpoint(card) ?: endpoint(card.optJSONObject("onTap"))
+                val id = target?.let { string(it, "browseId") }.orEmpty()
+                val label = text(title(card))
+                if (target != null && isSearchArtist(target, id, label, allowSubtitleArtist = true, item = card)) {
+                    val artist = CatalogArtist(id, label, image = thumbnail(card), provider = CatalogProvider.YOUTUBE_MUSIC, verified = true)
+                    when {
+                        CatalogNames.same(name, label) -> featuredExact[id] = artist
+                        CanonicalArtistIdentity.matchesCreditAlias(name, label) -> featuredAlias[id] = artist
+                    }
+                }
+                return@walk false
+            }
+            val item = node.optJSONObject("musicResponsiveListItemRenderer") ?: node.optJSONObject("musicTwoRowItemRenderer")
+            if (item != null) {
+                val target = browseEndpoint(item)
+                val id = target?.let { string(it, "browseId") }.orEmpty()
+                val label = text(title(item))
+                if (target != null && isSearchArtist(target, id, label, allowSubtitleArtist = true, item = item) &&
+                    CanonicalArtistIdentity.matchesCreditAlias(name, label) && !CatalogNames.same(name, label)) {
+                    listAlias.putIfAbsent(
+                        id,
+                        CatalogArtist(id, label, image = thumbnail(item), provider = CatalogProvider.YOUTUBE_MUSIC, verified = true)
+                    )
+                }
+                return@walk false
+            }
+            true
         }
-        return featured.values.singleOrNull() ?: artistMatches(root, name).singleOrNull()
+        return featuredExact.values.singleOrNull()
+            ?: artistMatches(root, name).singleOrNull()
+            ?: featuredAlias.values.singleOrNull()
+            ?: listAlias.values.singleOrNull()
     }
 
     internal fun encodeArtistIdentity(artist: CatalogArtist): String = JSONObject()
-        .put("id", artist.id).put("name", artist.name).put("image", artist.image).toString()
+        .put("identityVersion", 3)
+        .put("verified", true)
+        .put("id", artist.id)
+        .put("name", artist.name)
+        .put("image", artist.image)
+        .put("aliases", JSONArray(artist.aliases))
+        .toString()
 
     internal fun decodeArtistIdentity(body: String, selected: CatalogArtist): CatalogArtist {
         val row = JSONObject(body)
-        val id = string(row, "id"); val name = string(row, "name")
-        if (!id.startsWith("UC") || selected.id.startsWith("UC") && id != selected.id ||
-            (listOf(selected.name) + selected.aliases).none { CatalogNames.same(it, name) })
+        val version = row.optInt("identityVersion", 0)
+        val verified = row.optBoolean("verified", false)
+        val id = string(row, "id").trim()
+        val name = string(row, "name").trim()
+        if (version < 3 || !verified || !CanonicalArtistIdentity.isValidBrowseIdFormat(id)) {
+            throw IOException("Outdated or unverified artist identity cache")
+        }
+        val selectedVerified = CanonicalArtistIdentity.isVerifiedBrowseId(selected)
+        if (selectedVerified && id != selected.id) {
             throw IOException("Cached artist identity mismatch")
-        return selected.copy(id = id, name = name, image = string(row, "image"), provider = CatalogProvider.YOUTUBE_MUSIC)
+        }
+        val storedAliases = buildList {
+            row.optJSONArray("aliases")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    arr.optString(i).trim().takeIf { !isUnknownArtist(it) }?.let(::add)
+                }
+            }
+        }
+        val candidateNames = (listOf(name) + storedAliases).filterNot(::isUnknownArtist)
+        val selectedNames = (listOf(selected.name) + selected.aliases).filterNot(::isUnknownArtist)
+        val nameCompatible = selectedVerified || selectedNames.any { sel ->
+            candidateNames.any { cand ->
+                CatalogNames.same(sel, cand) || CanonicalArtistIdentity.matchesCreditAlias(sel, cand)
+            }
+        }
+        if (!nameCompatible) throw IOException("Cached artist identity mismatch")
+        return CanonicalArtistIdentity.registerVerifiedArtist(
+            selected.copy(
+                id = id,
+                name = name,
+                aliases = (selected.aliases + storedAliases + selected.name)
+                    .filter { !isUnknownArtist(it) && !CatalogNames.same(it, name) }
+                    .distinctBy(CatalogNames::normalize),
+                image = string(row, "image"),
+                provider = CatalogProvider.YOUTUBE_MUSIC,
+                verified = true
+            )
+        )
     }
 
-    internal fun encodeArtistProfile(profile: CatalogArtistProfile): String = JSONObject().put("profileVersion", 2)
+    internal fun encodeArtistProfile(profile: CatalogArtistProfile): String = JSONObject().put("profileVersion", 3)
         .put("artist", JSONObject(encodeArtistIdentity(profile.artist)))
         .put("description", profile.description).put("subscribers", profile.subscriberCount)
         .put("listeners", profile.monthlyListeners).put("songs", JSONArray(RecommendationTrackCodec.encode(profile.songs)))
@@ -1053,6 +1389,9 @@ internal object YouTubeExploreParser {
 
     internal fun decodeArtistProfile(body: String, selected: CatalogArtist): CatalogArtistProfile {
         val row = JSONObject(body)
+        if (row.optInt("profileVersion", 0) < 3) {
+            throw IOException("Outdated artist profile cache version")
+        }
         val artist = decodeArtistIdentity(row.getJSONObject("artist").toString(), selected)
         val releases = row.optJSONArray("releases")
         val related = row.optJSONArray("related")
@@ -1063,7 +1402,10 @@ internal object YouTubeExploreParser {
                     nullable(it, "moreId"), nullable(it, "moreParams")) } },
             (0 until minOf(related?.length() ?: 0, 40)).mapNotNull { i -> related?.optJSONObject(i)?.let {
                 val id = string(it, "id"); val name = string(it, "name")
-                if (id.startsWith("UC") && name.isNotBlank()) CatalogArtist(id, name, image = string(it, "image")) else null } },
+                val verified = it.optBoolean("verified", false)
+                if (verified && CanonicalArtistIdentity.isValidBrowseIdFormat(id) && !isUnknownArtist(name)) {
+                    CatalogArtist(id, name, image = string(it, "image"), provider = CatalogProvider.YOUTUBE_MUSIC, verified = true)
+                } else null } },
             youtubeChannelId = string(row, "youtubeChannelId"),
             youtubeChannelUrl = string(row, "youtubeChannelUrl"))
     }
