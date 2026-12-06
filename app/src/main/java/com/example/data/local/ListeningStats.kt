@@ -29,19 +29,19 @@ data class ListeningIdentityMigration(val origin: String, val bucket: String, va
 
 @Dao
 interface ListeningStatsDao {
-    @Query("SELECT '' AS origin, '' AS bucket, kind, identity, trackId, title, artist, artistId, coverUrl, durationMs, isrc, SUM(listenedMs) AS listenedMs, SUM(plays) AS plays FROM listening_totals WHERE kind = :kind AND length(bucket) = :length AND bucket >= :start AND bucket < :end GROUP BY identity")
+    @Query("SELECT '' AS origin, '' AS bucket, kind, identity, trackId, title, artist, artistId, coverUrl, durationMs, isrc, SUM(listenedMs) AS listenedMs, SUM(plays) AS plays FROM listening_totals WHERE kind = :kind AND length(bucket) = :length AND bucket >= :start AND bucket < :end AND trackId NOT LIKE 'local-audio-%' AND trackId NOT LIKE 'local-dsd-%' AND identity NOT LIKE 'catalog:local-audio-%' AND identity NOT LIKE 'catalog:local-dsd-%' GROUP BY identity")
     suspend fun range(kind: String, length: Int, start: String, end: String): List<ListeningTotal>
-    @Query("SELECT '' AS origin, bucket, kind, identity, trackId, title, artist, artistId, coverUrl, durationMs, isrc, SUM(listenedMs) AS listenedMs, SUM(plays) AS plays FROM listening_totals WHERE kind = 'song' AND length(bucket) = 10 AND bucket >= :start AND bucket < :end GROUP BY bucket, identity")
+    @Query("SELECT '' AS origin, bucket, kind, identity, trackId, title, artist, artistId, coverUrl, durationMs, isrc, SUM(listenedMs) AS listenedMs, SUM(plays) AS plays FROM listening_totals WHERE kind = 'song' AND length(bucket) = 10 AND bucket >= :start AND bucket < :end AND trackId NOT LIKE 'local-audio-%' AND trackId NOT LIKE 'local-dsd-%' AND identity NOT LIKE 'catalog:local-audio-%' AND identity NOT LIKE 'catalog:local-dsd-%' GROUP BY bucket, identity")
     suspend fun dailySongs(start: String, end: String): List<ListeningTotal>
-    @Query("SELECT DISTINCT identity FROM listening_totals WHERE kind = 'artist' AND length(bucket) = 10 AND bucket < :before AND listenedMs > 0")
+    @Query("SELECT DISTINCT identity FROM listening_totals WHERE kind = 'artist' AND length(bucket) = 10 AND bucket < :before AND listenedMs > 0 AND trackId NOT LIKE 'local-audio-%' AND trackId NOT LIKE 'local-dsd-%'")
     suspend fun artistsHeardBefore(before: String): List<String>
-    @Query("SELECT identity, MAX(bucket) AS lastDay FROM listening_totals WHERE kind = 'song' AND length(bucket) = 10 AND listenedMs > 0 GROUP BY identity")
+    @Query("SELECT identity, MAX(bucket) AS lastDay FROM listening_totals WHERE kind = 'song' AND length(bucket) = 10 AND listenedMs > 0 AND trackId NOT LIKE 'local-audio-%' AND trackId NOT LIKE 'local-dsd-%' AND identity NOT LIKE 'catalog:local-audio-%' AND identity NOT LIKE 'catalog:local-dsd-%' GROUP BY identity")
     suspend fun lastSongDays(): List<ListeningSongDay>
-    @Query("SELECT '' AS origin, '' AS bucket, kind, identity, trackId, title, artist, artistId, coverUrl, durationMs, isrc, SUM(listenedMs) AS listenedMs, SUM(plays) AS plays FROM listening_totals WHERE kind = 'artist' AND length(bucket) = 7 AND bucket >= '0000-01' AND bucket < '9999-12' GROUP BY identity")
+    @Query("SELECT '' AS origin, '' AS bucket, kind, identity, trackId, title, artist, artistId, coverUrl, durationMs, isrc, SUM(listenedMs) AS listenedMs, SUM(plays) AS plays FROM listening_totals WHERE kind = 'artist' AND length(bucket) = 7 AND bucket >= '0000-01' AND bucket < '9999-12' AND trackId NOT LIKE 'local-audio-%' AND trackId NOT LIKE 'local-dsd-%' GROUP BY identity")
     fun observeLifetimeArtists(): Flow<List<ListeningTotal>>
-    @Query("SELECT EXISTS(SELECT 1 FROM listening_totals WHERE kind = 'artist' AND length(bucket) = 7 AND bucket >= '0000-01' AND bucket < '9999-12' AND listenedMs > 0) AND NOT EXISTS(SELECT 1 FROM listening_events WHERE eventType = 'ACTUAL_PLAY' AND playedDurationMs > 0)")
+    @Query("SELECT EXISTS(SELECT 1 FROM listening_totals WHERE kind = 'artist' AND length(bucket) = 7 AND bucket >= '0000-01' AND bucket < '9999-12' AND listenedMs > 0 AND trackId NOT LIKE 'local-audio-%' AND trackId NOT LIKE 'local-dsd-%') AND NOT EXISTS(SELECT 1 FROM listening_events WHERE eventType = 'ACTUAL_PLAY' AND playedDurationMs > 0 AND trackId NOT LIKE 'local-audio-%' AND trackId NOT LIKE 'local-dsd-%' AND UPPER(source) != 'LOCAL')")
     fun observeRestoredArtistListening(): Flow<Boolean>
-    @Query("SELECT * FROM listening_totals") suspend fun all(): List<ListeningTotal>
+    @Query("SELECT * FROM listening_totals WHERE trackId NOT LIKE 'local-audio-%' AND trackId NOT LIKE 'local-dsd-%' AND identity NOT LIKE 'catalog:local-audio-%' AND identity NOT LIKE 'catalog:local-dsd-%'") suspend fun all(): List<ListeningTotal>
     @Query("SELECT COUNT(*) FROM listening_totals") suspend fun count(): Int
     @Query("SELECT * FROM listening_totals WHERE kind='song' AND identity=:identity")
     suspend fun songRows(identity: String): List<ListeningTotal>

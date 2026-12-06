@@ -45,13 +45,13 @@ data class ActualTrackPlayCount(val trackId: String, val artistName: String, val
 
 @Dao
 interface ListeningEventDao {
-    @Query("SELECT EXISTS(SELECT 1 FROM listening_events WHERE eventType='ACTUAL_PLAY' AND (playedDurationMs >= 30000 OR (trackDurationMs > 0 AND playedDurationMs >= (trackDurationMs + 1) / 2)))")
+    @Query("SELECT EXISTS(SELECT 1 FROM listening_events WHERE eventType='ACTUAL_PLAY' AND trackId NOT LIKE 'local-audio-%' AND trackId NOT LIKE 'local-dsd-%' AND UPPER(source) != 'LOCAL' AND (playedDurationMs >= 30000 OR (trackDurationMs > 0 AND playedDurationMs >= (trackDurationMs + 1) / 2)))")
     suspend fun hasMeaningfulHistory(): Boolean
 
-    @Query("SELECT EXISTS(SELECT 1 FROM listening_events WHERE eventType='ACTUAL_PLAY' AND playedDurationMs > 0)")
+    @Query("SELECT EXISTS(SELECT 1 FROM listening_events WHERE eventType='ACTUAL_PLAY' AND trackId NOT LIKE 'local-audio-%' AND trackId NOT LIKE 'local-dsd-%' AND UPPER(source) != 'LOCAL' AND playedDurationMs > 0)")
     suspend fun hasActualPlaybackHistory(): Boolean
 
-    @Query("SELECT * FROM listening_events ORDER BY id")
+    @Query("SELECT * FROM listening_events WHERE trackId NOT LIKE 'local-audio-%' AND trackId NOT LIKE 'local-dsd-%' AND UPPER(source) != 'LOCAL' ORDER BY id")
     suspend fun allForBackup(): List<ListeningEventEntity>
 
     /** One service-owned occurrence counts once; playback milestones and feedback rows do not add plays. */
@@ -59,7 +59,7 @@ interface ListeningEventDao {
         WHERE latest.trackId = totals.trackId AND latest.eventType = 'ACTUAL_PLAY' AND latest.playedDurationMs > 0
         ORDER BY latest.timestamp DESC, latest.id DESC LIMIT 1), '') AS artistName, totals.playCount, totals.lastPlayed
         FROM (SELECT trackId, COUNT(DISTINCT CASE WHEN sessionId != '' THEN 'session:' || sessionId ELSE 'event:' || id END) AS playCount,
-        MAX(timestamp) AS lastPlayed FROM listening_events WHERE eventType = 'ACTUAL_PLAY' AND playedDurationMs > 0 GROUP BY trackId) totals
+        MAX(timestamp) AS lastPlayed FROM listening_events WHERE eventType = 'ACTUAL_PLAY' AND playedDurationMs > 0 AND trackId NOT LIKE 'local-audio-%' AND trackId NOT LIKE 'local-dsd-%' AND UPPER(source) != 'LOCAL' GROUP BY trackId) totals
         ORDER BY totals.lastPlayed DESC, totals.trackId""")
     suspend fun getActualTrackPlayCounts(): List<ActualTrackPlayCount>
 
@@ -67,21 +67,21 @@ interface ListeningEventDao {
     suspend fun insertListeningEvent(event: ListeningEventEntity): Long
 
     // Actual playback rows are updated in place: milestones cannot inflate history counts.
-    @Query("SELECT * FROM listening_events WHERE eventType = 'ACTUAL_PLAY' ORDER BY timestamp DESC LIMIT 250")
+    @Query("SELECT * FROM listening_events WHERE eventType = 'ACTUAL_PLAY' AND trackId NOT LIKE 'local-audio-%' AND trackId NOT LIKE 'local-dsd-%' AND UPPER(source) != 'LOCAL' ORDER BY timestamp DESC LIMIT 250")
     fun observeActualPlays(): Flow<List<ListeningEventEntity>>
 
-    @Query("SELECT * FROM listening_events WHERE eventType = 'ACTUAL_PLAY' ORDER BY timestamp DESC, id DESC LIMIT :limit")
+    @Query("SELECT * FROM listening_events WHERE eventType = 'ACTUAL_PLAY' AND trackId NOT LIKE 'local-audio-%' AND trackId NOT LIKE 'local-dsd-%' AND UPPER(source) != 'LOCAL' ORDER BY timestamp DESC, id DESC LIMIT :limit")
     suspend fun getActualPlays(limit: Int = 300): List<ListeningEventEntity>
 
     // Keyset paging avoids repeatedly decoding/skipping the whole long-term
     // window. The (timestamp, id) cursor also handles plays with equal timestamps.
-    @Query("SELECT * FROM listening_events WHERE eventType = 'ACTUAL_PLAY' AND (timestamp < :beforeTimestamp OR (timestamp = :beforeTimestamp AND id < :beforeId)) ORDER BY timestamp DESC, id DESC LIMIT :limit")
+    @Query("SELECT * FROM listening_events WHERE eventType = 'ACTUAL_PLAY' AND trackId NOT LIKE 'local-audio-%' AND trackId NOT LIKE 'local-dsd-%' AND UPPER(source) != 'LOCAL' AND (timestamp < :beforeTimestamp OR (timestamp = :beforeTimestamp AND id < :beforeId)) ORDER BY timestamp DESC, id DESC LIMIT :limit")
     suspend fun getActualPlaysBefore(beforeTimestamp: Long, beforeId: Long, limit: Int): List<ListeningEventEntity>
 
-    @Query("SELECT trackId FROM listening_events WHERE eventType = 'ACTUAL_PLAY' AND playedDurationMs > 0 GROUP BY trackId ORDER BY MAX(timestamp) DESC LIMIT 20")
+    @Query("SELECT trackId FROM listening_events WHERE eventType = 'ACTUAL_PLAY' AND playedDurationMs > 0 AND trackId NOT LIKE 'local-audio-%' AND trackId NOT LIKE 'local-dsd-%' AND UPPER(source) != 'LOCAL' GROUP BY trackId ORDER BY MAX(timestamp) DESC LIMIT 20")
     suspend fun getRecentActualTrackIds(): List<String>
 
-    @Query("SELECT id, trackId, timestamp, playedDurationMs, trackDurationMs, completionRatio, completed, skipped, liked, artistId || '|' || artistName || '|' || album || '|' || genre || '|' || language || '|' || sessionId || '|' || source AS metadata FROM listening_events WHERE eventType = 'ACTUAL_PLAY' ORDER BY timestamp DESC LIMIT 250")
+    @Query("SELECT id, trackId, timestamp, playedDurationMs, trackDurationMs, completionRatio, completed, skipped, liked, artistId || '|' || artistName || '|' || album || '|' || genre || '|' || language || '|' || sessionId || '|' || source AS metadata FROM listening_events WHERE eventType = 'ACTUAL_PLAY' AND trackId NOT LIKE 'local-audio-%' AND trackId NOT LIKE 'local-dsd-%' AND UPPER(source) != 'LOCAL' ORDER BY timestamp DESC LIMIT 250")
     fun observeActualPlayStamps(): Flow<List<ActualPlayStamp>>
 
     @Query("""
@@ -89,8 +89,8 @@ interface ListeningEventDao {
         (SELECT 'artists:' || epoch || ':' || generation FROM home_input_revision WHERE id = 2) AS artistInputRevision,
         (SELECT epoch || ':' || generation FROM home_input_revision WHERE id = 4) AS trackMetadataRevision,
         (SELECT epoch || ':' || generation FROM home_input_revision WHERE id = 3) AS artistMetadataRevision FROM
-        (SELECT COUNT(*) AS total FROM listening_events WHERE eventType = 'ACTUAL_PLAY') AS totals
-        LEFT JOIN (SELECT * FROM listening_events WHERE eventType = 'ACTUAL_PLAY'
+        (SELECT COUNT(*) AS total FROM listening_events WHERE eventType = 'ACTUAL_PLAY' AND trackId NOT LIKE 'local-audio-%' AND trackId NOT LIKE 'local-dsd-%' AND UPPER(source) != 'LOCAL') AS totals
+        LEFT JOIN (SELECT * FROM listening_events WHERE eventType = 'ACTUAL_PLAY' AND trackId NOT LIKE 'local-audio-%' AND trackId NOT LIKE 'local-dsd-%' AND UPPER(source) != 'LOCAL'
             ORDER BY timestamp DESC, id DESC LIMIT 300) AS recent ON 1 = 1
         ORDER BY recent.timestamp DESC, recent.id DESC
     """)
@@ -103,7 +103,7 @@ interface ListeningEventDao {
     suspend fun getArtistInputRevision(): String?
 
     // A scalar invalidation signal preserves older history when rows are deleted or restored.
-    @Query("SELECT COUNT(*) FROM listening_events WHERE eventType = 'ACTUAL_PLAY'")
+    @Query("SELECT COUNT(*) FROM listening_events WHERE eventType = 'ACTUAL_PLAY' AND trackId NOT LIKE 'local-audio-%' AND trackId NOT LIKE 'local-dsd-%' AND UPPER(source) != 'LOCAL'")
     fun observeActualPlayCount(): Flow<Int>
 
     @Query("SELECT * FROM listening_events WHERE id IN (:ids)")
@@ -116,19 +116,19 @@ interface ListeningEventDao {
      * (> 30 seconds played, or completed, or >= 50% completed).
      * Cold-Start mode is active when count < 5.
      */
-    @Query("SELECT COUNT(*) FROM listening_events WHERE (playedDurationMs >= 30000 OR completed = 1 OR completionRatio >= 0.5)")
+    @Query("SELECT COUNT(*) FROM listening_events WHERE trackId NOT LIKE 'local-audio-%' AND trackId NOT LIKE 'local-dsd-%' AND UPPER(source) != 'LOCAL' AND (playedDurationMs >= 30000 OR completed = 1 OR completionRatio >= 0.5)")
     suspend fun getMeaningfulListeningCount(): Int
 
-    @Query("SELECT COUNT(*) FROM listening_events WHERE (playedDurationMs >= 30000 OR completed = 1 OR completionRatio >= 0.5)")
+    @Query("SELECT COUNT(*) FROM listening_events WHERE trackId NOT LIKE 'local-audio-%' AND trackId NOT LIKE 'local-dsd-%' AND UPPER(source) != 'LOCAL' AND (playedDurationMs >= 30000 OR completed = 1 OR completionRatio >= 0.5)")
     fun getMeaningfulListeningCountFlow(): Flow<Int>
 
-    @Query("SELECT * FROM listening_events ORDER BY timestamp DESC LIMIT :limit")
+    @Query("SELECT * FROM listening_events WHERE trackId NOT LIKE 'local-audio-%' AND trackId NOT LIKE 'local-dsd-%' AND UPPER(source) != 'LOCAL' ORDER BY timestamp DESC LIMIT :limit")
     suspend fun getRecentEvents(limit: Int): List<ListeningEventEntity>
 
-    @Query("SELECT * FROM listening_events WHERE eventType = 'ACTUAL_PLAY' AND timestamp >= :fromMs AND timestamp < :untilMs ORDER BY timestamp DESC, id DESC LIMIT :limit")
+    @Query("SELECT * FROM listening_events WHERE eventType = 'ACTUAL_PLAY' AND trackId NOT LIKE 'local-audio-%' AND trackId NOT LIKE 'local-dsd-%' AND UPPER(source) != 'LOCAL' AND timestamp >= :fromMs AND timestamp < :untilMs ORDER BY timestamp DESC, id DESC LIMIT :limit")
     suspend fun getPulseOccurrences(fromMs: Long, untilMs: Long, limit: Int = 800): List<ListeningEventEntity>
 
-    @Query("SELECT * FROM listening_events WHERE timestamp >= :sinceTimestamp ORDER BY timestamp DESC")
+    @Query("SELECT * FROM listening_events WHERE trackId NOT LIKE 'local-audio-%' AND trackId NOT LIKE 'local-dsd-%' AND UPPER(source) != 'LOCAL' AND timestamp >= :sinceTimestamp ORDER BY timestamp DESC")
     suspend fun getEventsSince(sinceTimestamp: Long): List<ListeningEventEntity>
 
     /**
@@ -138,7 +138,7 @@ interface ListeningEventDao {
         SELECT artistName, COUNT(*) as playCount, AVG(completionRatio) as avgCompletion, 
                SUM(CASE WHEN completed = 1 THEN 1 ELSE 0 END) as completedCount 
         FROM listening_events 
-        WHERE timestamp >= :sinceTimestamp AND artistName != '' AND eventType = 'ACTUAL_PLAY' AND playedDurationMs > 0
+        WHERE timestamp >= :sinceTimestamp AND artistName != '' AND eventType = 'ACTUAL_PLAY' AND playedDurationMs > 0 AND trackId NOT LIKE 'local-audio-%' AND trackId NOT LIKE 'local-dsd-%' AND UPPER(source) != 'LOCAL'
         GROUP BY LOWER(TRIM(artistName))
         ORDER BY playCount DESC 
         LIMIT :limit
@@ -151,7 +151,7 @@ interface ListeningEventDao {
     @Query("""
         SELECT genre, COUNT(*) as playCount, AVG(completionRatio) as avgCompletion 
         FROM listening_events 
-        WHERE timestamp >= :sinceTimestamp AND genre != '' 
+        WHERE timestamp >= :sinceTimestamp AND genre != '' AND trackId NOT LIKE 'local-audio-%' AND trackId NOT LIKE 'local-dsd-%' AND UPPER(source) != 'LOCAL'
         GROUP BY genre 
         ORDER BY playCount DESC 
         LIMIT :limit
@@ -164,7 +164,7 @@ interface ListeningEventDao {
     @Query("""
         SELECT language, COUNT(*) as playCount, AVG(completionRatio) as avgCompletion 
         FROM listening_events 
-        WHERE timestamp >= :sinceTimestamp AND language != '' 
+        WHERE timestamp >= :sinceTimestamp AND language != '' AND trackId NOT LIKE 'local-audio-%' AND trackId NOT LIKE 'local-dsd-%' AND UPPER(source) != 'LOCAL'
         GROUP BY language 
         ORDER BY playCount DESC 
         LIMIT :limit
@@ -177,7 +177,7 @@ interface ListeningEventDao {
     @Query("""
         SELECT DISTINCT trackId 
         FROM listening_events 
-        WHERE (playedDurationMs >= 30000 OR completed = 1) 
+        WHERE trackId NOT LIKE 'local-audio-%' AND trackId NOT LIKE 'local-dsd-%' AND UPPER(source) != 'LOCAL' AND (playedDurationMs >= 30000 OR completed = 1) 
         ORDER BY timestamp DESC 
         LIMIT :limit
     """)
@@ -192,6 +192,7 @@ interface ListeningEventDao {
     @Query("""
         SELECT trackId, COUNT(*) as playCount, MAX(timestamp) as lastPlayed 
         FROM listening_events 
+        WHERE trackId NOT LIKE 'local-audio-%' AND trackId NOT LIKE 'local-dsd-%' AND UPPER(source) != 'LOCAL'
         GROUP BY trackId 
         ORDER BY playCount DESC, lastPlayed DESC 
         LIMIT :limit

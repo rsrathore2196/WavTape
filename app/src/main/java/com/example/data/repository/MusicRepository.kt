@@ -449,6 +449,7 @@ class MusicRepository private constructor(
         musicDao.toggleTrackFavorite(TrackEntity.fromMusicTrack(track))
 
     suspend fun markTrackPlayed(track: MusicTrack) {
+        if (com.example.data.model.isLocalTrackIdOrSource(track.id, track.source)) return
         musicDao.recordTrackPlayed(TrackEntity.fromMusicTrack(track), System.currentTimeMillis())
     }
 

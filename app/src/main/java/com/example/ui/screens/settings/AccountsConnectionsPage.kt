@@ -228,6 +228,61 @@ internal fun RecommendationProviderDialog(selected: RecommendationProvider, spot
     onDismiss: () -> Unit, onSelect: (RecommendationProvider) -> Unit, assistantAvailable: Boolean = false) {
     val colors = LocalAppColors.current
     val dialogShape = RoundedCornerShape(24.dp)
+    val landscape = androidx.compose.ui.platform.LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+
+    @Composable
+    fun ProviderOptionsList() {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(stringResource(R.string.recommendation_provider_summary), color = colors.textSecondary)
+            RecommendationProvider.entries.forEach { provider ->
+                val service = provider.service()
+                val enabled = when (provider) {
+                    RecommendationProvider.YOUTUBE_MUSIC -> true
+                    RecommendationProvider.SPOTIFY -> spotifyConnected
+                    RecommendationProvider.WAVTAPE_AI -> assistantAvailable
+                }
+                val subtitle = when (provider) {
+                    RecommendationProvider.YOUTUBE_MUSIC -> R.string.recommendation_provider_youtube_summary
+                    RecommendationProvider.SPOTIFY -> if (enabled) R.string.recommendation_provider_spotify_summary else R.string.recommendation_provider_spotify_connect
+                    RecommendationProvider.WAVTAPE_AI -> if (enabled) R.string.assistant_provider_summary else R.string.assistant_provider_disabled
+                }
+                Surface(color = if (selected == provider) connectionSurface(service) else Color.Transparent,
+                    shape = RoundedCornerShape(14.dp),
+                    border = if (selected == provider) BorderStroke(1.dp, service.accent.copy(alpha = .4f)) else null) {
+                    Row(Modifier.fillMaxWidth().selectable(selected == provider, enabled = enabled, role = Role.RadioButton,
+                        onClick = { onSelect(provider) }).padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(selected == provider, onClick = null, enabled = enabled,
+                            colors = RadioButtonDefaults.colors(selectedColor = service.button))
+                        Spacer(Modifier.width(8.dp))
+                        ConnectionServiceIcon(service, size = SettingsPickerIconSize)
+                        Spacer(Modifier.width(10.dp))
+                        Column {
+                            Text(stringResource(provider.labelRes()), color = colors.textPrimary)
+                            Text(stringResource(subtitle), style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (landscape) {
+        com.example.ui.util.LandscapeSettingsDialog(
+            onDismissRequest = onDismiss,
+            maxWidth = 560.dp,
+            shape = dialogShape,
+            containerColor = colors.scaffoldBackground,
+            border = selected.service().popupOutline(),
+            modifier = Modifier.testTag("recommendation_provider_dialog"),
+            title = { Text(stringResource(R.string.recommendation_provider), color = colors.textPrimary, style = MaterialTheme.typography.titleLarge) },
+            actions = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.recommendation_provider_done), style = accentTextStyle()) } }
+        ) {
+            ProviderOptionsList()
+        }
+        return
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         modifier = Modifier.border(selected.service().popupOutline(), dialogShape).testTag("recommendation_provider_dialog"),
@@ -235,41 +290,8 @@ internal fun RecommendationProviderDialog(selected: RecommendationProvider, spot
         containerColor = colors.scaffoldBackground,
         tonalElevation = 0.dp,
         title = { Text(stringResource(R.string.recommendation_provider), color = colors.textPrimary) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(R.string.recommendation_provider_summary), color = colors.textSecondary)
-                RecommendationProvider.entries.forEach { provider ->
-                    val service = provider.service()
-                    val enabled = when (provider) {
-                        RecommendationProvider.YOUTUBE_MUSIC -> true
-                        RecommendationProvider.SPOTIFY -> spotifyConnected
-                        RecommendationProvider.WAVTAPE_AI -> assistantAvailable
-                    }
-                    val subtitle = when (provider) {
-                        RecommendationProvider.YOUTUBE_MUSIC -> R.string.recommendation_provider_youtube_summary
-                        RecommendationProvider.SPOTIFY -> if (enabled) R.string.recommendation_provider_spotify_summary else R.string.recommendation_provider_spotify_connect
-                        RecommendationProvider.WAVTAPE_AI -> if (enabled) R.string.assistant_provider_summary else R.string.assistant_provider_disabled
-                    }
-                    Surface(color = if (selected == provider) connectionSurface(service) else Color.Transparent,
-                        shape = RoundedCornerShape(14.dp),
-                        border = if (selected == provider) BorderStroke(1.dp, service.accent.copy(alpha = .4f)) else null) {
-                        Row(Modifier.fillMaxWidth().selectable(selected == provider, enabled = enabled, role = Role.RadioButton,
-                            onClick = { onSelect(provider) }).padding(10.dp),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            RadioButton(selected == provider, onClick = null, enabled = enabled,
-                                colors = RadioButtonDefaults.colors(selectedColor = service.button))
-                            Spacer(Modifier.width(8.dp))
-                            ConnectionServiceIcon(service, size = SettingsPickerIconSize)
-                            Spacer(Modifier.width(10.dp))
-                            Column {
-                                Text(stringResource(provider.labelRes()), color = colors.textPrimary)
-                                Text(stringResource(subtitle), style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
-                            }
-                        }
-                    }
-                }
-            }
-        }, confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.recommendation_provider_done), style = accentTextStyle()) } })
+        text = { ProviderOptionsList() },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.recommendation_provider_done), style = accentTextStyle()) } })
 }
 
 @Composable
@@ -354,6 +376,68 @@ internal fun LastFmConnectDialog(initial: LastFmConnection, onDismiss: () -> Uni
             unfocusedTextColor = colors.textPrimary, focusedBorderColor = service.accent,
             unfocusedBorderColor = service.accent.copy(alpha = .45f), focusedLabelColor = service.accent,
             unfocusedLabelColor = colors.textSecondary, cursorColor = service.accent)
+        val landscape = androidx.compose.ui.platform.LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+        val onSignInClick: () -> Unit = {
+            scope.launch {
+                busy = true; error = null
+                try {
+                    val connected = authenticate(username.trim(), password, initial)
+                    store.change { it.copy(lastFm = it.lastFm.copy(apiKey = connected.apiKey, secret = connected.secret,
+                        session = connected.session, username = connected.username, pendingToken = "")) }
+                    password = ""
+                    ScrobbleOutbox.get(context).schedule()
+                    onDismiss()
+                } catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: LastFmConfigurationException) { error = "Last.fm sign-in is not configured in this build. Please use a configured release." }
+                catch (failed: LastFmException) { error = when (failed.code) {
+                    4 -> "Incorrect username or password. Please try again."
+                    10, 13, 26 -> "Last.fm sign-in is unavailable in this build. Please update the app or contact support."
+                    29 -> "Too many attempts. Please wait and try again."
+                    else -> "Last.fm could not sign in. Please try again."
+                } }
+                catch (_: Exception) { error = "Could not reach Last.fm. Check your connection and retry." }
+                finally { busy = false }
+            }
+        }
+
+        if (landscape) {
+            com.example.ui.util.LandscapeSettingsDialog(
+                onDismissRequest = { if (!busy) { password = ""; onDismiss() } },
+                maxWidth = 580.dp,
+                shape = dialogShape,
+                containerColor = colors.scaffoldBackground,
+                border = service.popupOutline(),
+                title = {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        ConnectionServiceIcon(service, size = 34.dp)
+                        Text("Sign in to Last.fm", color = colors.textPrimary, style = MaterialTheme.typography.titleLarge)
+                    }
+                },
+                actions = {
+                    ConnectionActionButton("Cancel", { password = ""; onDismiss() }, enabled = !busy)
+                    ConnectionActionButton(if (busy) "Signing in…" else "Sign in", modifier = Modifier.testTag("lastfm_sign_in"),
+                        enabled = !busy && username.isNotBlank() && password.isNotBlank(), primary = true, onClick = onSignInClick)
+                }
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Sign in with your Last.fm account to sync your listening history. Your password is not saved.",
+                        color = colors.textSecondary, style = MaterialTheme.typography.bodySmall)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedTextField(username, { username = it; error = null }, label = { Text("Username") },
+                            singleLine = true, enabled = !busy, colors = fields,
+                            modifier = Modifier.weight(1f).testTag("lastfm_username"))
+                        OutlinedTextField(password, { password = it; error = null }, label = { Text("Password") },
+                            singleLine = true, enabled = !busy, colors = fields, visualTransformation = PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
+                            modifier = Modifier.weight(1f).testTag("lastfm_password"))
+                    }
+                    error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("lastfm_login_error")) }
+                    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = service.accent)
+                }
+            }
+            return@CompositionLocalProvider
+        }
+
         AlertDialog(
             onDismissRequest = { if (!busy) { password = ""; onDismiss() } },
             modifier = Modifier.border(service.popupOutline(), dialogShape),
@@ -377,26 +461,7 @@ internal fun LastFmConnectDialog(initial: LastFmConnection, onDismiss: () -> Uni
                 }
             }, confirmButton = {
                 ConnectionActionButton(if (busy) "Signing in…" else "Sign in", modifier = Modifier.testTag("lastfm_sign_in"),
-                    enabled = !busy && username.isNotBlank() && password.isNotBlank(), primary = true, onClick = { scope.launch {
-                        busy = true; error = null
-                        try {
-                            val connected = authenticate(username.trim(), password, initial)
-                            store.change { it.copy(lastFm = it.lastFm.copy(apiKey = connected.apiKey, secret = connected.secret,
-                                session = connected.session, username = connected.username, pendingToken = "")) }
-                            password = ""
-                            ScrobbleOutbox.get(context).schedule()
-                            onDismiss()
-                        } catch (cancelled: CancellationException) { throw cancelled }
-                        catch (_: LastFmConfigurationException) { error = "Last.fm sign-in is not configured in this build. Please use a configured release." }
-                        catch (failed: LastFmException) { error = when (failed.code) {
-                            4 -> "Incorrect username or password. Please try again."
-                            10, 13, 26 -> "Last.fm sign-in is unavailable in this build. Please update the app or contact support."
-                            29 -> "Too many attempts. Please wait and try again."
-                            else -> "Last.fm could not sign in. Please try again."
-                        } }
-                        catch (_: Exception) { error = "Could not reach Last.fm. Check your connection and retry." }
-                        finally { busy = false }
-                    } })
+                    enabled = !busy && username.isNotBlank() && password.isNotBlank(), primary = true, onClick = onSignInClick)
             }, dismissButton = {
                 ConnectionActionButton("Cancel", { password = ""; onDismiss() }, enabled = !busy)
             })

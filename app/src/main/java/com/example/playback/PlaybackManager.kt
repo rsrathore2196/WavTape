@@ -1039,7 +1039,8 @@ class PlaybackManager(
                             reconcileSourcePolicy(policy, force = true)
                         else scheduleLosslessDiscovery(policy)
                     }
-                    if (current != null && losslessFallback == null) {
+                    if (current != null && losslessFallback == null &&
+                        !com.example.data.model.isLocalTrackIdOrSource(current.id, current.source)) {
                         scope.launch(AppDispatchers.Io) {
                             try {
                                 val now = System.currentTimeMillis()
@@ -1087,7 +1088,8 @@ class PlaybackManager(
                     if (!completedQueueSelection(_uiState.value.currentTrack, player.currentMediaItem,
                             player.playbackState, pendingSelectionId != null)) return
                     val completedTrack = _uiState.value.currentTrack
-                    if (completedTrack != null) {
+                    if (completedTrack != null &&
+                        !com.example.data.model.isLocalTrackIdOrSource(completedTrack.id, completedTrack.source)) {
                         val elapsed = (System.currentTimeMillis() - currentTrackStartTimeMs).coerceAtLeast(0L)
                         scope.launch(AppDispatchers.Io) {
                             val event = ListeningEventEntity.fromTrack(
@@ -1218,7 +1220,8 @@ class PlaybackManager(
                             if (playbackHistory.size > 50) playbackHistory.removeAt(0)
 
                             // Early Skip check: skipped before 15 seconds without meaningful play
-                            if (elapsed < 15_000L && !wasMeaningful) {
+                            if (elapsed < 15_000L && !wasMeaningful &&
+                                !com.example.data.model.isLocalTrackIdOrSource(oldTrack.id, oldTrack.source)) {
                                 val skipEvent = ListeningEventEntity.fromTrack(
                                     track = oldTrack,
                                     sessionId = currentSessionId,
@@ -1234,32 +1237,34 @@ class PlaybackManager(
                         }
 
 
-                        // Record STARTED event
-                        val startEvent = ListeningEventEntity.fromTrack(
-                            track = matchedTrack,
-                            sessionId = currentSessionId,
-                            playedDurationMs = 0L,
-                            trackDurationMs = matchedTrack.durationMs,
-                            eventType = "STARTED",
-                            completed = false,
-                            skipped = false,
-                            liked = matchedTrack.isLiked
-                        )
-                        withContext(AppDispatchers.Database) { listeningEventDao.insertListeningEvent(startEvent) }
+                        if (!com.example.data.model.isLocalTrackIdOrSource(matchedTrack.id, matchedTrack.source)) {
+                            // Record STARTED event
+                            val startEvent = ListeningEventEntity.fromTrack(
+                                track = matchedTrack,
+                                sessionId = currentSessionId,
+                                playedDurationMs = 0L,
+                                trackDurationMs = matchedTrack.durationMs,
+                                eventType = "STARTED",
+                                completed = false,
+                                skipped = false,
+                                liked = matchedTrack.isLiked
+                            )
+                            withContext(AppDispatchers.Database) { listeningEventDao.insertListeningEvent(startEvent) }
 
-                        // If playback is actively running or set to play immediately, persist lastPlayedAt
-                        if (shouldRecordPlayback) {
-                            try {
-                                val now = System.currentTimeMillis()
-                                val entity = TrackEntity.fromMusicTrack(matchedTrack, lastPlayedAt = now)
-                                withContext(AppDispatchers.Database) { database.musicDao().recordTrackPlayed(entity, now) }
-                            } catch (e: Exception) {
-                                Log.w(TAG, "Failed updating track history on transition: ${e.message}")
+                            // If playback is actively running or set to play immediately, persist lastPlayedAt
+                            if (shouldRecordPlayback) {
+                                try {
+                                    val now = System.currentTimeMillis()
+                                    val entity = TrackEntity.fromMusicTrack(matchedTrack, lastPlayedAt = now)
+                                    withContext(AppDispatchers.Database) { database.musicDao().recordTrackPlayed(entity, now) }
+                                } catch (e: Exception) {
+                                    Log.w(TAG, "Failed updating track history on transition: ${e.message}")
+                                }
                             }
-                        }
 
-                        // Record track into session memory & co-listening matrix
-                        recommendationEngine.recordTrackPlayed(matchedTrack)
+                            // Record track into session memory & co-listening matrix
+                            recommendationEngine.recordTrackPlayed(matchedTrack)
+                        }
 
                         _uiState.update {
                             it.copy(sessionMemoryCount = recommendationEngine.size)
@@ -1645,6 +1650,7 @@ class PlaybackManager(
             (listenedMs < 30_000L && (durationMs <= 0L || listenedMs < (durationMs + 1L) / 2L))) return
         hasRecordedMeaningfulPlay = true
         val track = _uiState.value.currentTrack ?: return
+        if (com.example.data.model.isLocalTrackIdOrSource(track.id, track.source)) return
         val sessionId = currentSessionId
         scope.launch(AppDispatchers.Io) {
             try {
@@ -2080,7 +2086,9 @@ class PlaybackManager(
                 if (playbackHistory.size > 50) playbackHistory.removeAt(0)
             }
 
-            recommendationEngine.recordTrackPlayed(track)
+            if (!isLocal && !track.source.equals("LOCAL", ignoreCase = true)) {
+                recommendationEngine.recordTrackPlayed(track)
+            }
             PlaybackDiagnostics.markStartup(startupTrace, PlaybackDiagnostics.StartupStage.PREPARE_REQUESTED)
 
             if (autoplayEnabled && !isExplicitPlaylist && !preserveQueue) {

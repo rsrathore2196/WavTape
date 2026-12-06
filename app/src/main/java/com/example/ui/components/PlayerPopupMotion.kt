@@ -66,6 +66,9 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import com.example.performance.BackgroundWorkCoordinator
+import com.example.ui.util.ClearLandscapePopupElevation
+import com.example.ui.util.ConfigureLandscapeDialogWindow
+import com.example.ui.util.landscapeDialogSafePadding
 import com.example.ui.util.landscapeSafeHorizontalPadding
 
 internal val LocalPlayerPopupMotion = compositionLocalOf<(() -> Unit)?> { null }
@@ -170,15 +173,14 @@ internal fun AnchoredPlayerPopupDialog(
         val scrimModifier = if (landscape && landscapeScrimAlpha > 0f) {
             Modifier.background(Color.Black.copy(alpha = landscapeScrimAlpha * (opacity?.value ?: 1f)))
         } else Modifier
-        val safePaddingModifier = if (landscape && symmetricLandscapeSafeInsets) {
-            val safe = WindowInsets.safeDrawing.asPaddingValues()
-            val layoutDir = LocalLayoutDirection.current
-            val symH = maxOf(safe.calculateLeftPadding(layoutDir), safe.calculateRightPadding(layoutDir))
-            val topSafe = maxOf(safe.calculateTopPadding(), 10.dp)
-            val bottomSafe = maxOf(safe.calculateBottomPadding(), 10.dp)
-            Modifier.padding(start = symH, end = symH, top = topSafe, bottom = bottomSafe)
+        val safePaddingModifier = if (landscape) {
+            Modifier.landscapeDialogSafePadding(
+                minHorizontal = 12.dp,
+                minVertical = 12.dp,
+                symmetricHorizontal = symmetricLandscapeSafeInsets
+            )
         } else {
-            Modifier.landscapeSafeHorizontalPadding(landscape)
+            Modifier.landscapeSafeHorizontalPadding(false)
         }
         Box(
             Modifier.fillMaxSize()
@@ -199,6 +201,15 @@ internal fun AnchoredPlayerPopupDialog(
 
 @Composable
 internal fun KeepPlayerPopupWindowClear(disableWindowAnimations: Boolean = false) {
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    if (landscape) {
+        ConfigureLandscapeDialogWindow(
+            clearDimAndElevation = true,
+            edgeToEdge = true,
+            disableWindowAnimations = disableWindowAnimations
+        )
+        return
+    }
     val window = (LocalView.current.parent as? DialogWindowProvider)?.window
     DisposableEffect(window, disableWindowAnimations) {
         if (window != null) {
@@ -255,6 +266,7 @@ internal fun PlayerOptionsDropdown(
         onDismissRequest = onDismissRequest,
         properties = PopupProperties(focusable = true)
     ) {
+        ClearLandscapePopupElevation()
         Surface(
             modifier = Modifier
                 .then(if (landscape) Modifier.heightIn(max = maxPopupHeight) else Modifier)

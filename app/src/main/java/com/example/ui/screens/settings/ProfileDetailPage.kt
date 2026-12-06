@@ -37,6 +37,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.vector.ImageVector
+import android.content.res.Configuration
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -80,6 +82,172 @@ fun ProfileDetailPage(
 
     val displayName = userProfile?.name?.trim()?.ifBlank { "WavTape Listener" } ?: "WavTape Listener"
     val displayLanguages = userProfile?.languages?.takeIf { it.isNotEmpty() } ?: listOf("English", "Hindi", "Punjabi")
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+
+    val badgeOpacity = when {
+        appColors.isAmoled -> .14f
+        appColors.isDark -> .18f
+        else -> .10f
+    }
+    val rimOpacity = when {
+        appColors.isAmoled -> .50f
+        appColors.isDark -> .38f
+        else -> .25f
+    }
+    val badgeAccent = remember(appColors, badgeOpacity) {
+        appColors.profileBadgeGradient(appColors.scaffoldBackground, badgeOpacity)
+    }
+
+    if (landscape) {
+        Row(
+            modifier = modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 14.dp)
+                .testTag("profile_detail_screen"),
+            horizontalArrangement = Arrangement.spacedBy(20.dp),
+            verticalAlignment = Alignment.Top
+        ) {
+            Column(
+                modifier = Modifier.weight(0.40f),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                ProfileAvatar(userProfile, Modifier.size(72.dp).testTag("profile_avatar"), showBackgroundHighlight = false)
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = displayName,
+                    style = MaterialTheme.typography.titleLarge.copy(
+                        fontWeight = FontWeight.Bold,
+                        color = appColors.textPrimary
+                    )
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(appColors.accentBrush(alpha = badgeOpacity))
+                        .border(1.dp, appColors.accentBrush(alpha = rimOpacity), RoundedCornerShape(12.dp))
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Verified,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(13.dp).brandGradientMask(badgeAccent)
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = "High-Res Hi-Fi Listener",
+                            style = LocalTextStyle.current.copy(brush = badgeAccent.brush()),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(16.dp))
+                AccentGradientActionButton("Edit Details", Icons.Default.Edit, appColors, onEditDetailsClick,
+                    Modifier.testTag("button_edit_profile_details"))
+            }
+            Column(
+                modifier = Modifier.weight(0.60f),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "ACCOUNT ATTRIBUTES",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.sp,
+                    color = appColors.textMuted
+                )
+                ProfileAttributeCard(
+                    icon = Icons.Default.Person,
+                    label = "Display Name",
+                    value = displayName,
+                    appColors = appColors
+                )
+                ProfileAttributeCard(
+                    icon = Icons.Default.Public,
+                    label = "Country & Region",
+                    value = "${currentCountry.flag} ${currentCountry.name} (${currentCountry.code})",
+                    appColors = appColors
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .liquidGlassCard(appColors, shape = RoundedCornerShape(22.dp), elevation = 6.dp, translucency = 0.82f, tintAccent = true)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            SettingsOptionIcon(Icons.Default.Translate, useAccentGradient = true)
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column {
+                                Text(
+                                    text = "Preferred Recommendation Languages",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = appColors.textMuted
+                                )
+                                Text(
+                                    text = "${displayLanguages.size} Languages Selected",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = appColors.textPrimary
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(10.dp))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            displayLanguages.forEach { lang ->
+                                Box(
+                                    modifier = Modifier.liquidGlassPill(
+                                        colors = appColors,
+                                        shape = RoundedCornerShape(12.dp),
+                                        isActive = false,
+                                        elevation = 2.dp
+                                    )
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(6.dp)
+                                                .clip(CircleShape)
+                                                .background(appColors.accentBrush(iconOnly = true))
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = lang,
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = appColors.textPrimary
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+            }
+        }
+        return
+    }
 
     Column(
         modifier = modifier
@@ -104,20 +272,6 @@ fun ProfileDetailPage(
         )
 
         Spacer(modifier = Modifier.height(6.dp))
-
-        val badgeOpacity = when {
-            appColors.isAmoled -> .14f
-            appColors.isDark -> .18f
-            else -> .10f
-        }
-        val rimOpacity = when {
-            appColors.isAmoled -> .50f
-            appColors.isDark -> .38f
-            else -> .25f
-        }
-        val badgeAccent = remember(appColors, badgeOpacity) {
-            appColors.profileBadgeGradient(appColors.scaffoldBackground, badgeOpacity)
-        }
 
         Box(
             modifier = Modifier

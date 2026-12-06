@@ -50,6 +50,7 @@ interface MusicDao {
 
     @Transaction
     suspend fun recordTrackPlayed(track: TrackEntity, timestamp: Long) {
+        if (com.example.data.model.isLocalTrackIdOrSource(track.id, track.source)) return
         mergeTrackMetadata(track)
         updateLastPlayed(track.id, timestamp)
     }
@@ -72,23 +73,23 @@ interface MusicDao {
     @Query("SELECT * FROM tracks WHERE isLiked = 1 ORDER BY addedAt DESC")
     fun getFavoriteTracks(): Flow<List<TrackEntity>>
 
-    @Query("SELECT * FROM tracks WHERE isLiked = 1 ORDER BY addedAt DESC, id LIMIT 20")
+    @Query("SELECT * FROM tracks WHERE isLiked = 1 AND id NOT LIKE 'local-audio-%' AND id NOT LIKE 'local-dsd-%' AND UPPER(source) != 'LOCAL' ORDER BY addedAt DESC, id LIMIT 20")
     fun observeRecommendationFavorites(): Flow<List<TrackEntity>>
 
     // Browser status needs identities, not every artwork/stream/metadata column.
     @Query("SELECT id FROM tracks WHERE isLiked = 1 ORDER BY addedAt DESC")
     fun observeFavoriteTrackIds(): Flow<List<String>>
 
-    @Query("SELECT * FROM tracks WHERE lastPlayedAt > 0 ORDER BY lastPlayedAt DESC LIMIT 20")
+    @Query("SELECT * FROM tracks WHERE lastPlayedAt > 0 AND id NOT LIKE 'local-audio-%' AND id NOT LIKE 'local-dsd-%' AND UPPER(source) != 'LOCAL' ORDER BY lastPlayedAt DESC LIMIT 20")
     fun getRecentlyPlayedTracks(): Flow<List<TrackEntity>>
 
-    @Query("SELECT * FROM tracks WHERE isCached = 1 ORDER BY addedAt DESC")
+    @Query("SELECT * FROM tracks WHERE isCached = 1 AND id NOT LIKE 'local-audio-%' AND id NOT LIKE 'local-dsd-%' AND UPPER(source) != 'LOCAL' ORDER BY addedAt DESC")
     fun getCachedTracks(): Flow<List<TrackEntity>>
 
-    @Query("SELECT * FROM tracks WHERE isCached = 1 ORDER BY addedAt DESC LIMIT :limit")
+    @Query("SELECT * FROM tracks WHERE isCached = 1 AND id NOT LIKE 'local-audio-%' AND id NOT LIKE 'local-dsd-%' AND UPPER(source) != 'LOCAL' ORDER BY addedAt DESC LIMIT :limit")
     suspend fun getCachedTracksSync(limit: Int = 100): List<TrackEntity>
 
-    @Query("SELECT * FROM tracks WHERE language = :language OR genre LIKE '%' || :language || '%' ORDER BY addedAt DESC LIMIT :limit")
+    @Query("SELECT * FROM tracks WHERE (language = :language OR genre LIKE '%' || :language || '%') AND id NOT LIKE 'local-audio-%' AND id NOT LIKE 'local-dsd-%' AND UPPER(source) != 'LOCAL' ORDER BY addedAt DESC LIMIT :limit")
     suspend fun getTracksByLanguageSync(language: String, limit: Int = 30): List<TrackEntity>
 
     @Query("UPDATE tracks SET isrc=:isrc WHERE id=:trackId AND isrc=''")

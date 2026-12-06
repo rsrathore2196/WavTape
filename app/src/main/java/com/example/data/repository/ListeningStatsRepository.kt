@@ -77,11 +77,12 @@ class ListeningStatsRepository internal constructor(context: Context, suppliedDa
                         if (!journalLoaded) {
                             val restored = journal.read()
                             synchronized(inputLock) {
-                                restored.forEach { snapshot ->
-                                    val current = latest[snapshot.occurrence]
-                                    latest[snapshot.occurrence] = Pending(merge(snapshot, current?.snapshot ?: snapshot), current?.revision ?: 0L)
-                                    pendingSince[snapshot.occurrence] = 0L
-                                }
+                                restored.filterNot { com.example.data.model.isLocalTrackIdOrSource(it.track.id, it.track.source) }
+                                    .forEach { snapshot ->
+                                        val current = latest[snapshot.occurrence]
+                                        latest[snapshot.occurrence] = Pending(merge(snapshot, current?.snapshot ?: snapshot), current?.revision ?: 0L)
+                                        pendingSince[snapshot.occurrence] = 0L
+                                    }
                             }
                             journalLoaded = true
                         }
@@ -188,6 +189,7 @@ class ListeningStatsRepository internal constructor(context: Context, suppliedDa
             finished = old.finished || next.finished, playing = !old.finished && next.playing)
     }
     fun record(snapshot: ListeningSnapshot) {
+        if (com.example.data.model.isLocalTrackIdOrSource(snapshot.track.id, snapshot.track.source)) return
         _progress.value = snapshot
         synchronized(inputLock) {
             val revision = ++inputRevision
@@ -221,6 +223,9 @@ class ListeningStatsRepository internal constructor(context: Context, suppliedDa
     }
     private data class Persisted(val totals: Boolean, val identity: Boolean)
     private suspend fun persist(snapshot: ListeningSnapshot): Persisted {
+        if (com.example.data.model.isLocalTrackIdOrSource(snapshot.track.id, snapshot.track.source)) {
+            return Persisted(totals = false, identity = false)
+        }
         // Reuse rich catalog metadata already owned by the library. The service's
         // decoder metadata must not replace credits, language, artwork or favorites.
         val saved = database.musicDao().getTrackById(snapshot.track.id)
@@ -370,7 +375,8 @@ class ListeningStatsRepository internal constructor(context: Context, suppliedDa
             val dao = database.listeningStatsDao()
             val (start, end) = ListeningPeriod.LIFETIME.bounds(dateProvider())
             PulseDiscoveryHistory(dao.range("song", start.length, start, end), dao.lastSongDays().associate { it.identity to it.lastDay },
-                database.musicDao().getAllFavoriteTracksSync().map(TrackEntity::toMusicTrack),
+                database.musicDao().getAllFavoriteTracksSync().map(TrackEntity::toMusicTrack)
+                    .filterNot { com.example.data.model.isLocalTrackIdOrSource(it.id, it.source) },
                 database.listeningEventDao().getPulseOccurrences(0L, Long.MAX_VALUE))
         }
     }
@@ -508,7 +514,13 @@ data class ListeningSummary(val millis: Long, val plays: Long, val songs: List<L
     val songCount: Int = songs.size, val artistCount: Int = artists.size) {
     companion object {
         fun from(songs: List<ListeningTotal>, artists: List<ListeningTotal>, artistLimit: Int = 5): ListeningSummary {
-            val artistIds = artists.filter { it.artistId.startsWith("UC") }
+            val filteredSongs = songs.filterNot {
+                com.example.data.model.isLocalRecording(it.trackId) ||
+                    it.identity.startsWith("catalog:local-audio-") ||
+                    it.identity.startsWith("catalog:local-dsd-")
+            }
+            val filteredArtists = artists.filterNot { com.example.data.model.isLocalRecording(it.trackId) }
+            val artistIds = filteredArtists.filter { it.artistId.startsWith("UC") }
                 .associate { CatalogNames.normalize(it.artist) to it.artistId }
             fun merge(rows: List<ListeningTotal>, artist: Boolean) = rows.groupBy {
                 if (artist) ArtistPhotoRepository.cachedArtist(it.artist).let { a ->
@@ -518,9 +530,9 @@ data class ListeningSummary(val millis: Long, val plays: Long, val songs: List<L
                 } else it.identity
             }.values.map { group -> group.first().copy(listenedMs = group.sumOf { it.listenedMs }, plays = group.sumOf { it.plays },
                 artistId = group.firstOrNull { it.artistId.startsWith("UC") }?.artistId.orEmpty()) }
-            val mergedSongs = merge(songs, false)
-            val mergedArtists = merge(artists, true).filter { it.listenedMs > 0 }
-            return ListeningSummary(songs.sumOf { it.listenedMs }, songs.sumOf { it.plays },
+            val mergedSongs = merge(filteredSongs, false)
+            val mergedArtists = merge(filteredArtists, true).filter { it.listenedMs > 0 }
+            return ListeningSummary(filteredSongs.sumOf { it.listenedMs }, filteredSongs.sumOf { it.plays },
                 mergedSongs.filter { it.plays > 0 }.sortedWith(compareByDescending<ListeningTotal> { it.plays }
                     .thenByDescending { it.listenedMs }.thenBy { it.identity }).take(5),
                 mergedArtists.sortedWith(compareByDescending<ListeningTotal> { it.listenedMs }

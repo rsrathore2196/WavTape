@@ -114,7 +114,8 @@ fun SourcesScreen(
                     if (landscape) Text("Sources", fontSize = 24.sp, fontWeight = FontWeight.Bold,
                         color = colors.textPrimary)
                 },
-                modifier = if (compactHeader) Modifier.height(48.dp) else Modifier,
+                windowInsets = if (landscape) androidx.compose.foundation.layout.WindowInsets(0, 0, 0, 0) else TopAppBarDefaults.windowInsets,
+                modifier = if (compactHeader) Modifier.heightIn(min = 52.dp) else Modifier,
                 actions = {
                     IconButton(
                         onClick = { editingAddon = null; showAddAddonDialog = true },
@@ -529,6 +530,96 @@ private fun AddAddonDialog(
     val colors = LocalAppColors.current
     val dialogShape = RoundedCornerShape(22.dp)
 
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val onConfirmClick: () -> Unit = {
+        busy = true
+        errorMessage = null
+        scope.launch {
+            try {
+                val result = StreamingAddons.connect(url)
+                onSave(result.baseUrl, result.name)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                errorMessage = e.message ?: "Could not connect to this server"
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    if (landscape) {
+        com.example.ui.util.LandscapeSettingsDialog(
+            onDismissRequest = { if (!busy) onDismiss() },
+            maxWidth = 540.dp,
+            shape = dialogShape,
+            containerColor = colors.scaffoldBackground,
+            border = colors.popupOutline(),
+            title = {
+                Text(
+                    text = if (currentUrl.isNotBlank()) "Streaming Addon" else "Add Streaming Addon",
+                    style = MaterialTheme.typography.titleLarge.copy(
+                        fontWeight = FontWeight.Bold,
+                        color = colors.textPrimary
+                    )
+                )
+            },
+            actions = {
+                if (currentUrl.isNotBlank()) {
+                    TextButton(
+                        onClick = onRemove, enabled = !busy,
+                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                    ) {
+                        Text("Remove")
+                    }
+                }
+                TextButton(onClick = onDismiss, enabled = !busy) {
+                    Text("Cancel", style = if (busy) androidx.compose.material3.LocalTextStyle.current else accentTextStyle())
+                }
+                com.example.ui.theme.AccentButton(
+                    enabled = url.isNotBlank() && !busy,
+                    onClick = onConfirmClick,
+                    modifier = Modifier.testTag("confirm_addon_button")
+                ) {
+                    Text(if (busy) "Testing..." else "Connect & Save")
+                }
+            }
+        ) {
+            Text(
+                text = "Enter your server URL supporting the streaming manifest protocol.",
+                style = MaterialTheme.typography.bodySmall.copy(
+                    color = colors.textMuted,
+                    fontSize = 12.sp
+                )
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            OutlinedTextField(
+                value = url,
+                onValueChange = {
+                    url = it
+                    errorMessage = null
+                },
+                label = { Text("Server URL") },
+                placeholder = { Text("https://example.com/token") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
+                singleLine = true, enabled = !busy,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("input_addon_url")
+            )
+            errorMessage?.let { error ->
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = error,
+                    color = MaterialTheme.colorScheme.error,
+                    fontSize = 12.sp
+                )
+            }
+        }
+        return
+    }
+
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
         modifier = Modifier.border(colors.popupOutline(), dialogShape),
@@ -583,22 +674,7 @@ private fun AddAddonDialog(
         confirmButton = {
             com.example.ui.theme.AccentButton(
                 enabled = url.isNotBlank() && !busy,
-                onClick = {
-                    busy = true
-                    errorMessage = null
-                    scope.launch {
-                        try {
-                            val result = StreamingAddons.connect(url)
-                            onSave(result.baseUrl, result.name)
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            errorMessage = e.message ?: "Could not connect to this server"
-                        } finally {
-                            busy = false
-                        }
-                    }
-                },
+                onClick = onConfirmClick,
                 modifier = Modifier.testTag("confirm_addon_button")
             ) {
                 Text(if (busy) "Testing..." else "Connect & Save")

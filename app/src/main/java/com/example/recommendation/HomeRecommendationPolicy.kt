@@ -263,10 +263,12 @@ object HomeRecommendationPolicy {
     }
 
     fun played(event: com.example.data.local.ListeningEventEntity): Boolean =
-        event.eventType == "ACTUAL_PLAY" && event.playedDurationMs > 0
+        event.eventType == "ACTUAL_PLAY" && event.playedDurationMs > 0 &&
+            !com.example.data.model.isLocalTrackIdOrSource(event.trackId, event.source)
 
     fun meaningful(event: com.example.data.local.ListeningEventEntity): Boolean =
         event.eventType == "ACTUAL_PLAY" &&
-        (event.playedDurationMs >= 30_000 || (event.trackDurationMs > 0 && event.playedDurationMs >= (event.trackDurationMs + 1) / 2))
+            !com.example.data.model.isLocalTrackIdOrSource(event.trackId, event.source) &&
+            (event.playedDurationMs >= 30_000 || (event.trackDurationMs > 0 && event.playedDurationMs >= (event.trackDurationMs + 1) / 2))
 }
 

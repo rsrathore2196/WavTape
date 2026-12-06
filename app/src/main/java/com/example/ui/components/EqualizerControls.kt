@@ -433,6 +433,58 @@ internal fun EqPresetNameDialog(
     var name by remember { mutableStateOf(renaming ?: nextEqPresetName(userPresets)) }
     val problem = eqPresetNameProblem(name, userPresets, renaming)
 
+    val landscape = androidx.compose.ui.platform.LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+    if (landscape) {
+        com.example.ui.util.LandscapeSettingsDialog(
+            onDismissRequest = onDismiss,
+            maxWidth = 500.dp,
+            containerColor = appColors.scaffoldBackground,
+            title = {
+                Text(
+                    text = if (renaming == null) "Save Preset" else "Rename Preset",
+                    color = appColors.textPrimary,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 17.sp
+                )
+            },
+            actions = {
+                TextButton(onClick = onDismiss) {
+                    Text("Cancel", color = appColors.textSecondary)
+                }
+                TextButton(
+                    enabled = problem == null,
+                    onClick = { onConfirm(cleanEqPresetName(name)) }
+                ) {
+                    Text(
+                        text = if (renaming == null) "Save" else "Rename",
+                        color = if (problem == null) Color.Unspecified else appColors.textMuted,
+                        style = if (problem == null) accentTextStyle() else LocalTextStyle.current,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        ) {
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it.take(MAX_EQ_PRESET_NAME_LENGTH + 5) },
+                singleLine = true,
+                label = { Text("Preset name") },
+                isError = problem != null,
+                supportingText = { problem?.let { Text(it) } },
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = accentIconTint(appColors.scaffoldBackground),
+                    unfocusedBorderColor = appColors.cardBorder,
+                    focusedLabelColor = accentIconTint(appColors.scaffoldBackground),
+                    unfocusedLabelColor = appColors.textSecondary,
+                    focusedTextColor = appColors.textPrimary,
+                    unfocusedTextColor = appColors.textPrimary
+                ),
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+        return
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = appColors.scaffoldBackground,
@@ -490,6 +542,37 @@ internal fun EqDeletePresetDialog(
     onConfirm: () -> Unit
 ) {
     val appColors = LocalAppColors.current
+    val landscape = androidx.compose.ui.platform.LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+    if (landscape) {
+        com.example.ui.util.LandscapeSettingsDialog(
+            onDismissRequest = onDismiss,
+            maxWidth = 500.dp,
+            containerColor = appColors.scaffoldBackground,
+            title = {
+                Text(
+                    text = "Delete \"$presetName\"?",
+                    color = appColors.textPrimary,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 17.sp
+                )
+            },
+            actions = {
+                TextButton(onClick = onDismiss) {
+                    Text("Cancel", color = appColors.textSecondary)
+                }
+                TextButton(onClick = onConfirm) {
+                    Text("Delete", color = Color(0xFFEF4444), fontWeight = FontWeight.Bold)
+                }
+            }
+        ) {
+            Text(
+                text = "Your current EQ curve keeps playing as Custom until you choose another preset.",
+                color = appColors.textSecondary,
+                fontSize = 13.sp
+            )
+        }
+        return
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = appColors.scaffoldBackground,

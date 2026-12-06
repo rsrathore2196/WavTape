@@ -5,12 +5,16 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import android.content.res.Configuration
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -21,6 +25,10 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
+import com.example.ui.util.ConfigureLandscapeDialogWindow
+import com.example.ui.util.landscapeDialogSafePadding
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
@@ -102,10 +110,30 @@ fun FontStylePickerDialog(
         )
     }
 
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = if (landscape) {
+            DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+        } else {
+            DialogProperties(usePlatformDefaultWidth = false)
+        }
     ) {
+        if (landscape) {
+            ConfigureLandscapeDialogWindow(clearDimAndElevation = false, edgeToEdge = true)
+        }
+        BoxWithConstraints(
+            modifier = if (landscape) {
+                Modifier.fillMaxSize()
+                    .pointerInput(onDismiss) { detectTapGestures { onDismiss() } }
+                    .landscapeDialogSafePadding(minHorizontal = 20.dp, minVertical = 12.dp)
+            } else {
+                Modifier.fillMaxWidth()
+            },
+            contentAlignment = Alignment.Center
+        ) {
+        val wideLandscape = landscape && maxWidth >= 520.dp
         Surface(
             shape = RoundedCornerShape(24.dp),
             color = dialogSurface,
@@ -115,15 +143,23 @@ fun FontStylePickerDialog(
             ),
             shadowElevation = 18.dp,
             modifier = Modifier
-                .widthIn(max = 440.dp)
+                .widthIn(max = if (wideLandscape) 640.dp else 440.dp)
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 24.dp)
+                .then(
+                    if (landscape) {
+                        Modifier
+                            .heightIn(max = maxHeight)
+                            .pointerInput(Unit) { detectTapGestures { /* keep taps inside */ } }
+                    } else {
+                        Modifier.padding(horizontal = 20.dp, vertical = 24.dp)
+                    }
+                )
                 .testTag("font_style_picker_dialog")
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 16.dp, bottom = 14.dp)
+                    .padding(top = if (landscape) 12.dp else 16.dp, bottom = if (landscape) 10.dp else 14.dp)
             ) {
                 // Compact Header
                 Row(
@@ -197,116 +233,142 @@ fun FontStylePickerDialog(
                     modifier = Modifier.padding(horizontal = 16.dp)
                 )
 
+                @Composable
+                fun FontOptionRow(option: AppFontStyle, rowModifier: Modifier = Modifier) {
+                    val isSelected = option == selectedFont
+                    // Normalize preview size relative to the currently active theme opticalScale
+                    // so each font item previews its true balanced size in the list.
+                    val relativeOptical = (option.opticalScale / selectedFont.opticalScale).coerceIn(0.84f, 1.16f)
+                    val selection by animateFloatAsState(
+                        targetValue = if (isSelected) 1f else 0f,
+                        animationSpec = tween(160),
+                        label = "font_row_selection"
+                    )
+                    val rowTint = selection * if (appColors.isDark) 0.18f else 0.12f
+                    val neutralBorder = appColors.cardBorder.copy(alpha = 0.45f)
+                    val rowBorder = DiagonalPresetBrush(listOf(
+                        lerp(neutralBorder, accentStops.start.copy(alpha = 0.75f), selection),
+                        lerp(neutralBorder, accentStops.end.copy(alpha = 0.75f), selection)
+                    ))
+
+                    Row(
+                        modifier = rowModifier
+                            .heightIn(min = 50.dp)
+                            .clip(RoundedCornerShape(13.dp))
+                            .background(appColors.accentBrush(alpha = rowTint))
+                            .border(
+                                width = if (isSelected) 1.25.dp else 0.75.dp,
+                                brush = rowBorder,
+                                shape = RoundedCornerShape(13.dp)
+                            )
+                            .selectable(selected = isSelected, role = Role.RadioButton) {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelectFont(option)
+                            }
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                            .testTag("font_option_${option.id}"),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        SettingsIconFrame(size = SettingsPickerIconSize, fill = previewSurface,
+                            fillBrush = if (isSelected) iconFill else null) {
+                            Text(
+                                text = "Aa",
+                                fontFamily = option.fontFamily,
+                                fontSize = (12f * relativeOptical).sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isSelected) iconForeground else appColors.textPrimary,
+                                maxLines = 1
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.width(12.dp))
+
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = option.displayName,
+                                fontFamily = option.fontFamily,
+                                fontSize = (14f * relativeOptical).sp,
+                                lineHeight = (18.5f * relativeOptical * option.lineHeightScale).sp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                color = if (isSelected) Color.Unspecified else appColors.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = TextStyle(lineHeightStyle = centeredLineStyle).let {
+                                    if (isSelected) it.copy(brush = accent.brush()) else it
+                                }
+                            )
+                            Text(
+                                text = option.subtitle,
+                                fontSize = 11.sp,
+                                color = appColors.textMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.width(8.dp))
+
+                        if (isSelected) {
+                            Box(
+                                modifier = Modifier
+                                    .size(24.dp)
+                                    .clip(CircleShape)
+                                    .background(iconFill),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = "${option.displayName} selected",
+                                    tint = iconForeground,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            }
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .size(20.dp)
+                                    .clip(CircleShape)
+                                    .border(1.25.dp, appColors.cardBorder, CircleShape)
+                            )
+                        }
+                    }
+                }
+
                 // Scrollable List of Font Options (System Font + 22 curated fonts)
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f, fill = false)
-                        .heightIn(max = 316.dp)
-                        .selectableGroup()
-                        .testTag("font_style_options_list"),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    items(items = fonts, key = { it.id }) { option ->
-                        val isSelected = option == selectedFont
-                        // Normalize preview size relative to the currently active theme opticalScale
-                        // so each font item previews its true balanced size in the list.
-                        val relativeOptical = (option.opticalScale / selectedFont.opticalScale).coerceIn(0.84f, 1.16f)
-                        val selection by animateFloatAsState(
-                            targetValue = if (isSelected) 1f else 0f,
-                            animationSpec = tween(160),
-                            label = "font_row_selection"
-                        )
-                        val rowTint = selection * if (appColors.isDark) 0.18f else 0.12f
-                        val neutralBorder = appColors.cardBorder.copy(alpha = 0.45f)
-                        val rowBorder = DiagonalPresetBrush(listOf(
-                            lerp(neutralBorder, accentStops.start.copy(alpha = 0.75f), selection),
-                            lerp(neutralBorder, accentStops.end.copy(alpha = 0.75f), selection)
-                        ))
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 50.dp)
-                                .clip(RoundedCornerShape(13.dp))
-                                .background(appColors.accentBrush(alpha = rowTint))
-                                .border(
-                                    width = if (isSelected) 1.25.dp else 0.75.dp,
-                                    brush = rowBorder,
-                                    shape = RoundedCornerShape(13.dp)
-                                )
-                                .selectable(selected = isSelected, role = Role.RadioButton) {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onSelectFont(option)
+                if (wideLandscape) {
+                    val fontRows = remember(fonts) { fonts.chunked(2) }
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false)
+                            .selectableGroup()
+                            .testTag("font_style_options_list"),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        items(items = fontRows, key = { it.first().id }) { pair ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                pair.forEach { option ->
+                                    FontOptionRow(option, Modifier.weight(1f))
                                 }
-                                .padding(horizontal = 12.dp, vertical = 8.dp)
-                                .testTag("font_option_${option.id}"),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            SettingsIconFrame(size = SettingsPickerIconSize, fill = previewSurface,
-                                fillBrush = if (isSelected) iconFill else null) {
-                                Text(
-                                    text = "Aa",
-                                    fontFamily = option.fontFamily,
-                                    fontSize = (12f * relativeOptical).sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (isSelected) iconForeground else appColors.textPrimary,
-                                    maxLines = 1
-                                )
+                                if (pair.size == 1) Spacer(Modifier.weight(1f))
                             }
-
-                            Spacer(modifier = Modifier.width(12.dp))
-
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = option.displayName,
-                                    fontFamily = option.fontFamily,
-                                    fontSize = (14f * relativeOptical).sp,
-                                    lineHeight = (18.5f * relativeOptical * option.lineHeightScale).sp,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
-                                    color = if (isSelected) Color.Unspecified else appColors.textPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    style = TextStyle(lineHeightStyle = centeredLineStyle).let {
-                                        if (isSelected) it.copy(brush = accent.brush()) else it
-                                    }
-                                )
-                                Text(
-                                    text = option.subtitle,
-                                    fontSize = 11.sp,
-                                    color = appColors.textMuted,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-
-                            Spacer(modifier = Modifier.width(8.dp))
-
-                            if (isSelected) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(24.dp)
-                                        .clip(CircleShape)
-                                        .background(iconFill),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Check,
-                                        contentDescription = "${option.displayName} selected",
-                                        tint = iconForeground,
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                }
-                            } else {
-                                Box(
-                                    modifier = Modifier
-                                        .size(20.dp)
-                                        .clip(CircleShape)
-                                        .border(1.25.dp, appColors.cardBorder, CircleShape)
-                                )
-                            }
+                        }
+                    }
+                } else {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false)
+                            .then(if (landscape) Modifier else Modifier.heightIn(max = 316.dp))
+                            .selectableGroup()
+                            .testTag("font_style_options_list"),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        items(items = fonts, key = { it.id }) { option ->
+                            FontOptionRow(option, Modifier.fillMaxWidth())
                         }
                     }
                 }
@@ -381,6 +443,7 @@ fun FontStylePickerDialog(
                     }
                 }
             }
+        }
         }
     }
 }

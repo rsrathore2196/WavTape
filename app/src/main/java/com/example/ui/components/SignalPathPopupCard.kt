@@ -110,16 +110,12 @@ private fun AudioPipelineDialog(trackId: String, origin: Rect?, onDismiss: () ->
         onDismiss = onDismiss,
         decorFitsSystemWindows = !landscape,
         animated = true,
-        landscapeScrimAlpha = if (landscape) 0.34f else 0f,
+        landscapeScrimAlpha = 0f,
         symmetricLandscapeSafeInsets = landscape
     ) { motion, dismiss ->
         SignalPathPopupCard(
             state,
-            if (landscape) {
-                Modifier.padding(horizontal = 12.dp, vertical = 6.dp).then(motion)
-            } else {
-                Modifier.padding(16.dp).then(motion)
-            },
+            if (landscape) motion else Modifier.padding(16.dp).then(motion),
             onClose = dismiss
         )
     }
@@ -522,17 +518,22 @@ private fun LandscapeSignalPathPopupCard(
 
     PlayerPopupTheme(colors) {
         BoxWithConstraints(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 6.dp),
             contentAlignment = Alignment.Center
         ) {
-            val isLarge = maxWidth >= 820.dp
-            val isShort = maxHeight < 370.dp
-            val cardWidth = (maxWidth * if (isLarge) 0.78f else 0.90f)
-                .coerceIn(460.dp, 680.dp)
-                .coerceAtMost(maxWidth)
-            val cardHeight = maxHeight.coerceIn(220.dp, 470.dp)
-            val shape = RoundedCornerShape(24.dp)
-            val railNodeSize = if (isShort) 24.dp else 28.dp
+            val availW = maxWidth.coerceAtLeast(240.dp)
+            val availH = maxHeight.coerceAtLeast(160.dp)
+            val isLarge = availW >= 820.dp
+            val isShort = availH < 340.dp
+            val isNarrow = availW < 460.dp
+            val cardWidth = (availW * when {
+                isLarge -> 0.74f
+                availW >= 680.dp -> 0.84f
+                else -> 0.96f
+            }).coerceAtMost(680.dp).coerceAtMost(availW)
+            val cardHeight = availH.coerceAtMost(450.dp)
+            val shape = RoundedCornerShape(if (isShort) 20.dp else 24.dp)
+            val railNodeSize = if (isShort) 22.dp else 26.dp
 
             Surface(
                 shape = shape,
@@ -547,15 +548,18 @@ private fun LandscapeSignalPathPopupCard(
                     .playerPopupGlass(shape)
             ) {
                 Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(Color.Black.copy(alpha = 0.24f))
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     // Compact header bar
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 16.dp, end = 10.dp, top = 10.dp, bottom = 8.dp),
+                            .padding(
+                                start = 16.dp,
+                                end = 10.dp,
+                                top = if (isShort) 8.dp else 10.dp,
+                                bottom = if (isShort) 6.dp else 8.dp
+                            ),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
@@ -715,7 +719,7 @@ private fun LandscapeSignalPathPopupCard(
                         }
                     }
 
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(if (isShort) 6.dp else 10.dp))
 
                     // Compact 2-column scrollable stage cards
                     @Composable
@@ -831,56 +835,94 @@ private fun LandscapeSignalPathPopupCard(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(start = 14.dp, end = 14.dp, bottom = 14.dp)
+                                .padding(start = 14.dp, end = 14.dp, bottom = if (isShort) 10.dp else 14.dp)
                                 .onGloballyPositioned { scrollRootCoordinates[0] = it },
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                            verticalArrangement = Arrangement.spacedBy(if (isShort) 8.dp else 10.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
+                            if (isNarrow) {
                                 StageCard(
                                     index = 0,
                                     title = "TRACK INFO",
                                     icon = Icons.AutoMirrored.Rounded.InsertDriveFile,
                                     rows = trackInfoRows,
-                                    cardModifier = Modifier.weight(1f).fillMaxHeight()
+                                    cardModifier = Modifier.fillMaxWidth()
                                 )
                                 StageCard(
                                     index = 1,
                                     title = "DECODER",
                                     icon = Icons.Rounded.Memory,
                                     rows = decoderRows,
-                                    cardModifier = Modifier.weight(1f).fillMaxHeight()
+                                    cardModifier = Modifier.fillMaxWidth()
                                 )
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
                                 StageCard(
                                     index = 2,
                                     title = "RESAMPLER",
                                     icon = Icons.Rounded.Tune,
                                     rows = resamplerRows,
-                                    cardModifier = Modifier.weight(1f).fillMaxHeight()
+                                    cardModifier = Modifier.fillMaxWidth()
+                                )
+                                StageCard(
+                                    index = 3,
+                                    title = "DSP",
+                                    icon = Icons.Rounded.GraphicEq,
+                                    rows = dspRows,
+                                    cardModifier = Modifier.fillMaxWidth()
                                 )
                                 StageCard(
                                     index = 4,
                                     title = "OUTPUT DEVICE",
                                     icon = Icons.AutoMirrored.Rounded.VolumeUp,
                                     rows = outputRows,
-                                    cardModifier = Modifier.weight(1f).fillMaxHeight()
+                                    cardModifier = Modifier.fillMaxWidth()
+                                )
+                            } else {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    StageCard(
+                                        index = 0,
+                                        title = "TRACK INFO",
+                                        icon = Icons.AutoMirrored.Rounded.InsertDriveFile,
+                                        rows = trackInfoRows,
+                                        cardModifier = Modifier.weight(1f).fillMaxHeight()
+                                    )
+                                    StageCard(
+                                        index = 1,
+                                        title = "DECODER",
+                                        icon = Icons.Rounded.Memory,
+                                        rows = decoderRows,
+                                        cardModifier = Modifier.weight(1f).fillMaxHeight()
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    StageCard(
+                                        index = 2,
+                                        title = "RESAMPLER",
+                                        icon = Icons.Rounded.Tune,
+                                        rows = resamplerRows,
+                                        cardModifier = Modifier.weight(1f).fillMaxHeight()
+                                    )
+                                    StageCard(
+                                        index = 4,
+                                        title = "OUTPUT DEVICE",
+                                        icon = Icons.AutoMirrored.Rounded.VolumeUp,
+                                        rows = outputRows,
+                                        cardModifier = Modifier.weight(1f).fillMaxHeight()
+                                    )
+                                }
+                                StageCard(
+                                    index = 3,
+                                    title = "DSP",
+                                    icon = Icons.Rounded.GraphicEq,
+                                    rows = dspRows,
+                                    cardModifier = Modifier.fillMaxWidth(),
+                                    twoColumnsInside = true
                                 )
                             }
-                            StageCard(
-                                index = 3,
-                                title = "DSP",
-                                icon = Icons.Rounded.GraphicEq,
-                                rows = dspRows,
-                                cardModifier = Modifier.fillMaxWidth(),
-                                twoColumnsInside = true
-                            )
                         }
                     }
                 }

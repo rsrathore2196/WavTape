@@ -67,6 +67,11 @@ import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.XtremeCyan
 import com.example.ui.theme.XtremeGreen
 import com.example.ui.theme.XtremeLightBlue
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.input.pointer.pointerInput
+import com.example.ui.util.landscapeDialogSafePadding
 import com.example.ui.util.landscapeSafeHorizontalPadding
 
 @Composable
@@ -93,8 +98,19 @@ fun CreatePlaylistDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = if (landscape) DialogProperties(usePlatformDefaultWidth = false) else DialogProperties()
+        properties = if (landscape) {
+            DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+        } else {
+            DialogProperties()
+        }
     ) {
+        if (landscape) {
+            if (fromPlayer) {
+                KeepPlayerPopupWindowClear()
+            } else {
+                com.example.ui.util.ConfigureLandscapeDialogWindow(clearDimAndElevation = false, edgeToEdge = true)
+            }
+        }
         androidx.compose.runtime.CompositionLocalProvider(LocalAppColors provides appColors) {
             val dialogBorderStroke = when {
                 !fromPlayer -> appColors.popupOutline()
@@ -119,7 +135,9 @@ fun CreatePlaylistDialog(
 
             Box(
                 modifier = if (landscape) {
-                    Modifier.fillMaxWidth().landscapeSafeHorizontalPadding(true).imePadding().padding(horizontal = 24.dp, vertical = 10.dp)
+                    Modifier.fillMaxSize()
+                        .pointerInput(onDismiss) { detectTapGestures { onDismiss() } }
+                        .landscapeDialogSafePadding(minHorizontal = 24.dp, minVertical = 12.dp, includeIme = true)
                 } else {
                     Modifier.fillMaxWidth()
                 },
@@ -132,11 +150,15 @@ fun CreatePlaylistDialog(
                     modifier = Modifier
                         .then(if (landscape) Modifier.widthIn(max = 560.dp) else Modifier)
                         .fillMaxWidth()
-                        .shadow(
-                            elevation = 18.dp,
-                            shape = dialogShape,
-                            spotColor = Color.Black.copy(alpha = if (isDark) 0.55f else 0.12f),
-                            ambientColor = Color.Transparent
+                        .then(if (landscape) Modifier.pointerInput(Unit) { detectTapGestures { /* keep taps inside */ } } else Modifier)
+                        .then(
+                            if (landscape && fromPlayer) Modifier
+                            else Modifier.shadow(
+                                elevation = 18.dp,
+                                shape = dialogShape,
+                                spotColor = Color.Black.copy(alpha = if (isDark) 0.55f else 0.12f),
+                                ambientColor = Color.Transparent
+                            )
                         )
                         .clip(dialogShape)
                 ) {
@@ -274,9 +296,17 @@ fun AddToPlaylistDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = if (landscape) DialogProperties(usePlatformDefaultWidth = false) else DialogProperties()
+        properties = if (landscape) {
+            DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+        } else {
+            DialogProperties()
+        }
     ) {
-        if (fromPlayer) KeepPlayerPopupWindowClear()
+        if (fromPlayer) {
+            KeepPlayerPopupWindowClear()
+        } else if (landscape) {
+            com.example.ui.util.ConfigureLandscapeDialogWindow(clearDimAndElevation = false, edgeToEdge = true)
+        }
         PlayerPopupTheme(appColors) {
             @Composable
             fun Modifier.pickerInset(shape: RoundedCornerShape, emphasized: Boolean = false): Modifier =
@@ -327,9 +357,11 @@ fun AddToPlaylistDialog(
                 }
             }
 
-            Box(
+            BoxWithConstraints(
                 modifier = if (landscape) {
-                    Modifier.fillMaxWidth().landscapeSafeHorizontalPadding(true).padding(horizontal = 24.dp, vertical = 12.dp)
+                    Modifier.fillMaxSize()
+                        .pointerInput(onDismiss) { detectTapGestures { onDismiss() } }
+                        .landscapeDialogSafePadding(minHorizontal = 24.dp, minVertical = 12.dp)
                 } else {
                     Modifier.fillMaxWidth()
                 },
@@ -344,17 +376,21 @@ fun AddToPlaylistDialog(
                             if (landscape) {
                                 Modifier
                                     .widthIn(max = 560.dp)
-                                    .heightIn(max = (config.screenHeightDp - 24).coerceAtLeast(180).dp)
+                                    .heightIn(max = maxHeight)
+                                    .pointerInput(Unit) { detectTapGestures { /* keep taps inside */ } }
                             } else {
                                 Modifier
                             }
                         )
                         .fillMaxWidth()
-                        .shadow(
-                            elevation = 18.dp,
-                            shape = dialogShape,
-                            spotColor = Color.Black.copy(alpha = 0.55f),
-                            ambientColor = Color.Transparent
+                        .then(
+                            if (landscape && fromPlayer) Modifier
+                            else Modifier.shadow(
+                                elevation = 18.dp,
+                                shape = dialogShape,
+                                spotColor = Color.Black.copy(alpha = 0.55f),
+                                ambientColor = Color.Transparent
+                            )
                         )
                         .then(if (fromPlayer) Modifier.playerPopupGlass(dialogShape) else Modifier)
                 ) {

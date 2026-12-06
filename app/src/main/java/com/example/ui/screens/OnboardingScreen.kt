@@ -14,8 +14,10 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import android.content.res.Configuration
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -93,6 +95,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.invisibleToUser
 import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.zIndex
+import com.example.ui.util.landscapeSafeHorizontalPadding
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -1132,128 +1135,272 @@ fun CountryPickerBottomSheet(
     val textMuted = appColors.textMuted
     val primaryAccent = appColors.primaryAccent
 
+    val landscape = androidx.compose.ui.platform.LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        sheetMaxWidth = if (landscape) 720.dp else androidx.compose.material3.BottomSheetDefaults.SheetMaxWidth,
         containerColor = bg,
         dragHandle = null,
         modifier = if (useOnboardingAccents) Modifier.testTag("onboarding_country_sheet") else Modifier
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 16.dp)
-                .statusBarsPadding()
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column {
-                    Text(
-                        text = "Select Your Country",
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = textPrimary
-                    )
-                    Text(
-                        text = "Prioritizes trending charts for your region",
-                        fontSize = 11.5.sp,
-                        color = textMuted
-                    )
-                }
-                IconButton(onClick = onDismiss) {
-                    Icon(
-                        imageVector = Icons.Default.Clear,
-                        contentDescription = "Close",
-                        tint = textMuted
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            PickerSearchField(
-                query = searchQuery,
-                onQueryChange = { searchQuery = it },
-                placeholder = "Search country...",
-                surface = bg,
-                useGradient = useOnboardingAccents
-            )
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // Countries List
-            LazyColumn(
+        if (landscape) {
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 380.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                    .landscapeSafeHorizontalPadding(true)
+                    .navigationBarsPadding()
+                    .imePadding()
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
             ) {
-                items(filteredCountries, key = { it.code }) { country ->
-                    val isSelected = country.code == currentCountry.code
-                    val selectionAlpha = if (isDark) 0.18f else 0.12f
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (isSelected && !useOnboardingAccents) {
-                            primaryAccent.copy(alpha = selectionAlpha)
-                        } else {
-                            Color.Transparent
-                        },
-                        border = when {
-                            !isSelected -> null
-                            useOnboardingAccents -> BorderStroke(1.dp, appColors.accentBrush())
-                            else -> BorderStroke(1.dp, primaryAccent)
-                        },
+                val listMaxHeight = (maxHeight * 0.62f).coerceIn(140.dp, 260.dp)
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Select Your Country",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = textPrimary
+                            )
+                            Text(
+                                text = "Prioritizes trending charts for your region",
+                                fontSize = 11.sp,
+                                color = textMuted
+                            )
+                        }
+                        Box(modifier = Modifier.weight(1.2f)) {
+                            PickerSearchField(
+                                query = searchQuery,
+                                onQueryChange = { searchQuery = it },
+                                placeholder = "Search country...",
+                                surface = bg,
+                                useGradient = useOnboardingAccents
+                            )
+                        }
+                        IconButton(onClick = onDismiss) {
+                            Icon(
+                                imageVector = Icons.Default.Clear,
+                                contentDescription = "Close",
+                                tint = textMuted
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    val countryRows = remember(filteredCountries) { filteredCountries.chunked(2) }
+                    LazyColumn(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable {
-                                AppHaptics.performTap(context)
-                                onSelect(country)
-                            }
+                            .heightIn(max = listMaxHeight),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            modifier = Modifier
-                                .then(if (isSelected && useOnboardingAccents) {
-                                    Modifier.background(appColors.accentBrush(alpha = selectionAlpha))
-                                } else Modifier)
-                                .padding(horizontal = 14.dp, vertical = 11.dp)
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(text = country.flag, fontSize = 20.sp)
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Text(
-                                    text = country.name,
-                                    fontSize = 14.5.sp,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                    color = textPrimary
-                                )
+                        items(countryRows, key = { it.first().code }) { pair ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                pair.forEach { country ->
+                                    val isSelected = country.code == currentCountry.code
+                                    val selectionAlpha = if (isDark) 0.18f else 0.12f
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = if (isSelected && !useOnboardingAccents) {
+                                            primaryAccent.copy(alpha = selectionAlpha)
+                                        } else {
+                                            Color.Transparent
+                                        },
+                                        border = when {
+                                            !isSelected -> null
+                                            useOnboardingAccents -> BorderStroke(1.dp, appColors.accentBrush())
+                                            else -> BorderStroke(1.dp, primaryAccent)
+                                        },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable {
+                                                AppHaptics.performTap(context)
+                                                onSelect(country)
+                                            }
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            modifier = Modifier
+                                                .then(if (isSelected && useOnboardingAccents) {
+                                                    Modifier.background(appColors.accentBrush(alpha = selectionAlpha))
+                                                } else Modifier)
+                                                .padding(horizontal = 12.dp, vertical = 9.dp)
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                Text(text = country.flag, fontSize = 18.sp)
+                                                Spacer(modifier = Modifier.width(8.dp))
+                                                Text(
+                                                    text = country.name,
+                                                    fontSize = 13.5.sp,
+                                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                                    color = textPrimary,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Text(
+                                                    text = country.code,
+                                                    fontSize = 11.5.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = when {
+                                                        !isSelected -> textMuted
+                                                        useOnboardingAccents -> Color.Unspecified
+                                                        else -> primaryAccent
+                                                    },
+                                                    style = if (isSelected && useOnboardingAccents) accentTextStyle(bg)
+                                                    else LocalTextStyle.current
+                                                )
+                                                if (isSelected) {
+                                                    Spacer(modifier = Modifier.width(6.dp))
+                                                    Icon(
+                                                        imageVector = Icons.Default.Check,
+                                                        contentDescription = "Selected",
+                                                        tint = if (useOnboardingAccents) Color.White else primaryAccent,
+                                                        modifier = Modifier.size(15.dp).accentContentMask(bg, enabled = useOnboardingAccents)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
                             }
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    text = country.code,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = when {
-                                        !isSelected -> textMuted
-                                        useOnboardingAccents -> Color.Unspecified
-                                        else -> primaryAccent
-                                    },
-                                    style = if (isSelected && useOnboardingAccents) accentTextStyle(bg)
-                                    else LocalTextStyle.current
-                                )
-                                if (isSelected) {
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Icon(
-                                        imageVector = Icons.Default.Check,
-                                        contentDescription = "Selected",
-                                        tint = if (useOnboardingAccents) Color.White else primaryAccent,
-                                        modifier = Modifier.size(16.dp).accentContentMask(bg, enabled = useOnboardingAccents)
+                        }
+                    }
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 16.dp)
+                    .statusBarsPadding()
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column {
+                        Text(
+                            text = "Select Your Country",
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = textPrimary
+                        )
+                        Text(
+                            text = "Prioritizes trending charts for your region",
+                            fontSize = 11.5.sp,
+                            color = textMuted
+                        )
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(
+                            imageVector = Icons.Default.Clear,
+                            contentDescription = "Close",
+                            tint = textMuted
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                PickerSearchField(
+                    query = searchQuery,
+                    onQueryChange = { searchQuery = it },
+                    placeholder = "Search country...",
+                    surface = bg,
+                    useGradient = useOnboardingAccents
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                // Countries List
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 380.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    items(filteredCountries, key = { it.code }) { country ->
+                        val isSelected = country.code == currentCountry.code
+                        val selectionAlpha = if (isDark) 0.18f else 0.12f
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (isSelected && !useOnboardingAccents) {
+                                primaryAccent.copy(alpha = selectionAlpha)
+                            } else {
+                                Color.Transparent
+                            },
+                            border = when {
+                                !isSelected -> null
+                                useOnboardingAccents -> BorderStroke(1.dp, appColors.accentBrush())
+                                else -> BorderStroke(1.dp, primaryAccent)
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    AppHaptics.performTap(context)
+                                    onSelect(country)
+                                }
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier
+                                    .then(if (isSelected && useOnboardingAccents) {
+                                        Modifier.background(appColors.accentBrush(alpha = selectionAlpha))
+                                    } else Modifier)
+                                    .padding(horizontal = 14.dp, vertical = 11.dp)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(text = country.flag, fontSize = 20.sp)
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Text(
+                                        text = country.name,
+                                        fontSize = 14.5.sp,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                        color = textPrimary
                                     )
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = country.code,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = when {
+                                            !isSelected -> textMuted
+                                            useOnboardingAccents -> Color.Unspecified
+                                            else -> primaryAccent
+                                        },
+                                        style = if (isSelected && useOnboardingAccents) accentTextStyle(bg)
+                                        else LocalTextStyle.current
+                                    )
+                                    if (isSelected) {
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Icon(
+                                            imageVector = Icons.Default.Check,
+                                            contentDescription = "Selected",
+                                            tint = if (useOnboardingAccents) Color.White else primaryAccent,
+                                            modifier = Modifier.size(16.dp).accentContentMask(bg, enabled = useOnboardingAccents)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1292,110 +1439,233 @@ fun LanguagesPickerBottomSheet(
     val textPrimary = appColors.textPrimary
     val textMuted = appColors.textMuted
 
+    val landscape = androidx.compose.ui.platform.LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        sheetMaxWidth = if (landscape) 720.dp else androidx.compose.material3.BottomSheetDefaults.SheetMaxWidth,
         containerColor = bg,
         dragHandle = null,
         modifier = Modifier.testTag("onboarding_language_sheet")
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 16.dp)
-                .statusBarsPadding()
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column {
-                    Text(
-                        text = "Select Music Languages",
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = textPrimary
-                    )
-                    Text(
-                        text = "${selectedLanguages.size} languages active",
-                        fontSize = 11.5.sp,
-                        style = accentTextStyle(bg)
-                    )
-                }
-                IconButton(onClick = onDismiss) {
-                    Icon(
-                        imageVector = Icons.Default.Clear,
-                        contentDescription = "Close",
-                        tint = textMuted
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            PickerSearchField(
-                query = searchQuery,
-                onQueryChange = { searchQuery = it },
-                placeholder = "Search language...",
-                surface = bg,
-                useGradient = true
-            )
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // Languages List
-            LazyColumn(
+        if (landscape) {
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 380.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                    .landscapeSafeHorizontalPadding(true)
+                    .navigationBarsPadding()
+                    .imePadding()
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
             ) {
-                items(filteredLanguages, key = { it.id }) { lang ->
-                    val isSelected = selectedLanguages.contains(lang.name)
-                    val selectionAlpha = if (isDark) 0.18f else 0.12f
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = Color.Transparent,
-                        border = if (isSelected) BorderStroke(1.dp, appColors.accentBrush()) else null,
+                val listMaxHeight = (maxHeight * 0.62f).coerceIn(140.dp, 260.dp)
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Select Music Languages",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = textPrimary
+                            )
+                            Text(
+                                text = "${selectedLanguages.size} languages active",
+                                fontSize = 11.sp,
+                                style = accentTextStyle(bg)
+                            )
+                        }
+                        Box(modifier = Modifier.weight(1.2f)) {
+                            PickerSearchField(
+                                query = searchQuery,
+                                onQueryChange = { searchQuery = it },
+                                placeholder = "Search language...",
+                                surface = bg,
+                                useGradient = true
+                            )
+                        }
+                        IconButton(onClick = onDismiss) {
+                            Icon(
+                                imageVector = Icons.Default.Clear,
+                                contentDescription = "Close",
+                                tint = textMuted
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    val langRows = remember(filteredLanguages) { filteredLanguages.chunked(2) }
+                    LazyColumn(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable {
-                                AppHaptics.performTap(context)
-                                onToggleLanguage(lang.name)
-                            }
+                            .heightIn(max = listMaxHeight),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                        items(langRows, key = { it.first().id }) { pair ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                pair.forEach { lang ->
+                                    val isSelected = selectedLanguages.contains(lang.name)
+                                    val selectionAlpha = if (isDark) 0.18f else 0.12f
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = Color.Transparent,
+                                        border = if (isSelected) BorderStroke(1.dp, appColors.accentBrush()) else null,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable {
+                                                AppHaptics.performTap(context)
+                                                onToggleLanguage(lang.name)
+                                            }
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            modifier = Modifier
+                                                .then(if (isSelected) Modifier.background(appColors.accentBrush(alpha = selectionAlpha)) else Modifier)
+                                                .padding(horizontal = 12.dp, vertical = 9.dp)
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = lang.name,
+                                                    fontSize = 13.5.sp,
+                                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                                    color = textPrimary,
+                                                    maxLines = 1
+                                                )
+                                                if (lang.nativeScript != lang.name) {
+                                                    Text(
+                                                        text = lang.nativeScript,
+                                                        fontSize = 10.5.sp,
+                                                        color = if (isSelected) Color.Unspecified else textMuted,
+                                                        style = if (isSelected) accentTextStyle(bg) else LocalTextStyle.current,
+                                                        maxLines = 1
+                                                    )
+                                                }
+                                            }
+                                            if (isSelected) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Check,
+                                                    contentDescription = "Selected",
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(15.dp).accentContentMask(bg)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 16.dp)
+                    .statusBarsPadding()
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column {
+                        Text(
+                            text = "Select Music Languages",
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = textPrimary
+                        )
+                        Text(
+                            text = "${selectedLanguages.size} languages active",
+                            fontSize = 11.5.sp,
+                            style = accentTextStyle(bg)
+                        )
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(
+                            imageVector = Icons.Default.Clear,
+                            contentDescription = "Close",
+                            tint = textMuted
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                PickerSearchField(
+                    query = searchQuery,
+                    onQueryChange = { searchQuery = it },
+                    placeholder = "Search language...",
+                    surface = bg,
+                    useGradient = true
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                // Languages List
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 380.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    items(filteredLanguages, key = { it.id }) { lang ->
+                        val isSelected = selectedLanguages.contains(lang.name)
+                        val selectionAlpha = if (isDark) 0.18f else 0.12f
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color.Transparent,
+                            border = if (isSelected) BorderStroke(1.dp, appColors.accentBrush()) else null,
                             modifier = Modifier
-                                .then(if (isSelected) Modifier.background(appColors.accentBrush(alpha = selectionAlpha)) else Modifier)
-                                .padding(horizontal = 14.dp, vertical = 11.dp)
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    AppHaptics.performTap(context)
+                                    onToggleLanguage(lang.name)
+                                }
                         ) {
-                            Column {
-                                Text(
-                                    text = lang.name,
-                                    fontSize = 14.5.sp,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                    color = textPrimary
-                                )
-                                if (lang.nativeScript != lang.name) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier
+                                    .then(if (isSelected) Modifier.background(appColors.accentBrush(alpha = selectionAlpha)) else Modifier)
+                                    .padding(horizontal = 14.dp, vertical = 11.dp)
+                            ) {
+                                Column {
                                     Text(
-                                        text = lang.nativeScript,
-                                        fontSize = 11.sp,
-                                        color = if (isSelected) Color.Unspecified else textMuted,
-                                        style = if (isSelected) accentTextStyle(bg) else LocalTextStyle.current
+                                        text = lang.name,
+                                        fontSize = 14.5.sp,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                        color = textPrimary
+                                    )
+                                    if (lang.nativeScript != lang.name) {
+                                        Text(
+                                            text = lang.nativeScript,
+                                            fontSize = 11.sp,
+                                            color = if (isSelected) Color.Unspecified else textMuted,
+                                            style = if (isSelected) accentTextStyle(bg) else LocalTextStyle.current
+                                        )
+                                    }
+                                }
+                                if (isSelected) {
+                                    Icon(
+                                        imageVector = Icons.Default.Check,
+                                        contentDescription = "Selected",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(16.dp).accentContentMask(bg)
                                     )
                                 }
-                            }
-                            if (isSelected) {
-                                Icon(
-                                    imageVector = Icons.Default.Check,
-                                    contentDescription = "Selected",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(16.dp).accentContentMask(bg)
-                                )
                             }
                         }
                     }

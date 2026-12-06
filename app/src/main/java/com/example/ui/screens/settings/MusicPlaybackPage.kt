@@ -5,6 +5,7 @@ import com.example.ui.theme.accentBrush
 import com.example.ui.theme.popupOutline
 import androidx.compose.ui.draw.alpha
 
+import android.content.res.Configuration
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -58,6 +59,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -420,41 +422,107 @@ private fun DsdOutputModeSetting(selected: DsdOutputMode, onSelect: (DsdOutputMo
         }
         Icon(Icons.Default.ChevronRight, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(18.dp))
     }
-    if (open) BasicAlertDialog(onDismissRequest = { open = false }) {
-        Surface(shape = dialogShape, color = colors.scaffoldBackground, border = colors.popupOutline()) {
-            Column(Modifier.fillMaxWidth().padding(start = 24.dp, top = 24.dp, end = 24.dp, bottom = 8.dp)) {
-                Text("DSD Output Mode", style = MaterialTheme.typography.headlineSmall,
-                    color = colors.textPrimary, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(16.dp))
-                ProvideTextStyle(MaterialTheme.typography.bodyMedium) {
-                    Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).selectableGroup(),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("Native DSD and DoP require Bit-Perfect Mode and a compatible USB DAC.",
-                            color = colors.textMuted, fontSize = 11.sp)
-                        DsdOutputMode.entries.forEach { mode ->
-                            val checked = mode == selected
-                            Row(
-                                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
-                                    .then(if (checked) Modifier.background(colors.accentBrush(alpha = 0.12f)) else Modifier)
-                                    .selectable(selected = checked, role = Role.RadioButton, onClick = {
-                                        onSelect(mode)
-                                        open = false
-                                    }).testTag("dsd_output_${mode.name}").padding(horizontal = 10.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                AccentRadioButton(checked, onClick = null, colors = colors)
-                                Column {
-                                    Text(mode.displayName, fontSize = 13.sp, color = colors.textPrimary, fontWeight = FontWeight.SemiBold)
-                                    Text(mode.description, fontSize = 11.sp, color = colors.textMuted)
+    if (open) {
+        val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+        if (landscape) {
+            com.example.ui.util.LandscapeSettingsDialog(
+                onDismissRequest = { open = false },
+                maxWidth = 600.dp,
+                shape = dialogShape,
+                containerColor = colors.scaffoldBackground,
+                border = colors.popupOutline(),
+                title = {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            "DSD Output Mode",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = colors.textPrimary,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            "Native DSD and DoP require Bit-Perfect Mode and a compatible USB DAC.",
+                            color = colors.textMuted,
+                            fontSize = 11.sp
+                        )
+                    }
+                },
+                actions = {
+                    TextButton(onClick = { open = false }) {
+                        Text("Done", style = accentTextStyle())
+                    }
+                }
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().selectableGroup(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    DsdOutputMode.entries.chunked(2).forEach { pair ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            pair.forEach { mode ->
+                                val checked = mode == selected
+                                Row(
+                                    Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
+                                        .then(if (checked) Modifier.background(colors.accentBrush(alpha = 0.12f)) else Modifier)
+                                        .selectable(selected = checked, role = Role.RadioButton, onClick = {
+                                            onSelect(mode)
+                                            open = false
+                                        }).testTag("dsd_output_${mode.name}").padding(horizontal = 10.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    AccentRadioButton(checked, onClick = null, colors = colors)
+                                    Column(Modifier.weight(1f)) {
+                                        Text(mode.displayName, fontSize = 13.sp, color = colors.textPrimary, fontWeight = FontWeight.SemiBold)
+                                        Text(mode.description, fontSize = 11.sp, color = colors.textMuted)
+                                    }
                                 }
                             }
+                            if (pair.size == 1) Spacer(Modifier.weight(1f))
                         }
                     }
                 }
-                Spacer(Modifier.height(4.dp))
-                TextButton(onClick = { open = false }, modifier = Modifier.align(Alignment.End)) {
-                    Text("Done", style = accentTextStyle())
+            }
+        } else {
+            BasicAlertDialog(onDismissRequest = { open = false }) {
+                Surface(shape = dialogShape, color = colors.scaffoldBackground, border = colors.popupOutline()) {
+                    Column(Modifier.fillMaxWidth().padding(start = 24.dp, top = 24.dp, end = 24.dp, bottom = 8.dp)) {
+                        Text("DSD Output Mode", style = MaterialTheme.typography.headlineSmall,
+                            color = colors.textPrimary, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(16.dp))
+                        ProvideTextStyle(MaterialTheme.typography.bodyMedium) {
+                            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).selectableGroup(),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("Native DSD and DoP require Bit-Perfect Mode and a compatible USB DAC.",
+                                    color = colors.textMuted, fontSize = 11.sp)
+                                DsdOutputMode.entries.forEach { mode ->
+                                    val checked = mode == selected
+                                    Row(
+                                        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                                            .then(if (checked) Modifier.background(colors.accentBrush(alpha = 0.12f)) else Modifier)
+                                            .selectable(selected = checked, role = Role.RadioButton, onClick = {
+                                                onSelect(mode)
+                                                open = false
+                                            }).testTag("dsd_output_${mode.name}").padding(horizontal = 10.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        AccentRadioButton(checked, onClick = null, colors = colors)
+                                        Column {
+                                            Text(mode.displayName, fontSize = 13.sp, color = colors.textPrimary, fontWeight = FontWeight.SemiBold)
+                                            Text(mode.description, fontSize = 11.sp, color = colors.textMuted)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        TextButton(onClick = { open = false }, modifier = Modifier.align(Alignment.End)) {
+                            Text("Done", style = accentTextStyle())
+                        }
+                    }
                 }
             }
         }
@@ -493,27 +561,63 @@ private fun FixedVolumeUsbSetting(enabled: Boolean, onChange: (Boolean) -> Boole
         },
         tag = "switch_fixed_volume_usb"
     )
-    if (confirming) AlertDialog(
-        onDismissRequest = { confirming = false },
-        containerColor = colors.scaffoldBackground,
-        tonalElevation = 0.dp,
-        shape = RoundedCornerShape(28.dp),
-        title = { Text("Allow fixed-volume USB output?", color = colors.textPrimary, fontWeight = FontWeight.Bold) },
-        text = {
-            Text("A fixed-volume DAC can play at full level. The phone’s volume and mute may have no effect. " +
-                "Connect an external volume control and turn it down before enabling this option.",
-                color = colors.textSecondary)
-        },
-        dismissButton = { TextButton(onClick = { confirming = false }) { Text("Cancel", style = accentTextStyle()) } },
-        confirmButton = {
-            TextButton(onClick = {
-                confirming = false
-                missingDac = !onChange(true)
-            }, modifier = Modifier.testTag("confirm_fixed_volume_usb")) {
-                Text("I have external volume control", style = accentTextStyle())
+    if (confirming) {
+        val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+        if (landscape) {
+            com.example.ui.util.LandscapeSettingsDialog(
+                onDismissRequest = { confirming = false },
+                maxWidth = 540.dp,
+                shape = RoundedCornerShape(26.dp),
+                containerColor = colors.scaffoldBackground,
+                title = {
+                    Text(
+                        "Allow fixed-volume USB output?",
+                        color = colors.textPrimary,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                },
+                actions = {
+                    TextButton(onClick = { confirming = false }) { Text("Cancel", style = accentTextStyle()) }
+                    TextButton(onClick = {
+                        confirming = false
+                        missingDac = !onChange(true)
+                    }, modifier = Modifier.testTag("confirm_fixed_volume_usb")) {
+                        Text("I have external volume control", style = accentTextStyle())
+                    }
+                }
+            ) {
+                Text(
+                    "A fixed-volume DAC can play at full level. The phone’s volume and mute may have no effect. " +
+                        "Connect an external volume control and turn it down before enabling this option.",
+                    color = colors.textSecondary,
+                    style = MaterialTheme.typography.bodyMedium
+                )
             }
+        } else {
+            AlertDialog(
+                onDismissRequest = { confirming = false },
+                containerColor = colors.scaffoldBackground,
+                tonalElevation = 0.dp,
+                shape = RoundedCornerShape(28.dp),
+                title = { Text("Allow fixed-volume USB output?", color = colors.textPrimary, fontWeight = FontWeight.Bold) },
+                text = {
+                    Text("A fixed-volume DAC can play at full level. The phone’s volume and mute may have no effect. " +
+                        "Connect an external volume control and turn it down before enabling this option.",
+                        color = colors.textSecondary)
+                },
+                dismissButton = { TextButton(onClick = { confirming = false }) { Text("Cancel", style = accentTextStyle()) } },
+                confirmButton = {
+                    TextButton(onClick = {
+                        confirming = false
+                        missingDac = !onChange(true)
+                    }, modifier = Modifier.testTag("confirm_fixed_volume_usb")) {
+                        Text("I have external volume control", style = accentTextStyle())
+                    }
+                }
+            )
         }
-    )
+    }
 }
 
 @Composable

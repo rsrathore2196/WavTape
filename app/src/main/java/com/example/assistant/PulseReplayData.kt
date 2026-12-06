@@ -176,9 +176,20 @@ internal object PulseReplayStore {
             }.maxWithOrNull(compareBy<ListeningTotal> { it.listenedMs }.thenBy { it.plays })?.let(::soundtrackTrack)
                 ?: artist.takeIf { it.trackId.isNotBlank() }?.let(::soundtrackTrack)
         }
+        val coverByTrackId = HashMap<String, String>()
+        raw.tracksById.forEach { (id, entity) ->
+            if (entity.coverUrl.isNotBlank()) coverByTrackId.putIfAbsent(id, entity.coverUrl)
+        }
+        raw.songs.forEach { row ->
+            if (row.trackId.isNotBlank() && row.coverUrl.isNotBlank()) coverByTrackId.putIfAbsent(row.trackId, row.coverUrl)
+        }
+        raw.dailySongs.forEach { row ->
+            if (row.trackId.isNotBlank() && row.coverUrl.isNotBlank()) coverByTrackId.putIfAbsent(row.trackId, row.coverUrl)
+        }
+
         val topSongs = topSongRows.take(5).map { row ->
             val saved = raw.tracksById[row.trackId]
-            val resolvedCover = row.coverUrl.ifBlank { saved?.coverUrl.orEmpty() }
+            val resolvedCover = row.coverUrl.ifBlank { coverByTrackId[row.trackId].orEmpty() }
                 .ifBlank { mergedSongRows.firstOrNull { it.identity == row.identity }?.coverUrl.orEmpty() }
             val resolvedAlbum = saved?.album?.takeIf { it.isNotBlank() }.orEmpty()
             PulseReplayTrack(
@@ -195,7 +206,7 @@ internal object PulseReplayStore {
         // Map artist name -> fallback cover from their most listened song when portrait isn't cached yet.
         val artistFallbackCover = HashMap<String, String>()
         mergedSongRows.forEach { song ->
-            val cover = song.coverUrl.ifBlank { raw.tracksById[song.trackId]?.coverUrl.orEmpty() }
+            val cover = song.coverUrl.ifBlank { coverByTrackId[song.trackId].orEmpty() }
             if (cover.isNotBlank()) {
                 val norm = CatalogNames.normalize(song.artist)
                 if (norm.isNotBlank()) artistFallbackCover.putIfAbsent(norm, cover)
@@ -242,7 +253,7 @@ internal object PulseReplayStore {
                 ?.takeUnless { it.lowercase(Locale.ROOT) in setOf("", "unknown album", "unknown", "single", "youtube music") }
                 ?: return@forEach
             val key = CatalogNames.normalize(albumTitle).ifBlank { albumTitle.lowercase(Locale.ROOT) }
-            val cover = row.coverUrl.ifBlank { saved?.coverUrl.orEmpty() }
+            val cover = row.coverUrl.ifBlank { coverByTrackId[row.trackId].orEmpty() }
             val existing = albumTotals[key]
             if (existing == null) {
                 albumTotals[key] = MutableAlbumAcc(
@@ -256,6 +267,8 @@ internal object PulseReplayStore {
                 existing.listenedMs += row.listenedMs
                 if (existing.coverUrl.isBlank() && cover.isNotBlank()) {
                     existing.coverUrl = cover
+                    existing.trackId = row.trackId
+                } else if (existing.trackId.isBlank() && row.trackId.isNotBlank()) {
                     existing.trackId = row.trackId
                 }
             }
@@ -279,7 +292,7 @@ internal object PulseReplayStore {
             runCatching { LocalDate.parse(dateIso) }.getOrNull()?.let { date ->
                 val topRow = dailyTrackGroups[dateIso]
                     ?.maxByOrNull { it.listenedMs }
-                val cover = topRow?.coverUrl?.ifBlank { raw.tracksById[topRow.trackId]?.coverUrl.orEmpty() }.orEmpty()
+                val cover = topRow?.coverUrl?.ifBlank { coverByTrackId[topRow.trackId].orEmpty() }.orEmpty()
                 PulseReplayPeakDay(
                     dateIso = dateIso,
                     dayOfMonth = date.dayOfMonth,
@@ -353,12 +366,13 @@ internal object PulseReplayStore {
             .map { it.key }
             .take(5)
 
-        // Collage artworks: unique covers from top songs, albums, and merged history.
+        // Collage artworks: unique covers from top songs, albums, peak day, and merged history.
         val collageUrls = sequence {
             topSongs.forEach { yield(it.coverUrl) }
             topAlbums.forEach { yield(it.coverUrl) }
+            peakDay?.let { yield(it.topTrackCoverUrl) }
             mergedSongRows.forEach { row ->
-                yield(row.coverUrl.ifBlank { raw.tracksById[row.trackId]?.coverUrl.orEmpty() })
+                yield(row.coverUrl.ifBlank { coverByTrackId[row.trackId].orEmpty() })
             }
         }.filter(String::isNotBlank).distinct().take(15).toList()
 

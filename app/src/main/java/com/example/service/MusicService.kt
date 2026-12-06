@@ -243,14 +243,19 @@ class MusicService : MediaLibraryService() {
     private val connectionScrobbler by lazy { com.example.connections.LastFmScrobbler(this) }
     private val youtubeHistorySync = lazy { com.example.connections.YouTubeHistorySync(this) }
     private val listeningClock = com.example.data.local.ListeningClock(
-        emit = { snapshot -> com.example.data.repository.ListeningStatsRepository.get(this).record(snapshot)
-            connectionScrobbler.accept(snapshot)
-            if (youtubeHistorySync.isInitialized()) youtubeHistorySync.value.accept(snapshot) },
+        emit = { snapshot ->
+            if (!com.example.data.model.isLocalTrackIdOrSource(snapshot.track.id, snapshot.track.source)) {
+                com.example.data.repository.ListeningStatsRepository.get(this).record(snapshot)
+                connectionScrobbler.accept(snapshot)
+                if (youtubeHistorySync.isInitialized()) youtubeHistorySync.value.accept(snapshot)
+            }
+        },
         onOccurrence = { track, occurrence ->
-            com.example.data.local.ListeningSessions.publish(track, occurrence)
-            if (youtubeHistorySync.isInitialized() || track != null &&
+            val tracked = track?.takeUnless { com.example.data.model.isLocalTrackIdOrSource(it.id, it.source) }
+            com.example.data.local.ListeningSessions.publish(tracked, occurrence)
+            if (youtubeHistorySync.isInitialized() || tracked != null &&
                 com.example.connections.ConnectionStore.get(this).state.value.activeYouTube?.historySyncEnabled == true)
-                youtubeHistorySync.value.onOccurrence(track, occurrence)
+                youtubeHistorySync.value.onOccurrence(tracked, occurrence)
         })
     private var listeningPosition = 0L
     private var listeningSpeed = 1f
@@ -261,6 +266,7 @@ class MusicService : MediaLibraryService() {
     private fun sampleListening(newOccurrence: Boolean = false, before: Player.PositionInfo? = null) {
         val player = exoPlayer ?: return
         val track = player.currentMediaItem?.let { currentPolicyTrack(player, it) }
+            ?.takeUnless { com.example.data.model.isLocalTrackIdOrSource(it.id, it.source) }
         val position = player.currentPosition
         val changed = track?.id != listeningTrackId || newOccurrence
         val advanced = if (before != null && before.mediaItem?.mediaId == listeningTrackId)

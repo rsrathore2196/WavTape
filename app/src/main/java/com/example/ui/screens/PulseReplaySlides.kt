@@ -291,22 +291,30 @@ internal fun CoverReplaySlide(
 
     val covers = remember(snapshot) { replayCollageRequests(snapshot) }
     val prepared = LocalPreparedReplayArtwork.current
+    val preparedReady = LocalPreparedReplayArtworkReady.current
+    val savePrepared = LocalPreparedReplayArtworkSaver.current
     val context = LocalContext.current
     val artworkActive = LocalArtworkRequestsActive.current
     val collage = remember(covers, context) { mutableStateMapOf<ReplayArtworkKey, ImageBitmap>() }
-    LaunchedEffect(covers, context, artworkActive, prepared != null) {
-        if (!artworkActive || prepared != null) return@LaunchedEffect
+    LaunchedEffect(covers, context, artworkActive, prepared != null, preparedReady) {
+        if (!artworkActive || (prepared != null && !preparedReady)) return@LaunchedEffect
         coroutineScope {
             covers.forEach { (url, track) ->
+                val key = replayArtworkKey(url, track, null)
+                if (prepared?.lookupReplayArtwork(url, track, null) != null || collage[key] != null) return@forEach
                 launch {
                     loadListeningArtwork(context, url, 240, track)?.let { image ->
-                        collage[replayArtworkKey(url, track, null)] = image.asImageBitmap()
+                        val bitmap = image.asImageBitmap()
+                        collage[key] = bitmap
+                        savePrepared?.invoke(key, bitmap)
                     }
                 }
             }
         }
     }
-    val images = covers.mapNotNull { (url, track) -> (prepared ?: collage)[replayArtworkKey(url, track, null)] }
+    val images = covers.mapNotNull { (url, track) ->
+        prepared?.lookupReplayArtwork(url, track, null) ?: collage[replayArtworkKey(url, track, null)]
+    }
     val tiles = if (images.isEmpty()) List(if (covers.isEmpty()) 12 else 15) { null }
         else List(15) { images[it % images.size] }
 
@@ -512,14 +520,14 @@ internal fun MinutesReplaySlide(
             tint = palette.secondaryHighlight,
             paused = paused,
             modifier = Modifier
-                .size(landscapeHeight?.coerceIn(130.dp, 310.dp) ?: if (isCompactHeight) 220.dp else 310.dp)
+                .size(landscapeHeight?.let { (it - 16.dp).coerceIn(120.dp, 280.dp) } ?: if (isCompactHeight) 220.dp else 310.dp)
                 .align(if (landscapeHeight == null) ReplayVisualAlignment else Alignment.CenterEnd)
         )
         ConfettiBurst(
             trigger = burst,
             palette = listOf(palette.secondaryHighlight, palette.primaryHighlight, Color.White, palette.primaryHighlight),
             modifier = Modifier
-                .size(landscapeHeight?.coerceIn(130.dp, 260.dp) ?: 260.dp)
+                .size(landscapeHeight?.let { (it - 16.dp).coerceIn(120.dp, 250.dp) } ?: 260.dp)
                 .align(if (landscapeHeight == null) ReplayVisualAlignment else Alignment.CenterEnd)
         )
 
@@ -672,13 +680,14 @@ internal fun BiggestDayReplaySlide(
                 fontWeight = FontWeight.Bold
             )
             if (peakDay.topTrackTitle.isNotBlank()) {
+                val isLandscape = LocalReplayLandscapeHeight.current != null
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     ReplayArtworkThumb(
                         url = peakDay.topTrackCoverUrl,
-                        track = replayPeakDayTrack(peakDay),
+                        track = replayPeakDayTrack(peakDay, snapshot),
                         size = 44.dp,
                         circular = false
                     )
@@ -688,7 +697,8 @@ internal fun BiggestDayReplaySlide(
                         fontSize = if (isCompactHeight) 15.sp else 18.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = if (isLandscape) Modifier.weight(1f, fill = false) else Modifier
                     )
                 }
             }
@@ -751,7 +761,7 @@ internal fun PeakHourReplaySlide(
     val visual: @Composable (Modifier) -> Unit = { bounds ->
         Box(
             modifier = bounds
-                .size(landscapeHeight?.coerceIn(116.dp, 260.dp) ?: if (isCompactHeight) 180.dp else 260.dp)
+                .size(landscapeHeight?.let { (it - 16.dp).coerceIn(116.dp, 240.dp) } ?: if (isCompactHeight) 180.dp else 260.dp)
                 .testTag("pulse_replay_reveal_visual"),
             contentAlignment = ReplayVisualAlignment
         ) {
@@ -863,6 +873,8 @@ internal fun TopGenresReplaySlide(
 ) {
     val palette = currentReplayPalette()
     val mint = palette.secondaryHighlight
+    val landscapeHeight = LocalReplayLandscapeHeight.current
+    val tightLandscape = landscapeHeight != null && landscapeHeight < 270.dp
     val heading: @Composable () -> Unit = {
         Text(
             text = "Your sound this month",
@@ -873,9 +885,14 @@ internal fun TopGenresReplaySlide(
         )
     }
     val body: @Composable (Modifier) -> Unit = { bounds ->
+        val rowSpacing = if (landscapeHeight != null) {
+            if (tightLandscape) 4.dp else 6.dp
+        } else {
+            (if (isCompactHeight) 6.dp else 12.dp) + extraRowSpacing
+        }
         Column(
             modifier = bounds.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy((if (isCompactHeight) 6.dp else 12.dp) + extraRowSpacing)
+            verticalArrangement = Arrangement.spacedBy(rowSpacing)
         ) {
             genres.take(5).forEachIndexed { idx, genre ->
                 val anim = remember(genre) { Animatable(0f) }
@@ -887,10 +904,26 @@ internal fun TopGenresReplaySlide(
                 }
                 val isFirst = idx == 0
                 val sizeSp = when (idx) {
-                    0 -> if (isCompactHeight) 34.sp else 48.sp
-                    1 -> if (isCompactHeight) 28.sp else 40.sp
-                    2 -> if (isCompactHeight) 25.sp else 35.sp
-                    else -> if (isCompactHeight) 23.sp else 32.sp
+                    0 -> when {
+                        tightLandscape -> 28.sp
+                        isCompactHeight -> 34.sp
+                        else -> 48.sp
+                    }
+                    1 -> when {
+                        tightLandscape -> 24.sp
+                        isCompactHeight -> 28.sp
+                        else -> 40.sp
+                    }
+                    2 -> when {
+                        tightLandscape -> 21.sp
+                        isCompactHeight -> 25.sp
+                        else -> 35.sp
+                    }
+                    else -> when {
+                        tightLandscape -> 19.sp
+                        isCompactHeight -> 23.sp
+                        else -> 32.sp
+                    }
                 }
                 Row(
                     modifier = Modifier
@@ -916,7 +949,8 @@ internal fun TopGenresReplaySlide(
                         fontWeight = FontWeight.Black,
                         letterSpacing = (-0.8).sp,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = if (landscapeHeight != null) Modifier.weight(1f) else Modifier
                     )
                 }
             }
@@ -1043,12 +1077,12 @@ internal fun TopArtistRevealSlide(
             ConcentricPulseRings(
                 tint = palette.secondaryHighlight,
                 paused = paused,
-                modifier = Modifier.size(landscapeHeight?.coerceIn(116.dp, 320.dp) ?: if (isCompactHeight) 220.dp else 320.dp).align(alignment)
+                modifier = Modifier.size(landscapeHeight?.let { (it - 16.dp).coerceIn(116.dp, 280.dp) } ?: if (isCompactHeight) 220.dp else 320.dp).align(alignment)
             )
             ConfettiBurst(
                 trigger = revealed,
                 palette = listOf(palette.secondaryHighlight, Color.White, palette.primaryHighlight),
-                modifier = Modifier.size(landscapeHeight?.coerceIn(116.dp, 280.dp) ?: 280.dp).align(alignment)
+                modifier = Modifier.size(landscapeHeight?.let { (it - 16.dp).coerceIn(116.dp, 250.dp) } ?: 280.dp).align(alignment)
             )
         }
     }
@@ -1083,6 +1117,8 @@ internal fun TopArtistsListSlide(
 ) {
     val palette = currentReplayPalette()
     val rankAccent = palette.primaryHighlight
+    val landscapeHeight = LocalReplayLandscapeHeight.current
+    val shownArtists = artists.take(5)
     val heading: @Composable () -> Unit = {
         Text(
             text = "Your top artists",
@@ -1093,11 +1129,34 @@ internal fun TopArtistsListSlide(
         )
     }
     val body: @Composable (Modifier) -> Unit = { bounds ->
+        val landscapeRowGap: Dp
+        val landscapeFirstThumb: Dp
+        val landscapeOtherThumb: Dp
+        val tightLandscape: Boolean
+        if (landscapeHeight != null) {
+            val count = shownArtists.size.coerceAtLeast(1)
+            val verticalPad = if (isCompactHeight) 16.dp else 40.dp
+            val available = (landscapeHeight - verticalPad - 8.dp).coerceAtLeast(150.dp)
+            landscapeRowGap = if (available < 245.dp) 5.dp else 8.dp
+            val maxOther = if (isCompactHeight) 38.dp else 52.dp
+            val maxFirst = if (isCompactHeight) 46.dp else 68.dp
+            landscapeOtherThumb = ((available - landscapeRowGap * (count - 1) - 8.dp) / count).coerceIn(28.dp, maxOther)
+            landscapeFirstThumb = (landscapeOtherThumb + 8.dp).coerceIn(34.dp, maxFirst)
+            tightLandscape = landscapeHeight < 260.dp
+        } else {
+            landscapeRowGap = 0.dp
+            landscapeFirstThumb = 0.dp
+            landscapeOtherThumb = 0.dp
+            tightLandscape = false
+        }
         Column(
             modifier = bounds.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy((if (isCompactHeight) 8.dp else 16.dp) + extraRowSpacing)
+            verticalArrangement = Arrangement.spacedBy(
+                if (landscapeHeight != null) landscapeRowGap
+                else (if (isCompactHeight) 8.dp else 16.dp) + extraRowSpacing
+            )
         ) {
-            artists.take(5).forEachIndexed { idx, artist ->
+            shownArtists.forEachIndexed { idx, artist ->
                 val anim = remember(artist.name) { Animatable(0f) }
                 val beat = LocalReplayBeat.current
                 LaunchedEffect(artist.name) {
@@ -1119,7 +1178,19 @@ internal fun TopArtistsListSlide(
                     Text(
                         text = "${idx + 1}",
                         color = if (isFirst) rankAccent else Color.White.copy(alpha = 0.78f),
-                        fontSize = if (isFirst) (if (isCompactHeight) 28.sp else 36.sp) else (if (isCompactHeight) 18.sp else 22.sp),
+                        fontSize = if (isFirst) {
+                            when {
+                                tightLandscape -> 24.sp
+                                isCompactHeight -> 28.sp
+                                else -> 36.sp
+                            }
+                        } else {
+                            when {
+                                tightLandscape -> 16.sp
+                                isCompactHeight -> 18.sp
+                                else -> 22.sp
+                            }
+                        },
                         fontWeight = FontWeight.Black,
                         modifier = Modifier.width(28.dp),
                         textAlign = TextAlign.Center
@@ -1129,6 +1200,8 @@ internal fun TopArtistsListSlide(
                         artist = replayArtist(artist),
                         track = replayArtistTrack(artist),
                         size = when {
+                            landscapeHeight != null && isFirst -> landscapeFirstThumb
+                            landscapeHeight != null -> landscapeOtherThumb
                             isFirst && isCompactHeight -> 48.dp
                             isFirst -> 68.dp
                             isCompactHeight -> 38.dp
@@ -1140,7 +1213,19 @@ internal fun TopArtistsListSlide(
                     Text(
                         text = artist.name,
                         color = Color.White,
-                        fontSize = if (isFirst) (if (isCompactHeight) 20.sp else 25.sp) else (if (isCompactHeight) 16.sp else 20.sp),
+                        fontSize = if (isFirst) {
+                            when {
+                                tightLandscape -> 18.sp
+                                isCompactHeight -> 20.sp
+                                else -> 25.sp
+                            }
+                        } else {
+                            when {
+                                tightLandscape -> 15.sp
+                                isCompactHeight -> 16.sp
+                                else -> 20.sp
+                            }
+                        },
                         fontWeight = if (isFirst) FontWeight.ExtraBold else FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -1281,12 +1366,12 @@ internal fun TopSongRevealSlide(
             ConcentricPulseRings(
                 tint = palette.primaryHighlight,
                 paused = paused,
-                modifier = Modifier.size(landscapeHeight?.coerceIn(116.dp, 320.dp) ?: if (isCompactHeight) 220.dp else 320.dp).align(alignment)
+                modifier = Modifier.size(landscapeHeight?.let { (it - 16.dp).coerceIn(116.dp, 280.dp) } ?: if (isCompactHeight) 220.dp else 320.dp).align(alignment)
             )
             ConfettiBurst(
                 trigger = revealed,
                 palette = listOf(palette.primaryHighlight, Color.White, palette.secondaryHighlight),
-                modifier = Modifier.size(landscapeHeight?.coerceIn(116.dp, 280.dp) ?: 280.dp).align(alignment)
+                modifier = Modifier.size(landscapeHeight?.let { (it - 16.dp).coerceIn(116.dp, 250.dp) } ?: 280.dp).align(alignment)
             )
         }
     }
@@ -1321,6 +1406,7 @@ internal fun RestOfTopSongsSlide(
 ) {
     val palette = currentReplayPalette()
     val rest = songs.drop(1).take(4)
+    val landscapeHeight = LocalReplayLandscapeHeight.current
     val heading: @Composable () -> Unit = {
         Text(
             text = "The rest of your top\nsongs",
@@ -1332,9 +1418,32 @@ internal fun RestOfTopSongsSlide(
         )
     }
     val body: @Composable (Modifier) -> Unit = { bounds ->
+        val landscapeRowGap: Dp
+        val landscapeLeadThumb: Dp
+        val landscapeOtherThumb: Dp
+        val tightLandscape: Boolean
+        if (landscapeHeight != null) {
+            val count = rest.size.coerceAtLeast(1)
+            val verticalPad = if (isCompactHeight) 16.dp else 40.dp
+            val available = (landscapeHeight - verticalPad - 8.dp).coerceAtLeast(150.dp)
+            landscapeRowGap = if (available < 225.dp) 5.dp else 8.dp
+            val maxOther = if (isCompactHeight) 40.dp else 54.dp
+            val maxLead = if (isCompactHeight) 46.dp else 66.dp
+            landscapeOtherThumb = ((available - landscapeRowGap * (count - 1) - 6.dp) / count).coerceIn(32.dp, maxOther)
+            landscapeLeadThumb = (landscapeOtherThumb + 6.dp).coerceIn(38.dp, maxLead)
+            tightLandscape = landscapeHeight < 250.dp
+        } else {
+            landscapeRowGap = 0.dp
+            landscapeLeadThumb = 0.dp
+            landscapeOtherThumb = 0.dp
+            tightLandscape = false
+        }
         Column(
             modifier = bounds.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy((if (isCompactHeight) 8.dp else 18.dp) + extraRowSpacing)
+            verticalArrangement = Arrangement.spacedBy(
+                if (landscapeHeight != null) landscapeRowGap
+                else (if (isCompactHeight) 8.dp else 18.dp) + extraRowSpacing
+            )
         ) {
             rest.forEachIndexed { i, song ->
                 val rank = i + 2
@@ -1359,15 +1468,29 @@ internal fun RestOfTopSongsSlide(
                     Text(
                         text = "$rank",
                         color = if (isLead) palette.primaryHighlight else Color.White.copy(alpha = 0.78f),
-                        fontSize = if (isLead) (if (isCompactHeight) 24.sp else 30.sp) else (if (isCompactHeight) 18.sp else 22.sp),
+                        fontSize = if (isLead) {
+                            when {
+                                tightLandscape -> 20.sp
+                                isCompactHeight -> 24.sp
+                                else -> 30.sp
+                            }
+                        } else {
+                            when {
+                                tightLandscape -> 16.sp
+                                isCompactHeight -> 18.sp
+                                else -> 22.sp
+                            }
+                        },
                         fontWeight = FontWeight.Black,
                         modifier = Modifier.width(24.dp),
                         textAlign = TextAlign.Center
                     )
                     ReplayArtworkThumb(
                         url = song.coverUrl,
-                            track = replayTrack(song),
+                        track = replayTrack(song),
                         size = when {
+                            landscapeHeight != null && isLead -> landscapeLeadThumb
+                            landscapeHeight != null -> landscapeOtherThumb
                             isLead && isCompactHeight -> 48.dp
                             isLead -> 66.dp
                             isCompactHeight -> 40.dp
@@ -1379,7 +1502,19 @@ internal fun RestOfTopSongsSlide(
                         Text(
                             text = song.title,
                             color = Color.White,
-                            fontSize = if (isLead) (if (isCompactHeight) 17.sp else 21.sp) else (if (isCompactHeight) 15.sp else 18.sp),
+                            fontSize = if (isLead) {
+                                when {
+                                    tightLandscape -> 15.sp
+                                    isCompactHeight -> 17.sp
+                                    else -> 21.sp
+                                }
+                            } else {
+                                when {
+                                    tightLandscape -> 14.sp
+                                    isCompactHeight -> 15.sp
+                                    else -> 18.sp
+                                }
+                            },
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -1387,7 +1522,7 @@ internal fun RestOfTopSongsSlide(
                         Text(
                             text = song.artist,
                             color = Color.White.copy(alpha = 0.72f),
-                            fontSize = if (isCompactHeight) 12.sp else 14.sp,
+                            fontSize = if (tightLandscape) 11.sp else if (isCompactHeight) 12.sp else 14.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -1409,6 +1544,8 @@ internal fun TopAlbumsSlide(
 ) {
     val palette = currentReplayPalette()
     val mint = palette.secondaryHighlight
+    val landscapeHeight = LocalReplayLandscapeHeight.current
+    val shownAlbums = albums.take(5)
     val heading: @Composable () -> Unit = {
         Text(
             text = "Albums you lived in",
@@ -1419,11 +1556,34 @@ internal fun TopAlbumsSlide(
         )
     }
     val body: @Composable (Modifier) -> Unit = { bounds ->
+        val landscapeRowGap: Dp
+        val landscapeFirstThumb: Dp
+        val landscapeOtherThumb: Dp
+        val tightLandscape: Boolean
+        if (landscapeHeight != null) {
+            val count = shownAlbums.size.coerceAtLeast(1)
+            val verticalPad = if (isCompactHeight) 16.dp else 40.dp
+            val available = (landscapeHeight - verticalPad - 8.dp).coerceAtLeast(160.dp)
+            landscapeRowGap = if (available < 255.dp) 4.dp else 7.dp
+            val maxOther = if (isCompactHeight) 38.dp else 52.dp
+            val maxFirst = if (isCompactHeight) 46.dp else 66.dp
+            landscapeOtherThumb = ((available - landscapeRowGap * (count - 1) - 6.dp) / count).coerceIn(30.dp, maxOther)
+            landscapeFirstThumb = (landscapeOtherThumb + 6.dp).coerceIn(36.dp, maxFirst)
+            tightLandscape = landscapeHeight < 265.dp
+        } else {
+            landscapeRowGap = 0.dp
+            landscapeFirstThumb = 0.dp
+            landscapeOtherThumb = 0.dp
+            tightLandscape = false
+        }
         Column(
             modifier = bounds.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy((if (isCompactHeight) 7.dp else 16.dp) + extraRowSpacing)
+            verticalArrangement = Arrangement.spacedBy(
+                if (landscapeHeight != null) landscapeRowGap
+                else (if (isCompactHeight) 7.dp else 16.dp) + extraRowSpacing
+            )
         ) {
-            albums.take(5).forEachIndexed { idx, album ->
+            shownAlbums.forEachIndexed { idx, album ->
                 val anim = remember(album.title) { Animatable(0f) }
                 val beat = LocalReplayBeat.current
                 LaunchedEffect(album.title) {
@@ -1445,7 +1605,19 @@ internal fun TopAlbumsSlide(
                     Text(
                         text = "${idx + 1}",
                         color = if (isFirst) mint else Color.White.copy(alpha = 0.78f),
-                        fontSize = if (isFirst) (if (isCompactHeight) 26.sp else 32.sp) else (if (isCompactHeight) 18.sp else 22.sp),
+                        fontSize = if (isFirst) {
+                            when {
+                                tightLandscape -> 22.sp
+                                isCompactHeight -> 26.sp
+                                else -> 32.sp
+                            }
+                        } else {
+                            when {
+                                tightLandscape -> 16.sp
+                                isCompactHeight -> 18.sp
+                                else -> 22.sp
+                            }
+                        },
                         fontWeight = FontWeight.Black,
                         modifier = Modifier.width(24.dp),
                         textAlign = TextAlign.Center
@@ -1454,6 +1626,8 @@ internal fun TopAlbumsSlide(
                         url = album.coverUrl,
                         track = replayAlbumTrack(album),
                         size = when {
+                            landscapeHeight != null && isFirst -> landscapeFirstThumb
+                            landscapeHeight != null -> landscapeOtherThumb
                             isFirst && isCompactHeight -> 48.dp
                             isFirst -> 66.dp
                             isCompactHeight -> 38.dp
@@ -1465,7 +1639,19 @@ internal fun TopAlbumsSlide(
                         Text(
                             text = album.title,
                             color = Color.White,
-                            fontSize = if (isFirst) (if (isCompactHeight) 18.sp else 22.sp) else (if (isCompactHeight) 15.sp else 18.sp),
+                            fontSize = if (isFirst) {
+                                when {
+                                    tightLandscape -> 16.sp
+                                    isCompactHeight -> 18.sp
+                                    else -> 22.sp
+                                }
+                            } else {
+                                when {
+                                    tightLandscape -> 14.sp
+                                    isCompactHeight -> 15.sp
+                                    else -> 18.sp
+                                }
+                            },
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -1473,7 +1659,7 @@ internal fun TopAlbumsSlide(
                         Text(
                             text = album.artist,
                             color = Color.White.copy(alpha = 0.72f),
-                            fontSize = if (isCompactHeight) 12.sp else 14.sp,
+                            fontSize = if (tightLandscape) 11.sp else if (isCompactHeight) 12.sp else 14.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -1514,8 +1700,18 @@ internal fun ExploredCountsSlide(
     }
 
     val mint = palette.secondaryHighlight
-    val numSize = if (isCompactHeight) 48.sp else 68.sp
-    val labelSize = if (isCompactHeight) 22.sp else 28.sp
+    val landscapeHeight = LocalReplayLandscapeHeight.current
+    val tightLandscape = landscapeHeight != null && landscapeHeight < 250.dp
+    val numSize = when {
+        tightLandscape -> 38.sp
+        isCompactHeight -> 48.sp
+        else -> 68.sp
+    }
+    val labelSize = when {
+        tightLandscape -> 18.sp
+        isCompactHeight -> 22.sp
+        else -> 28.sp
+    }
 
     val heading: @Composable () -> Unit = {
         Text(
@@ -1530,7 +1726,9 @@ internal fun ExploredCountsSlide(
     val body: @Composable (Modifier) -> Unit = { bounds ->
         Column(
             modifier = bounds.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy((if (isCompactHeight) 10.dp else 24.dp) + extraRowSpacing)
+            verticalArrangement = Arrangement.spacedBy(
+                if (tightLandscape) 6.dp else (if (isCompactHeight) 10.dp else 24.dp) + extraRowSpacing
+            )
         ) {
             Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 Text(
@@ -1742,17 +1940,29 @@ private fun ReplayArtworkThumb(
 @Composable
 internal fun ReplayArtworkImage(url: String, targetSize: Int, track: MusicTrack? = null, artist: CatalogArtist? = null) {
     val prepared = LocalPreparedReplayArtwork.current
+    val preparedReady = LocalPreparedReplayArtworkReady.current
+    val savePrepared = LocalPreparedReplayArtworkSaver.current
+    val key = replayArtworkKey(url, track, artist?.name)
     if (prepared != null) {
-        ReplayLoadedArtwork(prepared[replayArtworkKey(url, track, artist?.name)])
-        return
+        val readyBitmap = prepared.lookupReplayArtwork(url, track, artist?.name)
+        if (readyBitmap != null || !preparedReady) {
+            ReplayLoadedArtwork(readyBitmap)
+            return
+        }
     }
     val context = LocalContext.current
     val active = LocalArtworkRequestsActive.current
     key(url, targetSize, track, artist, active) {
-        val image by produceState<android.graphics.Bitmap?>(null, context) {
-            if (active) value = loadListeningArtwork(context, url, targetSize, track, artist = artist)
+        val image by produceState<ImageBitmap?>(null, context) {
+            if (active) {
+                val loaded = loadListeningArtwork(context, url, targetSize, track, artist = artist)?.asImageBitmap()
+                if (loaded != null) {
+                    savePrepared?.invoke(key, loaded)
+                }
+                value = loaded
+            }
         }
-        ReplayLoadedArtwork(remember(image) { image?.asImageBitmap() })
+        ReplayLoadedArtwork(image)
     }
 }
 

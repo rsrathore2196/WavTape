@@ -120,3 +120,9 @@ val MusicTrack.queueIdentity: String get() = if (playlistEntryId > 0L) "entry:$p
 // backup restore or removal leaves only a playlist reference.
 internal fun isLocalRecording(id: String): Boolean =
     id.startsWith("local-audio-") || id.startsWith("local-dsd-")
+
+internal fun isLocalTrackIdOrSource(id: String, source: String): Boolean =
+    isLocalRecording(id) || source.equals("LOCAL", ignoreCase = true)
+
+internal fun MusicTrack.isLocalAudioFile(): Boolean =
+    isLocalTrackIdOrSource(id, source)

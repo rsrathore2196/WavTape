@@ -73,6 +73,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import com.example.ui.util.landscapeDialogSafePadding
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -313,25 +314,43 @@ fun UpdateNotificationBar(
             )
         }
 
+        val landscape = androidx.compose.ui.platform.LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color.Black.copy(alpha = (if (appColors.isDark) 0.64f else 0.44f) * scrimAlpha))
                 .pointerInput(Unit) { detectTapGestures { requestDismiss() } }
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 20.dp),
+                .then(
+                    if (landscape) {
+                        Modifier.landscapeDialogSafePadding(
+                            minHorizontal = 20.dp,
+                            minVertical = 12.dp
+                        )
+                    } else {
+                        Modifier
+                            .statusBarsPadding()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 16.dp, vertical = 20.dp)
+                    }
+                ),
             contentAlignment = Alignment.Center
         ) {
-            val maxChangelogHeight = (maxHeight * 0.27f).coerceIn(96.dp, 210.dp)
+            val maxChangelogHeight = if (landscape) {
+                (maxHeight * 0.32f).coerceIn(72.dp, 160.dp)
+            } else {
+                (maxHeight * 0.27f).coerceIn(96.dp, 210.dp)
+            }
+            val landscapeCardMaxHeight = maxHeight
 
             Surface(
                 shape = popupShape,
                 color = appColors.scaffoldBackground,
                 border = BorderStroke(1.2.dp, rimBorderBrush),
                 modifier = modifier
-                    .widthIn(max = 400.dp)
+                    .widthIn(max = if (landscape) 540.dp else 400.dp)
                     .fillMaxWidth()
+                    .then(if (landscape) Modifier.heightIn(max = landscapeCardMaxHeight) else Modifier)
                     .graphicsLayer {
                         scaleX = cardScale
                         scaleY = cardScale

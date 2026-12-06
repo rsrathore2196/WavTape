@@ -18,8 +18,10 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import android.content.res.Configuration
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -33,11 +35,14 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.automirrored.filled.ArrowForwardIos
@@ -77,6 +82,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
@@ -87,6 +93,10 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.example.ui.util.ConfigureLandscapeDialogWindow
+import com.example.ui.util.LandscapeSettingsDialog
+import com.example.ui.util.landscapeDialogSafePadding
 import androidx.core.content.ContextCompat
 import com.example.data.local.ThemeExportManager
 import com.example.ui.components.AppSlider
@@ -660,6 +670,114 @@ private fun ThemeExportSuccessDialog(
     val cardBorder = appColors.cardBorder
     val accentColor = appColors.primaryAccent
 
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    if (landscape) {
+        LandscapeSettingsDialog(
+            onDismissRequest = onDismiss,
+            maxWidth = 560.dp,
+            shape = RoundedCornerShape(22.dp),
+            containerColor = appColors.scaffoldBackground,
+            border = BorderStroke(1.dp, if (appColors.isDark) Color.White.copy(alpha = 0.08f) else appColors.cardBorder),
+            title = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(accentColor.copy(alpha = 0.15f))
+                            .border(1.dp, accentColor.copy(alpha = 0.4f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Download,
+                            contentDescription = "Success",
+                            tint = LiquidGlass.lightContentColor(appColors, accentColor),
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = "Theme Exported",
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = appColors.textPrimary
+                        )
+                        Text(
+                            text = "Configuration written to customtheme.json in backup directory and downloads.",
+                            fontSize = 11.5.sp,
+                            color = appColors.textMuted
+                        )
+                    }
+                }
+            },
+            actions = {
+                Button(
+                    onClick = onShare,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = cardBorder.copy(alpha = 0.6f),
+                        contentColor = appColors.textPrimary
+                    ),
+                    modifier = Modifier.height(42.dp)
+                ) {
+                    Icon(imageVector = Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(text = "Share", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }
+                com.example.ui.theme.AccentButton(
+                    onClick = onDismiss,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = accentColor,
+                        contentColor = appColors.onPrimaryAccent
+                    ),
+                    modifier = Modifier.height(42.dp)
+                ) {
+                    Text(text = "Done", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        ) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = cardBorder.copy(alpha = 0.35f),
+                border = BorderStroke(1.dp, if (appColors.isDark) Color.White.copy(alpha = 0.08f) else appColors.cardBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(12.dp)) {
+                    Text(
+                        text = "Theme: ${state.currentThemeName}",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = appColors.textPrimary
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "• Accent: ${state.accentName} (${state.accentColorHex}, Shade ${state.accentShade})",
+                        fontSize = 11.sp,
+                        color = appColors.textMuted
+                    )
+                    Text(
+                        text = "• Canvas: ${state.canvasColorName} (${state.canvasColorHex})  •  Card: ${state.cardColorName} (${state.cardColorHex})",
+                        fontSize = 11.sp,
+                        color = appColors.textMuted
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "Path: $filePath",
+                        fontSize = 10.sp,
+                        style = accentTextStyle(),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+        return
+    }
+
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             shape = RoundedCornerShape(22.dp),
@@ -852,6 +970,167 @@ private fun AccentColorHueDialog(
     val activeBlue = android.graphics.Color.blue(activeColorInt)
     val isBrightActive = remember(activeColorInt) {
         androidx.core.graphics.ColorUtils.calculateLuminance(activeColorInt) > 0.55
+    }
+
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    if (landscape) {
+        LandscapeSettingsDialog(
+            onDismissRequest = onDismiss,
+            maxWidth = 660.dp,
+            shape = RoundedCornerShape(22.dp),
+            containerColor = appColors.scaffoldBackground,
+            border = BorderStroke(1.dp, if (appColors.isDark) Color.White.copy(alpha = 0.08f) else appColors.cardBorder),
+            title = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Accent Color & Hue",
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = appColors.textPrimary
+                        )
+                        Text(
+                            text = "360° circular gamut & continuous shade tuner",
+                            fontSize = 11.sp,
+                            color = appColors.textMuted
+                        )
+                    }
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+                        Icon(imageVector = Icons.Default.Close, contentDescription = "Close", tint = appColors.textMuted)
+                    }
+                }
+            }
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(18.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier.size(172.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularColorGamutWheel(
+                        selectedHue = selectedHue,
+                        selectedSaturation = selectedSaturation,
+                        onColorChanged = { hue, sat ->
+                            selectedHue = hue
+                            selectedSaturation = sat
+                        },
+                        modifier = Modifier.size(172.dp)
+                    )
+                }
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = cardBorder.copy(alpha = 0.35f),
+                        border = BorderStroke(1.dp, if (appColors.isDark) Color.White.copy(alpha = 0.10f) else appColors.cardBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .shadow(elevation = 6.dp, shape = RoundedCornerShape(10.dp), spotColor = activeColor)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(activeColor)
+                                    .border(1.dp, Color.White.copy(alpha = 0.4f), RoundedCornerShape(10.dp))
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text = activeHex,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = appColors.textPrimary
+                                )
+                                Text(
+                                    text = "RGB: $activeRed, $activeGreen, $activeBlue",
+                                    fontSize = 10.5.sp,
+                                    color = appColors.textMuted
+                                )
+                            }
+                            Text(
+                                text = "Shade $currentShadeInt",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = activeColor
+                            )
+                        }
+                    }
+
+                    AppSlider(
+                        value = shadeSliderValue,
+                        onValueChange = { shadeSliderValue = it },
+                        valueRange = 100f..900f,
+                        accent = activeColor,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Row(
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        ThemeCustomizationPresets.accentPresets.take(10).forEach { preset ->
+                            val presetColorInt = try {
+                                android.graphics.Color.parseColor(preset.hex400)
+                            } catch (e: Exception) {
+                                android.graphics.Color.WHITE
+                            }
+                            val swatchColor = Color(presetColorInt)
+                            Box(
+                                modifier = Modifier
+                                    .size(22.dp)
+                                    .clip(CircleShape)
+                                    .background(swatchColor)
+                                    .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape)
+                                    .clickable {
+                                        val hsv = FloatArray(3)
+                                        android.graphics.Color.colorToHSV(presetColorInt, hsv)
+                                        selectedHue = hsv[0]
+                                        selectedSaturation = hsv[1].coerceIn(0.2f, 1.0f)
+                                    }
+                            )
+                        }
+                    }
+
+                    Button(
+                        onClick = {
+                            onSelect("Custom Accent", currentShadeInt.toString(), activeHex)
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = activeColor,
+                            contentColor = if (isBrightActive) Color.Black else Color.White
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp)
+                            .testTag("apply_accent_button")
+                    ) {
+                        Text(
+                            text = "Apply Accent ($activeHex)",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.5.sp
+                        )
+                    }
+                }
+            }
+        }
+        return
     }
 
     Dialog(onDismissRequest = onDismiss) {
@@ -1078,101 +1357,184 @@ private fun ColorSelectionDialog(
         }
     }
 
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            shape = RoundedCornerShape(22.dp),
-            color = appColors.scaffoldBackground,
-            border = BorderStroke(1.dp, cardBorder),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp)
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = if (landscape) DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        ) else DialogProperties()
+    ) {
+        if (landscape) {
+            ConfigureLandscapeDialogWindow(clearDimAndElevation = false, edgeToEdge = true)
+        }
+        BoxWithConstraints(
+            modifier = if (landscape) {
+                Modifier
+                    .fillMaxSize()
+                    .pointerInput(onDismiss) { detectTapGestures { onDismiss() } }
+                    .landscapeDialogSafePadding(minHorizontal = 20.dp, minVertical = 12.dp)
+            } else {
+                Modifier.fillMaxWidth()
+            },
+            contentAlignment = Alignment.Center
         ) {
-            Column(modifier = Modifier.padding(18.dp)) {
-                // Header
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = title,
-                            fontSize = 17.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = appColors.textPrimary
-                        )
-                        Text(
-                            text = "Choose canvas or card surface tone",
-                            fontSize = 11.5.sp,
-                            color = appColors.textMuted
-                        )
-                    }
-
-                    IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
-                        Icon(imageVector = Icons.Default.Close, contentDescription = "Close", tint = appColors.textMuted)
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(14.dp))
-
-                // Rigid Segmented Control (Fixed height 40dp, non-wrapping text, no overflow)
-                Box(
-                    modifier = Modifier
+            val landscapeMaxHeight = maxHeight
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = appColors.scaffoldBackground,
+                border = BorderStroke(1.dp, cardBorder),
+                modifier = if (landscape) {
+                    Modifier
+                        .widthIn(max = 660.dp)
                         .fillMaxWidth()
-                        .height(40.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(if (appColors.isDark) Color(0xFF111520) else Color(0xFFE2E8F0))
-                        .border(1.dp, if (appColors.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
-                        .padding(3.dp)
-                ) {
+                        .heightIn(max = landscapeMaxHeight)
+                        .pointerInput(Unit) { detectTapGestures { } }
+                } else {
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp)
+                }
+            ) {
+                Column(modifier = Modifier.padding(if (landscape) 16.dp else 18.dp)) {
+                    // Header
                     Row(
-                        modifier = Modifier.fillMaxSize(),
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        val tabs = listOf("All", "Dark", "Light")
-                        tabs.forEachIndexed { index, label ->
-                            val isTabSelected = selectedFilterTab == index
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = title,
+                                fontSize = if (landscape) 16.sp else 17.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = appColors.textPrimary
+                            )
+                            Text(
+                                text = "Choose canvas or card surface tone",
+                                fontSize = 11.5.sp,
+                                color = appColors.textMuted
+                            )
+                        }
+
+                        if (landscape) {
+                            Spacer(modifier = Modifier.width(12.dp))
                             Box(
                                 modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight()
-                                    .clip(RoundedCornerShape(9.dp))
-                                    .background(
-                                        if (isTabSelected) accentColor else Color.Transparent
-                                    )
-                                    .clickable {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        selectedFilterTab = index
-                                    },
-                                contentAlignment = Alignment.Center
+                                    .width(210.dp)
+                                    .height(36.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(if (appColors.isDark) Color(0xFF111520) else Color(0xFFE2E8F0))
+                                    .border(1.dp, if (appColors.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
+                                    .padding(3.dp)
                             ) {
-                                Text(
-                                    text = label,
-                                    fontSize = 11.5.sp,
-                                    fontWeight = if (isTabSelected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (isTabSelected) appColors.onPrimaryAccent else appColors.textPrimary,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis,
-                                    textAlign = TextAlign.Center,
-                                    modifier = Modifier.padding(horizontal = 4.dp)
-                                )
+                                Row(
+                                    modifier = Modifier.fillMaxSize(),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    val tabs = listOf("All", "Dark", "Light")
+                                    tabs.forEachIndexed { index, label ->
+                                        val isTabSelected = selectedFilterTab == index
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .fillMaxHeight()
+                                                .clip(RoundedCornerShape(9.dp))
+                                                .background(if (isTabSelected) accentColor else Color.Transparent)
+                                                .clickable {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    selectedFilterTab = index
+                                                },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = label,
+                                                fontSize = 11.sp,
+                                                fontWeight = if (isTabSelected) FontWeight.Bold else FontWeight.Medium,
+                                                color = if (isTabSelected) appColors.onPrimaryAccent else appColors.textPrimary,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis,
+                                                textAlign = TextAlign.Center,
+                                                modifier = Modifier.padding(horizontal = 4.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                        }
+
+                        IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+                            Icon(imageVector = Icons.Default.Close, contentDescription = "Close", tint = appColors.textMuted)
+                        }
+                    }
+
+                    if (!landscape) {
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        // Rigid Segmented Control (Fixed height 40dp, non-wrapping text, no overflow)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(40.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (appColors.isDark) Color(0xFF111520) else Color(0xFFE2E8F0))
+                                .border(1.dp, if (appColors.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
+                                .padding(3.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxSize(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                val tabs = listOf("All", "Dark", "Light")
+                                tabs.forEachIndexed { index, label ->
+                                    val isTabSelected = selectedFilterTab == index
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxHeight()
+                                            .clip(RoundedCornerShape(9.dp))
+                                            .background(
+                                                if (isTabSelected) accentColor else Color.Transparent
+                                            )
+                                            .clickable {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                selectedFilterTab = index
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = if (isTabSelected) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (isTabSelected) appColors.onPrimaryAccent else appColors.textPrimary,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis,
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier.padding(horizontal = 4.dp)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
-                }
 
-                Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(12.dp))
 
-                // Compact 2-Column Grid Layout (Displays double the options in the same vertical space)
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(2),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 390.dp)
-                ) {
+                    // Compact 2-Column (portrait) / 3-Column (landscape) Grid Layout
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(if (landscape) 3 else 2),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(
+                                if (landscape) Modifier.weight(1f, fill = false)
+                                else Modifier.heightIn(max = 390.dp)
+                            )
+                    ) {
                     items(displayedOptions, key = { it.name }) { option ->
                         val isSelected = option.name == currentSelection
                         val swatchColor = try {
@@ -1262,6 +1624,7 @@ private fun ColorSelectionDialog(
             }
         }
     }
+    }
 }
 
 /**
@@ -1292,152 +1655,307 @@ private fun GradientSelectionDialog(
         }
     }
 
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            shape = RoundedCornerShape(22.dp),
-            color = appColors.scaffoldBackground,
-            border = BorderStroke(1.dp, cardBorder),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp)
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = if (landscape) DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        ) else DialogProperties()
+    ) {
+        if (landscape) {
+            ConfigureLandscapeDialogWindow(clearDimAndElevation = false, edgeToEdge = true)
+        }
+        BoxWithConstraints(
+            modifier = if (landscape) {
+                Modifier
+                    .fillMaxSize()
+                    .pointerInput(onDismiss) { detectTapGestures { onDismiss() } }
+                    .landscapeDialogSafePadding(minHorizontal = 20.dp, minVertical = 12.dp)
+            } else {
+                Modifier.fillMaxWidth()
+            },
+            contentAlignment = Alignment.Center
         ) {
-            Column(modifier = Modifier.padding(18.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column {
-                        Text(
-                            text = title,
-                            fontSize = 17.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = appColors.textPrimary
-                        )
-                        Text(
-                            text = "Choose curated atmosphere gradient",
-                            fontSize = 11.5.sp,
-                            color = appColors.textMuted
-                        )
-                    }
-
-                    IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
-                        Icon(imageVector = Icons.Default.Close, contentDescription = "Close", tint = appColors.textMuted)
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                // Rigid Segmented Control (Fixed height 40dp, non-wrapping text, no overflow)
-                Box(
-                    modifier = Modifier
+            val landscapeMaxHeight = maxHeight
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = appColors.scaffoldBackground,
+                border = BorderStroke(1.dp, cardBorder),
+                modifier = if (landscape) {
+                    Modifier
+                        .widthIn(max = 660.dp)
                         .fillMaxWidth()
-                        .height(40.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(if (appColors.isDark) Color(0xFF111520) else Color(0xFFE2E8F0))
-                        .border(1.dp, if (appColors.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
-                        .padding(3.dp)
-                ) {
+                        .heightIn(max = landscapeMaxHeight)
+                        .pointerInput(Unit) { detectTapGestures { } }
+                } else {
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp)
+                }
+            ) {
+                Column(modifier = Modifier.padding(if (landscape) 16.dp else 18.dp)) {
                     Row(
-                        modifier = Modifier.fillMaxSize(),
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        val tabs = listOf("All", "Dark", "Light")
-                        tabs.forEachIndexed { index, label ->
-                            val isTabSelected = selectedFilterTab == index
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = title,
+                                fontSize = if (landscape) 16.sp else 17.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = appColors.textPrimary
+                            )
+                            Text(
+                                text = "Choose curated atmosphere gradient",
+                                fontSize = 11.5.sp,
+                                color = appColors.textMuted
+                            )
+                        }
+
+                        if (landscape) {
+                            Spacer(modifier = Modifier.width(12.dp))
                             Box(
                                 modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight()
-                                    .clip(RoundedCornerShape(9.dp))
-                                    .background(
-                                        if (isTabSelected) accentColor else Color.Transparent
-                                    )
-                                    .clickable {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        selectedFilterTab = index
-                                    },
-                                contentAlignment = Alignment.Center
+                                    .width(210.dp)
+                                    .height(36.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(if (appColors.isDark) Color(0xFF111520) else Color(0xFFE2E8F0))
+                                    .border(1.dp, if (appColors.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
+                                    .padding(3.dp)
                             ) {
-                                Text(
-                                    text = label,
-                                    fontSize = 11.5.sp,
-                                    fontWeight = if (isTabSelected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (isTabSelected) appColors.onPrimaryAccent else appColors.textPrimary,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis,
-                                    textAlign = TextAlign.Center,
-                                    modifier = Modifier.padding(horizontal = 4.dp)
-                                )
+                                Row(
+                                    modifier = Modifier.fillMaxSize(),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    val tabs = listOf("All", "Dark", "Light")
+                                    tabs.forEachIndexed { index, label ->
+                                        val isTabSelected = selectedFilterTab == index
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .fillMaxHeight()
+                                                .clip(RoundedCornerShape(9.dp))
+                                                .background(if (isTabSelected) accentColor else Color.Transparent)
+                                                .clickable {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    selectedFilterTab = index
+                                                },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = label,
+                                                fontSize = 11.sp,
+                                                fontWeight = if (isTabSelected) FontWeight.Bold else FontWeight.Medium,
+                                                color = if (isTabSelected) appColors.onPrimaryAccent else appColors.textPrimary,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis,
+                                                textAlign = TextAlign.Center,
+                                                modifier = Modifier.padding(horizontal = 4.dp)
+                                            )
+                                        }
+                                    }
+                                }
                             }
+                            Spacer(modifier = Modifier.width(8.dp))
+                        }
+
+                        IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+                            Icon(imageVector = Icons.Default.Close, contentDescription = "Close", tint = appColors.textMuted)
                         }
                     }
-                }
 
-                Spacer(modifier = Modifier.height(12.dp))
+                    if (!landscape) {
+                        Spacer(modifier = Modifier.height(12.dp))
 
-                LazyColumn(
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 380.dp)
-                ) {
-                    items(displayedOptions) { option ->
-                        val isSelected = option.name == currentSelection
-
-                        Card(
-                            shape = RoundedCornerShape(12.dp),
-                            colors = CardDefaults.cardColors(
-                                containerColor = if (isSelected) accentColor.copy(alpha = 0.15f) else Color.Transparent
-                            ),
-                            border = BorderStroke(
-                                width = if (isSelected) 1.5.dp else 1.dp,
-                                color = if (isSelected) accentColor else cardBorder
-                            ),
+                        // Rigid Segmented Control (Fixed height 40dp, non-wrapping text, no overflow)
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .height(40.dp)
                                 .clip(RoundedCornerShape(12.dp))
-                                .clickable { onSelect(option) }
+                                .background(if (appColors.isDark) Color(0xFF111520) else Color(0xFFE2E8F0))
+                                .border(1.dp, if (appColors.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
+                                .padding(3.dp)
                         ) {
                             Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 11.dp)
+                                modifier = Modifier.fillMaxSize(),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                val tabs = listOf("All", "Dark", "Light")
+                                tabs.forEachIndexed { index, label ->
+                                    val isTabSelected = selectedFilterTab == index
                                     Box(
                                         modifier = Modifier
-                                            .size(26.dp)
-                                            .clip(CircleShape)
-                                            .background(Brush.linearGradient(option.colors))
-                                            .border(1.dp, if (appColors.isDark) Color.White.copy(alpha = 0.4f) else Color.Black.copy(alpha = 0.2f), CircleShape)
-                                    )
-                                    Spacer(modifier = Modifier.width(12.dp))
-                                    Column {
+                                            .weight(1f)
+                                            .fillMaxHeight()
+                                            .clip(RoundedCornerShape(9.dp))
+                                            .background(
+                                                if (isTabSelected) accentColor else Color.Transparent
+                                            )
+                                            .clickable {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                selectedFilterTab = index
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
                                         Text(
-                                            text = option.name,
-                                            fontSize = 14.sp,
-                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                            color = appColors.textPrimary
-                                        )
-                                        Text(
-                                            text = option.description,
-                                            fontSize = 11.sp,
-                                            color = appColors.textMuted
+                                            text = label,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = if (isTabSelected) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (isTabSelected) appColors.onPrimaryAccent else appColors.textPrimary,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis,
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier.padding(horizontal = 4.dp)
                                         )
                                     }
                                 }
+                            }
+                        }
+                    }
 
-                                if (isSelected) {
-                                    Icon(
-                                        imageVector = Icons.Default.Check,
-                                        contentDescription = "Selected",
-                                        tint = LiquidGlass.lightContentColor(appColors, accentColor),
-                                        modifier = Modifier.size(18.dp)
-                                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    if (landscape) {
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(2),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f, fill = false)
+                        ) {
+                            items(displayedOptions) { option ->
+                                val isSelected = option.name == currentSelection
+                                Card(
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = CardDefaults.cardColors(
+                                        containerColor = if (isSelected) accentColor.copy(alpha = 0.15f) else Color.Transparent
+                                    ),
+                                    border = BorderStroke(
+                                        width = if (isSelected) 1.5.dp else 1.dp,
+                                        color = if (isSelected) accentColor else cardBorder
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable { onSelect(option) }
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(24.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Brush.linearGradient(option.colors))
+                                                    .border(1.dp, if (appColors.isDark) Color.White.copy(alpha = 0.4f) else Color.Black.copy(alpha = 0.2f), CircleShape)
+                                            )
+                                            Spacer(modifier = Modifier.width(10.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = option.name,
+                                                    fontSize = 13.sp,
+                                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                    color = appColors.textPrimary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = option.description,
+                                                    fontSize = 10.5.sp,
+                                                    color = appColors.textMuted,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                        if (isSelected) {
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Icon(
+                                                imageVector = Icons.Default.Check,
+                                                contentDescription = "Selected",
+                                                tint = LiquidGlass.lightContentColor(appColors, accentColor),
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        LazyColumn(
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 380.dp)
+                        ) {
+                            items(displayedOptions) { option ->
+                                val isSelected = option.name == currentSelection
+
+                                Card(
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = CardDefaults.cardColors(
+                                        containerColor = if (isSelected) accentColor.copy(alpha = 0.15f) else Color.Transparent
+                                    ),
+                                    border = BorderStroke(
+                                        width = if (isSelected) 1.5.dp else 1.dp,
+                                        color = if (isSelected) accentColor else cardBorder
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable { onSelect(option) }
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 14.dp, vertical = 11.dp)
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(26.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Brush.linearGradient(option.colors))
+                                                    .border(1.dp, if (appColors.isDark) Color.White.copy(alpha = 0.4f) else Color.Black.copy(alpha = 0.2f), CircleShape)
+                                            )
+                                            Spacer(modifier = Modifier.width(12.dp))
+                                            Column {
+                                                Text(
+                                                    text = option.name,
+                                                    fontSize = 14.sp,
+                                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                    color = appColors.textPrimary
+                                                )
+                                                Text(
+                                                    text = option.description,
+                                                    fontSize = 11.sp,
+                                                    color = appColors.textMuted
+                                                )
+                                            }
+                                        }
+
+                                        if (isSelected) {
+                                            Icon(
+                                                imageVector = Icons.Default.Check,
+                                                contentDescription = "Selected",
+                                                tint = LiquidGlass.lightContentColor(appColors, accentColor),
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }

@@ -7,8 +7,10 @@ import android.content.Context
 import android.content.ContextWrapper
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
+import android.content.res.Configuration
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -68,6 +70,7 @@ import com.example.ui.theme.bouncyClickable
 import com.example.ui.theme.brandGradientMask
 import com.example.ui.theme.rememberAccentLabel
 import com.example.ui.theme.liquidGlassCard
+import com.example.ui.util.landscapeDialogSafePadding
 import java.util.Locale
 import kotlinx.coroutines.withContext
 
@@ -109,47 +112,125 @@ internal fun AppLanguageSetting() {
             open = false
             activity?.let { AppLanguage.set(it, tag); selected = tag }
         }
+        val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
         Dialog(
             onDismissRequest = { open = false },
             properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
         ) {
-            Box(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(16.dp)
+            if (landscape) {
+                com.example.ui.util.ConfigureLandscapeDialogWindow(clearDimAndElevation = false, edgeToEdge = true)
+            }
+            val hostSafe = if (landscape) {
+                Modifier.landscapeDialogSafePadding(minHorizontal = 20.dp, minVertical = 12.dp, includeIme = true)
+            } else {
+                Modifier.safeDrawingPadding().imePadding().padding(16.dp)
+            }
+            BoxWithConstraints(Modifier.fillMaxSize().then(hostSafe)
                 .pointerInput(Unit) { detectTapGestures(onTap = { open = false }) },
                 contentAlignment = Alignment.Center) {
-                Surface(Modifier.widthIn(max = 380.dp).fillMaxWidth()
+                val wideLandscape = landscape && maxWidth >= 520.dp
+                Surface(Modifier.widthIn(max = if (wideLandscape) 600.dp else 380.dp).fillMaxWidth()
+                    .then(if (landscape) Modifier.heightIn(max = maxHeight) else Modifier)
                     .pointerInput(Unit) { detectTapGestures(onTap = {}) },
                     shape = RoundedCornerShape(26.dp), color = colors.scaffoldBackground, shadowElevation = 16.dp,
                     border = colors.popupOutline()) {
-                    Column(Modifier.heightIn(max = 470.dp).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(title, style = MaterialTheme.typography.titleLarge, color = colors.textPrimary, fontWeight = FontWeight.Bold)
-                        OutlinedTextField(
-                            value = query, onValueChange = { query = it },
-                            modifier = Modifier.fillMaxWidth().testTag("app_language_search"),
-                            placeholder = { Text(stringResource(R.string.app_language_search)) },
-                            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                            singleLine = true, shape = RoundedCornerShape(16.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = colors.primaryAccent, unfocusedBorderColor = colors.cardBorder,
-                                cursorColor = colors.primaryAccent
-                            )
-                        )
-                        LazyColumn(Modifier.fillMaxWidth().weight(1f).selectableGroup().testTag("app_language_list"),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            if (showSystem) item("system") {
-                                LanguageRow("", systemDefault, subtitle = null, selected = selected.isEmpty(), onSelect = ::choose)
+                    if (landscape) {
+                        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(title, style = MaterialTheme.typography.titleMedium, color = colors.textPrimary, fontWeight = FontWeight.Bold)
+                                OutlinedTextField(
+                                    value = query, onValueChange = { query = it },
+                                    modifier = Modifier.weight(1f).testTag("app_language_search"),
+                                    placeholder = { Text(stringResource(R.string.app_language_search)) },
+                                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                                    singleLine = true, shape = RoundedCornerShape(14.dp),
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedBorderColor = colors.primaryAccent, unfocusedBorderColor = colors.cardBorder,
+                                        cursorColor = colors.primaryAccent
+                                    )
+                                )
+                                TextButton(onClick = { open = false }) {
+                                    Text(stringResource(R.string.app_language_close), style = accentTextStyle())
+                                }
                             }
-                            items(matches, key = { it.tag }, contentType = { "language" }) { option ->
-                                val subtitle = if (!option.hasInterfaceTranslation) stringResource(R.string.app_language_interface_fallback)
-                                    else option.name.takeUnless { it.equals(option.nativeName, ignoreCase = true) }
-                                LanguageRow(option.tag, option.nativeName, subtitle, selected == option.tag, ::choose)
-                            }
-                            if (options.isNotEmpty() && matches.isEmpty() && !showSystem) item("empty") {
-                                Text(stringResource(R.string.app_language_no_results),
-                                    Modifier.padding(12.dp), color = colors.textSecondary)
+                            if (wideLandscape) {
+                                val rows = remember(matches) { matches.chunked(2) }
+                                LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false).selectableGroup().testTag("app_language_list"),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    if (showSystem) item("system") {
+                                        LanguageRow("", systemDefault, subtitle = null, selected = selected.isEmpty(), onSelect = ::choose)
+                                    }
+                                    items(rows, key = { it.first().tag }, contentType = { "language_row" }) { pair ->
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            pair.forEach { option ->
+                                                val subtitle = if (!option.hasInterfaceTranslation) stringResource(R.string.app_language_interface_fallback)
+                                                    else option.name.takeUnless { it.equals(option.nativeName, ignoreCase = true) }
+                                                Box(Modifier.weight(1f)) {
+                                                    LanguageRow(option.tag, option.nativeName, subtitle, selected == option.tag, ::choose)
+                                                }
+                                            }
+                                            if (pair.size == 1) Spacer(Modifier.weight(1f))
+                                        }
+                                    }
+                                    if (options.isNotEmpty() && matches.isEmpty() && !showSystem) item("empty") {
+                                        Text(stringResource(R.string.app_language_no_results),
+                                            Modifier.padding(12.dp), color = colors.textSecondary)
+                                    }
+                                }
+                            } else {
+                                LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false).selectableGroup().testTag("app_language_list"),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    if (showSystem) item("system") {
+                                        LanguageRow("", systemDefault, subtitle = null, selected = selected.isEmpty(), onSelect = ::choose)
+                                    }
+                                    items(matches, key = { it.tag }, contentType = { "language" }) { option ->
+                                        val subtitle = if (!option.hasInterfaceTranslation) stringResource(R.string.app_language_interface_fallback)
+                                            else option.name.takeUnless { it.equals(option.nativeName, ignoreCase = true) }
+                                        LanguageRow(option.tag, option.nativeName, subtitle, selected == option.tag, ::choose)
+                                    }
+                                    if (options.isNotEmpty() && matches.isEmpty() && !showSystem) item("empty") {
+                                        Text(stringResource(R.string.app_language_no_results),
+                                            Modifier.padding(12.dp), color = colors.textSecondary)
+                                    }
+                                }
                             }
                         }
-                        TextButton(onClick = { open = false }, modifier = Modifier.align(Alignment.End)) {
-                            Text(stringResource(R.string.app_language_close), style = accentTextStyle())
+                    } else {
+                        Column(Modifier.heightIn(max = 470.dp).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(title, style = MaterialTheme.typography.titleLarge, color = colors.textPrimary, fontWeight = FontWeight.Bold)
+                            OutlinedTextField(
+                                value = query, onValueChange = { query = it },
+                                modifier = Modifier.fillMaxWidth().testTag("app_language_search"),
+                                placeholder = { Text(stringResource(R.string.app_language_search)) },
+                                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                                singleLine = true, shape = RoundedCornerShape(16.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = colors.primaryAccent, unfocusedBorderColor = colors.cardBorder,
+                                    cursorColor = colors.primaryAccent
+                                )
+                            )
+                            LazyColumn(Modifier.fillMaxWidth().weight(1f).selectableGroup().testTag("app_language_list"),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                if (showSystem) item("system") {
+                                    LanguageRow("", systemDefault, subtitle = null, selected = selected.isEmpty(), onSelect = ::choose)
+                                }
+                                items(matches, key = { it.tag }, contentType = { "language" }) { option ->
+                                    val subtitle = if (!option.hasInterfaceTranslation) stringResource(R.string.app_language_interface_fallback)
+                                        else option.name.takeUnless { it.equals(option.nativeName, ignoreCase = true) }
+                                    LanguageRow(option.tag, option.nativeName, subtitle, selected == option.tag, ::choose)
+                                }
+                                if (options.isNotEmpty() && matches.isEmpty() && !showSystem) item("empty") {
+                                    Text(stringResource(R.string.app_language_no_results),
+                                        Modifier.padding(12.dp), color = colors.textSecondary)
+                                }
+                            }
+                            TextButton(onClick = { open = false }, modifier = Modifier.align(Alignment.End)) {
+                                Text(stringResource(R.string.app_language_close), style = accentTextStyle())
+                            }
                         }
                     }
                 }

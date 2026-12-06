@@ -55,6 +55,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import android.content.res.Configuration
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
@@ -317,10 +319,12 @@ fun EditCountrySubPage(
         }
     }
 
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     Column(
         modifier = modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .then(if (landscape) Modifier.imePadding() else Modifier)
+            .padding(horizontal = 16.dp, vertical = if (landscape) 8.dp else 12.dp)
     ) {
         // Search Input
         OutlinedTextField(
@@ -374,63 +378,133 @@ fun EditCountrySubPage(
         Spacer(modifier = Modifier.height(10.dp))
 
         // Countries List
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            items(filteredCountries, key = { it.code }) { country ->
-                val isSelected = country.code.equals(currentCountryCode, ignoreCase = true)
-                Card(
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = if (isSelected) {
-                            accentColor.copy(alpha = if (isDarkMode) 0.14f else 0.12f)
-                        } else {
-                            cardBg
-                        }
-                    ),
-                    border = BorderStroke(
-                        width = if (isSelected) 1.5.dp else 1.dp,
-                        color = if (isSelected) accentColor else cardBorder
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable { onSelectCountry(country) }
-                        .testTag("country_item_${country.code}")
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 13.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            SettingsIconFrame(size = SettingsPickerIconSize) { Text(text = country.flag, fontSize = 16.sp) }
-                            Spacer(modifier = Modifier.width(14.dp))
-                            Column {
-                                Text(
-                                    text = country.name,
-                                    fontSize = 15.sp,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                    color = appColors.textPrimary
-                                )
-                                Text(
-                                    text = "Code: ${country.code}",
-                                    fontSize = 11.sp,
-                                    color = appColors.textMuted
-                                )
+        if (landscape) {
+            val rows = remember(filteredCountries) { filteredCountries.chunked(2) }
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(rows, key = { it.first().code }) { pair ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        pair.forEach { country ->
+                            val isSelected = country.code.equals(currentCountryCode, ignoreCase = true)
+                            Card(
+                                shape = RoundedCornerShape(12.dp),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = if (isSelected) {
+                                        accentColor.copy(alpha = if (isDarkMode) 0.14f else 0.12f)
+                                    } else {
+                                        cardBg
+                                    }
+                                ),
+                                border = BorderStroke(
+                                    width = if (isSelected) 1.5.dp else 1.dp,
+                                    color = if (isSelected) accentColor else cardBorder
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { onSelectCountry(country) }
+                                    .testTag("country_item_${country.code}")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                        SettingsIconFrame(size = SettingsPickerIconSize) { Text(text = country.flag, fontSize = 16.sp) }
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                        Column {
+                                            Text(
+                                                text = country.name,
+                                                fontSize = 14.sp,
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                color = appColors.textPrimary
+                                            )
+                                            Text(
+                                                text = "Code: ${country.code}",
+                                                fontSize = 11.sp,
+                                                color = appColors.textMuted
+                                            )
+                                        }
+                                    }
+                                    if (isSelected) {
+                                        Icon(
+                                            imageVector = Icons.Default.CheckCircle,
+                                            contentDescription = "Selected",
+                                            tint = LiquidGlass.lightContentColor(appColors, accentColor),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
                             }
                         }
+                        if (pair.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                }
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(filteredCountries, key = { it.code }) { country ->
+                    val isSelected = country.code.equals(currentCountryCode, ignoreCase = true)
+                    Card(
+                        shape = RoundedCornerShape(12.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = if (isSelected) {
+                                accentColor.copy(alpha = if (isDarkMode) 0.14f else 0.12f)
+                            } else {
+                                cardBg
+                            }
+                        ),
+                        border = BorderStroke(
+                            width = if (isSelected) 1.5.dp else 1.dp,
+                            color = if (isSelected) accentColor else cardBorder
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onSelectCountry(country) }
+                            .testTag("country_item_${country.code}")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 13.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                SettingsIconFrame(size = SettingsPickerIconSize) { Text(text = country.flag, fontSize = 16.sp) }
+                                Spacer(modifier = Modifier.width(14.dp))
+                                Column {
+                                    Text(
+                                        text = country.name,
+                                        fontSize = 15.sp,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        color = appColors.textPrimary
+                                    )
+                                    Text(
+                                        text = "Code: ${country.code}",
+                                        fontSize = 11.sp,
+                                        color = appColors.textMuted
+                                    )
+                                }
+                            }
 
-                        if (isSelected) {
-                            Icon(
-                                imageVector = Icons.Default.CheckCircle,
-                                contentDescription = "Selected",
-                                tint = LiquidGlass.lightContentColor(appColors, accentColor),
-                                modifier = Modifier.size(20.dp)
-                            )
+                            if (isSelected) {
+                                Icon(
+                                    imageVector = Icons.Default.CheckCircle,
+                                    contentDescription = "Selected",
+                                    tint = LiquidGlass.lightContentColor(appColors, accentColor),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -699,62 +773,131 @@ fun EditAppLanguageSubPage(
 
         Spacer(modifier = Modifier.height(14.dp))
 
+        val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
         // Language List
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            items(supportedLanguages, key = { it.code }) { item ->
-                val isSelected = item.englishName.equals(currentLanguage, ignoreCase = true)
-                Card(
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = if (isSelected) {
-                            accentColor.copy(alpha = if (isDarkMode) 0.14f else 0.12f)
-                        } else {
-                            cardBg
+        if (landscape) {
+            val rows = remember(supportedLanguages) { supportedLanguages.chunked(2) }
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(rows, key = { it.first().code }) { pair ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        pair.forEach { item ->
+                            val isSelected = item.englishName.equals(currentLanguage, ignoreCase = true)
+                            Card(
+                                shape = RoundedCornerShape(12.dp),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = if (isSelected) {
+                                        accentColor.copy(alpha = if (isDarkMode) 0.14f else 0.12f)
+                                    } else {
+                                        cardBg
+                                    }
+                                ),
+                                border = BorderStroke(
+                                    width = if (isSelected) 1.5.dp else 1.dp,
+                                    color = if (isSelected) accentColor else cardBorder
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { onSelectLanguage(item.englishName) }
+                                    .testTag("app_lang_${item.code}")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                                ) {
+                                    SettingsOptionCode(item.code.uppercase(java.util.Locale.ROOT))
+                                    Spacer(Modifier.width(10.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            text = item.nativeName,
+                                            fontSize = 14.sp,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                            color = appColors.textPrimary
+                                        )
+                                        Text(
+                                            text = item.englishName,
+                                            fontSize = 11.sp,
+                                            color = appColors.textMuted
+                                        )
+                                    }
+                                    if (isSelected) {
+                                        Icon(
+                                            imageVector = Icons.Default.CheckCircle,
+                                            contentDescription = "Selected",
+                                            tint = LiquidGlass.lightContentColor(appColors, accentColor),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
                         }
-                    ),
-                    border = BorderStroke(
-                        width = if (isSelected) 1.5.dp else 1.dp,
-                        color = if (isSelected) accentColor else cardBorder
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable { onSelectLanguage(item.englishName) }
-                        .testTag("app_lang_${item.code}")
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        if (pair.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                }
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(supportedLanguages, key = { it.code }) { item ->
+                    val isSelected = item.englishName.equals(currentLanguage, ignoreCase = true)
+                    Card(
+                        shape = RoundedCornerShape(12.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = if (isSelected) {
+                                accentColor.copy(alpha = if (isDarkMode) 0.14f else 0.12f)
+                            } else {
+                                cardBg
+                            }
+                        ),
+                        border = BorderStroke(
+                            width = if (isSelected) 1.5.dp else 1.dp,
+                            color = if (isSelected) accentColor else cardBorder
+                        ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 14.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onSelectLanguage(item.englishName) }
+                            .testTag("app_lang_${item.code}")
                     ) {
-                        SettingsOptionCode(item.code.uppercase(java.util.Locale.ROOT))
-                        Spacer(Modifier.width(10.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                text = item.nativeName,
-                                fontSize = 15.sp,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                color = appColors.textPrimary
-                            )
-                            Text(
-                                text = item.englishName,
-                                fontSize = 11.5.sp,
-                                color = appColors.textMuted
-                            )
-                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp)
+                        ) {
+                            SettingsOptionCode(item.code.uppercase(java.util.Locale.ROOT))
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text = item.nativeName,
+                                    fontSize = 15.sp,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    color = appColors.textPrimary
+                                )
+                                Text(
+                                    text = item.englishName,
+                                    fontSize = 11.5.sp,
+                                    color = appColors.textMuted
+                                )
+                            }
 
-                        if (isSelected) {
-                            Icon(
-                                imageVector = Icons.Default.CheckCircle,
-                                contentDescription = "Selected",
-                                tint = LiquidGlass.lightContentColor(appColors, accentColor),
-                                modifier = Modifier.size(20.dp)
-                            )
+                            if (isSelected) {
+                                Icon(
+                                    imageVector = Icons.Default.CheckCircle,
+                                    contentDescription = "Selected",
+                                    tint = LiquidGlass.lightContentColor(appColors, accentColor),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
                     }
                 }

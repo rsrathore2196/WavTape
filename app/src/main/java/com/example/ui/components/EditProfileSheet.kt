@@ -16,8 +16,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import android.content.res.Configuration
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.BottomSheetDefaults
+import androidx.compose.ui.platform.LocalConfiguration
+import com.example.ui.util.landscapeSafeHorizontalPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -145,10 +150,13 @@ fun EditProfileSheet(
 
     val isFormValid = nameInput.trim().isNotBlank() && selectedLanguages.isNotEmpty()
 
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+
     ModalBottomSheet(
         onDismissRequest = hideKeyboard,
         properties = androidx.compose.material3.ModalBottomSheetProperties(shouldDismissOnBackPress = false),
         sheetState = sheetState,
+        sheetMaxWidth = if (landscape) 760.dp else BottomSheetDefaults.SheetMaxWidth,
         containerColor = bg,
         tonalElevation = 0.dp,
         dragHandle = null
@@ -159,7 +167,8 @@ fun EditProfileSheet(
                 .fillMaxWidth()
                 .fillMaxHeight()
                 .statusBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 16.dp)
+                .then(if (landscape) Modifier.navigationBarsPadding().landscapeSafeHorizontalPadding(true) else Modifier)
+                .padding(horizontal = 20.dp, vertical = if (landscape) 10.dp else 16.dp)
                 .imePadding()
                 .testTag("edit_profile_sheet")
         ) {
@@ -201,253 +210,287 @@ fun EditProfileSheet(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(if (landscape) 10.dp else 16.dp))
 
-                Box(Modifier.align(Alignment.CenterHorizontally).size(96.dp)) {
-                    ProfileAvatar(userProfile.copy(avatarId = avatarId, avatarUri = avatarUri),
-                        Modifier.size(88.dp).align(Alignment.Center).testTag("edit_profile_avatar_image"))
-                    IconButton(onClick = { hideKeyboard(); avatarPickerOpen = true },
-                        modifier = Modifier.align(Alignment.BottomEnd).size(36.dp).clip(CircleShape)
-                            .background(appColors.heroGradient).border(BorderStroke(2.dp, bg), CircleShape)
-                            .testTag("edit_profile_avatar")) {
-                        Icon(androidx.compose.material.icons.Icons.Default.Edit, "Edit avatar",
-                            tint = appColors.onAccentGradient, modifier = Modifier.size(18.dp))
-                    }
-                }
-                if (avatarError != null) Text(avatarError.orEmpty(), color = textMuted, fontSize = 12.sp)
-                Spacer(Modifier.height(16.dp))
-
-                // 1. User Name
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = cardBg),
-                    border = BorderStroke(1.dp, cardBorder),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(14.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            SettingsOptionIcon(Icons.Default.Person, size = 28.dp, glyphSize = 16.dp, useAccentGradient = true)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "Display Name",
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = textPrimary
-                            )
+                @Composable
+                fun AvatarSection() {
+                    Box(Modifier.size(if (landscape) 84.dp else 96.dp)) {
+                        ProfileAvatar(userProfile.copy(avatarId = avatarId, avatarUri = avatarUri),
+                            Modifier.size(if (landscape) 76.dp else 88.dp).align(Alignment.Center).testTag("edit_profile_avatar_image"))
+                        IconButton(onClick = { hideKeyboard(); avatarPickerOpen = true },
+                            modifier = Modifier.align(Alignment.BottomEnd).size(36.dp).clip(CircleShape)
+                                .background(appColors.heroGradient).border(BorderStroke(2.dp, bg), CircleShape)
+                                .testTag("edit_profile_avatar")) {
+                            Icon(androidx.compose.material.icons.Icons.Default.Edit, "Edit avatar",
+                                tint = appColors.onAccentGradient, modifier = Modifier.size(18.dp))
                         }
-
-                        Spacer(modifier = Modifier.height(10.dp))
-
-                        OutlinedTextField(
-                            value = nameInput,
-                            onValueChange = { if (it.length <= 40) nameInput = it },
-                            placeholder = { Text("Your name", color = textMuted, fontSize = 14.sp) },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(
-                                capitalization = KeyboardCapitalization.Words,
-                                imeAction = ImeAction.Done
-                            ),
-                            keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
-                            shape = RoundedCornerShape(10.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = primaryAccent,
-                                unfocusedBorderColor = cardBorder,
-                                focusedTextColor = textPrimary,
-                                unfocusedTextColor = textPrimary,
-                                focusedContainerColor = appColors.inputBackground,
-                                unfocusedContainerColor = appColors.inputBackground
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("edit_profile_name_input")
-                        )
                     }
+                    if (avatarError != null) Text(avatarError.orEmpty(), color = textMuted, fontSize = 12.sp)
                 }
 
-                Spacer(modifier = Modifier.height(14.dp))
-
-                // 2. Music Languages (Multi-select)
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = cardBg),
-                    border = BorderStroke(1.dp, cardBorder),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(14.dp)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
+                @Composable
+                fun DisplayNameCard() {
+                    Card(
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = cardBg),
+                        border = BorderStroke(1.dp, cardBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                SettingsOptionIcon(Icons.Default.Language, size = 28.dp, glyphSize = 16.dp, useAccentGradient = true)
+                                SettingsOptionIcon(Icons.Default.Person, size = 28.dp, glyphSize = 16.dp, useAccentGradient = true)
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = "Preferred Languages",
+                                    text = "Display Name",
                                     fontSize = 14.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = textPrimary
                                 )
                             }
 
-                            Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = Color.Transparent,
-                                modifier = Modifier.background(badgeFill, RoundedCornerShape(6.dp))
-                            ) {
-                                Text(
-                                    text = "${selectedLanguages.size} active",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    style = LocalTextStyle.current.copy(brush = badgeGradient.brush()),
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
+                            Spacer(modifier = Modifier.height(10.dp))
 
-                        Spacer(modifier = Modifier.height(10.dp))
-
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            LanguageData.allLanguages.forEach { lang ->
-                                val isSelected = selectedLanguages.contains(lang.name)
-                                val chipShape = RoundedCornerShape(10.dp)
-                                Surface(
-                                    shape = chipShape,
-                                    color = if (isSelected) Color.Transparent else appColors.chipBackground,
-                                    border = if (isSelected) BorderStroke(1.dp, selectionBorder) else BorderStroke(1.dp, cardBorder),
-                                    modifier = Modifier
-                                        .clip(chipShape)
-                                        .then(if (isSelected) Modifier.background(selectionFill) else Modifier)
-                                        .clickable {
-                                            selectedLanguages = if (isSelected) {
-                                                if (selectedLanguages.size > 1) selectedLanguages - lang.name else selectedLanguages
-                                            } else {
-                                                selectedLanguages + lang.name
-                                            }
-                                        }
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                    ) {
-                                        if (isSelected) {
-                                            Icon(
-                                                imageVector = Icons.Default.Check,
-                                                contentDescription = null,
-                                                tint = Color.White,
-                                                modifier = Modifier.size(12.dp).brandGradientMask(selectionGradient)
-                                            )
-                                            Spacer(modifier = Modifier.width(4.dp))
-                                        }
-                                        Text(
-                                            text = lang.name,
-                                            fontSize = 12.sp,
-                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                            color = if (isSelected) textPrimary else textMuted
-                                        )
-                                    }
-                                }
-                            }
+                            OutlinedTextField(
+                                value = nameInput,
+                                onValueChange = { if (it.length <= 40) nameInput = it },
+                                placeholder = { Text("Your name", color = textMuted, fontSize = 14.sp) },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(
+                                    capitalization = KeyboardCapitalization.Words,
+                                    imeAction = ImeAction.Done
+                                ),
+                                keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+                                shape = RoundedCornerShape(10.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = primaryAccent,
+                                    unfocusedBorderColor = cardBorder,
+                                    focusedTextColor = textPrimary,
+                                    unfocusedTextColor = textPrimary,
+                                    focusedContainerColor = appColors.inputBackground,
+                                    unfocusedContainerColor = appColors.inputBackground
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("edit_profile_name_input")
+                            )
                         }
                     }
                 }
 
-                Spacer(modifier = Modifier.height(14.dp))
-
-                // 3. Country Preference
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = cardBg),
-                    border = BorderStroke(1.dp, cardBorder),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(14.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            SettingsOptionIcon(Icons.Default.Public, size = 28.dp, glyphSize = 16.dp, useAccentGradient = true)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "Country (Regional Charts)",
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = textPrimary
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.height(10.dp))
-
-                        val countryBoxBg = if (appColors.isAmoled) {
-                            Color(0xFF0A0A0A)
-                        } else if (isDark) {
-                            appColors.inputBackground
-                        } else {
-                            appColors.inputBackground
-                        }
-
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = countryBoxBg,
-                            border = BorderStroke(1.dp, cardBorder),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable { isCountryPickerOpen = true }
-                        ) {
+                @Composable
+                fun LanguagesCard() {
+                    Card(
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = cardBg),
+                        border = BorderStroke(1.dp, cardBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp)) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                                modifier = Modifier.fillMaxWidth()
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(text = selectedCountry.flag, fontSize = 20.sp)
-                                    Spacer(modifier = Modifier.width(10.dp))
-                                    Column {
-                                        Text(
-                                            text = selectedCountry.name,
-                                            fontSize = 14.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = textPrimary
-                                        )
-                                        Text(
-                                            text = "Code: ${selectedCountry.code}",
-                                            fontSize = 11.sp,
-                                            color = textMuted
-                                        )
-                                    }
+                                    SettingsOptionIcon(Icons.Default.Language, size = 28.dp, glyphSize = 16.dp, useAccentGradient = true)
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "Preferred Languages",
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = textPrimary
+                                    )
                                 }
 
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    val changeGradient = remember(appColors, countryBoxBg) {
-                                        appColors.profileBadgeGradient(countryBoxBg, .12f)
-                                    }
-                                    Surface(
-                                        shape = RoundedCornerShape(6.dp),
-                                        color = Color.Transparent,
-                                        modifier = Modifier.background(badgeFill, RoundedCornerShape(6.dp))
-                                    ) {
-                                        Text(
-                                            text = "CHANGE",
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            style = LocalTextStyle.current.copy(brush = changeGradient.brush()),
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                        )
-                                    }
-                                    Icon(
-                                        imageVector = Icons.Default.ArrowDropDown,
-                                        contentDescription = null,
-                                        tint = textMuted
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = Color.Transparent,
+                                    modifier = Modifier.background(badgeFill, RoundedCornerShape(6.dp))
+                                ) {
+                                    Text(
+                                        text = "${selectedLanguages.size} active",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        style = LocalTextStyle.current.copy(brush = badgeGradient.brush()),
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                     )
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(10.dp))
+
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                LanguageData.allLanguages.forEach { lang ->
+                                    val isSelected = selectedLanguages.contains(lang.name)
+                                    val chipShape = RoundedCornerShape(10.dp)
+                                    Surface(
+                                        shape = chipShape,
+                                        color = if (isSelected) Color.Transparent else appColors.chipBackground,
+                                        border = if (isSelected) BorderStroke(1.dp, selectionBorder) else BorderStroke(1.dp, cardBorder),
+                                        modifier = Modifier
+                                            .clip(chipShape)
+                                            .then(if (isSelected) Modifier.background(selectionFill) else Modifier)
+                                            .clickable {
+                                                selectedLanguages = if (isSelected) {
+                                                    if (selectedLanguages.size > 1) selectedLanguages - lang.name else selectedLanguages
+                                                } else {
+                                                    selectedLanguages + lang.name
+                                                }
+                                            }
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                        ) {
+                                            if (isSelected) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Check,
+                                                    contentDescription = null,
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(12.dp).brandGradientMask(selectionGradient)
+                                                )
+                                                Spacer(modifier = Modifier.width(4.dp))
+                                            }
+                                            Text(
+                                                text = lang.name,
+                                                fontSize = 12.sp,
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                                color = if (isSelected) textPrimary else textMuted
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
                 }
 
-                Spacer(modifier = Modifier.height(20.dp))
+                @Composable
+                fun CountryCard() {
+                    Card(
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = cardBg),
+                        border = BorderStroke(1.dp, cardBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                SettingsOptionIcon(Icons.Default.Public, size = 28.dp, glyphSize = 16.dp, useAccentGradient = true)
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Country (Regional Charts)",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = textPrimary
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.height(10.dp))
+
+                            val countryBoxBg = if (appColors.isAmoled) {
+                                Color(0xFF0A0A0A)
+                            } else {
+                                appColors.inputBackground
+                            }
+
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = countryBoxBg,
+                                border = BorderStroke(1.dp, cardBorder),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { isCountryPickerOpen = true }
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(text = selectedCountry.flag, fontSize = 20.sp)
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                        Column {
+                                            Text(
+                                                text = selectedCountry.name,
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = textPrimary
+                                            )
+                                            Text(
+                                                text = "Code: ${selectedCountry.code}",
+                                                fontSize = 11.sp,
+                                                color = textMuted
+                                            )
+                                        }
+                                    }
+
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        val changeGradient = remember(appColors, countryBoxBg) {
+                                            appColors.profileBadgeGradient(countryBoxBg, .12f)
+                                        }
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = Color.Transparent,
+                                            modifier = Modifier.background(badgeFill, RoundedCornerShape(6.dp))
+                                        ) {
+                                            Text(
+                                                text = "CHANGE",
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                style = LocalTextStyle.current.copy(brush = changeGradient.brush()),
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                        Icon(
+                                            imageVector = Icons.Default.ArrowDropDown,
+                                            contentDescription = null,
+                                            tint = textMuted
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (landscape) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(0.45f),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            AvatarSection()
+                            DisplayNameCard()
+                            CountryCard()
+                        }
+                        Column(
+                            modifier = Modifier.weight(0.55f),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            LanguagesCard()
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
+                } else {
+                    Box(Modifier.align(Alignment.CenterHorizontally)) { AvatarSection() }
+                    Spacer(Modifier.height(16.dp))
+                    DisplayNameCard()
+                    Spacer(modifier = Modifier.height(14.dp))
+                    LanguagesCard()
+                    Spacer(modifier = Modifier.height(14.dp))
+                    CountryCard()
+                    Spacer(modifier = Modifier.height(20.dp))
+                }
             }
 
             // Save Button
@@ -487,7 +530,7 @@ fun EditProfileSheet(
                 )
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(if (landscape) 6.dp else 16.dp))
         }
     }
 

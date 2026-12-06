@@ -10,6 +10,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import android.content.res.Configuration
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -41,14 +43,43 @@ fun DownloadsPage(modifier: Modifier = Modifier, store: OfflineDownloads = Offli
         catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
         catch (_: Exception) { error = "Saved downloads could not be loaded." }
     }
-    if (clear) AlertDialog(
-        onDismissRequest = { clear = false },
-        containerColor = colors.scaffoldBackground,
-        tonalElevation = 0.dp,
-        title = { Text("Remove all downloads?") },
-        text = { Text("This removes saved audio from this device. Your playlists stay in your library.") },
-        confirmButton = { TextButton(onClick = { clear = false; action { store.clear() } }) { Text("Remove") } },
-        dismissButton = { TextButton(onClick = { clear = false }) { Text("Cancel", style = accentTextStyle()) } })
+    if (clear) {
+        val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+        if (landscape) {
+            com.example.ui.util.LandscapeSettingsDialog(
+                onDismissRequest = { clear = false },
+                maxWidth = 520.dp,
+                containerColor = colors.scaffoldBackground,
+                title = {
+                    Text(
+                        "Remove all downloads?",
+                        color = colors.textPrimary,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                },
+                actions = {
+                    TextButton(onClick = { clear = false }) { Text("Cancel", style = accentTextStyle()) }
+                    TextButton(onClick = { clear = false; action { store.clear() } }) { Text("Remove") }
+                }
+            ) {
+                Text(
+                    "This removes saved audio from this device. Your playlists stay in your library.",
+                    color = colors.textSecondary,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            }
+        } else {
+            AlertDialog(
+                onDismissRequest = { clear = false },
+                containerColor = colors.scaffoldBackground,
+                tonalElevation = 0.dp,
+                title = { Text("Remove all downloads?") },
+                text = { Text("This removes saved audio from this device. Your playlists stay in your library.") },
+                confirmButton = { TextButton(onClick = { clear = false; action { store.clear() } }) { Text("Remove") } },
+                dismissButton = { TextButton(onClick = { clear = false }) { Text("Cancel", style = accentTextStyle()) } })
+        }
+    }
     LazyColumn(modifier.fillMaxSize().testTag("downloads_page"), contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 160.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {

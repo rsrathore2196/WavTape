@@ -111,8 +111,10 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
     } ?: flowOf(null)
     val heroSeedTrack = combine(playbackManager.uiState.map { it.currentTrack }.distinctUntilChanged(),
         recentlyPlayed, _serverShelves, _profileShelf, personalPicks) { playing, recent, server, profile, picks ->
-        playing ?: recent.firstOrNull() ?: picks?.takeIf { it.first == personal?.identity() }
-            ?.second?.quickPicks?.firstOrNull(::isNativeRadioSeed)
+        playing?.takeUnless(MusicTrack::isLocalAudioFile)
+            ?: recent.firstOrNull { !it.isLocalAudioFile() }
+            ?: picks?.takeIf { it.first == personal?.identity() }
+                ?.second?.quickPicks?.firstOrNull(::isNativeRadioSeed)
             ?: server.firstNotNullOfOrNull { it.tracks.firstOrNull(::isNativeRadioSeed) }
             ?: profile?.tracks?.firstOrNull(::isNativeRadioSeed)
     }.stateIn(owner, SharingStarted.Eagerly, null)
@@ -242,7 +244,7 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
                                 .take(if (aiSelected) 80 else 40).toList()
                         }.distinctUntilChanged().flowOn(AppDispatchers.CpuBounded)
                         val liveTracks = if (aiSelected)
-                            playbackManager.uiState.map { it.currentTrack }.distinctUntilChanged() else flowOf(null)
+                            playbackManager.uiState.map { it.currentTrack?.takeUnless(MusicTrack::isLocalAudioFile) }.distinctUntilChanged() else flowOf(null)
                         val liveAndNative = combine(native, liveTracks, ::Pair)
                         combine(liveAndNative, personalRecent, favorites, personalRefresh, _userProfile) { (tracks, live), recent, liked, refresh, profile ->
                             val preferences = if (aiSelected) AssistantMusicPreferences.from(profile, AppLanguage.catalogTag) else null
@@ -390,6 +392,7 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
                         val previousIds = recentTrackIds
                         val (ids, playedIds, missingIds) = BackgroundWorkCoordinator.localDataPreparation(awaitFrameQuiet = false) { withContext(AppDispatchers.CpuBounded) {
                             val events = rowsSnapshot.mapNotNull { it.event }
+                                .filterNot { isLocalTrackIdOrSource(it.trackId, it.source) }
                             val ids = events.map { it.trackId }.distinct()
                             val missing = if (metadataChanged) ids else if (ids == previousIds) emptyList()
                                 else previousIds.toHashSet().let { known -> ids.filterNot(known::contains) }
@@ -412,6 +415,7 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
                         else BackgroundWorkCoordinator.localDataPreparation(awaitFrameQuiet = false) { withContext(AppDispatchers.CpuBounded) {
                             val byId = tracks.associateBy { it.id }; val seen = HomeRecommendationPolicy.Recordings()
                             playedIds.asSequence().mapNotNull { byId[it] }
+                                .filterNot(MusicTrack::isLocalAudioFile)
                                 .filter(seen::add).take(30).toList()
                         } }
                         recentMetadataRevision = metadataRevision; recentTrackIds = ids; recentPlayedIds = playedIds; recentMetadata = tracks
@@ -419,7 +423,8 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
                             personalRecent.value = withContext(AppDispatchers.CpuBounded) {
                                 val byId = tracks.associateBy { it.id }
                                 rowsSnapshot.asSequence().mapNotNull { it.event }.filter(HomeRecommendationPolicy::meaningful)
-                                    .map { it.trackId }.distinct().mapNotNull(byId::get).take(20).toList()
+                                    .map { it.trackId }.distinct().mapNotNull(byId::get)
+                                    .filterNot(MusicTrack::isLocalAudioFile).take(20).toList()
                             }
                         }
                         historyUnavailable = false
@@ -493,8 +498,10 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
                     BackgroundWorkCoordinator.localDataPreparation(awaitFrameQuiet = false) { cache.readRecent(homeKey) }
                 }
                 current()
-                saved?.let { _listeningHistoryCard.update { card -> card.copy(tracks = it.history.tracks,
-                    isLoaded = it.history.tracks.isNotEmpty()) } }
+                saved?.let {
+                    val filtered = it.history.tracks.filterNot(MusicTrack::isLocalAudioFile)
+                    _listeningHistoryCard.update { card -> card.copy(tracks = filtered, isLoaded = filtered.isNotEmpty()) }
+                }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { /* Room remains authoritative. */ }
             localRestored.complete(Unit)
@@ -523,7 +530,9 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
                     BackgroundWorkCoordinator.localDataPreparation(awaitFrameQuiet = false) { cache.readArtists(homeKey) }
                 }
                 current()
-                saved?.takeIf { it.artistDataVersion == 3 }?.artists?.take(15)?.let { artists ->
+                saved?.takeIf { it.artistDataVersion == 3 }?.artists
+                    ?.filterNot { artist -> artist.tracks.isNotEmpty() && artist.tracks.all(MusicTrack::isLocalAudioFile) }
+                    ?.take(15)?.let { artists ->
                     _mostListenedArtists.value = artists
                     _hasListenedArtists.value = artists.isNotEmpty()
                     if (artists.isNotEmpty()) _artistPortraitsReady.value = true

@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import com.example.ui.util.landscapeDialogSafePadding
 import android.media.AudioManager
 import android.os.Build
 import androidx.activity.compose.BackHandler
@@ -251,17 +252,14 @@ fun SoundOutputDeviceDialog(
     ) {
         KeepPlayerPopupWindowClear(disableWindowAnimations = true)
         val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
-        val safePadding = if (landscape) WindowInsets.safeDrawing.asPaddingValues() else null
-        val layoutDir = LocalLayoutDirection.current
-        val containerSafeModifier = if (landscape && safePadding != null) {
-            val symH = maxOf(safePadding.calculateLeftPadding(layoutDir), safePadding.calculateRightPadding(layoutDir))
-            val topSafe = maxOf(safePadding.calculateTopPadding(), 12.dp)
-            val bottomSafe = maxOf(safePadding.calculateBottomPadding(), 12.dp)
-            Modifier
-                .background(Color.Black.copy(alpha = 0.34f * opacity.value))
-                .padding(start = symH, end = symH, top = topSafe, bottom = bottomSafe)
+        val containerSafeModifier = if (landscape) {
+            Modifier.landscapeDialogSafePadding(
+                minHorizontal = 12.dp,
+                minVertical = 12.dp,
+                symmetricHorizontal = true
+            )
         } else {
-            Modifier.landscapeSafeHorizontalPadding(landscape)
+            Modifier.landscapeSafeHorizontalPadding(false)
         }
         PlayerPopupTheme(appColors) {
             BoxWithConstraints(
@@ -276,11 +274,11 @@ fun SoundOutputDeviceDialog(
                 val dialogShape = RoundedCornerShape(24.dp)
                 val maxDialogWidth = when {
                     useTwoPane && devices.size <= 1 -> 500.dp
-                    useTwoPane -> (maxWidth * 0.80f).coerceIn(500.dp, 580.dp)
-                    landscape -> 400.dp
+                    useTwoPane -> (maxWidth * 0.80f).coerceIn(500.dp.coerceAtMost(maxWidth), 580.dp.coerceAtMost(maxWidth))
+                    landscape -> 400.dp.coerceAtMost(maxWidth)
                     else -> 344.dp
                 }
-                val maxDialogHeight = if (landscape) maxHeight.coerceIn(180.dp, 340.dp)
+                val maxDialogHeight = if (landscape) (maxHeight - 16.dp).coerceAtLeast(160.dp).coerceAtMost(340.dp)
                     else (maxHeight - 48.dp).coerceAtLeast(120.dp)
 
                 @Composable
@@ -362,7 +360,7 @@ fun SoundOutputDeviceDialog(
                         .heightIn(max = maxDialogHeight)
                         .anchoredPlayerPopupMotion(origin, dialogCenter, expansion, opacity,
                             fallbackScale = { .96f }, fallbackSlide = 24.dp)
-                        .then(if (glassEnabled) Modifier else Modifier.shadow(
+                        .then(if (glassEnabled || landscape) Modifier else Modifier.shadow(
                             24.dp, dialogShape, spotColor = Color.Black.copy(alpha = 0.24f)))
                         .clip(dialogShape)
                         .playerPopupGlass(dialogShape, onMotion = { expansion.value; dialogCenter.value })
@@ -370,9 +368,7 @@ fun SoundOutputDeviceDialog(
                         .testTag("sound_output_devices_dialog")
                 ) {
                     Column(
-                        Modifier
-                            .then(if (landscape) Modifier.background(Color.Black.copy(alpha = 0.22f)) else Modifier)
-                            .padding(if (landscape) 16.dp else 16.dp)
+                        Modifier.padding(16.dp)
                     ) {
                         if (landscape) {
                             Row(

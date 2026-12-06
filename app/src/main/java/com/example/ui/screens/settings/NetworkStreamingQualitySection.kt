@@ -3,6 +3,7 @@ package com.example.ui.screens.settings
 import com.example.ui.theme.AccentRadioButton
 import com.example.ui.theme.accentBrush
 import com.example.ui.theme.popupOutline
+import android.content.res.Configuration
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -43,6 +44,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -119,45 +121,112 @@ internal fun NetworkStreamingQualitySection() {
     editingWifi?.let { wifi ->
         val selected = if (wifi) prefs.wifiQualityCeiling else prefs.cellularQualityCeiling
         val dialogShape = RoundedCornerShape(30.dp)
-        AlertDialog(
-            onDismissRequest = { editingWifi = null },
-            modifier = Modifier.border(colors.popupOutline(), dialogShape),
-            containerColor = colors.scaffoldBackground,
-            tonalElevation = 0.dp,
-            shape = dialogShape,
-            icon = {
-                SettingsOptionIcon(if (wifi) Icons.Default.Wifi else Icons.Default.SignalCellularAlt)
-            },
-            titleContentColor = colors.textPrimary, textContentColor = colors.textSecondary,
-            title = { Text(if (wifi) "Wi-Fi Streaming Quality" else "Mobile Data Streaming Quality",
-                fontWeight = FontWeight.Bold, fontSize = 20.sp) },
-            text = {
-                Column(Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                    Text("Choose the highest quality this connection may use.", color = colors.textMuted,
-                        fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(bottom = 4.dp))
-                    AudioQualityCeiling.entries.forEach { ceiling ->
-                        val checked = ceiling == selected
-                        val shape = RoundedCornerShape(18.dp)
-                        Row(Modifier.fillMaxWidth().clip(shape)
-                            .then(if (checked) Modifier.background(colors.accentBrush(alpha = 0.14f))
-                                .border(1.dp, colors.accentBrush(alpha = 0.7f), shape) else Modifier)
-                            .selectable(selected = checked, role = Role.RadioButton, onClick = {
-                                if (wifi) monitor.setWifiCeiling(ceiling) else monitor.setCellularCeiling(ceiling)
-                                editingWifi = null
-                            }).padding(horizontal = 10.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            AccentRadioButton(checked, onClick = null, colors = colors)
-                            Column(Modifier.weight(1f)) {
-                                Text(ceiling.label, color = colors.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                                Text(ceiling.description, color = colors.textMuted, fontSize = 11.5.sp, lineHeight = 16.sp)
+        val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+        if (landscape) {
+            com.example.ui.util.LandscapeSettingsDialog(
+                onDismissRequest = { editingWifi = null },
+                maxWidth = 620.dp,
+                shape = RoundedCornerShape(26.dp),
+                containerColor = colors.scaffoldBackground,
+                border = colors.popupOutline(),
+                title = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        SettingsOptionIcon(if (wifi) Icons.Default.Wifi else Icons.Default.SignalCellularAlt)
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                if (wifi) "Wi-Fi Streaming Quality" else "Mobile Data Streaming Quality",
+                                color = colors.textPrimary,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 18.sp
+                            )
+                            Text(
+                                "Choose the highest quality this connection may use.",
+                                color = colors.textMuted,
+                                fontSize = 11.5.sp
+                            )
+                        }
+                    }
+                },
+                actions = {
+                    TextButton(onClick = { editingWifi = null }) { Text("Close", style = accentTextStyle()) }
+                }
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AudioQualityCeiling.entries.chunked(2).forEach { pair ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            pair.forEach { ceiling ->
+                                val checked = ceiling == selected
+                                val shape = RoundedCornerShape(16.dp)
+                                Row(
+                                    Modifier.weight(1f).clip(shape)
+                                        .then(if (checked) Modifier.background(colors.accentBrush(alpha = 0.14f))
+                                            .border(1.dp, colors.accentBrush(alpha = 0.7f), shape) else Modifier)
+                                        .selectable(selected = checked, role = Role.RadioButton, onClick = {
+                                            if (wifi) monitor.setWifiCeiling(ceiling) else monitor.setCellularCeiling(ceiling)
+                                            editingWifi = null
+                                        }).padding(horizontal = 10.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    AccentRadioButton(checked, onClick = null, colors = colors)
+                                    Column(Modifier.weight(1f)) {
+                                        Text(ceiling.label, color = colors.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                        Text(ceiling.description, color = colors.textMuted, fontSize = 11.sp, lineHeight = 15.sp)
+                                    }
+                                }
                             }
+                            if (pair.size == 1) Spacer(Modifier.weight(1f))
                         }
                     }
                 }
-            },
-            confirmButton = { TextButton(onClick = { editingWifi = null }) { Text("Close", style = accentTextStyle()) } }
-        )
+            }
+        } else {
+            AlertDialog(
+                onDismissRequest = { editingWifi = null },
+                modifier = Modifier.border(colors.popupOutline(), dialogShape),
+                containerColor = colors.scaffoldBackground,
+                tonalElevation = 0.dp,
+                shape = dialogShape,
+                icon = {
+                    SettingsOptionIcon(if (wifi) Icons.Default.Wifi else Icons.Default.SignalCellularAlt)
+                },
+                titleContentColor = colors.textPrimary, textContentColor = colors.textSecondary,
+                title = { Text(if (wifi) "Wi-Fi Streaming Quality" else "Mobile Data Streaming Quality",
+                    fontWeight = FontWeight.Bold, fontSize = 20.sp) },
+                text = {
+                    Column(Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                        Text("Choose the highest quality this connection may use.", color = colors.textMuted,
+                            fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(bottom = 4.dp))
+                        AudioQualityCeiling.entries.forEach { ceiling ->
+                            val checked = ceiling == selected
+                            val shape = RoundedCornerShape(18.dp)
+                            Row(Modifier.fillMaxWidth().clip(shape)
+                                .then(if (checked) Modifier.background(colors.accentBrush(alpha = 0.14f))
+                                    .border(1.dp, colors.accentBrush(alpha = 0.7f), shape) else Modifier)
+                                .selectable(selected = checked, role = Role.RadioButton, onClick = {
+                                    if (wifi) monitor.setWifiCeiling(ceiling) else monitor.setCellularCeiling(ceiling)
+                                    editingWifi = null
+                                }).padding(horizontal = 10.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                AccentRadioButton(checked, onClick = null, colors = colors)
+                                Column(Modifier.weight(1f)) {
+                                    Text(ceiling.label, color = colors.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                    Text(ceiling.description, color = colors.textMuted, fontSize = 11.5.sp, lineHeight = 16.sp)
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { editingWifi = null }) { Text("Close", style = accentTextStyle()) } }
+            )
+        }
     }
 }
 
@@ -171,40 +240,89 @@ internal fun PlaybackModeSetting() {
     var open by remember { mutableStateOf(false) }
     val dialogShape = RoundedCornerShape(28.dp)
     NetworkQualityRow("Playback Mode", selected.title) { open = true }
-    if (open) AlertDialog(
-        onDismissRequest = { open = false },
-        modifier = Modifier.border(colors.popupOutline(), dialogShape),
-        containerColor = colors.scaffoldBackground,
-        tonalElevation = 0.dp,
-        shape = dialogShape,
-        title = { Text("Playback Mode", color = colors.textPrimary, fontSize = 21.sp, fontWeight = FontWeight.Bold) },
-        text = {
-            Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()).selectableGroup(),
-                verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                PlaybackMode.entries.forEach { mode ->
-                    val checked = selected == mode
-                    val shape = RoundedCornerShape(16.dp)
-                    Row(Modifier.fillMaxWidth().clip(shape)
-                        .then(if (checked) Modifier.background(colors.accentBrush(alpha = 0.12f)) else Modifier)
-                        .selectable(selected = checked, role = Role.RadioButton, onClick = {
-                            AudioQualityPreferences.setPlaybackMode(context, mode)
-                            open = false
-                        }).padding(horizontal = 10.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        AccentRadioButton(checked, onClick = null, colors = colors)
-                        SettingsOptionIcon(if (mode == PlaybackMode.FAST_START) Icons.Default.Bolt else Icons.Default.WorkspacePremium,
-                            size = SettingsPickerIconSize)
-                        Column(Modifier.weight(1f)) {
-                            Text(mode.title, color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                            Text(mode.description, color = colors.textSecondary, fontSize = 12.sp, lineHeight = 17.sp)
+    if (open) {
+        val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+        if (landscape) {
+            com.example.ui.util.LandscapeSettingsDialog(
+                onDismissRequest = { open = false },
+                maxWidth = 580.dp,
+                shape = RoundedCornerShape(26.dp),
+                containerColor = colors.scaffoldBackground,
+                border = colors.popupOutline(),
+                title = {
+                    Text("Playback Mode", color = colors.textPrimary, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                },
+                actions = {
+                    TextButton(onClick = { open = false }) { Text("Done", style = accentTextStyle()) }
+                }
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().selectableGroup(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    PlaybackMode.entries.forEach { mode ->
+                        val checked = selected == mode
+                        val shape = RoundedCornerShape(16.dp)
+                        Row(
+                            Modifier.weight(1f).clip(shape)
+                                .then(if (checked) Modifier.background(colors.accentBrush(alpha = 0.12f)) else Modifier)
+                                .selectable(selected = checked, role = Role.RadioButton, onClick = {
+                                    AudioQualityPreferences.setPlaybackMode(context, mode)
+                                    open = false
+                                }).padding(horizontal = 10.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            AccentRadioButton(checked, onClick = null, colors = colors)
+                            SettingsOptionIcon(
+                                if (mode == PlaybackMode.FAST_START) Icons.Default.Bolt else Icons.Default.WorkspacePremium,
+                                size = SettingsPickerIconSize
+                            )
+                            Column(Modifier.weight(1f)) {
+                                Text(mode.title, color = colors.textPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                                Text(mode.description, color = colors.textSecondary, fontSize = 11.5.sp, lineHeight = 16.sp)
+                            }
                         }
                     }
                 }
             }
-        },
-        confirmButton = { TextButton(onClick = { open = false }) { Text("Done", style = accentTextStyle()) } }
-    )
+        } else {
+            AlertDialog(
+                onDismissRequest = { open = false },
+                modifier = Modifier.border(colors.popupOutline(), dialogShape),
+                containerColor = colors.scaffoldBackground,
+                tonalElevation = 0.dp,
+                shape = dialogShape,
+                title = { Text("Playback Mode", color = colors.textPrimary, fontSize = 21.sp, fontWeight = FontWeight.Bold) },
+                text = {
+                    Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()).selectableGroup(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        PlaybackMode.entries.forEach { mode ->
+                            val checked = selected == mode
+                            val shape = RoundedCornerShape(16.dp)
+                            Row(Modifier.fillMaxWidth().clip(shape)
+                                .then(if (checked) Modifier.background(colors.accentBrush(alpha = 0.12f)) else Modifier)
+                                .selectable(selected = checked, role = Role.RadioButton, onClick = {
+                                    AudioQualityPreferences.setPlaybackMode(context, mode)
+                                    open = false
+                                }).padding(horizontal = 10.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                AccentRadioButton(checked, onClick = null, colors = colors)
+                                SettingsOptionIcon(if (mode == PlaybackMode.FAST_START) Icons.Default.Bolt else Icons.Default.WorkspacePremium,
+                                    size = SettingsPickerIconSize)
+                                Column(Modifier.weight(1f)) {
+                                    Text(mode.title, color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                                    Text(mode.description, color = colors.textSecondary, fontSize = 12.sp, lineHeight = 17.sp)
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { open = false }) { Text("Done", style = accentTextStyle()) } }
+            )
+        }
+    }
 }
 
 @Composable

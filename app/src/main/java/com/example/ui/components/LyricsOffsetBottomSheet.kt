@@ -104,7 +104,7 @@ fun LyricsOffsetBottomSheet(
             sheetMaxWidth = if (landscape) 760.dp else BottomSheetDefaults.SheetMaxWidth,
             shape = sheetShape,
             containerColor = Color.Transparent,
-            scrimColor = if (landscape) Color.Black.copy(alpha = 0.34f) else Color.Transparent,
+            scrimColor = Color.Transparent,
             tonalElevation = 0.dp,
             dragHandle = null,
             contentWindowInsets = { WindowInsets(0, 0, 0, 0) }

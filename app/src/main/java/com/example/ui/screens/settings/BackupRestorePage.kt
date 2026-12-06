@@ -9,6 +9,7 @@ import com.example.ui.theme.AccentRadioButton
 import com.example.ui.theme.onAccentGradient
 import com.example.ui.theme.brandGradient
 import com.example.ui.theme.brandGradientMask
+import android.content.res.Configuration
 import android.net.Uri
 import android.provider.DocumentsContract
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -70,6 +71,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -673,104 +675,216 @@ fun BackupRestorePage(
         Spacer(modifier = Modifier.height(24.dp))
     }
 
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+
     // Storage Permission Rationale Dialog (shown on first use)
     if (showPermissionRationaleDialog) {
-        AlertDialog(
-            tonalElevation = 0.dp,
-            onDismissRequest = {
-                showPermissionRationaleDialog = false
-                pendingAction = null
-            },
-            containerColor = LocalAppColors.current.scaffoldBackground,
-            icon = {
-                Icon(
-                    imageVector = Icons.Default.Security,
-                    contentDescription = null,
-                    tint = LiquidGlass.lightContentColor(appColors, accentColor),
-                    modifier = Modifier.size(28.dp)
-                )
-            },
-            title = {
-                Text(
-                    text = "Storage Permission Required",
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 16.sp,
-                    color = appColors.textPrimary
-                )
-            },
-            text = {
+        if (landscape) {
+            com.example.ui.util.LandscapeSettingsDialog(
+                onDismissRequest = {
+                    showPermissionRationaleDialog = false
+                    pendingAction = null
+                },
+                maxWidth = 540.dp,
+                containerColor = LocalAppColors.current.scaffoldBackground,
+                title = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Security,
+                            contentDescription = null,
+                            tint = LiquidGlass.lightContentColor(appColors, accentColor),
+                            modifier = Modifier.size(24.dp)
+                        )
+                        Text(
+                            text = "Storage Permission Required",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 17.sp,
+                            color = appColors.textPrimary
+                        )
+                    }
+                },
+                actions = {
+                    TextButton(
+                        onClick = {
+                            showPermissionRationaleDialog = false
+                            BackupRestoreManager.setAskedStoragePermission(context, true)
+                            pendingAction?.invoke()
+                            pendingAction = null
+                        }
+                    ) {
+                        Text("Not Now", color = appColors.textSecondary)
+                    }
+                    AccentButton(
+                        onClick = {
+                            showPermissionRationaleDialog = false
+                            BackupRestoreManager.setAskedStoragePermission(context, true)
+                            permissionLauncher.launch(BackupRestoreManager.getRequiredStoragePermissions())
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = btnContainerColor,
+                            contentColor = btnContentColor
+                        )
+                    ) {
+                        Text("Grant Permission", fontWeight = FontWeight.Bold, color = btnContentColor)
+                    }
+                }
+            ) {
                 Text(
                     text = "To save backup files directly to your phone storage (in Downloads/WavTapeBackup) and restore your music library, WavTape requires storage permission.",
                     fontSize = 13.sp,
                     color = appColors.textMuted,
                     lineHeight = 18.sp
                 )
-            },
-            confirmButton = {
-                AccentButton(
-                    onClick = {
-                        showPermissionRationaleDialog = false
-                        BackupRestoreManager.setAskedStoragePermission(context, true)
-                        permissionLauncher.launch(BackupRestoreManager.getRequiredStoragePermissions())
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = btnContainerColor,
-                        contentColor = btnContentColor
-                    )
-                ) {
-                    Text("Grant Permission", fontWeight = FontWeight.Bold, color = btnContentColor)
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        showPermissionRationaleDialog = false
-                        BackupRestoreManager.setAskedStoragePermission(context, true)
-                        // User dismissed rationale, proceed with action (which can fall back to SAF)
-                        pendingAction?.invoke()
-                        pendingAction = null
-                    }
-                ) {
-                    Text("Not Now", color = appColors.textSecondary)
-                }
             }
-        )
+        } else {
+            AlertDialog(
+                tonalElevation = 0.dp,
+                onDismissRequest = {
+                    showPermissionRationaleDialog = false
+                    pendingAction = null
+                },
+                containerColor = LocalAppColors.current.scaffoldBackground,
+                icon = {
+                    Icon(
+                        imageVector = Icons.Default.Security,
+                        contentDescription = null,
+                        tint = LiquidGlass.lightContentColor(appColors, accentColor),
+                        modifier = Modifier.size(28.dp)
+                    )
+                },
+                title = {
+                    Text(
+                        text = "Storage Permission Required",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp,
+                        color = appColors.textPrimary
+                    )
+                },
+                text = {
+                    Text(
+                        text = "To save backup files directly to your phone storage (in Downloads/WavTapeBackup) and restore your music library, WavTape requires storage permission.",
+                        fontSize = 13.sp,
+                        color = appColors.textMuted,
+                        lineHeight = 18.sp
+                    )
+                },
+                confirmButton = {
+                    AccentButton(
+                        onClick = {
+                            showPermissionRationaleDialog = false
+                            BackupRestoreManager.setAskedStoragePermission(context, true)
+                            permissionLauncher.launch(BackupRestoreManager.getRequiredStoragePermissions())
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = btnContainerColor,
+                            contentColor = btnContentColor
+                        )
+                    ) {
+                        Text("Grant Permission", fontWeight = FontWeight.Bold, color = btnContentColor)
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = {
+                            showPermissionRationaleDialog = false
+                            BackupRestoreManager.setAskedStoragePermission(context, true)
+                            // User dismissed rationale, proceed with action (which can fall back to SAF)
+                            pendingAction?.invoke()
+                            pendingAction = null
+                        }
+                    ) {
+                        Text("Not Now", color = appColors.textSecondary)
+                    }
+                }
+            )
+        }
     }
 
     // Confirm Restore Dialog
     selectedBackupToRestore?.let { backup ->
-        AlertDialog(
-            tonalElevation = 0.dp,
-            onDismissRequest = { selectedBackupToRestore = null },
-            containerColor = LocalAppColors.current.scaffoldBackground,
-            title = {
+        val confirmRestoreAction: () -> Unit = {
+            val fileToRestore = File(backup.filePath)
+            val uriStr = backup.contentUri
+            val modeToUse = selectedRestoreMode
+            selectedBackupToRestore = null
+            if (modeToUse == BackupRestoreManager.RestoreMode.REPLACE) {
+                backupToConfirmReplace = backup
+            } else {
+                isRestoringBackup = true
+                statusNotification = null
+                coroutineScope.launch {
+                    val summary = BackupRestoreManager.restoreBackup(
+                        context,
+                        database(),
+                        backupFile = fileToRestore,
+                        uriString = uriStr,
+                        mode = BackupRestoreManager.RestoreMode.MERGE
+                    )
+                    isRestoringBackup = false
+                    statusNotification = summary.message
+                    refreshBackups()
+                }
+            }
+        }
+        if (landscape) {
+            com.example.ui.util.LandscapeSettingsDialog(
+                onDismissRequest = { selectedBackupToRestore = null },
+                maxWidth = 600.dp,
+                containerColor = LocalAppColors.current.scaffoldBackground,
+                title = {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "Restore Backup?",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 17.sp,
+                            color = appColors.textPrimary
+                        )
+                        Text(
+                            text = "Restore '${backup.fileName}' (${backup.playlistsCount} playlists, ${backup.tracksCount} tracks).",
+                            fontSize = 12.sp,
+                            color = appColors.textMuted
+                        )
+                    }
+                },
+                actions = {
+                    TextButton(onClick = { selectedBackupToRestore = null }) {
+                        Text("Cancel", color = appColors.textSecondary)
+                    }
+                    AccentButton(
+                        onClick = confirmRestoreAction,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = btnContainerColor,
+                            contentColor = btnContentColor
+                        )
+                    ) {
+                        Text(
+                            if (selectedRestoreMode == BackupRestoreManager.RestoreMode.MERGE) "Merge Library" else "Continue to Replace...",
+                            fontWeight = FontWeight.Bold,
+                            color = btnContentColor
+                        )
+                    }
+                }
+            ) {
                 Text(
-                    text = "Restore Backup?",
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 16.sp,
+                    text = "Choose Restore Mode:",
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 12.5.sp,
                     color = appColors.textPrimary
                 )
-            },
-            text = {
-                Column {
-                    Text(
-                        text = "Restore '${backup.fileName}' (${backup.playlistsCount} playlists, ${backup.tracksCount} tracks).",
-                        fontSize = 13.sp,
-                        color = appColors.textPrimary,
-                        lineHeight = 18.sp
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Text(
-                        text = "Choose Restore Mode:",
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 13.sp,
-                        color = appColors.textPrimary
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     Row(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { selectedRestoreMode = BackupRestoreManager.RestoreMode.MERGE },
+                            .weight(1f)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { selectedRestoreMode = BackupRestoreManager.RestoreMode.MERGE }
+                            .padding(horizontal = 6.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         AccentRadioButton(
@@ -779,15 +893,16 @@ fun BackupRestorePage(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Column {
-                            Text("Merge with Library (Default)", fontWeight = FontWeight.Medium, fontSize = 13.sp, color = appColors.textPrimary)
+                            Text("Merge with Library (Default)", fontWeight = FontWeight.Medium, fontSize = 12.5.sp, color = appColors.textPrimary)
                             Text("Preserves existing playlists, favorites, and history without overwriting.", fontSize = 11.sp, color = appColors.textMuted)
                         }
                     }
-                    Spacer(modifier = Modifier.height(8.dp))
                     Row(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { selectedRestoreMode = BackupRestoreManager.RestoreMode.REPLACE },
+                            .weight(1f)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { selectedRestoreMode = BackupRestoreManager.RestoreMode.REPLACE }
+                            .padding(horizontal = 6.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         AccentRadioButton(
@@ -796,116 +911,196 @@ fun BackupRestorePage(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Column {
-                            Text("Replace Library", fontWeight = FontWeight.Medium, fontSize = 13.sp, color = appColors.textPrimary)
+                            Text("Replace Library", fontWeight = FontWeight.Medium, fontSize = 12.5.sp, color = appColors.textPrimary)
                             Text("Replaces current playlists with the backup (requires explicit confirmation).", fontSize = 11.sp, color = appColors.textMuted)
                         }
                     }
                 }
-            },
-            confirmButton = {
-                AccentButton(
-                    onClick = {
-                        val fileToRestore = File(backup.filePath)
-                        val uriStr = backup.contentUri
-                        val modeToUse = selectedRestoreMode
-                        selectedBackupToRestore = null
-                        if (modeToUse == BackupRestoreManager.RestoreMode.REPLACE) {
-                            backupToConfirmReplace = backup
-                        } else {
-                            isRestoringBackup = true
-                            statusNotification = null
-                            coroutineScope.launch {
-                                val summary = BackupRestoreManager.restoreBackup(
-                                    context,
-                                    database(),
-                                    backupFile = fileToRestore,
-                                    uriString = uriStr,
-                                    mode = BackupRestoreManager.RestoreMode.MERGE
-                                )
-                                isRestoringBackup = false
-                                statusNotification = summary.message
-                                refreshBackups()
+            }
+        } else {
+            AlertDialog(
+                tonalElevation = 0.dp,
+                onDismissRequest = { selectedBackupToRestore = null },
+                containerColor = LocalAppColors.current.scaffoldBackground,
+                title = {
+                    Text(
+                        text = "Restore Backup?",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp,
+                        color = appColors.textPrimary
+                    )
+                },
+                text = {
+                    Column {
+                        Text(
+                            text = "Restore '${backup.fileName}' (${backup.playlistsCount} playlists, ${backup.tracksCount} tracks).",
+                            fontSize = 13.sp,
+                            color = appColors.textPrimary,
+                            lineHeight = 18.sp
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text(
+                            text = "Choose Restore Mode:",
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp,
+                            color = appColors.textPrimary
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { selectedRestoreMode = BackupRestoreManager.RestoreMode.MERGE },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            AccentRadioButton(
+                                selected = selectedRestoreMode == BackupRestoreManager.RestoreMode.MERGE,
+                                onClick = { selectedRestoreMode = BackupRestoreManager.RestoreMode.MERGE }
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Column {
+                                Text("Merge with Library (Default)", fontWeight = FontWeight.Medium, fontSize = 13.sp, color = appColors.textPrimary)
+                                Text("Preserves existing playlists, favorites, and history without overwriting.", fontSize = 11.sp, color = appColors.textMuted)
                             }
                         }
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = btnContainerColor,
-                        contentColor = btnContentColor
-                    )
-                ) {
-                    Text(
-                        if (selectedRestoreMode == BackupRestoreManager.RestoreMode.MERGE) "Merge Library" else "Continue to Replace...",
-                        fontWeight = FontWeight.Bold,
-                        color = btnContentColor
-                    )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { selectedRestoreMode = BackupRestoreManager.RestoreMode.REPLACE },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            AccentRadioButton(
+                                selected = selectedRestoreMode == BackupRestoreManager.RestoreMode.REPLACE,
+                                onClick = { selectedRestoreMode = BackupRestoreManager.RestoreMode.REPLACE }
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Column {
+                                Text("Replace Library", fontWeight = FontWeight.Medium, fontSize = 13.sp, color = appColors.textPrimary)
+                                Text("Replaces current playlists with the backup (requires explicit confirmation).", fontSize = 11.sp, color = appColors.textMuted)
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    AccentButton(
+                        onClick = confirmRestoreAction,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = btnContainerColor,
+                            contentColor = btnContentColor
+                        )
+                    ) {
+                        Text(
+                            if (selectedRestoreMode == BackupRestoreManager.RestoreMode.MERGE) "Merge Library" else "Continue to Replace...",
+                            fontWeight = FontWeight.Bold,
+                            color = btnContentColor
+                        )
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { selectedBackupToRestore = null }) {
+                        Text("Cancel", color = appColors.textSecondary)
+                    }
                 }
-            },
-            dismissButton = {
-                TextButton(onClick = { selectedBackupToRestore = null }) {
-                    Text("Cancel", color = appColors.textSecondary)
-                }
-            }
-        )
+            )
+        }
     }
 
     // Explicit Replace Confirmation Dialog
     backupToConfirmReplace?.let { backup ->
-        AlertDialog(
-            tonalElevation = 0.dp,
-            onDismissRequest = { backupToConfirmReplace = null },
-            containerColor = LocalAppColors.current.scaffoldBackground,
-            title = {
-                Text(
-                    text = "Confirm Library Replacement",
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 16.sp,
-                    color = MaterialTheme.colorScheme.error
+        val executeReplace: () -> Unit = {
+            val fileToRestore = File(backup.filePath)
+            val uriStr = backup.contentUri
+            backupToConfirmReplace = null
+            isRestoringBackup = true
+            statusNotification = null
+            coroutineScope.launch {
+                val summary = BackupRestoreManager.restoreBackup(
+                    context,
+                    database(),
+                    backupFile = fileToRestore,
+                    uriString = uriStr,
+                    mode = BackupRestoreManager.RestoreMode.REPLACE,
+                    confirmReplace = true
                 )
-            },
-            text = {
+                isRestoringBackup = false
+                statusNotification = summary.message
+                refreshBackups()
+            }
+        }
+        if (landscape) {
+            com.example.ui.util.LandscapeSettingsDialog(
+                onDismissRequest = { backupToConfirmReplace = null },
+                maxWidth = 540.dp,
+                containerColor = LocalAppColors.current.scaffoldBackground,
+                title = {
+                    Text(
+                        text = "Confirm Library Replacement",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 17.sp,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                },
+                actions = {
+                    TextButton(onClick = { backupToConfirmReplace = null }) {
+                        Text("Cancel", color = appColors.textSecondary)
+                    }
+                    Button(
+                        onClick = executeReplace,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.error,
+                            contentColor = MaterialTheme.colorScheme.onError
+                        )
+                    ) {
+                        Text("Permanently Replace", fontWeight = FontWeight.Bold)
+                    }
+                }
+            ) {
                 Text(
                     text = "WARNING: Replacing your library will delete your current playlists and overwrite existing library entries with '${backup.fileName}'.\n\nThis operation cannot be undone. Are you completely sure?",
                     fontSize = 13.sp,
                     color = appColors.textMuted,
                     lineHeight = 18.sp
                 )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val fileToRestore = File(backup.filePath)
-                        val uriStr = backup.contentUri
-                        backupToConfirmReplace = null
-                        isRestoringBackup = true
-                        statusNotification = null
-                        coroutineScope.launch {
-                            val summary = BackupRestoreManager.restoreBackup(
-                                context,
-                                database(),
-                                backupFile = fileToRestore,
-                                uriString = uriStr,
-                                mode = BackupRestoreManager.RestoreMode.REPLACE,
-                                confirmReplace = true
-                            )
-                            isRestoringBackup = false
-                            statusNotification = summary.message
-                            refreshBackups()
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.error,
-                        contentColor = MaterialTheme.colorScheme.onError
-                    )
-                ) {
-                    Text("Permanently Replace", fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { backupToConfirmReplace = null }) {
-                    Text("Cancel", color = appColors.textSecondary)
-                }
             }
-        )
+        } else {
+            AlertDialog(
+                tonalElevation = 0.dp,
+                onDismissRequest = { backupToConfirmReplace = null },
+                containerColor = LocalAppColors.current.scaffoldBackground,
+                title = {
+                    Text(
+                        text = "Confirm Library Replacement",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                },
+                text = {
+                    Text(
+                        text = "WARNING: Replacing your library will delete your current playlists and overwrite existing library entries with '${backup.fileName}'.\n\nThis operation cannot be undone. Are you completely sure?",
+                        fontSize = 13.sp,
+                        color = appColors.textMuted,
+                        lineHeight = 18.sp
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = executeReplace,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.error,
+                            contentColor = MaterialTheme.colorScheme.onError
+                        )
+                    ) {
+                        Text("Permanently Replace", fontWeight = FontWeight.Bold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { backupToConfirmReplace = null }) {
+                        Text("Cancel", color = appColors.textSecondary)
+                    }
+                }
+            )
+        }
     }
 }
 

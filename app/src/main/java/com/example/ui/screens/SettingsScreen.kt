@@ -321,7 +321,9 @@ internal fun SettingsScreen(
     }
     SettingsDetailOverlay(sourcesTransition) {
         SourcesScreen(onNavigateBack = { showSourcesScreen = false },
-            modifier = settingsCanvas.landscapeContentBounds(landscape, maxWidthDp = 800).statusBarsPadding())
+            modifier = settingsCanvas.landscapeContentBounds(landscape, maxWidthDp = 800)
+                .statusBarsPadding()
+                .then(if (landscape) Modifier.navigationBarsPadding() else Modifier))
     }
     }
 }

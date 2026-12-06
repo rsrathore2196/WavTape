@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import android.app.Activity
 import android.content.ContextWrapper
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.net.Uri
 import android.view.WindowManager
@@ -11,8 +12,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.RotateRight
@@ -26,6 +29,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -145,83 +149,161 @@ internal fun AvatarCropPage(
             hostSafePadding.calculateBottomPadding(),
             with(density) { (activityInsets?.bottom ?: 0).toDp() }
         )
+        val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val cropViewport: @Composable (Modifier) -> Unit = { viewportModifier ->
+            BoxWithConstraints(viewportModifier, contentAlignment = Alignment.Center) {
+                val edge = minOf(maxWidth, maxHeight)
+                val image = source
+                if (image != null) {
+                    val paint = remember { android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or
+                        android.graphics.Paint.FILTER_BITMAP_FLAG) }
+                    Canvas(Modifier.size(edge).clip(RoundedCornerShape(20.dp))
+                        .border(BorderStroke(1.dp, colors.cardBorder), RoundedCornerShape(20.dp))
+                        .testTag("avatar_crop_viewport")
+                        .pointerInput(image, submitting) {
+                            if (!submitting) detectTransformGestures { centroid, pan, change, _ ->
+                                if (size.width > 0) update(currentTransform.gesture(image.bitmap.width,
+                                    image.bitmap.height, pan.x / size.width, pan.y / size.height, change,
+                                    centroid.x / size.width, centroid.y / size.height))
+                            }
+                        }) {
+                        drawIntoCanvas { canvas ->
+                            canvas.nativeCanvas.drawBitmap(image.bitmap,
+                                transform.matrix(image.bitmap.width, image.bitmap.height, size.width), paint)
+                        }
+                        val guide = colors.textPrimary.copy(alpha = .23f)
+                        for (part in 1..2) {
+                            val at = size.width * part / 3f
+                            drawLine(guide, Offset(at, 0f), Offset(at, size.height), strokeWidth = 1.dp.toPx())
+                            drawLine(guide, Offset(0f, at), Offset(size.width, at), strokeWidth = 1.dp.toPx())
+                        }
+                    }
+                } else if (error == null) CircularProgressIndicator(color = colors.primaryAccent)
+                error?.let { Text(it, color = colors.textMuted, modifier = Modifier.padding(20.dp)) }
+            }
+        }
+        val submitAction: () -> Unit = {
+            val image = source
+            if (image != null && !submitting) {
+                submitting = true
+                image.retain()
+                val selectedCrop = currentTransform
+                // Enter finally before dismissal can cancel the pending job.
+                scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                    try { onSubmit(image.bitmap, selectedCrop) }
+                    catch (cancelled: CancellationException) { throw cancelled }
+                    catch (_: Exception) { error = "Could not save this image. Please try again." }
+                    finally { image.release(); submitting = false }
+                }
+            }
+        }
         Surface(color = colors.scaffoldBackground, modifier = Modifier.fillMaxSize().testTag("avatar_crop_page")) {
-            Column(
-                Modifier
-                    .fillMaxSize()
-                    .padding(start = safeStart, top = safeTop, end = safeEnd, bottom = safeBottom)
-                    .padding(start = 20.dp, top = 20.dp, end = 20.dp, bottom = 28.dp)
-            ) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Adjust your photo", style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold, color = colors.textPrimary)
-                    IconButton(onClick = onDismiss, modifier = Modifier.size(40.dp).clip(CircleShape)
-                        .background(colors.cardBackground).testTag("avatar_crop_cancel")) {
-                        Icon(Icons.Default.Close, "Cancel crop", tint = colors.textPrimary, modifier = Modifier.size(20.dp))
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
-                Text("Drag to move · Pinch to zoom", color = colors.textMuted,
-                    style = MaterialTheme.typography.bodyMedium)
-                BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(vertical = 20.dp),
-                    contentAlignment = Alignment.Center) {
-                    val edge = minOf(maxWidth, maxHeight)
-                    val image = source
-                    if (image != null) {
-                        val paint = remember { android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or
-                            android.graphics.Paint.FILTER_BITMAP_FLAG) }
-                        Canvas(Modifier.size(edge).clip(RoundedCornerShape(20.dp))
-                            .border(BorderStroke(1.dp, colors.cardBorder), RoundedCornerShape(20.dp))
-                            .testTag("avatar_crop_viewport")
-                            .pointerInput(image, submitting) {
-                                if (!submitting) detectTransformGestures { centroid, pan, change, _ ->
-                                    if (size.width > 0) update(currentTransform.gesture(image.bitmap.width,
-                                        image.bitmap.height, pan.x / size.width, pan.y / size.height, change,
-                                        centroid.x / size.width, centroid.y / size.height))
+            if (isLandscape) {
+                Row(
+                    Modifier
+                        .fillMaxSize()
+                        .padding(start = safeStart, top = safeTop, end = safeEnd, bottom = safeBottom)
+                        .padding(start = 20.dp, top = 16.dp, end = 20.dp, bottom = 28.dp),
+                    horizontalArrangement = Arrangement.spacedBy(20.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    cropViewport(Modifier.weight(1f).fillMaxHeight())
+                    Column(
+                        Modifier
+                            .widthIn(min = 210.dp, max = 260.dp)
+                            .fillMaxHeight()
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column {
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    "Adjust your photo",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = colors.textPrimary,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IconButton(
+                                    onClick = onDismiss,
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(CircleShape)
+                                        .background(colors.cardBackground)
+                                        .testTag("avatar_crop_cancel")
+                                ) {
+                                    Icon(Icons.Default.Close, "Cancel crop", tint = colors.textPrimary, modifier = Modifier.size(20.dp))
                                 }
-                            }) {
-                            drawIntoCanvas { canvas ->
-                                canvas.nativeCanvas.drawBitmap(image.bitmap,
-                                    transform.matrix(image.bitmap.width, image.bitmap.height, size.width), paint)
                             }
-                            val guide = colors.textPrimary.copy(alpha = .23f)
-                            for (part in 1..2) {
-                                val at = size.width * part / 3f
-                                drawLine(guide, Offset(at, 0f), Offset(at, size.height), strokeWidth = 1.dp.toPx())
-                                drawLine(guide, Offset(0f, at), Offset(size.width, at), strokeWidth = 1.dp.toPx())
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                "Drag to move · Pinch to zoom",
+                                color = colors.textMuted,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        Spacer(Modifier.height(16.dp))
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OutlinedButton(
+                                onClick = { update(AvatarCropTransform(quarterTurns = (turns + 1) % 4)) },
+                                enabled = source != null && !submitting,
+                                shape = CircleShape,
+                                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("avatar_crop_rotate")
+                            ) {
+                                Icon(Icons.Default.RotateRight, null, Modifier.size(20.dp), tint = colors.primaryAccent)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Rotate", color = colors.textPrimary)
+                            }
+                            AccentButton(
+                                onClick = submitAction,
+                                enabled = source != null && !submitting,
+                                shape = CircleShape,
+                                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("avatar_crop_submit")
+                            ) {
+                                if (submitting) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                                else Text("Submit", fontWeight = FontWeight.Bold)
                             }
                         }
-                    } else if (error == null) CircularProgressIndicator(color = colors.primaryAccent)
-                    error?.let { Text(it, color = colors.textMuted, modifier = Modifier.padding(20.dp)) }
-                }
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween) {
-                    OutlinedButton(onClick = { update(AvatarCropTransform(quarterTurns = (turns + 1) % 4)) },
-                        enabled = source != null && !submitting, shape = CircleShape,
-                        modifier = Modifier.height(48.dp).testTag("avatar_crop_rotate")) {
-                        Icon(Icons.Default.RotateRight, null, Modifier.size(20.dp), tint = colors.primaryAccent)
-                        Spacer(Modifier.width(8.dp))
-                        Text("Rotate", color = colors.textPrimary)
                     }
-                    AccentButton(onClick = {
-                        val image = source ?: return@AccentButton
-                        if (!submitting) {
-                            submitting = true
-                            image.retain()
-                            val selectedCrop = currentTransform
-                            // Enter finally before dismissal can cancel the pending job.
-                            scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                try { onSubmit(image.bitmap, selectedCrop) }
-                                catch (cancelled: CancellationException) { throw cancelled }
-                                catch (_: Exception) { error = "Could not save this image. Please try again." }
-                                finally { image.release(); submitting = false }
-                            }
+                }
+            } else {
+                Column(
+                    Modifier
+                        .fillMaxSize()
+                        .padding(start = safeStart, top = safeTop, end = safeEnd, bottom = safeBottom)
+                        .padding(start = 20.dp, top = 20.dp, end = 20.dp, bottom = 28.dp)
+                ) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Adjust your photo", style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold, color = colors.textPrimary)
+                        IconButton(onClick = onDismiss, modifier = Modifier.size(40.dp).clip(CircleShape)
+                            .background(colors.cardBackground).testTag("avatar_crop_cancel")) {
+                            Icon(Icons.Default.Close, "Cancel crop", tint = colors.textPrimary, modifier = Modifier.size(20.dp))
                         }
-                    }, enabled = source != null && !submitting, shape = CircleShape,
-                        modifier = Modifier.height(48.dp).testTag("avatar_crop_submit")) {
-                        if (submitting) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                        else Text("Submit", fontWeight = FontWeight.Bold)
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Text("Drag to move · Pinch to zoom", color = colors.textMuted,
+                        style = MaterialTheme.typography.bodyMedium)
+                    cropViewport(Modifier.weight(1f).fillMaxWidth().padding(vertical = 20.dp))
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween) {
+                        OutlinedButton(onClick = { update(AvatarCropTransform(quarterTurns = (turns + 1) % 4)) },
+                            enabled = source != null && !submitting, shape = CircleShape,
+                            modifier = Modifier.height(48.dp).testTag("avatar_crop_rotate")) {
+                            Icon(Icons.Default.RotateRight, null, Modifier.size(20.dp), tint = colors.primaryAccent)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Rotate", color = colors.textPrimary)
+                        }
+                        AccentButton(onClick = submitAction, enabled = source != null && !submitting, shape = CircleShape,
+                            modifier = Modifier.height(48.dp).testTag("avatar_crop_submit")) {
+                            if (submitting) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                            else Text("Submit", fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             }

@@ -267,6 +267,7 @@ fun CustomThemingPage(state: CustomThemeState, onUpdate: (CustomThemeState) -> U
                 Text("Save", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             }
         }
+        val landscape = androidx.compose.ui.platform.LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
             ThemeColorPreview(if (accentChanged) accent else initialAccent, secondaryAccent, canvas, card)
@@ -278,23 +279,49 @@ fun CustomThemingPage(state: CustomThemeState, onUpdate: (CustomThemeState) -> U
                     Text("Accent color", Modifier.weight(1f), color = colors.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
                     Text(accentHex, color = colors.textSecondary, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
                 }
-                Text("Choose any color on the spectrum", color = colors.textMuted, fontSize = 12.sp,
-                    modifier = Modifier.padding(top = 4.dp, bottom = 12.dp))
-                AccentGamut(hue, saturation, accentHex, onChange = { h, s ->
-                    // Hue and saturation cannot change the RGB value at zero brightness.
-                    if (accentHex == "#000000") brightness = 1f
-                    hue = h; saturation = s; savedNotice = false
-                }, modifier = Modifier.align(Alignment.CenterHorizontally).widthIn(max = 280.dp)
-                    .fillMaxWidth().aspectRatio(1f))
-                Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Color depth", color = colors.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                    Text("${((1f - brightness) * 100).roundToInt()}%", color = colors.textMuted, fontSize = 12.sp)
+                if (landscape) {
+                    Spacer(Modifier.height(12.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(20.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        AccentGamut(hue, saturation, accentHex, onChange = { h, s ->
+                            if (accentHex == "#000000") brightness = 1f
+                            hue = h; saturation = s; savedNotice = false
+                        }, modifier = Modifier.size(184.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("Choose any color on the spectrum", color = colors.textMuted, fontSize = 12.sp)
+                            Row(Modifier.fillMaxWidth().padding(top = 14.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Color depth", color = colors.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                Text("${((1f - brightness) * 100).roundToInt()}%", color = colors.textMuted, fontSize = 12.sp)
+                            }
+                            Box(Modifier.fillMaxWidth().height(44.dp), contentAlignment = Alignment.Center) {
+                                AppSlider(value = 1f - brightness, onValueChange = { brightness = 1f - it; savedNotice = false },
+                                    accent = accent, modifier = Modifier.semantics { contentDescription = "Accent color depth" })
+                            }
+                            Text("A lighter or deeper shade of the same color", color = colors.textMuted, fontSize = 11.sp)
+                        }
+                    }
+                } else {
+                    Text("Choose any color on the spectrum", color = colors.textMuted, fontSize = 12.sp,
+                        modifier = Modifier.padding(top = 4.dp, bottom = 12.dp))
+                    AccentGamut(hue, saturation, accentHex, onChange = { h, s ->
+                        // Hue and saturation cannot change the RGB value at zero brightness.
+                        if (accentHex == "#000000") brightness = 1f
+                        hue = h; saturation = s; savedNotice = false
+                    }, modifier = Modifier.align(Alignment.CenterHorizontally).widthIn(max = 280.dp)
+                        .fillMaxWidth().aspectRatio(1f))
+                    Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Color depth", color = colors.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Text("${((1f - brightness) * 100).roundToInt()}%", color = colors.textMuted, fontSize = 12.sp)
+                    }
+                    Box(Modifier.fillMaxWidth().height(44.dp), contentAlignment = Alignment.Center) {
+                        AppSlider(value = 1f - brightness, onValueChange = { brightness = 1f - it; savedNotice = false },
+                            accent = accent, modifier = Modifier.semantics { contentDescription = "Accent color depth" })
+                    }
+                    Text("A lighter or deeper shade of the same color", color = colors.textMuted, fontSize = 11.sp)
                 }
-                Box(Modifier.fillMaxWidth().height(44.dp), contentAlignment = Alignment.Center) {
-                    AppSlider(value = 1f - brightness, onValueChange = { brightness = 1f - it; savedNotice = false },
-                        accent = accent, modifier = Modifier.semantics { contentDescription = "Accent color depth" })
-                }
-                Text("A lighter or deeper shade of the same color", color = colors.textMuted, fontSize = 11.sp)
             }
             PaletteOptions(Icons.Default.FormatPaint, "Canvas color", canvasName, canvasHex, ThemeCustomizationPresets.canvasOptions) { option ->
                 canvasName = option.name; canvasHex = option.hex; savedNotice = false

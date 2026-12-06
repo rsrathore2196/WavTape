@@ -94,7 +94,9 @@ internal object LocalArtistHistory {
         val byId = tracks.associateBy { it.id }
         val artists = linkedMapOf<String, Artist>()
         for (row in counts.sortedWith(compareByDescending<ActualTrackPlayCount> { it.lastPlayed }.thenBy { it.trackId })) {
+            if (com.example.data.model.isLocalRecording(row.trackId)) continue
             val track = byId[row.trackId]
+            if (track != null && com.example.data.model.isLocalTrackIdOrSource(track.id, track.source)) continue
             val credits = track ?: MusicTrack(row.trackId, "", row.artistName, "", 0L, "", "")
             for (name in HomeRecommendationPolicy.mainArtists(credits)) {
                 val key = HomeRecommendationPolicy.mainArtistKey(name)

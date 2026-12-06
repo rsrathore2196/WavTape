@@ -37,6 +37,7 @@ import com.example.data.local.LyricsTranslationLanguages
 import com.example.performance.AppDispatchers
 import com.example.ui.theme.AppThemeColors
 import com.example.ui.theme.LocalAppColors
+import com.example.ui.util.landscapeDialogSafePadding
 import com.example.ui.util.landscapeSafeHorizontalPadding
 import kotlinx.coroutines.withContext
 
@@ -62,14 +63,23 @@ internal fun LyricsTranslationLanguagePopup(
     val filtered = remember(options, query) { options.filter { it.matches(query) } }
     Dialog(onDismissRequest = onDismissRequest,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        val window = (LocalView.current.parent as? DialogWindowProvider)?.window
-        DisposableEffect(window) {
-            window?.setBackgroundDrawable(ColorDrawable(android.graphics.Color.TRANSPARENT))
-            window?.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-            window?.setDimAmount(0f)
-            onDispose { }
+        if (landscape) {
+            com.example.ui.util.ConfigureLandscapeDialogWindow(clearDimAndElevation = true, edgeToEdge = true)
+        } else {
+            val window = (LocalView.current.parent as? DialogWindowProvider)?.window
+            DisposableEffect(window) {
+                window?.setBackgroundDrawable(ColorDrawable(android.graphics.Color.TRANSPARENT))
+                window?.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+                window?.setDimAmount(0f)
+                onDispose { }
+            }
         }
-        BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().landscapeSafeHorizontalPadding(landscape).imePadding().clickable(
+        val boxSafeModifier = if (landscape) {
+            Modifier.landscapeDialogSafePadding(minHorizontal = 12.dp, minVertical = 10.dp, includeIme = true)
+        } else {
+            Modifier.safeDrawingPadding().imePadding()
+        }
+        BoxWithConstraints(Modifier.fillMaxSize().then(boxSafeModifier).clickable(
             interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onDismissRequest),
             contentAlignment = Alignment.Center) {
             val compact = maxHeight < 440.dp
@@ -111,7 +121,7 @@ internal fun LyricsTranslationLanguagePopup(
                 color = panelColor,
                 tonalElevation = 0.dp,
                 border = BorderStroke(1.2.dp, appColors.accentBrush(alpha = 0.44f)),
-                shadowElevation = 20.dp
+                shadowElevation = if (landscape) 0.dp else 20.dp
             ) {
                 Column(Modifier.padding(if (landscape) 14.dp else inset)) {
                     if (wideLandscape) {

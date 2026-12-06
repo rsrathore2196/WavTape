@@ -12,6 +12,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import android.content.res.Configuration
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -94,63 +96,133 @@ internal fun WavTapeAiSettings(store: ConnectionStore, state: AssistantConnectio
         var key by remember { mutableStateOf("") }
         var adult by remember { mutableStateOf(false) }
         val dialogShape = RoundedCornerShape(26.dp)
-        AlertDialog(
-            tonalElevation = 0.dp,
-            onDismissRequest = { if (!busy) open = false },
-            modifier = Modifier.border(service.popupOutline(), dialogShape),
-            shape = dialogShape,
-            containerColor = LocalAppColors.current.scaffoldBackground,
-            title = { Text(stringResource(R.string.assistant_configure), color = colors.textPrimary) },
-            text = {
-                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(stringResource(R.string.assistant_connection_notice), color = colors.textSecondary)
-                    OutlinedTextField(key, { key = it.take(512) },
+        val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val submitConnect: () -> Unit = {
+            val provided = key.trim()
+            update {
+                val model = GeminiAssistant.validate(provided)
+                val revision = UUID.randomUUID().toString()
+                store.change { current ->
+                    current.copy(assistant = current.assistant.copy(key = provided, revision = revision,
+                        verified = true, enabled = if (current.assistant.connected) current.assistant.enabled else true))
+                }
+                GeminiAssistant.recordModel(revision, model)
+                PersonalRecommendations.get(context).clearAssistantRecommendations()
+                key = ""
+                open = false
+            }
+        }
+        if (landscape) {
+            com.example.ui.util.LandscapeSettingsDialog(
+                onDismissRequest = { if (!busy) open = false },
+                maxWidth = 580.dp,
+                shape = dialogShape,
+                containerColor = colors.scaffoldBackground,
+                border = service.popupOutline(),
+                title = {
+                    Text(
+                        stringResource(R.string.assistant_configure),
+                        color = colors.textPrimary,
+                        style = MaterialTheme.typography.titleLarge
+                    )
+                },
+                actions = {
+                    if (state.key.isNotEmpty()) {
+                        TextButton(enabled = !busy, onClick = {
+                            update {
+                                store.change { it.copy(assistant = AssistantConnection()) }
+                                PersonalRecommendations.get(context).clearAssistantRecommendations()
+                                open = false
+                            }
+                        }) { Text(stringResource(R.string.assistant_remove)) }
+                    }
+                    TextButton(enabled = !busy, onClick = { open = false }) {
+                        Text(stringResource(R.string.action_cancel), color = colors.textSecondary)
+                    }
+                    CompositionLocalProvider(LocalConnectionService provides service) {
+                        ConnectionActionButton(
+                            stringResource(if (state.connected) R.string.assistant_replace else R.string.assistant_connect),
+                            enabled = adult && key.isNotBlank() && !busy,
+                            primary = true,
+                            modifier = Modifier.testTag("assistant_connect"),
+                            onClick = submitConnect
+                        )
+                    }
+                }
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(stringResource(R.string.assistant_connection_notice), color = colors.textSecondary, style = MaterialTheme.typography.bodySmall)
+                    OutlinedTextField(
+                        key,
+                        { key = it.take(512) },
                         label = { Text(stringResource(R.string.assistant_key)) },
                         visualTransformation = PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                        singleLine = true, enabled = !busy,
-                        modifier = Modifier.fillMaxWidth().testTag("assistant_key"))
-                    Row(Modifier.fillMaxWidth().clickable(enabled = !busy) { adult = !adult },
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        singleLine = true,
+                        enabled = !busy,
+                        modifier = Modifier.fillMaxWidth().testTag("assistant_key")
+                    )
+                    Row(
+                        Modifier.fillMaxWidth().clickable(enabled = !busy) { adult = !adult },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         Checkbox(adult, onCheckedChange = null, enabled = !busy)
-                        Text(stringResource(R.string.assistant_adult), color = colors.textPrimary,
-                            style = MaterialTheme.typography.bodySmall)
+                        Text(
+                            stringResource(R.string.assistant_adult),
+                            color = colors.textPrimary,
+                            style = MaterialTheme.typography.bodySmall
+                        )
                     }
                     AssistantLegalLinks()
                     failure?.let { Text(stringResource(it.messageRes), color = colors.textPrimary) }
                 }
-            },
-            confirmButton = {
-                CompositionLocalProvider(LocalConnectionService provides service) {
-                    ConnectionActionButton(stringResource(if (state.connected) R.string.assistant_replace else R.string.assistant_connect),
-                        enabled = adult && key.isNotBlank() && !busy, primary = true, modifier = Modifier.testTag("assistant_connect"),
-                        onClick = {
-                            val provided = key.trim()
-                            update {
-                                val model = GeminiAssistant.validate(provided)
-                                val revision = UUID.randomUUID().toString()
-                                store.change { current ->
-                                    current.copy(assistant = current.assistant.copy(key = provided, revision = revision,
-                                        verified = true, enabled = if (current.assistant.connected) current.assistant.enabled else true))
-                                }
-                                GeminiAssistant.recordModel(revision, model)
-                                PersonalRecommendations.get(context).clearAssistantRecommendations()
-                                key = ""
-                                open = false
-                            }
-                        })
-                }
-            },
-            dismissButton = {
-                if (state.key.isNotEmpty()) TextButton(enabled = !busy, onClick = {
-                    update {
-                        store.change { it.copy(assistant = AssistantConnection()) }
-                        PersonalRecommendations.get(context).clearAssistantRecommendations()
-                        open = false
-                    }
-                }) { Text(stringResource(R.string.assistant_remove)) }
             }
-        )
+        } else {
+            AlertDialog(
+                tonalElevation = 0.dp,
+                onDismissRequest = { if (!busy) open = false },
+                modifier = Modifier.border(service.popupOutline(), dialogShape),
+                shape = dialogShape,
+                containerColor = LocalAppColors.current.scaffoldBackground,
+                title = { Text(stringResource(R.string.assistant_configure), color = colors.textPrimary) },
+                text = {
+                    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(stringResource(R.string.assistant_connection_notice), color = colors.textSecondary)
+                        OutlinedTextField(key, { key = it.take(512) },
+                            label = { Text(stringResource(R.string.assistant_key)) },
+                            visualTransformation = PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                            singleLine = true, enabled = !busy,
+                            modifier = Modifier.fillMaxWidth().testTag("assistant_key"))
+                        Row(Modifier.fillMaxWidth().clickable(enabled = !busy) { adult = !adult },
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Checkbox(adult, onCheckedChange = null, enabled = !busy)
+                            Text(stringResource(R.string.assistant_adult), color = colors.textPrimary,
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                        AssistantLegalLinks()
+                        failure?.let { Text(stringResource(it.messageRes), color = colors.textPrimary) }
+                    }
+                },
+                confirmButton = {
+                    CompositionLocalProvider(LocalConnectionService provides service) {
+                        ConnectionActionButton(stringResource(if (state.connected) R.string.assistant_replace else R.string.assistant_connect),
+                            enabled = adult && key.isNotBlank() && !busy, primary = true, modifier = Modifier.testTag("assistant_connect"),
+                            onClick = submitConnect)
+                    }
+                },
+                dismissButton = {
+                    if (state.key.isNotEmpty()) TextButton(enabled = !busy, onClick = {
+                        update {
+                            store.change { it.copy(assistant = AssistantConnection()) }
+                            PersonalRecommendations.get(context).clearAssistantRecommendations()
+                            open = false
+                        }
+                    }) { Text(stringResource(R.string.assistant_remove)) }
+                }
+            )
+        }
     }
 }
 

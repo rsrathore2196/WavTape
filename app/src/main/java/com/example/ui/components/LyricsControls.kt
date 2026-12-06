@@ -231,7 +231,7 @@ fun LyricsTextSizePopup(
                 shape = shape,
                 color = panelColor,
                 // The glass owns the surface and rim. An elevated transparent Surface can shade the glass itself.
-                shadowElevation = if (panelColor == Color.Transparent) 0.dp else 20.dp
+                shadowElevation = if (panelColor == Color.Transparent || landscape) 0.dp else 20.dp
             ) {
                 Column(
                     modifier = Modifier.padding(
@@ -415,7 +415,7 @@ fun LyricsProviderSelectionPopup(
                 color = panelColor,
                 tonalElevation = 0.dp,
                 border = if (usePlayerTheme) null else BorderStroke(1.2.dp, appColors.accentBrush(alpha = 0.44f)),
-                shadowElevation = if (panelColor == Color.Transparent) 0.dp else 20.dp
+                shadowElevation = if (panelColor == Color.Transparent || landscape) 0.dp else 20.dp
             ) {
                 Column(
                     modifier = Modifier.padding(

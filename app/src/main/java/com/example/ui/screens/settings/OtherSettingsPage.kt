@@ -34,6 +34,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import android.content.res.Configuration
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -92,6 +94,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.example.ui.theme.contrastingContentColor
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -219,9 +222,12 @@ fun OtherSettingsPage(
         mutableStateOf(OtherSettingsPreferences.isHapticsEnabled(context))
     }
 
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+
     Column(
         modifier = modifier
             .fillMaxSize()
+            .then(if (landscape) Modifier.imePadding() else Modifier)
             .verticalScroll(rememberScrollState())
             .padding(16.dp)
     ) {
@@ -674,24 +680,56 @@ fun OtherSettingsPage(
     }
 
     if (showHighPerformanceConfirmation) {
-        AlertDialog(
-            tonalElevation = 0.dp,
-            containerColor = LocalAppColors.current.scaffoldBackground,
-            onDismissRequest = { showHighPerformanceConfirmation = false },
-            title = { Text("Enable High Performance?") },
-            text = {
-                Text("WavTape will request your selected display refresh rate and disable Android's frame-rate power-saving balance where supported. Higher refresh rates can increase battery use, heat and CPU/GPU load. Android may still reduce the rate for thermal, battery or system limits.")
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    showHighPerformanceConfirmation = false
-                    OtherSettingsPreferences.setHighPerformanceEnabled(context, true)
-                }) { Text("Enable", style = accentTextStyle()) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showHighPerformanceConfirmation = false }) { Text(stringResource(R.string.action_cancel), style = accentTextStyle()) }
+        if (landscape) {
+            com.example.ui.util.LandscapeSettingsDialog(
+                onDismissRequest = { showHighPerformanceConfirmation = false },
+                maxWidth = 540.dp,
+                containerColor = LocalAppColors.current.scaffoldBackground,
+                title = {
+                    Text(
+                        "Enable High Performance?",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 17.sp,
+                        color = appColors.textPrimary
+                    )
+                },
+                actions = {
+                    TextButton(onClick = { showHighPerformanceConfirmation = false }) {
+                        Text(stringResource(R.string.action_cancel), style = accentTextStyle())
+                    }
+                    TextButton(onClick = {
+                        showHighPerformanceConfirmation = false
+                        OtherSettingsPreferences.setHighPerformanceEnabled(context, true)
+                    }) { Text("Enable", style = accentTextStyle()) }
+                }
+            ) {
+                Text(
+                    "WavTape will request your selected display refresh rate and disable Android's frame-rate power-saving balance where supported. Higher refresh rates can increase battery use, heat and CPU/GPU load. Android may still reduce the rate for thermal, battery or system limits.",
+                    fontSize = 13.sp,
+                    color = appColors.textSecondary,
+                    lineHeight = 18.sp
+                )
             }
-        )
+        } else {
+            AlertDialog(
+                tonalElevation = 0.dp,
+                containerColor = LocalAppColors.current.scaffoldBackground,
+                onDismissRequest = { showHighPerformanceConfirmation = false },
+                title = { Text("Enable High Performance?") },
+                text = {
+                    Text("WavTape will request your selected display refresh rate and disable Android's frame-rate power-saving balance where supported. Higher refresh rates can increase battery use, heat and CPU/GPU load. Android may still reduce the rate for thermal, battery or system limits.")
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        showHighPerformanceConfirmation = false
+                        OtherSettingsPreferences.setHighPerformanceEnabled(context, true)
+                    }) { Text("Enable", style = accentTextStyle()) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showHighPerformanceConfirmation = false }) { Text(stringResource(R.string.action_cancel), style = accentTextStyle()) }
+                }
+            )
+        }
     }
 
     if (showLyricsProviders) {
@@ -713,49 +751,93 @@ fun OtherSettingsPage(
     }
 
     if (showClearCacheDialog) {
-        AlertDialog(
-            tonalElevation = 0.dp,
-            onDismissRequest = { showClearCacheDialog = false },
-            containerColor = LocalAppColors.current.scaffoldBackground,
-            title = {
-                Text(
-                    text = "Clear Application Cache?",
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 16.sp,
-                    color = appColors.textPrimary
-                )
-            },
-            text = {
+        if (landscape) {
+            com.example.ui.util.LandscapeSettingsDialog(
+                onDismissRequest = { showClearCacheDialog = false },
+                maxWidth = 520.dp,
+                containerColor = LocalAppColors.current.scaffoldBackground,
+                title = {
+                    Text(
+                        text = "Clear Application Cache?",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 17.sp,
+                        color = appColors.textPrimary
+                    )
+                },
+                actions = {
+                    TextButton(onClick = { showClearCacheDialog = false }) {
+                        Text(stringResource(R.string.action_cancel), color = appColors.textSecondary)
+                    }
+                    Button(
+                        onClick = {
+                            coroutineScope.launch {
+                                val freed = SmartCacheManager.clearAllCache()
+                                cacheFeedbackText = "Cleared ${SmartCacheManager.formatBytes(freed)}"
+                                cacheClearedMessage = true
+                                showClearCacheDialog = false
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFFEF4444),
+                            contentColor = Color.White
+                        )
+                    ) {
+                        Text(stringResource(R.string.action_clear), fontWeight = FontWeight.Bold)
+                    }
+                }
+            ) {
                 Text(
                     text = "This will clear album art, lyrics, metadata and persistent streamed audio (${cacheStats.formattedTotal}). Your downloads, playlists and favorite tracks will not be affected.",
                     fontSize = 13.sp,
-                    color = appColors.textMuted
+                    color = appColors.textMuted,
+                    lineHeight = 18.sp
                 )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        coroutineScope.launch {
-                            val freed = SmartCacheManager.clearAllCache()
-                            cacheFeedbackText = "Cleared ${SmartCacheManager.formatBytes(freed)}"
-                            cacheClearedMessage = true
-                            showClearCacheDialog = false
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFFEF4444),
-                        contentColor = Color.White
-                    )
-                ) {
-                    Text(stringResource(R.string.action_clear), fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showClearCacheDialog = false }) {
-                    Text(stringResource(R.string.action_cancel), color = appColors.textSecondary)
-                }
             }
-        )
+        } else {
+            AlertDialog(
+                tonalElevation = 0.dp,
+                onDismissRequest = { showClearCacheDialog = false },
+                containerColor = LocalAppColors.current.scaffoldBackground,
+                title = {
+                    Text(
+                        text = "Clear Application Cache?",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp,
+                        color = appColors.textPrimary
+                    )
+                },
+                text = {
+                    Text(
+                        text = "This will clear album art, lyrics, metadata and persistent streamed audio (${cacheStats.formattedTotal}). Your downloads, playlists and favorite tracks will not be affected.",
+                        fontSize = 13.sp,
+                        color = appColors.textMuted
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            coroutineScope.launch {
+                                val freed = SmartCacheManager.clearAllCache()
+                                cacheFeedbackText = "Cleared ${SmartCacheManager.formatBytes(freed)}"
+                                cacheClearedMessage = true
+                                showClearCacheDialog = false
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFFEF4444),
+                            contentColor = Color.White
+                        )
+                    ) {
+                        Text(stringResource(R.string.action_clear), fontWeight = FontWeight.Bold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showClearCacheDialog = false }) {
+                        Text(stringResource(R.string.action_cancel), color = appColors.textSecondary)
+                    }
+                }
+            )
+        }
     }
 }
 

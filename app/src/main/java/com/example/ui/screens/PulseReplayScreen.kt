@@ -1,9 +1,14 @@
 package com.example.ui.screens
 
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.res.Configuration
 import android.content.Intent
+import android.graphics.drawable.ColorDrawable
+import android.os.Build
 import android.os.SystemClock
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
@@ -55,16 +60,23 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.ui.util.LocalArtworkRequestsActive
@@ -141,6 +153,7 @@ internal fun PulseReplayDialog(
 
     var snapshot by remember { mutableStateOf<PulseReplaySnapshot?>(null) }
     val preparedArtwork = remember { mutableStateMapOf<ReplayArtworkKey, ImageBitmap>() }
+    var artworkPreparationDone by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(true) }
     var activeIndex by remember { mutableIntStateOf(0) }
     var slideProgress by remember { mutableFloatStateOf(0f) }
@@ -160,6 +173,7 @@ internal fun PulseReplayDialog(
 
     LaunchedEffect(app) {
         loading = true
+        artworkPreparationDone = false
         val startMs = System.currentTimeMillis()
         val loaded = try {
             PulseReplayStore.load(app)
@@ -169,10 +183,18 @@ internal fun PulseReplayDialog(
             null
         }
         if (loaded?.hasData == true) {
-            val preparation = launch { prepareReplayArtwork(app, loaded) { key, image -> preparedArtwork[key] = image } }
+            val preparation = launch {
+                try {
+                    prepareReplayArtwork(app, loaded) { key, image -> preparedArtwork[key] = image }
+                } finally {
+                    artworkPreparationDone = true
+                }
+            }
             // Keep the build screen bounded. Slow images can finish into the same
             // retained map without restarting requests when their slides open.
             withTimeoutOrNull(7_000L) { preparation.join() }
+        } else {
+            artworkPreparationDone = true
         }
         val elapsed = System.currentTimeMillis() - startMs
         if (elapsed < 950L) delay(950L - elapsed)
@@ -302,13 +324,94 @@ internal fun PulseReplayDialog(
     val bgMid by animateColorAsState(targetGradient[1], tween(650), label = "replay_bg_mid")
     val bgBot by animateColorAsState(targetGradient[2], tween(650), label = "replay_bg_bot")
 
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val hostWindow = remember(context) {
+        generateSequence(context) { (it as? ContextWrapper)?.baseContext }
+            .filterIsInstance<Activity>().firstOrNull()?.window
+    }
+    val hostSafePadding = if (landscape) WindowInsets.safeDrawing.asPaddingValues() else null
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = true
+            decorFitsSystemWindows = !landscape
         )
     ) {
+        val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
+        DisposableEffect(dialogWindow, landscape) {
+            if (landscape && dialogWindow != null) {
+                WindowCompat.setDecorFitsSystemWindows(dialogWindow, false)
+                dialogWindow.setLayout(
+                    WindowManager.LayoutParams.MATCH_PARENT,
+                    WindowManager.LayoutParams.MATCH_PARENT
+                )
+                dialogWindow.setBackgroundDrawable(ColorDrawable(android.graphics.Color.TRANSPARENT))
+                @Suppress("DEPRECATION")
+                run {
+                    dialogWindow.statusBarColor = android.graphics.Color.TRANSPARENT
+                    dialogWindow.navigationBarColor = android.graphics.Color.TRANSPARENT
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    dialogWindow.isNavigationBarContrastEnforced = false
+                }
+                WindowCompat.getInsetsController(dialogWindow, dialogWindow.decorView).apply {
+                    isAppearanceLightStatusBars = false
+                    isAppearanceLightNavigationBars = false
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    dialogWindow.attributes = dialogWindow.attributes.apply {
+                        layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                        } else {
+                            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                        }
+                    }
+                }
+                ViewCompat.requestApplyInsets(dialogWindow.decorView)
+            }
+            onDispose { }
+        }
+        val landscapeSafePadding = if (landscape) {
+            val density = LocalDensity.current
+            val layoutDirection = LocalLayoutDirection.current
+            val dialogSafe = WindowInsets.safeDrawing.asPaddingValues()
+            val activityInsets = hostWindow?.decorView?.let { decor ->
+                ViewCompat.getRootWindowInsets(decor)?.getInsets(
+                    WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+                )
+            }
+            val activityStart = with(density) {
+                (if (layoutDirection == LayoutDirection.Rtl) activityInsets?.right else activityInsets?.left)?.toDp() ?: 0.dp
+            }
+            val activityEnd = with(density) {
+                (if (layoutDirection == LayoutDirection.Rtl) activityInsets?.left else activityInsets?.right)?.toDp() ?: 0.dp
+            }
+            val activityTop = with(density) { (activityInsets?.top ?: 0).toDp() }
+            val activityBottom = with(density) { (activityInsets?.bottom ?: 0).toDp() }
+            PaddingValues(
+                start = maxOf(
+                    dialogSafe.calculateStartPadding(layoutDirection),
+                    hostSafePadding?.calculateStartPadding(layoutDirection) ?: 0.dp,
+                    activityStart
+                ),
+                top = maxOf(
+                    dialogSafe.calculateTopPadding(),
+                    hostSafePadding?.calculateTopPadding() ?: 0.dp,
+                    activityTop
+                ),
+                end = maxOf(
+                    dialogSafe.calculateEndPadding(layoutDirection),
+                    hostSafePadding?.calculateEndPadding(layoutDirection) ?: 0.dp,
+                    activityEnd
+                ),
+                bottom = maxOf(
+                    dialogSafe.calculateBottomPadding(),
+                    hostSafePadding?.calculateBottomPadding() ?: 0.dp,
+                    activityBottom
+                )
+            )
+        } else null
         BackHandler(onBack = onDismiss)
         val shareableData = snapshot?.takeIf { !loading && it.hasData }
         val share: (() -> Unit)? = shareableData?.let { data ->
@@ -343,6 +446,9 @@ internal fun PulseReplayDialog(
             onClose = onDismiss,
             onShare = share,
             preparedArtwork = preparedArtwork,
+            artworkPreparationDone = artworkPreparationDone,
+            onPreparedArtworkLoaded = { key, image -> preparedArtwork[key] = image },
+            landscapeSafePadding = landscapeSafePadding,
             modifier = Modifier.pointerInput(slides.size, loading) {
                 if (loading || slides.isEmpty()) return@pointerInput
                 // Tap left/right to navigate, or hold the current story to pause.
@@ -389,7 +495,10 @@ internal fun PulseReplayStory(
     onClose: () -> Unit,
     onShare: (() -> Unit)?,
     modifier: Modifier = Modifier,
-    preparedArtwork: Map<ReplayArtworkKey, ImageBitmap>? = null
+    preparedArtwork: Map<ReplayArtworkKey, ImageBitmap>? = null,
+    artworkPreparationDone: Boolean = false,
+    onPreparedArtworkLoaded: ((ReplayArtworkKey, ImageBitmap) -> Unit)? = null,
+    landscapeSafePadding: PaddingValues? = null
 ) {
     val slide = slides.getOrNull(activeIndex)
     val activeSlide = rememberUpdatedState(slide)
@@ -417,11 +526,16 @@ internal fun PulseReplayStory(
         palette.storyContrastSurfaces().maxBy { it.luminance() }
     }
     val logoGradient = rememberBrandGradient(logoSurface)
+    val safeInsetModifier = if (landscape && landscapeSafePadding != null) {
+        Modifier.padding(landscapeSafePadding)
+    } else {
+        Modifier.safeDrawingPadding()
+    }
     BoxWithConstraints(
         modifier.fillMaxSize().drawWithCache {
             val brush = background()
             onDrawBehind { drawRect(brush) }
-        }.safeDrawingPadding().testTag("pulse_replay_dialog"),
+        }.then(safeInsetModifier).testTag("pulse_replay_dialog"),
         contentAlignment = Alignment.TopCenter
     ) {
         val shortScreen = maxHeight < 520.dp
@@ -471,6 +585,8 @@ internal fun PulseReplayStory(
                             }
                             CompositionLocalProvider(LocalArtworkRequestsActive provides true,
                                 LocalPreparedReplayArtwork provides preparedArtwork,
+                                LocalPreparedReplayArtworkReady provides artworkPreparationDone,
+                                LocalPreparedReplayArtworkSaver provides onPreparedArtworkLoaded,
                                 LocalReplayBeat provides slideBeat) {
                                 ReplayStoryViewport(displayedSlide, snapshot, paused, landscape)
                             }

@@ -27,6 +27,10 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import com.example.playback.SleepTimerManager
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.input.pointer.pointerInput
+import com.example.ui.util.landscapeDialogSafePadding
 import com.example.ui.util.landscapeSafeHorizontalPadding
 import kotlinx.coroutines.delay
 
@@ -54,13 +58,21 @@ fun SleepTimerDialog(onDismiss: () -> Unit) {
     val status = if (deadline > 0L) "Playback stops in ${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}"
         else "Pause playback automatically"
     val shape = RoundedCornerShape(22.dp)
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = !landscape)) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = if (landscape) {
+            DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+        } else {
+            DialogProperties(usePlatformDefaultWidth = true)
+        }
+    ) {
         KeepPlayerPopupWindowClear()
         PlayerPopupTheme(PlayerGlassPopupColors) {
             Box(
                 modifier = if (landscape) {
-                    Modifier.fillMaxWidth().landscapeSafeHorizontalPadding(true)
-                        .padding(horizontal = 24.dp, vertical = 12.dp)
+                    Modifier.fillMaxSize()
+                        .pointerInput(onDismiss) { detectTapGestures { onDismiss() } }
+                        .landscapeDialogSafePadding(minHorizontal = 24.dp, minVertical = 12.dp)
                 } else Modifier.fillMaxWidth(),
                 contentAlignment = Alignment.Center
             ) {
@@ -70,6 +82,7 @@ fun SleepTimerDialog(onDismiss: () -> Unit) {
                     contentColor = Color.White,
                     modifier = Modifier.widthIn(max = if (landscape) 460.dp else 360.dp)
                         .fillMaxWidth()
+                        .then(if (landscape) Modifier.pointerInput(Unit) { detectTapGestures { /* keep taps inside */ } } else Modifier)
                         .testTag("sleep_timer_popup")
                         .playerPopupGlass(shape)
                 ) {

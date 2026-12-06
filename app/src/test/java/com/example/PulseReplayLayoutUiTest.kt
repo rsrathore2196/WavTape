@@ -369,6 +369,102 @@ class PulseReplayLayoutUiTest {
         }
     }
 
+    @Test
+    @Config(qualifiers = "w800dp-h360dp-land")
+    fun landscapeTopArtistsGenresAndAlbumsFitWithinSafeBoundsWithoutClipping() {
+        val snapshot = replayFixture().copy(
+            topGenres = listOf("Contemporary Hip Hop", "Punjabi Pop", "Indie Pop", "Alternative Rock", "R&B"),
+            topAlbums = (1..5).map {
+                PulseReplayAlbum("Album $it", "Artist $it", "", 300_000L, "track$it")
+            }
+        )
+        val active = mutableStateOf(PulseReplaySlide.TOP_GENRES)
+        val safePadding = androidx.compose.foundation.layout.PaddingValues(start = 40.dp, top = 24.dp, end = 12.dp, bottom = 20.dp)
+        compose.setContent {
+            MaterialTheme {
+                Box(Modifier.width(800.dp).height(360.dp)) {
+                    PulseReplayStory(
+                        snapshot = snapshot,
+                        slides = PulseReplaySlide.entries,
+                        activeIndex = active.value.ordinal,
+                        progress = { .5f },
+                        loading = false,
+                        paused = true,
+                        muted = true,
+                        sharing = false,
+                        background = pulseReplayTestBackground(active.value),
+                        onMute = {},
+                        onClose = {},
+                        onShare = {},
+                        landscapeSafePadding = safePadding
+                    )
+                }
+            }
+        }
+        compose.mainClock.advanceTimeBy(3_800)
+        val dialogBounds = compose.onNodeWithTag("pulse_replay_dialog").fetchSemanticsNode().boundsInRoot
+        val closeBounds = compose.onNodeWithTag("pulse_replay_close").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue("Close icon must stay inside right edge", closeBounds.right <= dialogBounds.right)
+        val genreBounds = compose.onNodeWithText("Contemporary Hip Hop").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val genreStage = compose.onNodeWithTag("pulse_replay_stage").fetchSemanticsNode().boundsInRoot
+        assertTrue("Genre text must stay inside right edge", genreBounds.right <= genreStage.right)
+
+        compose.runOnIdle { active.value = PulseReplaySlide.TOP_ARTISTS }
+        compose.mainClock.advanceTimeBy(3_800)
+        val artistStage = compose.onNodeWithTag("pulse_replay_stage").fetchSemanticsNode().boundsInRoot
+        val fifthArtist = compose.onNodeWithText("Artist 5").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue("5th artist must not clip past bottom edge", fifthArtist.bottom <= artistStage.bottom)
+
+        compose.runOnIdle { active.value = PulseReplaySlide.TOP_ALBUMS }
+        compose.mainClock.advanceTimeBy(3_800)
+        val albumStage = compose.onNodeWithTag("pulse_replay_stage").fetchSemanticsNode().boundsInRoot
+        val fifthAlbum = compose.onNodeWithText("Album 5").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue("5th album must not clip past bottom edge", fifthAlbum.bottom <= albumStage.bottom)
+    }
+
+    @Test fun preparedArtworkMissRetriesOnDemandOncePreparationCompletes() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<Application>()
+        val cover = java.io.File.createTempFile("replay-retry-cover-", ".png", context.cacheDir)
+        val bitmap = android.graphics.Bitmap.createBitmap(32, 32, android.graphics.Bitmap.Config.ARGB_8888)
+        bitmap.eraseColor(android.graphics.Color.CYAN)
+        try {
+            cover.outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+            val coverUri = android.net.Uri.fromFile(cover).toString()
+            val prepared = mutableStateMapOf<ReplayArtworkKey, ImageBitmap>()
+            val snapshot = replayFixture(coverUri)
+            compose.setContent {
+                MaterialTheme {
+                    Box(Modifier.width(393.dp).height(830.dp)) {
+                        PulseReplayStory(
+                            snapshot = snapshot,
+                            slides = listOf(PulseReplaySlide.REST_OF_TOP_SONGS),
+                            activeIndex = 0,
+                            progress = { .5f },
+                            loading = false,
+                            paused = true,
+                            muted = true,
+                            sharing = false,
+                            background = pulseReplayTestBackground(PulseReplaySlide.REST_OF_TOP_SONGS),
+                            onMute = {},
+                            onClose = {},
+                            onShare = null,
+                            preparedArtwork = prepared,
+                            artworkPreparationDone = true,
+                            onPreparedArtworkLoaded = { key, image -> prepared[key] = image }
+                        )
+                    }
+                }
+            }
+            compose.waitUntil(8_000) {
+                compose.onAllNodesWithTag("pulse_replay_loaded_artwork").fetchSemanticsNodes().size == 4
+            }
+            assertEquals(4, prepared.size)
+        } finally {
+            cover.delete()
+            bitmap.recycle()
+        }
+    }
+
     @Test fun coverNamesTheMonthWithoutADailyUpdateOrFutureDateBadge() {
         render(320, 504, PulseReplaySlide.COVER)
         compose.mainClock.advanceTimeBy(1_650)

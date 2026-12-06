@@ -252,7 +252,10 @@ class PlayerViewModel(
             val nextFavorites = repository.retainedFavoriteTracks
             val nextRecent = repository.retainedRecentlyPlayed
             if (nextFavorites !== favorites || nextRecent !== recent) {
-                cached = com.example.search.SearchPersonalizationProfile.fromTracks(nextFavorites, nextRecent)
+                cached = com.example.search.SearchPersonalizationProfile.fromTracks(
+                    nextFavorites.filterNot { com.example.data.model.isLocalTrackIdOrSource(it.id, it.source) },
+                    nextRecent.filterNot { com.example.data.model.isLocalTrackIdOrSource(it.id, it.source) }
+                )
                 favorites = nextFavorites
                 recent = nextRecent
             }
@@ -1149,7 +1152,11 @@ class PlayerViewModel(
         val state = playbackManager.uiState.value
         if (state.isInfiniteRadio && (state.isPlaying || state.isLoading)) return
         if (_startingHomeRadio.value) return
-        startHomeRadio(seedTrack ?: state.currentTrack ?: recentlyPlayed.value.firstOrNull())
+        startHomeRadio(
+            seedTrack?.takeUnless { com.example.data.model.isLocalTrackIdOrSource(it.id, it.source) }
+                ?: state.currentTrack?.takeUnless { com.example.data.model.isLocalTrackIdOrSource(it.id, it.source) }
+                ?: recentlyPlayed.value.firstOrNull { !com.example.data.model.isLocalTrackIdOrSource(it.id, it.source) }
+        )
     }
 
     fun playArtistRadio(artist: MostListenedArtist) = startHomeRadio(seedTrack = null, artist = artist)
