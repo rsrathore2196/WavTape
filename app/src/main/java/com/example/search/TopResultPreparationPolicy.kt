@@ -2,11 +2,11 @@ package com.example.search
 
 import android.content.Context
 import android.os.PowerManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import coil.imageLoader
 import coil.request.ImageRequest
 import com.example.data.model.MusicTrack
-import com.example.playback.NetworkConnectionType
-import com.example.playback.NetworkQualityMonitor
 import com.example.playback.PlaybackSourcePolicy
 
 /**
@@ -53,14 +53,15 @@ object TopResultPreparationPolicy {
             isPowerSaveMode = true,
             isPlaybackBuffering = true
         )
-        val networkType = runCatching {
-            NetworkQualityMonitor.getInstance(app).snapshot().connectionType
-        }.getOrDefault(NetworkConnectionType.OFFLINE)
+        val network = runCatching {
+            val manager = app.getSystemService(ConnectivityManager::class.java)
+            manager?.getNetworkCapabilities(manager.activeNetwork)
+        }.getOrNull()
         val powerSave = runCatching {
-            app.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true
-        }.getOrDefault(false)
-        val isOnline = networkType != NetworkConnectionType.OFFLINE
-        val isMetered = networkType != NetworkConnectionType.UNMETERED_WIFI_OR_ETHERNET
+            app.getSystemService(PowerManager::class.java)?.isPowerSaveMode ?: true
+        }.getOrDefault(true)
+        val isOnline = network?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+        val isMetered = network?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) != true
         return Environment(
             isOnline = isOnline,
             isMetered = isMetered,
@@ -69,7 +70,7 @@ object TopResultPreparationPolicy {
         )
     }
 
-    fun prepareTopResultArtworkIfAllowed(
+    suspend fun prepareTopResultArtworkIfAllowed(
         context: Context?,
         topTrack: MusicTrack?,
         confidenceScore: Int,
@@ -80,12 +81,16 @@ object TopResultPreparationPolicy {
         val env = inspectEnvironment(app, isPlaybackBuffering)
         if (!canPrepare(topTrack, confidenceScore, policy, env)) return false
         val coverUrl = topTrack?.coverUrl?.takeIf { it.startsWith("https://") } ?: return false
-        runCatching {
+        try {
             val request = ImageRequest.Builder(app)
                 .data(coverUrl)
                 .size(256, 256)
                 .build()
-            app.imageLoader.enqueue(request)
+            app.imageLoader.execute(request)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return false
         }
         return true
     }

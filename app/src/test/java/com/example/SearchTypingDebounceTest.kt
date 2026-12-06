@@ -97,6 +97,8 @@ class SearchTypingDebounceTest {
         var suggestionCalls = 0
         var fallbackCalls = 0
         val suggestionService = SearchSuggestionService(
+            ioDispatcher = StandardTestDispatcher(testScheduler),
+            parsingDispatcher = StandardTestDispatcher(testScheduler),
             fetchSuggestionsJson = { query, _, _ ->
                 suggestionCalls++
                 suggestionsJson(query, mediaCount = 18)
@@ -150,6 +152,8 @@ class SearchTypingDebounceTest {
     fun insufficientMediaSuggestionsTriggerAnonymousMediaFallbackAt350ms() = runTest {
         var fallbackCalls = 0
         val suggestionService = SearchSuggestionService(
+            ioDispatcher = StandardTestDispatcher(testScheduler),
+            parsingDispatcher = StandardTestDispatcher(testScheduler),
             fetchSuggestionsJson = { query, _, _ -> suggestionsJson(query, mediaCount = 0) },
             fetchAnonymousMediaJson = { query, _, _ ->
                 fallbackCalls++
@@ -176,6 +180,8 @@ class SearchTypingDebounceTest {
     fun continuousTypingCancelsPendingStagesAndOnlyFetchesFinalQuery() = runTest {
         val requestedSuggestions = mutableListOf<String>()
         val suggestionService = SearchSuggestionService(
+            ioDispatcher = StandardTestDispatcher(testScheduler),
+            parsingDispatcher = StandardTestDispatcher(testScheduler),
             fetchSuggestionsJson = { query, _, _ ->
                 requestedSuggestions += query
                 suggestionsJson(query, mediaCount = 4)
@@ -208,6 +214,8 @@ class SearchTypingDebounceTest {
     fun clearingTheQueryCancelsPendingSuggestionsAndResetsState() = runTest {
         val calls = mutableListOf<String>()
         val suggestionService = SearchSuggestionService(
+            ioDispatcher = StandardTestDispatcher(testScheduler),
+            parsingDispatcher = StandardTestDispatcher(testScheduler),
             fetchSuggestionsJson = { query, _, _ ->
                 calls.add("suggest:$query")
                 suggestionsJson(query, mediaCount = 3)

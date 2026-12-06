@@ -97,6 +97,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import com.example.search.RecentSearchEntry
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import androidx.compose.ui.Alignment
@@ -575,7 +579,8 @@ fun SearchScreen(
     onSubmitSearch: ((String) -> Unit)? = null,
     onRememberRecentEntry: ((RecentSearchEntry) -> Unit)? = null,
     onRemoveRecentEntry: ((RecentSearchEntry) -> Unit)? = null,
-    onRetryPagination: (() -> Unit)? = null
+    onRetryPagination: (() -> Unit)? = null,
+    onRestoreRecentTrack: suspend (RecentSearchEntry) -> MusicTrack? = { it.toTrackOrNull() }
 ) {
     val currentPlayingId = currentPlayingTrackId ?: playerUiState?.currentTrack?.id
     val isCurrentlyPlaying = isPlaying || (playerUiState?.isPlaying == true)
@@ -762,18 +767,23 @@ fun SearchScreen(
     val latestLoadMore by rememberUpdatedState(onLoadMore)
     LaunchedEffect(
         listState,
+        isScreenActive,
         hasQuery,
         catalogState.isTypingPreview,
         catalogState.page.nextPage,
         catalogState.loading,
         catalogState.loadingMore,
+        catalogState.error,
+        catalogState.page.warning,
         catalogState.paginationError
     ) {
-        if (!hasQuery ||
+        if (!isScreenActive || !hasQuery ||
             catalogState.isTypingPreview ||
             catalogState.page.nextPage == null ||
             catalogState.loading ||
             catalogState.loadingMore ||
+            catalogState.error != null ||
+            catalogState.page.warning != null ||
             catalogState.paginationError != null
         ) return@LaunchedEffect
         snapshotFlow {
@@ -790,6 +800,11 @@ fun SearchScreen(
     }
 
     val context = LocalContext.current
+    val historyScope = rememberCoroutineScope()
+    val recentSelection = remember { mutableStateOf<Job?>(null) }
+    DisposableEffect(isScreenActive, queryFieldValue.text) {
+        onDispose { recentSelection.value?.cancel() }
+    }
     val voicePrompt = stringResource(R.string.voice_search_prompt)
     val voiceUnavailableText = stringResource(R.string.voice_search_unavailable)
     val voiceSearchLauncher = rememberLauncherForActivityResult(
@@ -1054,14 +1069,27 @@ fun SearchScreen(
                     RichRecentSearchList(
                         entries = recentEntries,
                         onSelectQuery = triggerSearch,
-                        onSelectTrack = { track, entry ->
+                        onSelectTrack = { entry ->
+                            recentSelection.value?.cancel()
                             keyboardController?.hide()
-                            focusManager.clearFocus()
-                            onRememberRecentEntry?.invoke(entry)
-                            pendingLoadingTrackId = track.id
-                            onTrackClick(track, listOf(track))
+                            recentSelection.value = historyScope.launch {
+                                val track = try {
+                                    onRestoreRecentTrack(entry)
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (_: Exception) { null }
+                                if (track == null) {
+                                    Toast.makeText(context, R.string.search_recent_track_unavailable, Toast.LENGTH_SHORT).show()
+                                } else {
+                                    focusManager.clearFocus()
+                                    onRememberRecentEntry?.invoke(RecentSearchEntry.fromTrack(track))
+                                    pendingLoadingTrackId = track.id
+                                    onTrackClick(track, listOf(track))
+                                }
+                            }
                         },
                         onSelectDestination = { destination, entry ->
+                            recentSelection.value?.cancel()
                             keyboardController?.hide()
                             focusManager.clearFocus()
                             onRememberRecentEntry?.invoke(entry)

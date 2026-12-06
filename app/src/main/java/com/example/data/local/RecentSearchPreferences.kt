@@ -4,6 +4,8 @@ import android.content.Context
 import com.example.data.repository.CatalogProvider
 import com.example.search.RecentSearchEntry
 import com.example.search.RecentSearchEntryType
+import com.example.search.RecentTrackProvider
+import com.example.data.cache.RecommendationTrackCodec
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -55,7 +57,7 @@ object RecentSearchPreferences {
     fun removeRecentEntry(context: Context, entry: RecentSearchEntry): List<RecentSearchEntry> {
         val key = entry.dedupKey()
         val current = getRecentSearchEntries(context).toMutableList()
-        current.removeAll { it.dedupKey() == key || it.id == entry.id }
+        current.removeAll { it.dedupKey() == key }
         saveEntries(context, current)
         return current
     }
@@ -110,7 +112,17 @@ object RecentSearchPreferences {
             val title = obj.optString("title").trim()
             val query = obj.optString("query").trim().ifBlank { title }
             if (title.isBlank() && query.isBlank()) continue
-            val provider = runCatching {
+            val id = obj.optString("entityId")
+            val source = obj.optString("source").ifBlank {
+                if (id.startsWith("online_")) "JIOSAAVN" else "YouTube Music"
+            }
+            val provider = if (type == RecentSearchEntryType.TRACK) {
+                when (RecentTrackProvider.of(id, source)) {
+                    RecentTrackProvider.YOUTUBE_MUSIC -> CatalogProvider.YOUTUBE_MUSIC
+                    RecentTrackProvider.JIOSAAVN -> CatalogProvider.JIOSAAVN
+                    else -> null
+                }
+            } else runCatching {
                 CatalogProvider.valueOf(obj.optString("provider", CatalogProvider.YOUTUBE_MUSIC.name))
             }.getOrDefault(CatalogProvider.YOUTUBE_MUSIC)
             val entry = RecentSearchEntry(
@@ -128,8 +140,9 @@ object RecentSearchPreferences {
                 artistName = obj.optString("artistName"),
                 albumName = obj.optString("albumName"),
                 durationMs = obj.optLong("durationMs", 0L).coerceAtLeast(0L),
-                source = obj.optString("source", "YouTube Music").ifBlank { "YouTube Music" },
-                timestampMs = obj.optLong("timestampMs", 0L)
+                source = source,
+                timestampMs = obj.optLong("timestampMs", 0L),
+                recording = obj.optJSONArray("recording")?.let { RecommendationTrackCodec.decode(it, 1).singleOrNull() }
             )
             if (seen.add(entry.dedupKey())) {
                 entries.add(entry)
@@ -169,7 +182,7 @@ object RecentSearchPreferences {
                 .put("subtitle", entry.subtitle)
                 .put("artworkUrl", entry.artworkUrl)
                 .put("entityId", entry.entityId)
-                .put("provider", entry.provider.name)
+                .put("provider", entry.provider?.name)
                 .put("countryCode", entry.countryCode)
                 .put("languageCode", entry.languageCode)
                 .put("artistName", entry.artistName)
@@ -177,6 +190,7 @@ object RecentSearchPreferences {
                 .put("durationMs", entry.durationMs)
                 .put("source", entry.source)
                 .put("timestampMs", entry.timestampMs)
+            entry.toTrackOrNull()?.let { obj.put("recording", RecommendationTrackCodec.encodeArray(listOf(it))) }
             entry.browseParams?.let { obj.put("browseParams", it) }
             v2Array.put(obj)
             val legacyLabel = if (entry.type == RecentSearchEntryType.QUERY) entry.query else entry.title

@@ -219,6 +219,15 @@ internal fun MainNavigationScaffold(
     val equalizerTransition = updateTransition(isEqualizerOpen, label = "equalizer_navigation")
     var createPlaylistFromPlayer by rememberSaveable { mutableStateOf<Boolean?>(null) }
     var trackToAddToPlaylist by remember { mutableStateOf<MusicTrack?>(null) }
+    val searchVisible = selectedTabIndex == 1 && !isPlayerExpanded && catalogDetail == null && selectedPlaylistWithTracks == null
+    LaunchedEffect(viewModel, messageLifecycle, searchVisible) {
+        viewModel.catalogBrowser.setSearchActive(false)
+        if (searchVisible) messageLifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+            viewModel.catalogBrowser.setSearchActive(true)
+            try { kotlinx.coroutines.awaitCancellation() }
+            finally { viewModel.catalogBrowser.setSearchActive(false) }
+        }
+    }
     LaunchedEffect(viewModel, selectedTabIndex, catalogDetail != null, isPlayerExpanded) {
         viewModel.prepareCatalogUi(searchVisible = selectedTabIndex == 1 && !isPlayerExpanded && catalogDetail == null,
             detailVisible = catalogDetail != null && !isPlayerExpanded,
@@ -408,7 +417,7 @@ internal fun MainNavigationScaffold(
                                 val catalogSearch by viewModel.catalogBrowser.search.collectAsStateWithLifecycle()
                                 SearchScreen(
                                     searchState = searchState,
-                                    isScreenActive = selectedTabIndex == 1 && !isPlayerExpanded && catalogDetail == null,
+                                    isScreenActive = searchVisible,
                                     listState = searchListState,
                                     catalogState = catalogSearch,
                                     onSelectType = viewModel.catalogBrowser::selectType,
@@ -417,7 +426,6 @@ internal fun MainNavigationScaffold(
                                     onRetrySearch = {
                                         when {
                                             catalogSearch.paginationError != null -> viewModel.catalogBrowser.retryPagination()
-                                            catalogSearch.page.nextPage != null && catalogSearch.error != null -> viewModel.catalogBrowser.loadMoreSearch()
                                             else -> viewModel.catalogBrowser.retrySearch()
                                         }
                                     },
@@ -426,6 +434,7 @@ internal fun MainNavigationScaffold(
                                     onOpenAlbumByName = viewModel::openAlbumByName,
                                     onRememberSearch = viewModel::rememberSearch,
                                     onRememberRecentEntry = viewModel::rememberRecentEntry,
+                                    onRestoreRecentTrack = viewModel.catalogBrowser::restoreRecentTrack,
                                     onRemoveRecentSearch = viewModel::removeRecentSearch,
                                     onRemoveRecentEntry = viewModel::removeRecentEntry,
                                     onClearRecentSearches = viewModel::clearRecentSearches,

@@ -57,6 +57,7 @@
     <string name="voice_search_prompt" tools:ignore="MissingTranslation">Speak song, artist, or album</string>
     <string name="voice_search_unavailable" tools:ignore="MissingTranslation">Voice search is not available on this device</string>
     <string name="search_recent">Recent searches</string>
+    <string name="search_recent_track_unavailable">This recording is unavailable. Tap it to try again.</string>
     <string name="clear_all">Clear all</string>
     <string name="search_explore">Explore Genres</string>
     <string name="filter_all">All</string>

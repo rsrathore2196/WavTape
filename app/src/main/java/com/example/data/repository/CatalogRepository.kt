@@ -7,6 +7,7 @@ import com.example.data.remote.YouTubeAudioStreamService
 import com.example.data.remote.YouTubeExploreParser
 import com.example.recommendation.DiscoveryRequestCoordinator
 
+import com.example.data.local.LocalMusicCatalog
 import com.example.data.model.MusicTrack
 import com.example.data.remote.OnlineMusicApiService
 import com.example.data.remote.AudioRoutingService
@@ -14,6 +15,8 @@ import com.example.data.remote.YouTubeMusicApiService
 import com.example.playback.AudioQuality
 import com.example.data.remote.catalogGet
 import com.example.data.remote.catalogRequest
+import com.example.search.SearchAuthenticationExpired
+import com.example.search.SearchDiscoverySession
 import com.example.search.SearchCategories
 import com.example.search.SearchPersonalizationProfile
 import com.example.search.SearchRanking
@@ -79,7 +82,10 @@ class CatalogRepository(context: Context? = null,
         { id, params, continuation, country, language ->
             YouTubeAudioStreamService.discoveryResponse("browse", id, country, params, continuation, language)
         },
-    private val unfilteredSearchLoader: (suspend (String, String, String, Boolean) -> String)? = null) {
+    private val unfilteredSearchLoader: (suspend (String, String, String, Boolean) -> String)? = null,
+    private val nativeEntitySearchLoader: (suspend (String, String?, String?) -> String)? = null,
+    private val standardEntitySearchLoader: (suspend (String, String, Int) -> CatalogPage)? = null
+) {
     private val application = context?.applicationContext
     internal fun likedSongs(): Flow<List<MusicTrack>> = likedTracksSource?.invoke() ?: application?.let { app ->
         com.example.data.local.MusicDatabase.getDatabase(app).musicDao().getFavoriteTracks()
@@ -346,118 +352,406 @@ class CatalogRepository(context: Context? = null,
             fresh
         }
     }
-    suspend fun search(
+    suspend fun search(query: String, type: String, page: Int = 1,
+        quality: AudioQuality = AudioQuality.ULTRA_HD_320, previousPage: CatalogPage? = null,
+        onPartial: (suspend (CatalogPage) -> Unit)? = null
+    ): CatalogPage = withContext(AppDispatchers.CpuBounded) {
+        if (query.isBlank()) return@withContext CatalogPage()
+        if (type == "All") return@withContext if (page != 1) trackSearch(query.trim(), page, previousPage)
+        else loadSearchCategories(
+            load = { kind ->
+                if (kind == "Tracks") trackSearch(query.trim(), 1, null, pageSize = 13)
+                else search(query, kind, 1, quality)
+            }, onPartial = onPartial,
+            related = { searchRelatedEntities(query.trim()) })
+        if (type == "Tracks") return@withContext trackSearch(query.trim(), page, previousPage)
+        val call = when (type) { "Albums" -> "search.getAlbumResults"; "Artists" -> "search.getArtistResults"; "Playlists" -> "search.getPlaylistResults"; else -> return@withContext CatalogPage() }
+        val root = request(call, "q" to query, "p" to page.toString(), "n" to "10")
+        val raw = root.optJSONArray("results").objects()
+        if (!root.has("results")) throw IOException("Invalid catalog response")
+        val next = if (raw.isNotEmpty() && (if (root.has("total")) page * 10 < root.optInt("total") else raw.size >= 10)) page + 1 else null
+        when (type) {
+            "Albums" -> CatalogPage(albums = raw.mapNotNull(::album).distinctBy { it.id }
+                .sortedByDescending { CatalogNames.score(query, it.title, it.artists.map { a -> a.name }) }, nextPage = next)
+            "Artists" -> CatalogPage(artists = raw.mapNotNull(::artist).distinctBy { it.id }
+                .sortedByDescending { CatalogNames.score(query, it.name, it.aliases) }, nextPage = next)
+            else -> CatalogPage(playlists = raw.mapNotNull(::playlist).distinctBy { it.id }.filter { CatalogNames.score(query, it.title) > 0 }
+                .sortedByDescending { CatalogNames.score(query, it.title) }, nextPage = next)
+        }
+    }
+
+    private suspend fun searchRelatedEntities(query: String): CatalogPage {
+        val key = "related-search:$query"
+        return withTimeout(6_000L) {
+            val saved = cache.get(key)?.takeIf { System.currentTimeMillis() - it.first < 300_000L }
+            val body = saved?.second ?: DiscoveryRequestCoordinator.network(essential = true) {
+                YouTubeAudioStreamService.discoveryResponse("searchAll", query, "US")
+            }
+            val job = currentCoroutineContext()
+            YouTubeExploreParser.searchEntities(JSONObject(body)) { job.ensureActive() }.also {
+                if (saved == null && body.length <= 512 * 1024) cache.put(key, System.currentTimeMillis() to body)
+            }
+        }
+    }
+
+    private suspend fun trackSearch(query: String, page: Int, previousPage: CatalogPage?, pageSize: Int = 10): CatalogPage = coroutineScope {
+        val cursor = previousPage?.trackSearchContinuation?.takeIf { it.query == query }
+            ?: TrackSearchContinuation(query, standardPage = page, localOffset = 0)
+        val localSearch = application?.let { app -> cursor.localOffset?.let { offset ->
+            async {
+                LocalMusicCatalog.get(app).tracks(query, "", "", "Title", 5, offset).map { it.track() }
+            }
+        } }
+        val fetch = cursor.pendingTracks.size < pageSize
+        val result = if (fetch) trackSearchLoader?.invoke(query, cursor) ?: AudioRoutingService.searchPage(query, cursor.standardPage,
+            cursor.youtubeContinuation, cursor.youtubeHasMore,
+            youtubeVideoContinuation = cursor.youtubeVideoContinuation, fetchYouTubeVideos = cursor.youtubeVideoHasMore) else null
+        val localPage = localSearch?.await().orEmpty()
+        val localResults = localPage.take(4)
+        val localNext = cursor.localOffset?.let { offset -> (offset + 4).takeIf { localPage.size > 4 } }
+        if (result?.standardFailed == true && result.youtubeFailed && result.youtubeVideoFailed &&
+            cursor.pendingTracks.isEmpty() && localResults.isEmpty())
+            throw IOException("Search unavailable")
+        val ranked = AudioRoutingService.rankTracks(query, cursor.pendingTracks + result?.tracks.orEmpty())
+        val previousTracks = previousPage?.tracks.orEmpty()
+        val previousIds = previousTracks.mapTo(mutableSetOf()) { it.id }
+        val tracks = AudioRoutingService.mergeTracks(previousTracks + localResults + ranked).filter { it.id !in previousIds }
+        val pending = tracks.drop(pageSize)
+        // A failed provider retains its cursor, rather than silently marking its catalog exhausted.
+        val standardNext = if (!fetch || result?.standardFailed == true) cursor.standardPage else result?.standardNext
+        val youtubeNext = if (!fetch || result?.youtubeFailed == true) cursor.youtubeContinuation else result?.youtubeNext
+        val youtubeHasMore = if (!fetch || result?.youtubeFailed == true) cursor.youtubeHasMore else youtubeNext != null
+        val videoNext = if (!fetch || result?.youtubeVideoFailed == true) cursor.youtubeVideoContinuation else result?.youtubeVideoNext
+        val videoHasMore = if (!fetch || result?.youtubeVideoFailed == true) cursor.youtubeVideoHasMore else videoNext != null
+        val hasMore = pending.isNotEmpty() || standardNext != null || youtubeHasMore || videoHasMore || localNext != null
+        CatalogPage(tracks = tracks.take(pageSize), nextPage = if (hasMore) page + 1 else null,
+            warning = if (result?.standardFailed == true || result?.youtubeFailed == true || result?.youtubeVideoFailed == true)
+                "Some catalog results couldn't load. Tap to retry." else previousPage?.warning?.takeIf { !fetch },
+            trackSearchContinuation = TrackSearchContinuation(query, standardNext, pending, youtubeNext, youtubeHasMore,
+                videoNext, videoHasMore, localNext))
+    }
+
+    internal suspend fun discover(
         query: String,
         type: String,
         page: Int = 1,
-        quality: AudioQuality = AudioQuality.ULTRA_HD_320,
         previousPage: CatalogPage? = null,
         onPartial: (suspend (CatalogPage) -> Unit)? = null,
         personalization: SearchPersonalizationProfile = SearchPersonalizationProfile.EMPTY,
-        countryCode: String? = null,
-        languageCode: String? = null,
-        useAccountSession: Boolean = false
-    ): CatalogPage = withContext(AppDispatchers.CpuBounded) {
-        val trimmed = query.trim()
-        if (trimmed.isBlank()) return@withContext CatalogPage()
-        val region = countryCode?.takeIf { it.matches(Regex("[A-Za-z]{2}")) }?.uppercase(java.util.Locale.ROOT) ?: "US"
-        val language = languageCode?.takeIf { it.isNotBlank() } ?: com.example.data.local.AppLanguage.catalogTag
+        countryCode: String = "US",
+        languageCode: String = "en",
+        session: SearchDiscoverySession = SearchDiscoverySession.Anonymous,
+        standardEnabled: Boolean = true
+    ): CatalogPage {
+        val text = query.trim()
+        if (text.isBlank()) return CatalogPage()
+        val (region, language) = locale(countryCode, languageCode)
+        val native = SearchDiscoveryRequest(text, region, language, session, standardEnabled)
+        return when {
+            type == SearchCategories.ALL && page == 1 -> discoverAll(native, personalization, onPartial)
+            SearchCategories.isTrackBearing(type) -> discoverTracks(
+                native, page, previousPage, versionsOnly = type == SearchCategories.VERSIONS,
+                personalization = personalization, onPartial = onPartial.takeIf { page == 1 }
+            )
+            else -> discoverEntities(native, type, page, previousPage?.entitySearchContinuations?.get(type),
+                onPartial.takeIf { page == 1 })
+        }
+    }
 
-        when (type) {
-            SearchCategories.ALL -> {
-                if (page != 1) {
-                    return@withContext trackSearch(
-                        query = trimmed,
-                        page = page,
-                        previousPage = previousPage,
-                        versionsOnly = false,
-                        personalization = personalization,
-                        countryCode = region,
-                        languageCode = language,
-                        useAccountSession = useAccountSession
+    private class SearchDiscoveryRequest(
+        val query: String,
+        val region: String,
+        val language: String,
+        val session: SearchDiscoverySession,
+        val standardEnabled: Boolean
+    )
+
+    private val discoveryCategorySlots = kotlinx.coroutines.sync.Semaphore(3)
+
+    private suspend fun <T : Any> discoveryAttempt(timeout: Long, load: suspend () -> T): T? =
+        try {
+            withTimeoutOrNull(timeout) { load() }
+        } catch (expired: SearchAuthenticationExpired) {
+            throw expired
+        } catch (timeout: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            null
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+
+    private suspend fun nativeSearch(request: SearchDiscoveryRequest, params: String? = null,
+        cursor: String? = null): YouTubeExploreParser.UnfilteredSearchResult? = discoveryAttempt(6_000L) {
+        val body = if (params == null && cursor == null && unfilteredSearchLoader != null) {
+            unfilteredSearchLoader.invoke(request.query, request.region, request.language, request.session.authenticated)
+        } else if (nativeEntitySearchLoader != null && (params != null || cursor != null)) {
+            nativeEntitySearchLoader.invoke(request.query, params, cursor)
+        } else {
+            DiscoveryRequestCoordinator.network(essential = true) {
+                request.session.request(request.query, request.region, request.language, params, cursor)
+            }
+        }
+        val job = currentCoroutineContext()
+        YouTubeExploreParser.parseUnfilteredSearch(JSONObject(body), request.region, request.language) { job.ensureActive() }
+    }
+
+    private val entityCategories = listOf(SearchCategories.ALBUMS, SearchCategories.ARTISTS, SearchCategories.PLAYLISTS)
+
+    private fun searchableEntities(query: String, type: String, page: CatalogPage): CatalogPage {
+        fun <T> rank(rows: List<T>, label: (T) -> String, credits: (T) -> List<String>, key: (T) -> String) =
+            rows.distinctBy(key).map { it to CatalogNames.score(query, label(it), credits(it)) }
+                .filter { it.second > 0 }.sortedByDescending { it.second }.map { it.first }
+        return page.copy(
+            tracks = emptyList(),
+            albums = if (type == SearchCategories.ALBUMS)
+                rank(page.albums, { it.title }, { it.artists.map(CatalogArtist::name) }, { "${it.provider}:${it.id}" }) else emptyList(),
+            artists = if (type == SearchCategories.ARTISTS)
+                rank(page.artists, { it.name }, { it.aliases }, { CatalogDestination.Artist(it).key }) else emptyList(),
+            playlists = if (type == SearchCategories.PLAYLISTS)
+                rank(page.playlists, { it.title }, { emptyList() }, { "${it.provider}:${it.id}" }) else emptyList()
+        )
+    }
+
+    private fun entityCount(page: CatalogPage) = page.albums.size + page.artists.size + page.playlists.size
+
+    private suspend fun discoverEntities(request: SearchDiscoveryRequest, type: String, page: Int,
+        previous: EntitySearchContinuation? = null, onPartial: (suspend (CatalogPage) -> Unit)? = null): CatalogPage {
+        val (params, call) = when (type) {
+            SearchCategories.ALBUMS -> "EgWKAQIYAWoKEAkQChAFEAMQBA==" to "search.getAlbumResults"
+            SearchCategories.ARTISTS -> "EgWKAQIgAWoKEAkQChAFEAMQBA==" to "search.getArtistResults"
+            SearchCategories.PLAYLISTS -> "EgWKAQIoAWoKEAkQChAFEAMQBA==" to "search.getPlaylistResults"
+            else -> return CatalogPage()
+        }
+        val cursor = previous ?: EntitySearchContinuation(standardPage = 1.takeIf { request.standardEnabled })
+        val native = if (cursor.nativeHasMore) nativeSearch(request, params, cursor.nativeToken) else null
+        val nativePage = searchableEntities(request.query, type, native?.toCatalogPage() ?: CatalogPage())
+        val wantsStandard = request.standardEnabled && cursor.standardPage != null && (entityCount(nativePage) < 3 ||
+            cursor.standardState == SearchProviderState.TEMPORARILY_FAILED)
+        if (wantsStandard && entityCount(nativePage) > 0) onPartial?.invoke(nativePage)
+        val standard = if (wantsStandard) discoveryAttempt(9_000L) {
+            val next = requireNotNull(cursor.standardPage)
+            standardEntitySearchLoader?.invoke(type, request.query, next)
+                ?: requestStandardEntityPage(call, type, request.query, next)
+        } else null
+        val nativeFailed = cursor.nativeHasMore && native == null
+        val standardFailed = wantsStandard && standard == null
+        val seen = cursor.seenTokens + setOfNotNull(cursor.nativeToken)
+        val token = if (nativeFailed) cursor.nativeToken else
+            native?.continuationFor(type)?.takeUnless(seen::contains)
+        val standardNext = when {
+            !request.standardEnabled -> null
+            !wantsStandard || standardFailed -> cursor.standardPage
+            else -> standard?.nextPage?.takeIf { it > requireNotNull(cursor.standardPage) }
+        }
+        val next = cursor.copy(
+            nativeToken = token,
+            nativeHasMore = nativeFailed || token != null,
+            standardPage = standardNext,
+            standardState = providerState(cursor.standardState, wantsStandard, standardFailed, standardNext),
+            seenTokens = seen
+        )
+        return searchableEntities(request.query, type, nativePage.copy(
+            albums = nativePage.albums + standard?.albums.orEmpty(),
+            artists = nativePage.artists + standard?.artists.orEmpty(),
+            playlists = nativePage.playlists + standard?.playlists.orEmpty(),
+            nextPage = (page + 1).takeIf { next.nativeHasMore || standardNext != null },
+            warning = incompleteSearch.takeIf { nativeFailed || standardFailed },
+            entitySearchContinuations = mapOf(type to next)
+        ))
+    }
+
+    private fun providerState(previous: SearchProviderState, requested: Boolean, failed: Boolean, next: Int?) =
+        when {
+            !requested -> previous
+            failed -> SearchProviderState.TEMPORARILY_FAILED
+            next != null -> SearchProviderState.ACTIVE
+            else -> SearchProviderState.EXHAUSTED
+        }
+
+    private suspend fun discoverAll(request: SearchDiscoveryRequest, personalization: SearchPersonalizationProfile,
+        onPartial: (suspend (CatalogPage) -> Unit)?): CatalogPage = supervisorScope {
+        val native = nativeSearch(request)
+        val tracks = native?.tracks.orEmpty()
+        val nativePositions = tracks.withIndex().associate { it.value.id to it.index }
+        val catalogueIds = native?.catalogueSongIds.orEmpty()
+        val videos = native?.videoIds.orEmpty()
+        val ranked = AudioRoutingService.rankDiscoveryTracks(
+            request.query, tracks, personalization = personalization, catalogueSongIds = catalogueIds,
+            nativePositions = nativePositions, videoIds = videos
+        )
+        val base = native?.toCatalogPage() ?: CatalogPage()
+        val entities = entityCategories.associateWith {
+            EntitySearchContinuation(nativeToken = native?.continuations?.get(it),
+                standardPage = 1.takeIf { request.standardEnabled })
+        }
+        val cursor = TrackSearchContinuation(
+            request.query, standardPage = 1.takeIf { request.standardEnabled },
+            youtubeContinuation = native?.continuations?.get(SearchCategories.TRACKS),
+            youtubeVideoContinuation = native?.continuations?.get("Videos"),
+            videoIds = videos
+        )
+        var current = base.copy(
+            tracks = ranked,
+            albums = searchableEntities(request.query, SearchCategories.ALBUMS, base).albums,
+            artists = searchableEntities(request.query, SearchCategories.ARTISTS, base).artists,
+            playlists = searchableEntities(request.query, SearchCategories.PLAYLISTS, base).playlists,
+            nextPage = 2,
+            trackSearchContinuation = cursor,
+            entitySearchContinuations = entities,
+            nativeTopTrack = native?.topResultTrack,
+            nativeTopDestination = native?.topResultDestination,
+            catalogueSongIds = catalogueIds,
+            searchVideoIds = videos,
+            searchNativePositions = nativePositions
+        )
+        if (ranked.isNotEmpty() || entityCount(current) > 0) onPartial?.invoke(current)
+
+        val kinds = buildList {
+            if (ranked.size < 10) add(SearchCategories.TRACKS)
+            if (current.albums.size < 2) add(SearchCategories.ALBUMS)
+            if (current.artists.size < 2) add(SearchCategories.ARTISTS)
+            if (current.playlists.isEmpty()) add(SearchCategories.PLAYLISTS)
+        }
+        val initialPage = current
+        val updates = Channel<Pair<String, Result<CatalogPage>>>(kinds.size)
+        kinds.forEach { kind ->
+            launch {
+                val result = try {
+                    discoveryCategorySlots.acquire()
+                    try {
+                        Result.success(if (kind == SearchCategories.TRACKS) {
+                            discoverTracks(request, 1, initialPage, pageSize = 13, personalization = personalization)
+                        } else {
+                            discoverEntities(request, kind, 1, entities.getValue(kind))
+                        })
+                    } finally { discoveryCategorySlots.release() }
+                } catch (cancelled: CancellationException) {
+                    ensureActive()
+                    Result.failure(cancelled)
+                } catch (failure: Exception) {
+                    Result.failure(failure)
+                }
+                updates.send(kind to result)
+            }
+        }
+        try {
+            repeat(kinds.size) {
+                val (kind, outcome) = updates.receive()
+                val result = outcome.getOrElse {
+                    if (it is SearchAuthenticationExpired) throw it
+                    CatalogPage(warning = incompleteSearch)
+                }
+                current = if (kind == SearchCategories.TRACKS) {
+                    current.copy(
+                        tracks = AudioRoutingService.rankDiscoveryTracks(
+                            request.query, ranked + result.tracks, personalization = personalization,
+                            catalogueSongIds = catalogueIds + result.catalogueSongIds,
+                            nativePositions = nativePositions + result.searchNativePositions.filterKeys { it !in nativePositions },
+                            videoIds = videos + result.searchVideoIds
+                        ),
+                        nextPage = result.nextPage,
+                        trackSearchContinuation = result.trackSearchContinuation ?: cursor,
+                        catalogueSongIds = catalogueIds + result.catalogueSongIds,
+                        searchVideoIds = videos + result.searchVideoIds,
+                        searchNativePositions = result.searchNativePositions + nativePositions,
+                        warning = current.warning ?: result.warning
+                    )
+                } else {
+                    current.copy(
+                        albums = (current.albums + result.albums).distinctBy { "${it.provider}:${it.id}" },
+                        artists = (current.artists + result.artists).distinctBy { CatalogDestination.Artist(it).key },
+                        playlists = (current.playlists + result.playlists).distinctBy { "${it.provider}:${it.id}" },
+                        entitySearchContinuations = current.entitySearchContinuations + result.entitySearchContinuations,
+                        warning = current.warning ?: result.warning
                     )
                 }
-                return@withContext searchAllOptimized(
-                    query = trimmed,
-                    quality = quality,
-                    onPartial = onPartial,
-                    personalization = personalization,
-                    region = region,
-                    language = language,
-                    useAccountSession = useAccountSession
-                )
+                onPartial?.invoke(current)
             }
-            SearchCategories.TRACKS -> return@withContext trackSearch(
-                query = trimmed,
-                page = page,
-                previousPage = previousPage,
-                versionsOnly = false,
-                personalization = personalization,
-                countryCode = region,
-                languageCode = language,
-                useAccountSession = useAccountSession
-            )
-            SearchCategories.VERSIONS -> return@withContext trackSearch(
-                query = trimmed,
-                page = page,
-                previousPage = previousPage,
-                versionsOnly = true,
-                personalization = personalization,
-                countryCode = region,
-                languageCode = language,
-                useAccountSession = useAccountSession
-            )
-        }
-
-        val call = when (type) {
-            SearchCategories.ALBUMS -> "search.getAlbumResults"
-            SearchCategories.ARTISTS -> "search.getArtistResults"
-            SearchCategories.PLAYLISTS -> "search.getPlaylistResults"
-            else -> return@withContext CatalogPage()
-        }
-
-        // For page 1 of Albums/Artists/Playlists, pair native YouTube entities with JioSaavn results
-        // without delaying or failing if either provider is unavailable.
-        if (page == 1) {
-            val ytEntities = try {
-                fetchUnfilteredSearch(trimmed, region, language, useAccountSession)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                null
-            }
-            val jioPage = try {
-                requestStandardEntityPage(call, type, trimmed, page)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (err: Exception) {
-                if (ytEntities == null) throw err
-                null
-            }
-            return@withContext when (type) {
-                SearchCategories.ALBUMS -> {
-                    val combined = (ytEntities?.albums.orEmpty() + jioPage?.albums.orEmpty())
-                        .distinctBy { "${it.provider}:${it.id}" }
-                        .sortedByDescending { CatalogNames.score(trimmed, it.title, it.artists.map { a -> a.name }) }
-                    CatalogPage(albums = combined, nextPage = jioPage?.nextPage)
-                }
-                SearchCategories.ARTISTS -> {
-                    val combined = (ytEntities?.artists.orEmpty() + jioPage?.artists.orEmpty())
-                        .distinctBy { it.id.ifBlank { CatalogNames.normalize(it.name) } }
-                        .sortedByDescending { CatalogNames.score(trimmed, it.name, it.aliases) }
-                    CatalogPage(artists = combined, nextPage = jioPage?.nextPage)
-                }
-                else -> {
-                    val combined = (ytEntities?.playlists.orEmpty() + jioPage?.playlists.orEmpty())
-                        .distinctBy { "${it.provider}:${it.id}" }
-                        .filter { CatalogNames.score(trimmed, it.title) > 0 || it.provider == CatalogProvider.YOUTUBE_MUSIC }
-                        .sortedByDescending { CatalogNames.score(trimmed, it.title) }
-                    CatalogPage(playlists = combined, nextPage = jioPage?.nextPage)
-                }
-            }
-        }
-        requestStandardEntityPage(call, type, trimmed, page)
+            current
+        } finally { updates.cancel() }
     }
+
+    /** Search-tab track pages never query local audio or change playback provider eligibility. */
+    private suspend fun discoverTracks(
+        request: SearchDiscoveryRequest, page: Int, previousPage: CatalogPage?,
+        pageSize: Int = 10, versionsOnly: Boolean = false,
+        personalization: SearchPersonalizationProfile = SearchPersonalizationProfile.EMPTY,
+        onPartial: (suspend (CatalogPage) -> Unit)? = null
+    ): CatalogPage {
+        val query = request.query
+        val normalizedQuery = CatalogNames.normalize(query)
+        val cursor = previousPage?.trackSearchContinuation?.takeIf { CatalogNames.normalize(it.query) == normalizedQuery }
+            ?: TrackSearchContinuation(query, standardPage = page.takeIf { request.standardEnabled })
+        val fetch = cursor.pendingTracks.size < pageSize &&
+            (cursor.youtubeHasMore || cursor.youtubeVideoHasMore || cursor.standardPage != null)
+        val nativePartial: (suspend (AudioRoutingService.SearchPage) -> Unit)? = onPartial?.let { publish ->
+            { partial ->
+                publish(CatalogPage(
+                    tracks = partial.tracks.take(pageSize),
+                    catalogueSongIds = partial.catalogueSongIds,
+                    searchVideoIds = partial.videoIds,
+                    searchNativePositions = partial.nativePositions
+                ))
+            }
+        }
+        val result = if (fetch) {
+            trackSearchLoader?.invoke(query, cursor) ?: AudioRoutingService.discoveryPage(
+                query = query, standardPage = cursor.standardPage,
+                youtubeContinuation = cursor.youtubeContinuation, fetchYouTube = cursor.youtubeHasMore,
+                limit = pageSize, youtubeVideoContinuation = cursor.youtubeVideoContinuation,
+                fetchYouTubeVideos = cursor.youtubeVideoHasMore, versionsOnly = versionsOnly,
+                personalization = personalization, countryCode = request.region, languageCode = request.language,
+                session = request.session, retryStandard = cursor.standardState == SearchProviderState.TEMPORARILY_FAILED,
+                onNativePartial = nativePartial
+            )
+        } else null
+
+        val catalogueIds = previousPage?.catalogueSongIds.orEmpty() + result?.catalogueSongIds.orEmpty()
+        val videos = cursor.videoIds + result?.videoIds.orEmpty()
+        val tracks = SearchRanking.appendUniqueTracks(previousPage?.tracks.orEmpty(),
+            (cursor.pendingTracks + result?.tracks.orEmpty()).filterNot {
+                it.source.equals("LOCAL", true) || com.example.data.model.isLocalRecording(it.id)
+            }, videos)
+        val pending = tracks.drop(pageSize)
+        val seenYt = cursor.seenYoutubeTokens + setOfNotNull(cursor.youtubeContinuation)
+        val seenVid = cursor.seenYoutubeVideoTokens + setOfNotNull(cursor.youtubeVideoContinuation)
+        val youtubeNext = if (!fetch || result?.youtubeFailed == true) cursor.youtubeContinuation
+            else result?.youtubeNext?.takeUnless(seenYt::contains)
+        val videoNext = if (!fetch || result?.youtubeVideoFailed == true) cursor.youtubeVideoContinuation
+            else result?.youtubeVideoNext?.takeUnless(seenVid::contains)
+        val youtubeHasMore = if (!fetch || result?.youtubeFailed == true) cursor.youtubeHasMore else youtubeNext != null
+        val videoHasMore = if (!fetch || result?.youtubeVideoFailed == true) cursor.youtubeVideoHasMore else videoNext != null
+        val standardRequested = result?.standardRequested == true
+        val standardFailed = standardRequested && result.standardFailed
+        val standardNext = when {
+            !request.standardEnabled -> null
+            !standardRequested || standardFailed -> cursor.standardPage
+            else -> result.standardNext?.takeIf { it > (cursor.standardPage ?: 0) }
+        }
+        val hasMore = pending.isNotEmpty() || standardNext != null || youtubeHasMore || videoHasMore
+        val failed = standardFailed || result?.youtubeFailed == true || result?.youtubeVideoFailed == true
+
+        return CatalogPage(
+            tracks = tracks.take(pageSize),
+            nextPage = (page + 1).takeIf { hasMore },
+            warning = incompleteSearch.takeIf { failed } ?: previousPage?.warning?.takeIf { !fetch },
+            trackSearchContinuation = TrackSearchContinuation(
+                query = query, standardPage = standardNext, pendingTracks = pending,
+                youtubeContinuation = youtubeNext, youtubeHasMore = youtubeHasMore,
+                youtubeVideoContinuation = videoNext, youtubeVideoHasMore = videoHasMore,
+                seenYoutubeTokens = seenYt, seenYoutubeVideoTokens = seenVid,
+                standardState = providerState(cursor.standardState, standardRequested, standardFailed, standardNext),
+                videoIds = videos
+            ),
+            catalogueSongIds = catalogueIds,
+            searchVideoIds = videos,
+            searchNativePositions = result?.nativePositions.orEmpty()
+        )
+    }
+
+    private val incompleteSearch = "Some catalog results couldn't load. Tap to retry."
 
     private suspend fun requestStandardEntityPage(
         call: String,
@@ -489,319 +783,6 @@ class CatalogRepository(context: Context? = null,
         }
     }
 
-    /**
-     * Optimized `All` catalog discovery:
-     * 1. Issues YouTube Music's native unfiltered `searchAll` as the primary initial request
-     *    and publishes available top results, tracks, artists, albums, and playlists immediately.
-     * 2. Triggers supplemental category/track calls only when needed to improve coverage,
-     *    relevance, or establish continuation cursors.
-     */
-    private suspend fun searchAllOptimized(
-        query: String,
-        quality: AudioQuality,
-        onPartial: (suspend (CatalogPage) -> Unit)?,
-        personalization: SearchPersonalizationProfile,
-        region: String,
-        language: String,
-        useAccountSession: Boolean
-    ): CatalogPage = supervisorScope {
-        val unfiltered = try {
-            fetchUnfilteredSearch(query, region, language, useAccountSession)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            null
-        }
-
-        if (unfiltered == null) {
-            // Native unfiltered discovery failed; recover via category-specific fallback.
-            return@supervisorScope loadSearchCategories(
-                load = { kind ->
-                    if (kind == SearchCategories.TRACKS) {
-                        trackSearch(
-                            query = query,
-                            page = 1,
-                            previousPage = null,
-                            pageSize = 13,
-                            versionsOnly = false,
-                            personalization = personalization,
-                            countryCode = region,
-                            languageCode = language,
-                            useAccountSession = useAccountSession
-                        )
-                    } else {
-                        val call = when (kind) {
-                            SearchCategories.ALBUMS -> "search.getAlbumResults"
-                            SearchCategories.ARTISTS -> "search.getArtistResults"
-                            else -> "search.getPlaylistResults"
-                        }
-                        requestStandardEntityPage(call, kind, query, 1)
-                    }
-                },
-                onPartial = onPartial,
-                related = null
-            )
-        }
-
-        val initialTracks = AudioRoutingService.rankTracks(
-            query = query,
-            tracks = unfiltered.tracks,
-            versionsOnly = false,
-            personalization = personalization,
-            catalogueSongIds = unfiltered.catalogueSongIds
-        )
-
-        var currentPage = CatalogPage(
-            tracks = initialTracks,
-            albums = unfiltered.albums,
-            artists = unfiltered.artists,
-            playlists = unfiltered.playlists,
-            nextPage = 2,
-            trackSearchContinuation = TrackSearchContinuation(query = query, standardPage = 1),
-            nativeTopTrack = unfiltered.topResultTrack,
-            nativeTopDestination = unfiltered.topResultDestination,
-            catalogueSongIds = unfiltered.catalogueSongIds
-        )
-
-        // Display native unfiltered results immediately without waiting for optional enrichment.
-        if (currentPage.tracks.isNotEmpty() || currentPage.albums.isNotEmpty() ||
-            currentPage.artists.isNotEmpty() || currentPage.playlists.isNotEmpty()
-        ) {
-            onPartial?.invoke(currentPage)
-        }
-
-        val needsMoreTracks = initialTracks.size < 8 ||
-            SearchRanking.shouldFallbackToStandardCatalog(query, initialTracks, requestedLimit = 10)
-        val needsMoreAlbums = unfiltered.albums.size < 2
-        val needsMoreArtists = unfiltered.artists.size < 2
-        val needsMorePlaylists = unfiltered.playlists.isEmpty()
-
-        val tracksDeferred = if (needsMoreTracks) {
-            async {
-                runCatching {
-                    trackSearch(
-                        query = query,
-                        page = 1,
-                        previousPage = null,
-                        pageSize = 13,
-                        versionsOnly = false,
-                        personalization = personalization,
-                        countryCode = region,
-                        languageCode = language,
-                        useAccountSession = useAccountSession
-                    )
-                }.getOrNull()
-            }
-        } else null
-
-        val albumsDeferred = if (needsMoreAlbums) {
-            async {
-                runCatching { requestStandardEntityPage("search.getAlbumResults", SearchCategories.ALBUMS, query, 1) }.getOrNull()
-            }
-        } else null
-
-        val artistsDeferred = if (needsMoreArtists) {
-            async {
-                runCatching { requestStandardEntityPage("search.getArtistResults", SearchCategories.ARTISTS, query, 1) }.getOrNull()
-            }
-        } else null
-
-        val playlistsDeferred = if (needsMorePlaylists) {
-            async {
-                runCatching { requestStandardEntityPage("search.getPlaylistResults", SearchCategories.PLAYLISTS, query, 1) }.getOrNull()
-            }
-        } else null
-
-        val supplementalTracks = tracksDeferred?.await()
-        val supplementalAlbums = albumsDeferred?.await()
-        val supplementalArtists = artistsDeferred?.await()
-        val supplementalPlaylists = playlistsDeferred?.await()
-
-        val allCatalogueIds = unfiltered.catalogueSongIds + supplementalTracks?.catalogueSongIds.orEmpty()
-        val mergedTracks = if (supplementalTracks != null && supplementalTracks.tracks.isNotEmpty()) {
-            AudioRoutingService.rankTracks(
-                query = query,
-                tracks = AudioRoutingService.mergeTracks(initialTracks + supplementalTracks.tracks),
-                versionsOnly = false,
-                personalization = personalization,
-                catalogueSongIds = allCatalogueIds
-            )
-        } else {
-            initialTracks
-        }
-
-        val mergedAlbums = (unfiltered.albums + supplementalAlbums?.albums.orEmpty())
-            .distinctBy { "${it.provider}:${it.id}" }
-        val mergedArtists = (unfiltered.artists + supplementalArtists?.artists.orEmpty())
-            .distinctBy { it.id.ifBlank { CatalogNames.normalize(it.name) } }
-        val mergedPlaylists = (unfiltered.playlists + supplementalPlaylists?.playlists.orEmpty())
-            .distinctBy { "${it.provider}:${it.id}" }
-
-        val finalContinuation = supplementalTracks?.trackSearchContinuation
-            ?: TrackSearchContinuation(query = query, standardPage = 1)
-        val hasMore = supplementalTracks?.nextPage != null ||
-            finalContinuation.pendingTracks.isNotEmpty() ||
-            finalContinuation.youtubeHasMore ||
-            finalContinuation.youtubeVideoHasMore ||
-            finalContinuation.standardPage != null
-
-        currentPage = CatalogPage(
-            tracks = mergedTracks,
-            albums = mergedAlbums,
-            artists = mergedArtists,
-            playlists = mergedPlaylists,
-            nextPage = if (hasMore) 2 else null,
-            warning = supplementalTracks?.warning,
-            trackSearchContinuation = finalContinuation,
-            nativeTopTrack = unfiltered.topResultTrack,
-            nativeTopDestination = unfiltered.topResultDestination,
-            catalogueSongIds = allCatalogueIds
-        )
-        currentPage
-    }
-
-    private suspend fun fetchUnfilteredSearch(
-        query: String,
-        region: String,
-        language: String,
-        useAccountSession: Boolean
-    ): YouTubeExploreParser.UnfilteredSearchResult {
-        val account = if (useAccountSession) YouTubeAudioStreamService.discoveryAccountSession() else null
-        val accountId = YouTubeAudioStreamService.accountIdentity(account)
-        val key = "unfiltered-search:$query|$region|$language|$accountId"
-        return withTimeout(6_000L) {
-            val saved = cache.get(key)?.takeIf { System.currentTimeMillis() - it.first < 300_000L }
-            val body = saved?.second ?: if (unfilteredSearchLoader != null) {
-                unfilteredSearchLoader.invoke(query, region, language, useAccountSession)
-            } else {
-                DiscoveryRequestCoordinator.network(essential = true) {
-                    if (account != null) {
-                        try {
-                            YouTubeAudioStreamService.connectedDiscoveryResponse(
-                                account = account,
-                                operation = "searchAll",
-                                value = query,
-                                countryCode = region,
-                                languageCode = language
-                            )
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (_: Exception) {
-                            // Expired or rejected auth gracefully falls back to anonymous discovery.
-                            YouTubeAudioStreamService.discoveryResponse(
-                                operation = "searchAll",
-                                value = query,
-                                countryCode = region,
-                                languageCode = language,
-                                includeAccount = false
-                            )
-                        }
-                    } else {
-                        YouTubeAudioStreamService.discoveryResponse(
-                            operation = "searchAll",
-                            value = query,
-                            countryCode = region,
-                            languageCode = language,
-                            includeAccount = false
-                        )
-                    }
-                }
-            }
-            val job = currentCoroutineContext()
-            YouTubeExploreParser.parseUnfilteredSearch(JSONObject(body), region, language) { job.ensureActive() }.also {
-                if (saved == null && body.length <= 512 * 1024) cache.put(key, System.currentTimeMillis() to body)
-            }
-        }
-    }
-
-    /** Strictly online track search — never queries or merges local audio files. */
-    private suspend fun trackSearch(
-        query: String,
-        page: Int,
-        previousPage: CatalogPage?,
-        pageSize: Int = 10,
-        versionsOnly: Boolean = false,
-        personalization: SearchPersonalizationProfile = SearchPersonalizationProfile.EMPTY,
-        countryCode: String? = null,
-        languageCode: String? = null,
-        useAccountSession: Boolean = false
-    ): CatalogPage = coroutineScope {
-        val cursor = previousPage?.trackSearchContinuation?.takeIf { it.query == query }
-            ?: TrackSearchContinuation(query, standardPage = page)
-        val fetch = cursor.pendingTracks.size < pageSize
-        val result = if (fetch) {
-            trackSearchLoader?.invoke(query, cursor) ?: AudioRoutingService.searchPage(
-                query = query,
-                standardPage = cursor.standardPage,
-                youtubeContinuation = cursor.youtubeContinuation,
-                fetchYouTube = cursor.youtubeHasMore,
-                limit = pageSize,
-                youtubeVideoContinuation = cursor.youtubeVideoContinuation,
-                fetchYouTubeVideos = cursor.youtubeVideoHasMore,
-                versionsOnly = versionsOnly,
-                personalization = personalization,
-                countryCode = countryCode,
-                languageCode = languageCode,
-                useAccountSession = useAccountSession
-            )
-        } else null
-
-        if (result?.standardFailed == true && result.youtubeFailed && result.youtubeVideoFailed &&
-            cursor.pendingTracks.isEmpty()
-        ) {
-            throw IOException("Search unavailable")
-        }
-
-        val catalogueIds = previousPage?.catalogueSongIds.orEmpty() + result?.catalogueSongIds.orEmpty()
-        val ranked = AudioRoutingService.rankTracks(
-            query = query,
-            tracks = cursor.pendingTracks + result?.tracks.orEmpty(),
-            versionsOnly = versionsOnly,
-            personalization = personalization,
-            catalogueSongIds = catalogueIds
-        )
-        val previousTracks = previousPage?.tracks.orEmpty()
-        val previousIds = previousTracks.mapTo(mutableSetOf()) { it.id }
-        val tracks = AudioRoutingService.mergeTracks(previousTracks + ranked).filter { it.id !in previousIds }
-        val pending = tracks.drop(pageSize)
-
-        // Independent provider cursors with repeated-token loop prevention.
-        val seenYt = cursor.seenYoutubeTokens + setOfNotNull(cursor.youtubeContinuation)
-        val seenVid = cursor.seenYoutubeVideoTokens + setOfNotNull(cursor.youtubeVideoContinuation)
-        val rawYoutubeNext = if (!fetch || result?.youtubeFailed == true) cursor.youtubeContinuation else result?.youtubeNext
-        val youtubeNext = rawYoutubeNext?.takeUnless { fetch && result?.youtubeFailed != true && it in seenYt }
-        val youtubeHasMore = if (!fetch || result?.youtubeFailed == true) cursor.youtubeHasMore else youtubeNext != null
-
-        val rawVideoNext = if (!fetch || result?.youtubeVideoFailed == true) cursor.youtubeVideoContinuation else result?.youtubeVideoNext
-        val videoNext = rawVideoNext?.takeUnless { fetch && result?.youtubeVideoFailed != true && it in seenVid }
-        val videoHasMore = if (!fetch || result?.youtubeVideoFailed == true) cursor.youtubeVideoHasMore else videoNext != null
-
-        val standardNext = if (!fetch || result?.standardFailed == true) cursor.standardPage else result?.standardNext
-        val hasMore = pending.isNotEmpty() || standardNext != null || youtubeHasMore || videoHasMore
-
-        CatalogPage(
-            tracks = tracks.take(pageSize),
-            nextPage = if (hasMore) page + 1 else null,
-            warning = if (result?.standardFailed == true || result?.youtubeFailed == true || result?.youtubeVideoFailed == true) {
-                "Some catalog results couldn't load. Tap to retry."
-            } else {
-                previousPage?.warning?.takeIf { !fetch }
-            },
-            trackSearchContinuation = TrackSearchContinuation(
-                query = query,
-                standardPage = standardNext,
-                pendingTracks = pending,
-                youtubeContinuation = youtubeNext,
-                youtubeHasMore = youtubeHasMore,
-                youtubeVideoContinuation = videoNext,
-                youtubeVideoHasMore = videoHasMore,
-                localOffset = null,
-                seenYoutubeTokens = seenYt,
-                seenYoutubeVideoTokens = seenVid
-            ),
-            catalogueSongIds = catalogueIds
-        )
-    }
     private fun sameArtistName(requested: String, credited: String): Boolean {
         val first = CatalogNames.normalize(requested)
         val second = CatalogNames.normalize(credited)

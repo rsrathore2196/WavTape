@@ -279,7 +279,7 @@ internal fun LazyListScope.catalogSearchResults(
         }
     }
 
-    val message = state.error ?: result.warning
+    val message = if (state.paginationError == null) state.error ?: result.warning else null
     if (message != null) {
         item("error", contentType = "error") {
             Text(

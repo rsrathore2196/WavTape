@@ -3,7 +3,6 @@ package com.example.search
 import com.example.data.model.MusicTrack
 import com.example.data.repository.CatalogNames
 import com.example.data.repository.RecordingIdentity
-import com.example.data.repository.RecordingVersions
 import com.example.data.repository.StreamResolver
 import com.example.recommendation.OriginalMusicFilter
 import kotlin.math.exp
@@ -27,18 +26,15 @@ object SearchRanking {
     private const val WEIGHT_VERSION_PREFERENCE = 150.0
     private const val WEIGHT_PERSONALIZATION = 50.0
 
-    private val alternativeVersionTokens = Regex(
-        "(?i)\\b(remix|rework|bootleg|flip|edit|vip|mashup|megamix|mix|live|concert|unplugged|session|" +
-            "slowed|reverb|sped\\s*up|speed\\s*up|nightcore|8d|3d|bass\\s*boosted|lofi|lo[\\s-]*fi|" +
-            "acoustic|instrumental|karaoke|cover|tribute|parody|music\\s*video|official\\s*video|" +
-            "video\\s*song|full\\s*video|lyric\\s*video|lyrics|ringtone|status|shorts|extended|club\\s*mix|" +
-            "radio\\s*edit|dub|acapella|a\\s*cappella|orchestral|piano\\s*version|guitar\\s*version|" +
-            "stripped|demo|alternate|reprise)\\b"
+    private val explicitLabels = Regex(
+        """(?i)\b(remix|rmx|rework|bootleg|mashup|slowed|reverb(?:ed)?|sped[ -]*up|nightcore|(?:8|16)d(?: audio)?|bass[ -]*boosted|acoustic|instrumental|karaoke|cover|unplugged|music video|official video|lyric video|live (?:at|in|from)|club mix|radio edit)\b"""
     )
-
-    private val musicVideoSignals = Regex(
-        "(?i)\\b(official\\s*(?:music\\s*)?video|music\\s*video|full\\s*video|video\\s*song|hd\\s*video|4k\\s*video|lyric\\s*video)\\b"
+    private val shortLabel = Regex("""(?i)^(live|mix|edit|concert|demo|extended|video)$""")
+    private val decoratedLabel = Regex("""\(([^)]*)\)|\[([^]]*)\]|(?:\s[-–—|]\s)([^|]+)$""")
+    private val trailingLabel = Regex(
+        """(?i)\s+(remix|rmx|reworked|reverbed|reverb|slowed(?:\s*(?:\+|and)\s*reverb)?|sped[ -]*up|nightcore|(?:8|16)d(?: audio)?|acoustic(?: version)?|instrumental|karaoke|cover|unplugged|live(?: (?:at|in|from) .+)?|club mix|radio edit|bass boosted|(?:official |music |lyric )video)$"""
     )
+    private val spaces = Regex("""\s+""")
 
     data class ScoreBreakdown(
         val queryTitle: Double,
@@ -55,21 +51,40 @@ object SearchRanking {
                 personalization * WEIGHT_PERSONALIZATION).roundToInt()
     }
 
-    /** True if the track represents a remix, live, slowed/reverb, acoustic, instrumental, or music-video version. */
-    fun isAlternativeVersion(track: MusicTrack): Boolean {
-        val rawTitle = track.originalProviderTitle.ifBlank { track.title }
-        if (RecordingVersions.markers(track.title).isNotEmpty() ||
-            RecordingVersions.markers(rawTitle).isNotEmpty()
-        ) return true
-        if (RecordingVersions.markers(track.album).isNotEmpty()) return true
-        if (alternativeVersionTokens.containsMatchIn(track.title) || alternativeVersionTokens.containsMatchIn(rawTitle)) return true
-        if (musicVideoSignals.containsMatchIn(track.title) || musicVideoSignals.containsMatchIn(rawTitle)) return true
-        return false
+    private fun labels(text: String): Set<String> = buildSet {
+        decoratedLabel.findAll(text).forEach { match ->
+            val tag = match.groupValues.drop(1).firstOrNull(String::isNotBlank)?.trim().orEmpty()
+            if (shortLabel.matches(tag)) add(tag.lowercase(java.util.Locale.ROOT))
+            explicitLabels.findAll(tag).forEach { add(canonicalLabel(it.value)) }
+        }
+        trailingLabel.find(text)?.value?.trim()?.takeIf { it.length < text.length }?.let { tag ->
+            if (shortLabel.matches(tag)) add(tag.lowercase(java.util.Locale.ROOT))
+            explicitLabels.findAll(tag).forEach { add(canonicalLabel(it.value)) }
+        }
     }
 
-    /** True if the user's query explicitly requests an alternate version. */
-    fun queryRequestsVersion(query: String): Boolean =
-        RecordingVersions.markers(query).isNotEmpty() || alternativeVersionTokens.containsMatchIn(query)
+    private fun canonicalLabel(label: String): String = when (val value = label.lowercase(java.util.Locale.ROOT)) {
+        "8d audio" -> "8d"
+        "16d audio" -> "16d"
+        "reverbed" -> "reverb"
+        "rmx" -> "remix"
+        "official video", "music video", "lyric video" -> "video"
+        else -> if (value.startsWith("live ")) "live" else value.replace('-', ' ')
+    }
+
+    private fun versionTags(track: MusicTrack, catalogueSongIds: Set<String>, videoIds: Set<String>): Set<String> {
+        val fullTitle = track.originalProviderTitle.ifBlank { track.title }
+        val tags = labels(fullTitle) + labels(track.title)
+        // Structured audio/ISRC data outranks an ambiguous trailing word in an official title.
+        val ambiguous = fullTitle.endsWith(" live", ignoreCase = true) &&
+            decoratedLabel.findAll(fullTitle).none { it.value.contains("live", ignoreCase = true) }
+        return (if (ambiguous && (track.id in catalogueSongIds || track.isrc.isNotBlank())) tags - "live" else tags) +
+            if (track.id in videoIds && track.id !in catalogueSongIds) setOf("video") else emptySet()
+    }
+
+    fun isAlternativeVersion(track: MusicTrack): Boolean = versionTags(track, emptySet(), emptySet()).isNotEmpty()
+
+    fun queryRequestsVersion(query: String): Boolean = labels(query).isNotEmpty()
 
     /**
      * Determines whether JioSaavn catalog fallback should activate to complement or recover
@@ -79,21 +94,18 @@ object SearchRanking {
         query: String,
         youtubeTracks: List<MusicTrack>,
         requestedLimit: Int = 10,
-        versionsOnly: Boolean = false,
         youtubeFailed: Boolean = false
     ): Boolean {
         if (query.isBlank()) return false
         if (youtubeFailed || youtubeTracks.isEmpty()) return true
-        val minDesired = minOf(requestedLimit.coerceAtLeast(1), 4)
+        val minDesired = minOf(requestedLimit.coerceAtLeast(1), 3)
         val relevantScores = youtubeTracks.map { titleQueryRelevanceScore(query, it) }
-        val strongCount = relevantScores.count { it >= 55 }
         val usableCount = relevantScores.count { it >= 30 }
         val bestScore = relevantScores.maxOrNull() ?: 0
 
         if (usableCount == 0) return true
-        if (bestScore < 55 && usableCount < minDesired) return true
-        if (youtubeTracks.size < minDesired && strongCount < 2) return true
-        if (versionsOnly && youtubeTracks.count { isAlternativeVersion(it) } < 3) return true
+        if (bestScore < 55) return true
+        if (usableCount < minDesired) return true
         return false
     }
 
@@ -104,7 +116,7 @@ object SearchRanking {
             addAll(track.primaryArtists)
         }
         val rawScore = CatalogNames.score(query, track.title, credits)
-        val cleanQuery = StreamResolver.extractCleanTitle(query)
+        val cleanQuery = if (queryRequestsVersion(query)) withoutVersion(query) else query
         val cleanTitle = StreamResolver.extractCleanTitle(track.title, track.artist)
         val cleanScore = if (cleanQuery.isNotBlank() && cleanTitle.isNotBlank()) {
             CatalogNames.score(cleanQuery, cleanTitle, credits)
@@ -118,16 +130,17 @@ object SearchRanking {
         query: String,
         track: MusicTrack,
         nativeIndex: Int,
-        totalCandidates: Int,
         versionsOnly: Boolean = false,
         personalization: SearchPersonalizationProfile = SearchPersonalizationProfile.EMPTY,
-        catalogueSongIds: Set<String> = emptySet()
+        catalogueSongIds: Set<String> = emptySet(),
+        videoIds: Set<String> = emptySet(),
+        relevance: Int = titleQueryRelevanceScore(query, track)
     ): ScoreBreakdown {
         val normalizedQuery = CatalogNames.normalize(query)
         val queryTokens = normalizedQuery.split(' ').filter { it.isNotBlank() }
 
         // 1. Query / title relevance (40%)
-        val baseRelevance = titleQueryRelevanceScore(query, track)
+        val baseRelevance = relevance
         val exactCleanTitle = CatalogNames.same(
             StreamResolver.extractCleanTitle(query),
             StreamResolver.extractCleanTitle(track.title, track.artist)
@@ -140,15 +153,13 @@ object SearchRanking {
             baseRelevance >= 55 -> 0.64
             baseRelevance >= 40 -> 0.50
             baseRelevance >= 30 -> 0.36
-            track.id.startsWith("yt_") -> 0.08 // YouTube server-side spelling/translation correction
             else -> 0.0
         }
 
         // 2. Native provider ranking (25%)
-        val safeTotal = totalCandidates.coerceAtLeast(1)
-        val pos = nativeIndex.coerceIn(0, safeTotal)
+        val pos = nativeIndex.coerceAtLeast(0)
         // Smooth exponential decay favoring top native provider slots while preserving tail order
-        val nativeSignal = if (queryTitleSignal <= 0.0 && !track.id.startsWith("yt_")) 0.0
+        val nativeSignal = if (queryTitleSignal <= 0.0 || nativeIndex == Int.MAX_VALUE) 0.0
         else exp(-pos * 0.14).coerceIn(0.05, 1.0)
 
         // 3. Artist & recording identity (15%)
@@ -163,11 +174,12 @@ object SearchRanking {
         val versionSignal = computeVersionPreference(
             query = query,
             track = track,
-            versionsOnly = versionsOnly
+            versionsOnly = versionsOnly,
+            tags = versionTags(track, catalogueSongIds, videoIds)
         )
 
         // 5. Personal listening preference (5% max, only when available & relevant)
-        val personalSignal = if (personalization.isEmpty || baseRelevance < 30 && !track.id.startsWith("yt_")) {
+        val personalSignal = if (personalization.isEmpty || baseRelevance < 30) {
             0.0
         } else {
             computePersonalizationSignal(track, personalization)
@@ -224,49 +236,66 @@ object SearchRanking {
         return score.coerceIn(0.0, 1.0)
     }
 
-    private fun computeVersionPreference(
-        query: String,
-        track: MusicTrack,
-        versionsOnly: Boolean
-    ): Double {
-        val isAlt = isAlternativeVersion(track)
-        val queryTags = RecordingVersions.markers(query)
-        val trackTags = RecordingVersions.markers(track.title) + RecordingVersions.markers(track.originalProviderTitle)
-        val prefScore = OriginalMusicFilter.searchPreferenceScore(track, query)
-
-        if (versionsOnly) {
-            if (!isAlt) return 0.05
-            // In Versions category, matching explicit version tags scores highest
-            val tagOverlap = if (queryTags.isNotEmpty() && queryTags.any { tag -> tag in trackTags }) 0.35 else 0.0
-            val musicVideoBonus = if (musicVideoSignals.containsMatchIn(track.title) ||
-                musicVideoSignals.containsMatchIn(track.originalProviderTitle)) 0.10 else 0.0
-            return (0.65 + tagOverlap + musicVideoBonus).coerceIn(0.0, 1.0)
-        }
-
-        val userRequestedAlt = queryRequestsVersion(query)
+    private fun computeVersionPreference(query: String, track: MusicTrack, versionsOnly: Boolean, tags: Set<String>): Double {
+        val requested = labels(query)
         return when {
-            userRequestedAlt -> {
-                val matchedRequestedTag = queryTags.isNotEmpty() && queryTags.any { tag -> tag in trackTags }
-                val normalizedQuery = CatalogNames.normalize(query)
-                val normalizedTrack = CatalogNames.normalize("${track.title} ${track.originalProviderTitle}")
-                val requestedKeywordMatch = alternativeVersionTokens.findAll(normalizedQuery)
-                    .any { match -> normalizedTrack.contains(match.value) }
-                when {
-                    matchedRequestedTag || requestedKeywordMatch -> 1.0
-                    isAlt -> 0.65
-                    else -> 0.35
-                }
+            requested.any(tags::contains) -> 1.0
+            requested.isNotEmpty() && tags.isNotEmpty() -> 0.35
+            requested.isNotEmpty() -> 0.15
+            versionsOnly && "video" in tags -> 0.75
+            versionsOnly -> 0.65
+            tags.isNotEmpty() -> 0.25
+            else -> ((OriginalMusicFilter.searchPreferenceScore(track, query) + 200) / 500.0).coerceIn(0.55, 1.0)
+        }
+    }
+
+    private fun withoutVersion(value: String): String = value.replace(decoratedLabel) {
+        if (labels(it.value).isNotEmpty()) " " else it.value
+    }.replace(trailingLabel, "").replace(spaces, " ").trim()
+
+    internal fun matchTier(query: String, track: MusicTrack, relevance: Int): Int {
+        val wantsVersion = queryRequestsVersion(query)
+        val q = CatalogNames.normalize(if (wantsVersion) withoutVersion(query) else query)
+        val title = CatalogNames.normalize(if (wantsVersion || labels(track.fullTitle).isNotEmpty())
+            withoutVersion(track.fullTitle) else track.fullTitle)
+        val exact = title.isNotBlank() && (q == title || (track.primaryArtists + track.artist).any { artist ->
+            val credit = CatalogNames.normalize(artist)
+            credit.isNotBlank() && (q == "$title $credit" || q == "$credit $title")
+        })
+        return when {
+            exact -> 3
+            relevance >= 80 -> 2
+            relevance >= 55 -> 1
+            else -> 0
+        }
+    }
+
+    /** Keep displayed rows in place and require recording evidence before merging provider IDs. */
+    internal fun appendUniqueTracks(existing: List<MusicTrack>, candidates: List<MusicTrack>,
+        videoIds: Set<String> = emptySet()): List<MusicTrack> {
+        val ids = HashSet<Pair<String, String>>()
+        val signatures = HashMap<String, MutableList<Pair<MusicTrack, RecordingIdentity.Signature>>>()
+        fun identity(track: MusicTrack) = track.source.uppercase(java.util.Locale.ROOT) to track.id
+        fun key(signature: RecordingIdentity.Signature) = signature.isrc ?: signature.title
+        fun insert(track: MusicTrack, sig: RecordingIdentity.Signature) {
+            ids.add(identity(track))
+            signatures.getOrPut(key(sig), ::mutableListOf).add(track to sig)
+            if (sig.isrc != null) signatures.getOrPut(sig.title, ::mutableListOf).add(track to sig)
+        }
+        existing.forEach { insert(it, RecordingIdentity.signature(it)) }
+        return candidates.filter { track ->
+            if (identity(track) in ids) return@filter false
+            val sig = RecordingIdentity.signature(track)
+            val versions = versionTags(track, emptySet(), videoIds)
+            val bucket = signatures[key(sig)].orEmpty() + if (sig.isrc == null) emptyList() else signatures[sig.title].orEmpty()
+            val duplicate = bucket.any { (previous, reference) ->
+                val sameCode = reference.isrc != null && reference.isrc == sig.isrc
+                (sameCode || identity(previous).first != identity(track).first) &&
+                    versions == versionTags(previous, emptySet(), videoIds) &&
+                    RecordingIdentity.same(reference, sig, requireDuration = !sameCode, requireAlbum = true)
             }
-            !isAlt -> {
-                // Prioritize original studio recordings in regular Tracks/All searches
-                val normalizedPref = ((prefScore + 200) / 500.0).coerceIn(0.55, 1.0)
-                normalizedPref
-            }
-            else -> {
-                // Demote unrequested remixes/slowed/live/unofficial uploads below originals
-                val normalizedPref = ((prefScore + 400) / 600.0).coerceIn(0.0, 0.35)
-                normalizedPref
-            }
+            if (!duplicate) insert(track, sig)
+            !duplicate
         }
     }
 
@@ -298,44 +327,38 @@ object SearchRanking {
         versionsOnly: Boolean = false,
         personalization: SearchPersonalizationProfile = SearchPersonalizationProfile.EMPTY,
         catalogueSongIds: Set<String> = emptySet(),
+        nativePositions: Map<String, Int>? = null,
+        videoIds: Set<String> = emptySet(),
         providerRank: (MusicTrack) -> Int,
-        isArchive: (MusicTrack) -> Boolean,
-        mergeFn: (List<MusicTrack>) -> List<MusicTrack>
+        isArchive: (MusicTrack) -> Boolean
     ): List<MusicTrack> {
-        val candidates = if (deduplicateRecordings) {
-            mergeFn(tracks) + if (includeArchive) tracks.filter(isArchive).distinctBy { it.id } else emptyList()
-        } else {
-            tracks.filter { includeArchive || !isArchive(it) }.distinctBy { it.id }
+        val positions = nativePositions ?: tracks.withIndex().associate { it.value.id to it.index }
+        val candidates = tracks.filter { track ->
+            (includeArchive || !isArchive(track)) && !track.source.equals("LOCAL", true) &&
+                !com.example.data.model.isLocalRecording(track.id) &&
+                !track.audioUrl.contains("soundhelix", true) && !track.id.startsWith("xtreme_")
         }
-        if (candidates.isEmpty()) return emptyList()
-        val total = candidates.size
-
-        val scored = candidates.mapIndexedNotNull { index, track ->
+        val requested = labels(query)
+        data class Ranked(val track: MusicTrack, val tier: Int, val version: Int, val score: Int, val index: Int)
+        val ranked = candidates.mapNotNull { track ->
             val relevance = titleQueryRelevanceScore(query, track)
-            val isYouTube = track.id.startsWith("yt_")
-            // Block unrelated popular tracks from non-YouTube sources; allow YouTube server-corrected matches
-            // only if they aren't wildly unrelated when we already have strong matches.
-            if (relevance <= 0 && !isYouTube) return@mapIndexedNotNull null
-            if (versionsOnly && !isAlternativeVersion(track)) return@mapIndexedNotNull null
-
-            val breakdown = scoreTrack(
-                query = query,
-                track = track,
-                nativeIndex = index,
-                totalCandidates = total,
-                versionsOnly = versionsOnly,
-                personalization = personalization,
-                catalogueSongIds = catalogueSongIds
-            )
-            // Exact/high-relevance matches with strong recording identity get deterministic tie-breaking
-            Triple(track, breakdown.total, index)
-        }
-
-        // Preserve non-empty YouTube results for Versions only if any matched; otherwise filter strictly
-        return scored.sortedWith(
-            compareByDescending<Triple<MusicTrack, Int, Int>> { it.second }
-                .thenBy { providerRank(it.first) }
-                .thenBy { it.third }
-        ).map { it.first }
+            if (relevance <= 0) return@mapNotNull null
+            val tags = versionTags(track, catalogueSongIds, videoIds)
+            if (versionsOnly && tags.isEmpty()) return@mapNotNull null
+            val position = positions[track.id] ?: Int.MAX_VALUE
+            val score = scoreTrack(query, track, position, versionsOnly,
+                personalization, catalogueSongIds, videoIds, relevance)
+            val version = when {
+                requested.any(tags::contains) -> 2
+                requested.isEmpty() && tags.isEmpty() -> 2
+                else -> 0
+            }
+            Ranked(track, matchTier(query, track, relevance), version, score.total, position)
+        }.sortedWith(compareByDescending<Ranked> { it.tier }
+            .thenByDescending { it.version }.thenByDescending { it.score }
+            .thenBy { providerRank(it.track) }.thenBy { it.index }.thenBy { it.track.id })
+            .map { it.track }
+        return if (deduplicateRecordings) appendUniqueTracks(emptyList(), ranked, videoIds)
+            else ranked.distinctBy { it.source to it.id }
     }
 }

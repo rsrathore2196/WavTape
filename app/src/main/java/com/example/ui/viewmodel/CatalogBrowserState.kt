@@ -7,10 +7,15 @@ import com.example.data.remote.ArchiveFileKey
 import com.example.data.remote.YouTubeAudioStreamService
 import com.example.data.repository.*
 import com.example.performance.AppDispatchers
+import com.example.playback.PlaybackSourceKind
 import com.example.playback.AudioQuality
 import com.example.playback.LosslessDiagnostics.Reason
 import com.example.search.RecentSearchEntry
+import com.example.search.RecentTrackProvider
 import com.example.search.SearchCategories
+import com.example.search.SearchAuthenticationExpired
+import com.example.search.SearchDiscoverySession
+import com.example.search.SearchRanking
 import com.example.search.SearchContextKey
 import com.example.search.SearchLiveMediaItem
 import com.example.search.SearchMediaKind
@@ -65,7 +70,7 @@ data class CatalogSearchDisplay(
 )
 
 /** Calculated only when search data changes, on the browser's Default/CpuBounded dispatcher. */
-internal fun CatalogSearchState.withPage(page: CatalogPage): CatalogSearchState {
+internal fun CatalogSearchState.withPage(page: CatalogPage, keepTop: Boolean = false): CatalogSearchState {
     var remainingAlbums = page.albums.size
     var remainingArtists = page.artists.size
     var remainingSongs = page.tracks.size
@@ -74,11 +79,20 @@ internal fun CatalogSearchState.withPage(page: CatalogPage): CatalogSearchState 
     val nativeTopTrackId = page.nativeTopTrack?.id
     val nativeTopDestKey = page.nativeTopDestination?.key
 
-    val top = if (type != SearchCategories.ALL) emptyList() else {
-        val trackCandidates = page.tracks.map { track ->
+    val top = if (type != SearchCategories.ALL) emptyList() else if (keepTop) {
+        val byId = page.tracks.associateBy { it.id }
+        display.top.mapNotNull { row ->
+            val track = row.track ?: return@mapNotNull row
+            byId[track.id]?.let { row.copy(track = it) }
+        }
+    } else {
+        val trackCandidates = page.tracks.take(3).mapIndexedNotNull { index, track ->
             val base = CatalogNames.score(query, track.title, listOf(track.artist))
-            val nativeBoost = if (track.id == nativeTopTrackId && base > 0) 15 else 0
-            CatalogTopResult("song:${track.id}", base + nativeBoost, track = track)
+            if (base <= 0) return@mapIndexedNotNull null
+            val match = SearchRanking.matchTier(query, track, base)
+            val nativeBoost = if (index == 0 && track.id == nativeTopTrackId) 5 else 0
+            CatalogTopResult("song:${track.id}", if (index == 0) maxOf(base + nativeBoost, match * 32) else
+                minOf(base, 84 - index), track = track)
         }
         val albumCandidates = page.albums.map { album ->
             val dest = CatalogDestination.Album(album)
@@ -216,6 +230,11 @@ class CatalogBrowserState(
     private val _detail = MutableStateFlow<CatalogDetailState?>(null)
     val detail = _detail.asStateFlow()
     private var searchJob: Job? = null
+    private var paginationJob: Job? = null
+    private var artworkJob: Job? = null
+    private var emptySearchPages = 0
+    @Volatile private var searchActive = true
+    private var prefixPreviewJob: Job? = null
     private var suggestionJob: Job? = null
     private var liveMediaJob: Job? = null
     private var archiveSearchJob: Job? = null
@@ -236,21 +255,80 @@ class CatalogBrowserState(
     private var archiveTriedAnchors = false
     @Volatile private var catalogNext: Int? = null
     private val searchPublicationLock = Any()
-    @Volatile private var lastObservedAccountId: String = accountIdentityProvider()
+    private data class RequestContext(
+        val key: SearchContextKey, val session: SearchDiscoverySession, val standardEnabled: Boolean
+    )
+
+    @Volatile private var activeRequest: RequestContext? = null
+    @Volatile private var observedAccount = YouTubeAudioStreamService.discoveryAccountChanges.value
+    @Volatile private var observedAccountId = accountIdentityProvider()
+    @Volatile private var rejectedAccountId: String? = null
 
     init {
         if (observeAccountChanges) {
             scope.launch {
-                YouTubeAudioStreamService.discoveryAccountChanges.drop(1).collect { snapshot ->
-                    val newId = YouTubeAudioStreamService.accountIdentity(snapshot)
-                    if (newId != lastObservedAccountId) {
-                        lastObservedAccountId = newId
+                YouTubeAudioStreamService.discoveryAccountChanges.collect { snapshot ->
+                    synchronized(searchPublicationLock) {
+                        if (snapshot == observedAccount) return@collect
+                        observedAccount = snapshot
+                        observedAccountId = accountIdentityProvider()
+                        rejectedAccountId = null
                         smartCache.invalidateAuthenticated()
+                        restartContext()
                     }
                 }
             }
         }
+        if (appContext != null) {
+            scope.launch { AppLanguage.changes.collect { refreshSearchLocale() } }
+        }
     }
+
+    fun refreshSearchLocale() {
+        val state = _search.value
+        if (state.query.isBlank()) return
+        val old = activeRequest?.key ?: return
+        val key = cacheKeyFor(state.query, state.type, state.isTypingPreview)
+        if (old.region != key.region || old.language != key.language) restartContext()
+    }
+
+    private fun restartContext() {
+        val state = _search.value
+        if (state.query.isBlank()) return
+        if (state.isTypingPreview) startTypingPipeline(state.query, state.type)
+        else startCommittedSearch(state.query, state.type, forceRefresh = false)
+    }
+
+    fun setSearchActive(active: Boolean) {
+        if (searchActive == active) return
+        searchActive = active
+        if (!active) {
+            paginationJob?.cancel()
+            archivePaginationJob?.cancel()
+            artworkJob?.cancel()
+            prefixPreviewJob?.cancel()
+            suggestionJob?.cancel()
+            liveMediaJob?.cancel()
+            _search.update { it.copy(loadingMore = false) }
+        } else {
+            val state = _search.value
+            if (state.isTypingPreview && state.suggestionsLoading) startTypingPipeline(state.query, state.type)
+        }
+    }
+
+    private fun expireSearchAccount(context: RequestContext, generation: Int) {
+        synchronized(searchPublicationLock) {
+            if (!isCurrent(generation, context) || context.key.accountIdentity == "anonymous") return
+            rejectedAccountId = context.key.accountIdentity
+            smartCache.invalidateAccount(context.key.accountIdentity)
+            restartContext()
+        }
+    }
+
+    private fun isCurrent(generation: Int, context: RequestContext? = activeRequest): Boolean =
+        searchGeneration == generation && _search.value.requestId == generation && activeRequest === context &&
+            (context == null || context.key.accountIdentity == "anonymous" ||
+                YouTubeAudioStreamService.discoveryAccountChanges.value == observedAccount)
 
     private var addonSettings = com.example.data.local.PlaybackIntegrationSettings()
 
@@ -262,26 +340,35 @@ class CatalogBrowserState(
 
     private fun archiveTrack(track: MusicTrack) = com.example.data.remote.AudioRoutingService.isArchiveResult(track)
 
+    private fun standardDiscoveryEnabled(policy: com.example.playback.PlaybackSourcePolicy): Boolean =
+        policy.configuredSources.any { it.kind == PlaybackSourceKind.JIOSAAVN && it.enabled }
+
     private fun eligible(track: MusicTrack, policy: com.example.playback.PlaybackSourcePolicy): Boolean =
         if (track.id.startsWith("addon_")) addonEligible(track, policy)
         else if (archiveTrack(track)) archiveSearch != null && policy.allowsArchive
+        else if (track.id.startsWith("online_") && track.source.equals("JIOSAAVN", true)) standardDiscoveryEnabled(policy)
         else true
 
     private fun effectiveAccountIdentity(): String =
-        if (allowAccountSearch()) accountIdentityProvider().ifBlank { "anonymous" } else "anonymous"
+        observedAccountId.takeIf { allowAccountSearch() && it != rejectedAccountId }?.ifBlank { "anonymous" } ?: "anonymous"
 
-    private fun currentConfigKey(): String = "${sourcePolicy.key}|$addonConfigurationKey"
+    private fun currentConfigKey(): String =
+        "${sourcePolicy.key}|${standardDiscoveryEnabled(sourcePolicy)}|$addonConfigurationKey"
 
-    private fun cacheKeyFor(query: String, type: String): SearchContextKey = SearchContextKey.of(
+    private fun cacheKeyFor(query: String, type: String, anonymous: Boolean = false): SearchContextKey = SearchContextKey.of(
         query = query,
         category = type,
         language = languageProvider(),
         region = regionProvider(),
-        accountIdentity = effectiveAccountIdentity(),
+        accountIdentity = if (anonymous) "anonymous" else effectiveAccountIdentity(),
         configKey = currentConfigKey()
     )
 
     fun setStreamingAddon(settings: com.example.data.local.PlaybackIntegrationSettings) {
+        synchronized(searchPublicationLock) { applyStreamingAddon(settings) }
+    }
+
+    private fun applyStreamingAddon(settings: com.example.data.local.PlaybackIntegrationSettings) {
         addonSettings = settings
         val key = settings.sourceList(sourcePolicy.ceiling).filter {
             it.kind == com.example.playback.PlaybackSourceKind.ADDON && it.enabled && it.available(sourcePolicy.ceiling)
@@ -296,6 +383,7 @@ class CatalogBrowserState(
             candidateRevision++
         }
         smartCache.invalidateConfig(previousConfig)
+        if (configurationChanged()) return
         _search.update { state ->
             state.copy(
                 page = state.page.copy(tracks = state.page.tracks.filter { !it.id.startsWith("addon_") || addonEligible(it, sourcePolicy) }),
@@ -307,17 +395,23 @@ class CatalogBrowserState(
                 )
             )
         }
-        dataScope.launch { publishEligibleSearch() }
-        enrichSearch(_search.value.requestId, loadArchivePage = false)
+        val generation = _search.value.requestId
+        dataScope.launch { publishEligibleSearch(generation = generation) }
+        enrichSearch(generation, loadArchivePage = false)
     }
 
-    fun setSourcePolicy(policy: com.example.playback.PlaybackSourcePolicy) =
-        // Encoded-format selection affects playback, not catalog visibility or search flights.
-        setCatalogPolicy(policy.copy(dolbyAtmos = false))
+    fun setSourcePolicy(policy: com.example.playback.PlaybackSourcePolicy) {
+        // Playback-only format and track requests do not change discovery availability.
+        synchronized(searchPublicationLock) {
+            setCatalogPolicy(policy.copy(dolbyAtmos = false, returnToYouTube = false,
+                requestRevision = 0L, requestTrackId = ""))
+        }
+    }
 
     private fun setCatalogPolicy(policy: com.example.playback.PlaybackSourcePolicy) {
         audioQuality = policy.ceiling.audioQuality
-        val unchanged = sourcePolicy.key == policy.key
+        val unchanged = sourcePolicy.key == policy.key &&
+            standardDiscoveryEnabled(sourcePolicy) == standardDiscoveryEnabled(policy)
         if (unchanged) return
         val previousConfig = currentConfigKey()
         synchronized(searchPublicationLock) {
@@ -333,6 +427,7 @@ class CatalogBrowserState(
         }
         smartCache.invalidateConfig(previousConfig)
         setStreamingAddon(addonSettings)
+        if (configurationChanged()) return
         _search.update { state ->
             val trackBearing = SearchCategories.isTrackBearing(state.type)
             val page = state.page.copy(
@@ -362,8 +457,27 @@ class CatalogBrowserState(
                 )
             )
         }
-        dataScope.launch { publishEligibleSearch() }
-        enrichSearch(_search.value.requestId, loadArchivePage = archiveCandidates.isEmpty())
+        val generation = _search.value.requestId
+        dataScope.launch { publishEligibleSearch(generation = generation) }
+        enrichSearch(generation, loadArchivePage = archiveCandidates.isEmpty())
+    }
+
+    private fun configurationChanged(): Boolean {
+        val state = _search.value
+        val request = activeRequest ?: return false
+        val key = cacheKeyFor(state.query, state.type, state.isTypingPreview)
+        if (request.key == key) return false
+        val standardEnabled = standardDiscoveryEnabled(sourcePolicy)
+        if (state.isTypingPreview || state.loading || standardEnabled != request.standardEnabled) {
+            restartContext()
+            return true
+        }
+        // Core catalogue continuations are unaffected by Archive/add-on eligibility.
+        // Optional provider jobs are invalidated separately, and an active page is cancelled.
+        paginationJob?.cancel()
+        _search.update { it.copy(loadingMore = false) }
+        activeRequest = request.copy(key = key)
+        return false
     }
 
     private suspend fun publishEligibleSearch(
@@ -373,43 +487,49 @@ class CatalogBrowserState(
         generation: Int = _search.value.requestId,
         isCachedResult: Boolean? = null
     ) {
-        while (searchGeneration == generation && _search.value.requestId == generation) {
+        while (isCurrent(generation)) {
             currentCoroutineContext().ensureActive()
             val state = _search.value
-            if (!SearchCategories.isTrackBearing(state.type)) return
+            if (state.isTypingPreview || !SearchCategories.isTrackBearing(state.type)) return
             val version = candidateRevision
             val revision = policyRevision
             val policy = sourcePolicy
             val archive = archiveCandidates.takeIf { policy.allowsArchive }.orEmpty()
             val archiveLink = ArchiveFileKey.itemLink(state.query) != null
-            val tracks = catalogCandidates.filter { !archiveTrack(it) && eligible(it, policy) } +
-                archive.takeUnless { archiveLink }.orEmpty() + addonCandidates
+            val catalog = catalogCandidates.filter { !archiveTrack(it) && eligible(it, policy) }
             val versionsOnly = state.type == SearchCategories.VERSIONS
             val effectivePage = page ?: state.page
-            val ranked = com.example.data.remote.AudioRoutingService.rankTracks(
-                query = state.query,
-                tracks = tracks,
-                includeArchive = archiveSearch != null && policy.allowsArchive && !versionsOnly,
-                deduplicateRecordings = false,
-                versionsOnly = versionsOnly,
-                personalization = personalizationProvider(),
-                catalogueSongIds = effectivePage.catalogueSongIds
-            ) + archive.takeIf { archiveLink }.orEmpty()
+            val otherTracks = archive.takeUnless { archiveLink }.orEmpty() + addonCandidates
+            val progressive = state.loading || state.page.tracks.isEmpty()
+            val ranked = if (progressive) {
+                if (otherTracks.isEmpty()) catalog else com.example.data.remote.AudioRoutingService.rankDiscoveryTracks(
+                    state.query, catalog + otherTracks, includeArchive = archiveSearch != null && policy.allowsArchive && !versionsOnly,
+                    deduplicateRecordings = false, versionsOnly = versionsOnly, catalogueSongIds = effectivePage.catalogueSongIds,
+                    nativePositions = effectivePage.searchNativePositions, videoIds = effectivePage.searchVideoIds
+                )
+            } else {
+                val eligibleTracks = (catalog + otherTracks).associateBy { it.id }
+                val retained = state.page.tracks.mapNotNull { eligibleTracks[it.id] }
+                val retainedIds = retained.mapTo(HashSet()) { it.id }
+                val added = eligibleTracks.values.filterNot { it.id in retainedIds }
+                retained + added
+            }
+            val ordered = ranked + archive.takeIf { archiveLink }.orEmpty()
             val prepared = state.withPage(
                 effectivePage.copy(
-                    tracks = liked(ranked),
+                    tracks = liked(ordered),
                     nextPage = catalogNext ?: archiveNext.takeIf { archiveSearch != null && policy.allowsArchive && !versionsOnly }
-                )
+                ),
+                keepTop = !state.loading && state.page.tracks.isNotEmpty()
             ).copy(
                 sourcePolicyKey = policy.key,
                 loading = loading ?: state.loading,
                 loadingMore = loadingMore ?: state.loadingMore,
-                isTypingPreview = false,
                 isCachedResult = isCachedResult ?: state.isCachedResult,
                 archiveOwnsContinuation = catalogNext == null && archiveSearch != null && policy.allowsArchive && !versionsOnly
             )
             val published = synchronized(searchPublicationLock) {
-                if (searchGeneration != generation || _search.value.requestId != generation) return
+                if (!isCurrent(generation)) return
                 candidateRevision == version && policyRevision == revision &&
                     sourcePolicy.key == policy.key && _search.compareAndSet(state, prepared)
             }
@@ -433,13 +553,13 @@ class CatalogBrowserState(
 
     private fun enrichSearchLocked(generation: Int, loadArchivePage: Boolean, moreArchive: Boolean) {
         val state = _search.value
-        if (searchGeneration != generation || state.requestId != generation || typingGeneration == generation ||
+        if (!isCurrent(generation) || typingGeneration == generation ||
             state.query.isBlank() || state.type !in setOf(SearchCategories.ALL, SearchCategories.TRACKS)
         ) return
         val policy = sourcePolicy
         val revision = policyRevision
-        fun current() = searchGeneration == generation && _search.value.requestId == generation &&
-            policyRevision == revision && sourcePolicy.key == policy.key
+        fun current() = isCurrent(generation) && policyRevision == revision && sourcePolicy.key == policy.key &&
+            (!moreArchive || searchActive)
         val addonKey = "$generation|${policy.key}|$addonConfigurationKey"
         if (addonSearch != null && addonConfigurationKey.isNotBlank() && addonRequestKey != addonKey) {
             addonSearchJob?.cancel()
@@ -454,7 +574,7 @@ class CatalogBrowserState(
                         addonCandidates = tracks.distinctBy { it.id }
                         candidateRevision++
                     }
-                    publishEligibleSearch(loading = false, generation = generation)
+                    publishEligibleSearch(generation = generation)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) { /* Optional server failure leaves normal search intact. */ }
@@ -494,7 +614,7 @@ class CatalogBrowserState(
                 synchronized(searchPublicationLock) {
                     if (!current()) return@launch
                     archiveCandidates = (archiveCandidates + page.tracks).distinctBy { it.id }
-                    archiveNext = page.nextPage ?: requestedPage.takeUnless { page.isSuccessful }
+                    archiveNext = if (page.isSuccessful) page.nextPage?.takeIf { it > requestedPage } else requestedPage
                     candidateRevision++
                     val message = when {
                         page.failure == Reason.NETWORK_TIMEOUT -> "Internet Archive timed out."
@@ -512,13 +632,11 @@ class CatalogBrowserState(
                 synchronized(searchPublicationLock) {
                     if (current() && archiveSearchJob === owner) {
                         archiveSearchJob = null
-                        _search.update {
-                            it.copy(
-                                archiveLoading = false,
-                                loadingMore = it.loadingMore && archivePaginationJob?.isActive == true
-                            )
-                        }
+                        _search.update { it.copy(archiveLoading = false) }
                         if (!moreArchive) enrichSearchLocked(generation, loadArchivePage = true, moreArchive = false)
+                    } else if (moreArchive && archiveSearchJob === owner && isCurrent(generation)) {
+                        archiveSearchJob = null
+                        _search.update { it.copy(archiveLoading = false) }
                     }
                 }
             }
@@ -620,21 +738,18 @@ class CatalogBrowserState(
             _search.update { it.copy(type = type) }
             return
         }
-        startCommittedSearch(current.query, type, forceRefresh = false)
+        if (current.isTypingPreview) startTypingPipeline(current.query, type)
+        else startCommittedSearch(current.query, type, forceRefresh = false)
     }
 
     fun retrySearch() {
         val current = _search.value
         if (current.query.isBlank()) return
-        startCommittedSearch(current.query, current.type, forceRefresh = true)
+        startCommittedSearch(current.query, current.type, forceRefresh = true, preserve = current)
     }
 
     fun retryPagination() {
-        val current = _search.value
-        if (current.paginationError != null) {
-            _search.update { it.copy(paginationError = null) }
-            loadMoreSearch()
-        }
+        if (_search.value.paginationError != null) loadMoreSearch(manual = true)
     }
 
     fun setAudioQuality(quality: AudioQuality) {
@@ -645,6 +760,9 @@ class CatalogBrowserState(
 
     private fun cancelActiveSearchJobs() {
         searchJob?.cancel()
+        paginationJob?.cancel()
+        artworkJob?.cancel()
+        prefixPreviewJob?.cancel()
         suggestionJob?.cancel()
         liveMediaJob?.cancel()
         archiveSearchJob?.cancel()
@@ -652,8 +770,7 @@ class CatalogBrowserState(
         addonSearchJob?.cancel()
     }
 
-    private fun buildCachePreviewMedia(query: String, type: String): List<SearchLiveMediaItem> {
-        val key = cacheKeyFor(query, type)
+    private fun buildCachePreviewMedia(key: SearchContextKey, includePrefix: Boolean): List<SearchLiveMediaItem> {
         val exact = smartCache.getFresh(key)
         val preview = if (exact != null) {
             SmartSearchCache.PrefixPreview(
@@ -664,7 +781,7 @@ class CatalogBrowserState(
                 playlists = exact.page.playlists.take(2)
             )
         } else {
-            smartCache.findPrefixPreview(key)
+            if (includePrefix) smartCache.findPrefixPreview(key) else null
         } ?: return emptyList()
 
         val items = LinkedHashMap<String, SearchLiveMediaItem>()
@@ -732,7 +849,11 @@ class CatalogBrowserState(
             .toList()
     }
 
-    private fun startTypingPipeline(query: String, type: String) {
+    private fun startTypingPipeline(query: String, type: String) = synchronized(searchPublicationLock) {
+        startTypingLocked(query, type)
+    }
+
+    private fun startTypingLocked(query: String, type: String) {
         val generation = ++searchGeneration
         cancelActiveSearchJobs()
         synchronized(searchPublicationLock) {
@@ -749,6 +870,7 @@ class CatalogBrowserState(
             candidateRevision++
         }
         if (query.isBlank()) {
+            activeRequest = null
             _search.value = CatalogSearchState(
                 query = "",
                 type = type,
@@ -761,12 +883,15 @@ class CatalogBrowserState(
         }
 
         val trimmed = query.trim()
-        val region = regionProvider()
-        val language = languageProvider()
+        val context = RequestContext(cacheKeyFor(trimmed, type, anonymous = true), SearchDiscoverySession.Anonymous,
+            standardDiscoveryEnabled(sourcePolicy))
+        activeRequest = context
+        val region = context.key.region
+        val language = context.key.language
 
         // Stage 0 (0 ms): Immediately publish matching recent queries + cached preview items.
         val instantRecents = matchingRecentTextSuggestions(trimmed)
-        val cachedPreview = buildCachePreviewMedia(trimmed, type)
+        val cachedPreview = buildCachePreviewMedia(context.key, includePrefix = false)
         val cachedSuggestions = suggestionService.getCached(trimmed, region, language)
         val initialTextSuggestions = mergeTextSuggestions(instantRecents, cachedSuggestions?.textSuggestions.orEmpty())
         val initialLiveMedia = cachedSuggestions?.mediaSuggestions.orEmpty().take(SearchSuggestionService.MAX_LIVE_MEDIA_SUGGESTIONS)
@@ -784,15 +909,25 @@ class CatalogBrowserState(
             suggestionsLoading = cachedSuggestions == null
         )
 
+        if (!searchActive) return
+
+        // Exact hits are published synchronously; prefix matching can scan more metadata.
+        if (cachedPreview.isEmpty()) prefixPreviewJob = dataScope.launch {
+            val preview = buildCachePreviewMedia(context.key, includePrefix = true)
+            if (preview.isNotEmpty() && isCurrent(generation, context) && searchActive) _search.update {
+                if (it.requestId == generation && it.isTypingPreview) it.copy(cachePreviewItems = preview) else it
+            }
+        }
+
         // Stage 1 (180 ms): Fetch lightweight anonymous text autocomplete suggestions (shared response).
         suggestionJob = dataScope.launch {
             try {
                 delay(SEARCH_AUTOCOMPLETE_DEBOUNCE_MS)
                 ensureActive()
-                if (searchGeneration != generation) return@launch
+                if (!isCurrent(generation, context)) return@launch
                 val snapshot = suggestionService.fetchSuggestions(trimmed, region, language)
                 ensureActive()
-                if (searchGeneration != generation) return@launch
+                if (!isCurrent(generation, context)) return@launch
                 val mergedText = mergeTextSuggestions(instantRecents, snapshot.textSuggestions)
                 _search.update { state ->
                     if (state.requestId != generation || !state.isTypingPreview) state
@@ -811,10 +946,10 @@ class CatalogBrowserState(
             try {
                 delay(SEARCH_LIVE_MEDIA_DEBOUNCE_MS)
                 ensureActive()
-                if (searchGeneration != generation) return@launch
+                if (!isCurrent(generation, context)) return@launch
                 val snapshot = suggestionService.fetchLiveMediaSuggestions(trimmed, region, language)
                 ensureActive()
-                if (searchGeneration != generation) return@launch
+                if (!isCurrent(generation, context)) return@launch
                 val mergedText = mergeTextSuggestions(instantRecents, snapshot.textSuggestions)
                 val cappedMedia = snapshot.mediaSuggestions.take(SearchSuggestionService.MAX_LIVE_MEDIA_SUGGESTIONS)
                 _search.update { state ->
@@ -845,11 +980,17 @@ class CatalogBrowserState(
         return merged.values.take(SearchSuggestionService.MAX_TEXT_SUGGESTIONS)
     }
 
-    private fun startCommittedSearch(query: String, type: String, forceRefresh: Boolean) {
+    private fun startCommittedSearch(query: String, type: String, forceRefresh: Boolean,
+        preserve: CatalogSearchState? = null) = synchronized(searchPublicationLock) {
+        startCommittedLocked(query, type, forceRefresh, preserve)
+    }
+
+    private fun startCommittedLocked(query: String, type: String, forceRefresh: Boolean, preserve: CatalogSearchState?) {
         val generation = ++searchGeneration
         cancelActiveSearchJobs()
         synchronized(searchPublicationLock) {
             typingGeneration = 0
+            emptySearchPages = 0
             catalogCandidates = emptyList()
             archiveCandidates = emptyList()
             archiveSearchJob = null
@@ -863,6 +1004,7 @@ class CatalogBrowserState(
         }
         val trimmed = query.trim()
         if (trimmed.isBlank()) {
+            activeRequest = null
             _search.value = CatalogSearchState(
                 query = query,
                 type = type,
@@ -875,9 +1017,16 @@ class CatalogBrowserState(
         }
 
         val cacheKey = cacheKeyFor(trimmed, type)
+        val session = if (cacheKey.accountIdentity != "anonymous")
+            YouTubeAudioStreamService.captureSearchSession(observedAccount) else SearchDiscoverySession.Anonymous
+        val context = RequestContext(cacheKey, session, standardDiscoveryEnabled(sourcePolicy))
+        activeRequest = context
         val cachedHit = if (!forceRefresh && catalogSearch == null) smartCache.getFresh(cacheKey) else null
-        if (cachedHit != null) {
-            val cachedPage = cachedHit.page
+        val seed = if (cachedHit == null && !forceRefresh && catalogSearch == null) {
+            smartCache.getFresh(cacheKey.copy(category = SearchCategories.ALL))?.page?.forCategory(type)
+        } else null
+        val cachedPage = cachedHit?.page ?: seed
+        if (cachedPage != null) {
             synchronized(searchPublicationLock) {
                 catalogCandidates = cachedPage.tracks
                 catalogNext = cachedPage.nextPage
@@ -886,26 +1035,28 @@ class CatalogBrowserState(
             _search.value = CatalogSearchState(
                 query = query,
                 type = type,
-                loading = false,
+                loading = true,
                 requestId = generation,
                 sourcePolicyKey = sourcePolicy.key,
                 isTypingPreview = false,
                 isCachedResult = true
-            ).withPage(cachedPage.copy(tracks = liked(cachedPage.tracks)))
-            if (SearchCategories.isTrackBearing(type)) {
-                dataScope.launch {
-                    publishEligibleSearch(cachedPage, loading = false, generation = generation, isCachedResult = true)
-                    enrichSearch(generation, loadArchivePage = true)
-                    prepareSafeTopResult(_search.value)
-                }
+            )
+            searchJob = dataScope.launch {
+                val prepared = cachedPage.copy(tracks = liked(cachedPage.tracks))
+                _search.update { if (isCurrent(generation, context)) it.withPage(prepared).copy(loading = false) else it }
+                if (SearchCategories.isTrackBearing(type)) enrichSearch(generation, loadArchivePage = true)
+                prepareSafeTopResult(generation, context)
             }
             return
         }
 
-        _search.value = CatalogSearchState(
+        _search.value = (preserve ?: CatalogSearchState()).copy(
             query = query,
             type = type,
             loading = true,
+            loadingMore = false,
+            error = null,
+            paginationError = null,
             requestId = generation,
             sourcePolicyKey = sourcePolicy.key,
             isTypingPreview = false,
@@ -913,24 +1064,32 @@ class CatalogBrowserState(
         )
 
         val quality = audioQuality
-        val region = regionProvider()
-        val language = languageProvider()
-        val useAccount = allowAccountSearch() && effectiveAccountIdentity() != "anonymous"
-        val personalization = personalizationProvider()
-
         searchJob = dataScope.launch {
             try {
+                val personalization = personalizationProvider()
                 enrichSearch(generation)
                 suspend fun publishResult(result: CatalogPage, complete: Boolean) {
                     ensureActive()
-                    if (_search.value.requestId != generation) return
+                    if (complete && result.warning != null && result.tracks.isEmpty() &&
+                        result.albums.isEmpty() && result.artists.isEmpty() && result.playlists.isEmpty() &&
+                        preserve != null
+                    ) {
+                        _search.update { if (isCurrent(generation, context)) it.copy(error = result.warning, loading = false) else it }
+                        return
+                    }
+                    if (!isCurrent(generation, context)) return
                     val tracksChanged = synchronized(searchPublicationLock) {
-                        if (_search.value.requestId != generation) return
+                        if (!isCurrent(generation, context)) return
                         val changed = catalogCandidates != result.tracks
                         catalogCandidates = result.tracks
                         catalogNext = result.nextPage
                         if (changed) candidateRevision++
                         changed
+                    }
+                    if (complete && type != SearchCategories.ALL && result.warning != null && result.nextPage != null) {
+                        _search.update {
+                            if (isCurrent(generation, context)) it.copy(paginationError = result.warning) else it
+                        }
                     }
                     if (SearchCategories.isTrackBearing(type)) {
                         publishEligibleSearch(result, loading = !complete, generation = generation, isCachedResult = false)
@@ -947,46 +1106,74 @@ class CatalogBrowserState(
                     catalogSearch.invoke(trimmed, type, quality, partial)
                 } else {
                     smartCache.getOrFetch(cacheKey, forceRefresh = forceRefresh) {
-                        repository.search(
+                        repository.discover(
                             query = trimmed,
                             type = type,
-                            quality = quality,
                             onPartial = partial,
                             personalization = personalization,
-                            countryCode = region,
-                            languageCode = language,
-                            useAccountSession = useAccount
+                            countryCode = cacheKey.region,
+                            languageCode = cacheKey.language,
+                            session = context.session,
+                            standardEnabled = context.standardEnabled
                         )
                     }
                 }
                 ensureActive()
-                if (_search.value.requestId != generation) return@launch
+                if (!isCurrent(generation, context)) return@launch
                 publishResult(result, complete = true)
-                prepareSafeTopResult(_search.value)
+                prepareSafeTopResult(generation, context)
+            } catch (_: SearchAuthenticationExpired) {
+                expireSearchAccount(context, generation)
+            } catch (_: TimeoutCancellationException) {
+                ensureActive()
+                _search.update { if (isCurrent(generation, context)) it.copy(error = "Search timed out. Tap to retry.") else it }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
                 _search.update {
-                    if (it.requestId != generation) it
-                    else it.copy(loading = false, error = "Couldn't load results. Tap to retry.")
+                    if (!isCurrent(generation, context)) it
+                    else it.copy(error = "Couldn't load results. Tap to retry.")
                 }
+            } finally {
+                _search.update { if (isCurrent(generation, context)) it.copy(loading = false) else it }
             }
         }
     }
 
-    private fun prepareSafeTopResult(state: CatalogSearchState) {
+    private fun CatalogPage.forCategory(type: String): CatalogPage? {
+        if (type == SearchCategories.TRACKS && tracks.isNotEmpty() && trackSearchContinuation != null) {
+            return copy(albums = emptyList(), artists = emptyList(), playlists = emptyList(),
+                nativeTopDestination = null, entitySearchContinuations = emptyMap())
+        }
+        val entityCursor = entitySearchContinuations[type] ?: return null
+        val page = when (type) {
+            SearchCategories.ARTISTS -> CatalogPage(artists = artists)
+            SearchCategories.ALBUMS -> CatalogPage(albums = albums)
+            SearchCategories.PLAYLISTS -> CatalogPage(playlists = playlists)
+            else -> return null
+        }
+        if (page.albums.isEmpty() && page.artists.isEmpty() && page.playlists.isEmpty()) return null
+        return page.copy(
+            nextPage = 2.takeIf { entityCursor.nativeHasMore || entityCursor.standardPage != null },
+            entitySearchContinuations = mapOf(type to entityCursor)
+        )
+    }
+
+    private fun prepareSafeTopResult(generation: Int, context: RequestContext) {
+        if (!searchActive || !isCurrent(generation, context)) return
+        val state = _search.value
         if (state.isTypingPreview || state.query.isBlank()) return
         val topTrackResult = state.display.top.firstOrNull { it.track != null }
         val candidateTrack = topTrackResult?.track ?: state.display.songs.firstOrNull() ?: return
         val confidence = topTrackResult?.score
             ?: CatalogNames.score(state.query, candidateTrack.title, listOf(candidateTrack.artist))
-        TopResultPreparationPolicy.prepareTopResultArtworkIfAllowed(
-            context = appContext,
-            topTrack = candidateTrack,
-            confidenceScore = confidence,
-            policy = sourcePolicy,
-            isPlaybackBuffering = isPlaybackBuffering
-        )
+        artworkJob?.cancel()
+        artworkJob = dataScope.launch(AppDispatchers.Io) {
+            if (searchActive && isCurrent(generation, context)) TopResultPreparationPolicy.prepareTopResultArtworkIfAllowed(
+                context = appContext, topTrack = candidateTrack, confidenceScore = confidence,
+                policy = sourcePolicy, isPlaybackBuffering = isPlaybackBuffering
+            )
+        }
     }
 
     fun loadMoreArchiveSearch() = loadMoreArchiveSearch(combined = false)
@@ -994,113 +1181,184 @@ class CatalogBrowserState(
     private fun loadMoreArchiveSearch(combined: Boolean) = synchronized(searchPublicationLock) {
         val state = _search.value
         val revision = policyRevision
-        if (archiveNext == null || archiveSearch == null || !sourcePolicy.allowsArchive ||
+        if (!searchActive || state.isTypingPreview || archiveNext == null || archiveSearch == null || !sourcePolicy.allowsArchive ||
             archivePaginationJob?.isActive == true || state.type !in setOf(SearchCategories.ALL, SearchCategories.TRACKS)
         ) return@synchronized
         if (combined) _search.update { it.copy(loadingMore = true, paginationError = null) }
         val previous = archiveSearchJob
+        val before = archiveCandidates.size
         archivePaginationJob = dataScope.launch(start = CoroutineStart.LAZY) {
-            fun current() = searchGeneration == state.requestId && policyRevision == revision
+            fun current() = searchActive && isCurrent(state.requestId) && policyRevision == revision
+            var pageJob: Job? = null
             try {
                 previous?.join()
                 ensureActive()
                 if (!current()) return@launch
-                enrichSearch(state.requestId, moreArchive = true)
-                archiveSearchJob?.join()
+                pageJob = synchronized(searchPublicationLock) {
+                    if (!current()) return@launch
+                    enrichSearchLocked(state.requestId, loadArchivePage = true, moreArchive = true)
+                    archiveSearchJob
+                }
+                pageJob?.join()
             } finally {
+                if (!current() || !isActive) pageJob?.cancel()
                 if (combined) _search.update {
-                    if (current() && it.requestId == state.requestId) it.copy(loadingMore = false) else it
+                    if (current() && it.requestId == state.requestId) it.copy(
+                        loadingMore = false,
+                        paginationError = "No new results. Tap to retry.".takeIf { archiveNext != null && archiveCandidates.size <= before }
+                    ) else it
                 }
             }
         }
         archivePaginationJob?.start()
     }
 
-    fun loadMoreSearch() {
+    fun loadMoreSearch() = loadMoreSearch(manual = false)
+
+    private fun loadMoreSearch(manual: Boolean) = synchronized(searchPublicationLock) {
         val state = _search.value
-        if (state.isTypingPreview) return
-        val page = state.page.nextPage ?: return
-        if (state.loading || state.loadingMore || searchJob?.isActive == true || archivePaginationJob?.isActive == true) return
+        val page = state.page.nextPage ?: return@synchronized
+        if (!searchActive || state.isTypingPreview || state.loading || state.loadingMore ||
+            (!manual && (state.paginationError != null || state.page.warning != null || state.error != null)) ||
+            paginationJob?.isActive == true || archivePaginationJob?.isActive == true
+        ) return@synchronized
         if (state.type in setOf(SearchCategories.ALL, SearchCategories.TRACKS) &&
             catalogNext == null && archiveSearch != null && sourcePolicy.allowsArchive
         ) {
             loadMoreArchiveSearch(combined = true)
-            return
+            return@synchronized
         }
-        val generation = searchGeneration
-        val quality = audioQuality
-        val region = regionProvider()
-        val language = languageProvider()
-        val useAccount = allowAccountSearch() && effectiveAccountIdentity() != "anonymous"
-        val personalization = personalizationProvider()
-
+        val generation = state.requestId
+        val context = activeRequest ?: return@synchronized
+        if (!isCurrent(generation, context)) return@synchronized
+        val previous = state.page.copy(tracks = catalogCandidates)
         _search.update { it.copy(loadingMore = true, paginationError = null) }
-        searchJob = dataScope.launch {
+        paginationJob = dataScope.launch(start = CoroutineStart.LAZY) {
+            fun current() = searchActive && isCurrent(generation, context)
+            fun retry() {
+                _search.update {
+                    if (current() && it.requestId == generation) it.copy(paginationError = "Couldn't load more. Tap to retry.") else it
+                }
+            }
             try {
-                val result = repository.search(
-                    query = state.query.trim(),
-                    type = state.type,
-                    page = page,
-                    quality = quality,
-                    previousPage = state.page,
-                    personalization = personalization,
-                    countryCode = region,
-                    languageCode = language,
-                    useAccountSession = useAccount
+                val result = repository.discover(
+                    query = state.query.trim(), type = state.type, page = page, previousPage = previous,
+                    personalization = personalizationProvider(), countryCode = context.key.region,
+                    languageCode = context.key.language, session = context.session,
+                    standardEnabled = context.standardEnabled
                 )
-                if (generation != _search.value.requestId) return@launch
-                val tracks = withContext(AppDispatchers.CpuBounded) {
-                    com.example.data.remote.AudioRoutingService.mergeTracks(catalogCandidates + result.tracks)
-                }
-                if (generation != _search.value.requestId) return@launch
-                val merged = CatalogPage(
-                    tracks = liked(tracks),
-                    albums = (state.page.albums + result.albums).distinctBy { "${it.provider}:${it.id}" },
-                    artists = (state.page.artists + result.artists).distinctBy { it.id.ifBlank { CatalogNames.normalize(it.name) } },
-                    playlists = (state.page.playlists + result.playlists).distinctBy { "${it.provider}:${it.id}" },
-                    nextPage = result.nextPage,
-                    warning = result.warning,
-                    trackSearchContinuation = result.trackSearchContinuation,
-                    nativeTopTrack = state.page.nativeTopTrack,
-                    nativeTopDestination = state.page.nativeTopDestination,
-                    catalogueSongIds = state.page.catalogueSongIds + result.catalogueSongIds
-                )
-                val repeated = result.tracks.isNotEmpty() && result.tracks.all { song -> state.page.tracks.any { it.id == song.id } } ||
-                    result.albums.isNotEmpty() && result.albums.all { album -> state.page.albums.any { it.id == album.id } } ||
-                    result.artists.isNotEmpty() && result.artists.all { artist -> state.page.artists.any { it.id == artist.id } } ||
-                    result.playlists.isNotEmpty() && result.playlists.all { playlist -> state.page.playlists.any { it.id == playlist.id } }
                 ensureActive()
-                if (_search.value.requestId != generation) return@launch
-                val finalNext = if (repeated && result.trackSearchContinuation == null) null else result.nextPage
-                val finalPage = merged.copy(nextPage = finalNext)
-                synchronized(searchPublicationLock) {
-                    if (_search.value.requestId != generation) return@launch
-                    catalogCandidates = tracks
-                    catalogNext = finalNext
-                    candidateRevision++
+                if (!current()) return@launch
+                val videos = previous.searchVideoIds + result.searchVideoIds
+                val added = result.tracks
+                val tracks = previous.tracks + added
+                val albums = (previous.albums + result.albums).distinctBy { "${it.provider}:${it.id}" }
+                val artists = (previous.artists + result.artists).distinctBy { CatalogDestination.Artist(it).key }
+                val playlists = (previous.playlists + result.playlists).distinctBy { "${it.provider}:${it.id}" }
+                val progress = added.isNotEmpty() || albums.size > previous.albums.size ||
+                    artists.size > previous.artists.size || playlists.size > previous.playlists.size
+                val stalled = if (progress) 0 else emptySearchPages + if (result.warning == null) 1 else 0
+                val next = result.nextPage?.takeIf { stalled < 2 || result.warning != null }
+                val retryMessage = when {
+                    result.warning != null -> result.warning
+                    !progress && next != null -> "No new results. Tap to retry."
+                    else -> null
                 }
-                if (catalogSearch == null) {
-                    smartCache.put(cacheKeyFor(state.query.trim(), state.type), finalPage, complete = true)
+                val merged = previous.copy(
+                    tracks = tracks, albums = albums, artists = artists, playlists = playlists,
+                    nextPage = next,
+                    warning = null,
+                    trackSearchContinuation = result.trackSearchContinuation,
+                    entitySearchContinuations = previous.entitySearchContinuations + result.entitySearchContinuations,
+                    catalogueSongIds = previous.catalogueSongIds + result.catalogueSongIds,
+                    searchVideoIds = videos
+                )
+                synchronized(searchPublicationLock) {
+                    if (!current()) return@launch
+                    emptySearchPages = stalled
+                    catalogCandidates = tracks
+                    catalogNext = next
+                    candidateRevision++
+                    _search.update { if (it.requestId == generation) it.copy(paginationError = retryMessage) else it }
                 }
                 if (SearchCategories.isTrackBearing(state.type)) {
-                    publishEligibleSearch(finalPage, loadingMore = false, generation = generation)
+                    publishEligibleSearch(merged, generation = generation)
                 } else {
-                    _search.update {
-                        if (it.requestId != generation) it
-                        else it.withPage(finalPage).copy(loadingMore = false, paginationError = null)
-                    }
+                    _search.update { if (current() && it.requestId == generation) it.withPage(merged, keepTop = true) else it }
                 }
-                enrichSearch(generation)
-            } catch (e: CancellationException) {
-                throw e
+            } catch (_: SearchAuthenticationExpired) {
+                expireSearchAccount(context, generation)
+            } catch (_: TimeoutCancellationException) {
+                ensureActive()
+                retry()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (_: Exception) {
-                // Preserve existing results on pagination failure and expose compact inline retry.
+                retry()
+            } finally {
                 _search.update {
-                    if (it.requestId != generation) it
-                    else it.copy(loadingMore = false, paginationError = "Couldn't load more. Tap to retry.")
+                    if (isCurrent(generation, context) && it.requestId == generation) it.copy(loadingMore = false) else it
                 }
             }
         }
+        paginationJob?.start()
+        Unit
+    }
+
+    /** Recent rows must resolve the exact provider ID before reaching the existing playback action. */
+    suspend fun restoreRecentTrack(entry: RecentSearchEntry): MusicTrack? = withContext(AppDispatchers.Io) {
+        if (entry.entityId.isBlank()) return@withContext null
+        val policy = sourcePolicy
+        val config = currentConfigKey()
+        val region = regionProvider()
+        val language = languageProvider()
+        val stored = entry.toTrackOrNull()
+        val current = (_search.value.page.tracks.asSequence() + _search.value.liveMediaSuggestions.asSequence().mapNotNull { it.track })
+            .firstOrNull(entry::acceptsRecording)
+        suspend fun persisted(): MusicTrack? = appContext?.let {
+            com.example.data.local.MusicDatabase.getDatabase(it).musicDao().getTrackById(entry.entityId)?.toMusicTrack()
+        }?.takeIf(entry::acceptsRecording)
+        val result = when (entry.trackProvider) {
+            RecentTrackProvider.YOUTUBE_MUSIC -> {
+                if (!YouTubeAudioStreamService.isVideoId(entry.entityId.removePrefix("yt_"))) return@withContext null
+                current ?: stored ?: persisted() ?: withTimeoutOrNull(8_000L) {
+                    listOf(com.example.data.remote.YouTubeMusicApiService.SearchFilter.SONGS,
+                        com.example.data.remote.YouTubeMusicApiService.SearchFilter.VIDEOS).firstNotNullOfOrNull { filter ->
+                        try {
+                            com.example.data.remote.YouTubeMusicApiService.searchMusicPage(
+                                entry.title, filter = filter, countryCode = region, languageCode = language,
+                                transportTimeoutMs = 3_500L
+                            ).tracks.firstOrNull(entry::acceptsRecording)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) { null }
+                    }
+                }
+            }
+            RecentTrackProvider.JIOSAAVN -> if (!standardDiscoveryEnabled(policy)) null else
+                current ?: stored ?: persisted()
+                ?: withTimeoutOrNull(8_000L) {
+                    com.example.data.remote.OnlineMusicApiService.fetchSongDetails(entry.entityId.removePrefix("online_"))
+                }
+            RecentTrackProvider.STREAMING_ADDON -> {
+                val exact = current ?: stored ?: persisted() ?: withTimeoutOrNull(8_000L) {
+                    addonSearch?.invoke(entry.title, policy)?.firstOrNull(entry::acceptsRecording)
+                }
+                exact?.takeIf { eligible(it, policy) }
+            }
+            RecentTrackProvider.INTERNET_ARCHIVE -> {
+                if (!policy.allowsArchive || ArchiveFileKey.fromId(entry.entityId) == null) return@withContext null
+                val track = current ?: stored ?: persisted()
+                track?.takeIf {
+                    ArchiveFileKey.fromUrl(it.audioUrl) == ArchiveFileKey.fromId(it.id)
+                } ?: withTimeoutOrNull(12_000L) {
+                    archiveSearch?.invoke(entry.title, 1, policy, emptyList())?.tracks?.firstOrNull(entry::acceptsRecording)
+                }
+            }
+            RecentTrackProvider.OTHER -> current ?: persisted()
+        }
+        ensureActive()
+        result?.takeIf { currentConfigKey() == config && searchActive && entry.acceptsRecording(it) }
     }
 
     private val detailBackStack = ArrayDeque<CatalogDetailState>()

@@ -161,8 +161,7 @@ class SmartSearchOptimizationTest {
             tracks = listOf(slowed, live, unrelatedFav, original),
             personalization = profile,
             providerRank = { 0 },
-            isArchive = { false },
-            mergeFn = { it }
+            isArchive = { false }
         )
         assertEquals("yt_orig", rankedOriginal.first().id)
 
@@ -172,8 +171,7 @@ class SmartSearchOptimizationTest {
             tracks = listOf(original, live, slowed),
             personalization = profile,
             providerRank = { 0 },
-            isArchive = { false },
-            mergeFn = { it }
+            isArchive = { false }
         )
         assertEquals("yt_slow", rankedSlowed.first().id)
 
@@ -183,8 +181,7 @@ class SmartSearchOptimizationTest {
             tracks = listOf(original, slowed, live),
             versionsOnly = true,
             providerRank = { 0 },
-            isArchive = { false },
-            mergeFn = { it }
+            isArchive = { false }
         )
         assertFalse(versionsOnly.any { it.id == "yt_orig" })
         assertEquals(setOf("yt_slow", "yt_live"), versionsOnly.map { it.id }.toSet())
@@ -435,10 +432,10 @@ class SmartSearchOptimizationTest {
                 youtubeNext = "stuck-token"
             )
         })
-        val p1 = repository.search("Loop Song", SearchCategories.TRACKS)
+        val p1 = repository.discover("Loop Song", SearchCategories.TRACKS)
         assertEquals(2, p1.nextPage)
         // Second call receives the exact same token ("stuck-token") -> loop guard stops continuation!
-        val p2 = repository.search("Loop Song", SearchCategories.TRACKS, page = 2, previousPage = p1)
+        val p2 = repository.discover("Loop Song", SearchCategories.TRACKS, page = 2, previousPage = p1)
         assertNull("Repeated continuation token must halt pagination", p2.nextPage)
     }
 

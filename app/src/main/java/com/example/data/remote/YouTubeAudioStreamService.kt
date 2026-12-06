@@ -255,9 +255,20 @@ object YouTubeAudioStreamService {
         check(!account.sapisid.isNullOrBlank()) { "YouTube Music sign-in is required" }
         val response = runtime().discovery(operation, value, countryCode, params, continuation, languageCode, account).body
         val root = org.json.JSONObject(response)
-        if (root.has("error") || root.optJSONObject("responseContext")?.optJSONObject("mainAppWebResponseContext")
-                ?.optBoolean("loggedOut") == true) throw IOException("YouTube Music sign-in is unavailable")
+        if (root.optJSONObject("responseContext")?.optJSONObject("mainAppWebResponseContext")
+                ?.optBoolean("loggedOut") == true || root.optJSONObject("error")?.optInt("code") in setOf(401, 403)
+        ) throw com.example.search.SearchAuthenticationExpired()
+        if (root.has("error")) throw IOException("YouTube Music sign-in is unavailable")
         response
+    }
+
+    internal fun captureSearchSession(account: InnerTube.SessionSnapshot?): com.example.search.SearchDiscoverySession {
+        if (account == null || account.sapisid.isNullOrBlank()) return com.example.search.SearchDiscoverySession.Anonymous
+        return com.example.search.SearchDiscoverySession.connected { query, region, language, params, continuation ->
+            connectedDiscoveryResponse(
+                account, if (params == null) "searchAll" else "search", query, continuation, region, language, params
+            )
+        }
     }
 
     /** Does not construct the extractor, read disk, authenticate, or create a network session. */
@@ -284,6 +295,9 @@ object YouTubeAudioStreamService {
                 continuation = continuation, setLogin = setLogin)
         }
         val body = response.bodyAsTextLimited(4 * 1024 * 1024)
+        if (setLogin && operation in setOf("searchAll", "search") && response.status.value in setOf(401, 403)) {
+            throw com.example.search.SearchAuthenticationExpired()
+        }
         if (response.status.value !in 200..299) throw IOException("Music discovery is temporarily unavailable")
         return body
     }

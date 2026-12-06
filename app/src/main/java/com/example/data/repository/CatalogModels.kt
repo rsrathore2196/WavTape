@@ -52,8 +52,20 @@ data class TrackSearchContinuation(
     val youtubeVideoContinuation: String? = null, val youtubeVideoHasMore: Boolean = true,
     val localOffset: Int? = null,
     val seenYoutubeTokens: Set<String> = emptySet(),
-    val seenYoutubeVideoTokens: Set<String> = emptySet()
+    val seenYoutubeVideoTokens: Set<String> = emptySet(),
+    val standardState: SearchProviderState = SearchProviderState.NOT_STARTED,
+    val videoIds: Set<String> = emptySet()
 )
+enum class SearchProviderState { NOT_STARTED, ACTIVE, EXHAUSTED, TEMPORARILY_FAILED }
+
+data class EntitySearchContinuation(
+    val nativeToken: String? = null,
+    val nativeHasMore: Boolean = true,
+    val standardPage: Int? = 1,
+    val standardState: SearchProviderState = SearchProviderState.NOT_STARTED,
+    val seenTokens: Set<String> = emptySet()
+)
+
 /** Opaque YouTube Music cursor, kept independent of JioSaavn's numeric pages. */
 @androidx.compose.runtime.Immutable
 data class ArtistCatalogContinuation(val query: String, val token: String)
@@ -69,7 +81,10 @@ data class CatalogPage(
     val exploreShelfLinks: List<ExploreShelfLink> = emptyList(),
     val nativeTopTrack: MusicTrack? = null,
     val nativeTopDestination: CatalogDestination? = null,
-    val catalogueSongIds: Set<String> = emptySet()
+    val catalogueSongIds: Set<String> = emptySet(),
+    val entitySearchContinuations: Map<String, EntitySearchContinuation> = emptyMap(),
+    val searchVideoIds: Set<String> = emptySet(),
+    val searchNativePositions: Map<String, Int> = emptyMap()
 )
 sealed interface CatalogDestination {
     val key: String

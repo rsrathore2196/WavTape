@@ -10,6 +10,7 @@ import com.example.recommendation.DiscoveryRequestCoordinator
 import com.metrolist.innertubex.models.YouTubeClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -20,7 +21,6 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.util.Locale
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 /**
@@ -38,7 +38,9 @@ class SearchSuggestionService(
         ::defaultFetchSuggestionsJson,
     private val fetchAnonymousMediaJson: suspend (query: String, region: String, language: String) -> String =
         ::defaultFetchAnonymousMediaJson,
-    private val clock: () -> Long = { System.currentTimeMillis() }
+    private val clock: () -> Long = { System.currentTimeMillis() },
+    private val ioDispatcher: CoroutineDispatcher = AppDispatchers.Io,
+    private val parsingDispatcher: CoroutineDispatcher = AppDispatchers.CpuBounded
 ) {
     private data class CacheKey(val normalizedQuery: String, val region: String, val language: String)
     private data class CachedSnapshot(val snapshot: SearchSuggestionsSnapshot, val storedAtMs: Long)
@@ -48,14 +50,14 @@ class SearchSuggestionService(
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<CacheKey, CachedSnapshot>?): Boolean =
             size > MAX_CACHE_ENTRIES
     }
-    private val inFlight = ConcurrentHashMap<CacheKey, CompletableDeferred<SearchSuggestionsSnapshot>>()
+    private val inFlight = mutableMapOf<CacheKey, CompletableDeferred<SearchSuggestionsSnapshot>>()
+    private var epoch = 0L
 
-    private val fallbackLock = Any()
     private val fallbackCache = object : LinkedHashMap<CacheKey, Pair<Long, List<SearchLiveMediaItem>>>(32, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<CacheKey, Pair<Long, List<SearchLiveMediaItem>>>?): Boolean =
             size > 32
     }
-    private val fallbackInFlight = ConcurrentHashMap<CacheKey, CompletableDeferred<List<SearchLiveMediaItem>>>()
+    private val fallbackInFlight = mutableMapOf<CacheKey, CompletableDeferred<List<SearchLiveMediaItem>>>()
 
     fun getCached(query: String, region: String, language: String): SearchSuggestionsSnapshot? {
         val key = keyOf(query, region, language) ?: return null
@@ -82,31 +84,32 @@ class SearchSuggestionService(
         val trimmed = query.trim()
         val key = keyOf(trimmed, region, language)
             ?: return SearchSuggestionsSnapshot(query = trimmed, isComplete = true)
-        getCached(trimmed, region, language)?.let { return it }
-
         while (true) {
             currentCoroutineContext().ensureActive()
-            val existing = inFlight[key]
+            val created = CompletableDeferred<SearchSuggestionsSnapshot>()
+            val existing = synchronized(lock) {
+                getCached(trimmed, region, language)?.let { return it }
+                inFlight.putIfAbsent(key, created)
+            }
             if (existing != null) {
                 try {
                     return existing.await()
                 } catch (cancelled: CancellationException) {
                     currentCoroutineContext().ensureActive()
+                    if (cancelled is SuggestionsInvalidated) throw cancelled
                     continue
                 }
             }
-            val created = CompletableDeferred<SearchSuggestionsSnapshot>()
-            if (inFlight.putIfAbsent(key, created) != null) continue
             try {
                 val body = withTimeoutOrNull(SUGGESTION_TIMEOUT_MS) {
-                    withContext(AppDispatchers.Io) {
+                    withContext(ioDispatcher) {
                         fetchSuggestionsJson(trimmed, key.region, key.language)
                     }
                 }
                 val parsed = if (body.isNullOrBlank()) {
                     SearchSuggestionsSnapshot(query = trimmed, isComplete = true)
                 } else {
-                    withContext(AppDispatchers.CpuBounded) {
+                    withContext(parsingDispatcher) {
                         YouTubeExploreParser.parseSearchSuggestions(
                             query = trimmed,
                             root = JSONObject(body),
@@ -117,10 +120,12 @@ class SearchSuggestionService(
                         )
                     }
                 }
+                currentCoroutineContext().ensureActive()
                 synchronized(lock) {
-                    cache[key] = CachedSnapshot(parsed, clock())
+                    if (inFlight[key] !== created) throw SuggestionsInvalidated()
+                    if (!body.isNullOrBlank()) cache[key] = CachedSnapshot(parsed, clock())
+                    created.complete(parsed)
                 }
-                created.complete(parsed)
                 return parsed
             } catch (cancelled: CancellationException) {
                 created.cancel(cancelled)
@@ -130,7 +135,7 @@ class SearchSuggestionService(
                 created.complete(empty)
                 return empty
             } finally {
-                inFlight.remove(key, created)
+                synchronized(lock) { inFlight.remove(key, created) }
             }
         }
     }
@@ -146,10 +151,12 @@ class SearchSuggestionService(
         language: String = "en"
     ): SearchSuggestionsSnapshot {
         val trimmed = query.trim()
+        val revision = synchronized(lock) { epoch }
         val base = fetchSuggestions(trimmed, region, language)
         if (base.mediaSuggestions.size >= MIN_MEDIA_BEFORE_FALLBACK || trimmed.length < 2) {
             return base.copy(mediaSuggestions = base.mediaSuggestions.take(MAX_LIVE_MEDIA_SUGGESTIONS))
         }
+        if (base.fromFallback) return base
         val fallbackMedia = fetchAnonymousMediaFallback(trimmed, region, language)
         if (fallbackMedia.isEmpty()) return base
         val merged = linkedMapOf<String, SearchLiveMediaItem>()
@@ -160,8 +167,12 @@ class SearchSuggestionService(
             fromFallback = true,
             isComplete = true
         )
+        currentCoroutineContext().ensureActive()
         keyOf(trimmed, region, language)?.let { key ->
-            synchronized(lock) { cache[key] = CachedSnapshot(updated, clock()) }
+            synchronized(lock) {
+                if (revision != epoch) throw SuggestionsInvalidated()
+                cache[key] = CachedSnapshot(updated, clock())
+            }
         }
         return updated
     }
@@ -172,32 +183,32 @@ class SearchSuggestionService(
         language: String
     ): List<SearchLiveMediaItem> {
         val key = keyOf(query, region, language) ?: return emptyList()
-        synchronized(fallbackLock) {
-            fallbackCache[key]?.takeIf { clock() - it.first <= CACHE_TTL_MS }?.let { return it.second }
-        }
         while (true) {
             currentCoroutineContext().ensureActive()
-            val existing = fallbackInFlight[key]
+            val created = CompletableDeferred<List<SearchLiveMediaItem>>()
+            val existing = synchronized(lock) {
+                fallbackCache[key]?.takeIf { clock() - it.first in 0..CACHE_TTL_MS }?.let { return it.second }
+                fallbackInFlight.putIfAbsent(key, created)
+            }
             if (existing != null) {
                 try {
                     return existing.await()
                 } catch (cancelled: CancellationException) {
                     currentCoroutineContext().ensureActive()
+                    if (cancelled is SuggestionsInvalidated) throw cancelled
                     continue
                 }
             }
-            val created = CompletableDeferred<List<SearchLiveMediaItem>>()
-            if (fallbackInFlight.putIfAbsent(key, created) != null) continue
             try {
                 val body = withTimeoutOrNull(FALLBACK_MEDIA_TIMEOUT_MS) {
-                    withContext(AppDispatchers.Io) {
+                    withContext(ioDispatcher) {
                         fetchAnonymousMediaJson(query, key.region, key.language)
                     }
                 }
                 val items = if (body.isNullOrBlank()) {
                     emptyList()
                 } else {
-                    withContext(AppDispatchers.CpuBounded) {
+                    withContext(parsingDispatcher) {
                         val job = currentCoroutineContext()
                         val parsed = YouTubeExploreParser.parseUnfilteredSearch(
                             root = JSONObject(body),
@@ -207,10 +218,12 @@ class SearchSuggestionService(
                         buildLiveMediaFromUnfiltered(parsed, MAX_LIVE_MEDIA_SUGGESTIONS)
                     }
                 }
-                synchronized(fallbackLock) {
-                    fallbackCache[key] = clock() to items
+                currentCoroutineContext().ensureActive()
+                synchronized(lock) {
+                    if (fallbackInFlight[key] !== created) throw SuggestionsInvalidated()
+                    if (!body.isNullOrBlank()) fallbackCache[key] = clock() to items
+                    created.complete(items)
                 }
-                created.complete(items)
                 return items
             } catch (cancelled: CancellationException) {
                 created.cancel(cancelled)
@@ -219,17 +232,22 @@ class SearchSuggestionService(
                 created.complete(emptyList())
                 return emptyList()
             } finally {
-                fallbackInFlight.remove(key, created)
+                synchronized(lock) { fallbackInFlight.remove(key, created) }
             }
         }
     }
 
-    fun clear() {
-        synchronized(lock) { cache.clear() }
-        synchronized(fallbackLock) { fallbackCache.clear() }
+    fun clear() = synchronized(lock) {
+        epoch++
+        cache.clear()
+        fallbackCache.clear()
+        inFlight.values.forEach { it.cancel(SuggestionsInvalidated()) }
+        fallbackInFlight.values.forEach { it.cancel(SuggestionsInvalidated()) }
         inFlight.clear()
         fallbackInFlight.clear()
     }
+
+    private class SuggestionsInvalidated : CancellationException("Search suggestions invalidated")
 
     private fun keyOf(query: String, region: String, language: String): CacheKey? {
         val norm = CatalogNames.normalize(query)

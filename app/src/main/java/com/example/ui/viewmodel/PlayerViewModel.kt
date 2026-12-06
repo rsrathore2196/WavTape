@@ -243,17 +243,29 @@ class PlayerViewModel(
     private val _catalogTracks = MutableStateFlow<List<MusicTrack>>(emptyList())
     val catalogTracks: StateFlow<List<MusicTrack>> = _catalogTracks.asStateFlow()
 
+    private class SearchPersonalizationMemo(private val repository: MusicRepository) {
+        private var favorites: List<MusicTrack>? = null
+        private var recent: List<MusicTrack>? = null
+        private var cached = com.example.search.SearchPersonalizationProfile.EMPTY
+
+        @Synchronized fun profile(): com.example.search.SearchPersonalizationProfile {
+            val nextFavorites = repository.retainedFavoriteTracks
+            val nextRecent = repository.retainedRecentlyPlayed
+            if (nextFavorites !== favorites || nextRecent !== recent) {
+                cached = com.example.search.SearchPersonalizationProfile.fromTracks(nextFavorites, nextRecent)
+                favorites = nextFavorites
+                recent = nextRecent
+            }
+            return cached
+        }
+    }
+
     val catalogBrowser = CatalogBrowserState(
         repository = repository.catalogBrowser,
         scope = viewModelScope,
         initialQuality = playbackManager.uiState.value.selectedQuality,
         addonSearch = { query, policy -> com.example.data.remote.StreamingAddons.search(application, query, policy) },
-        personalizationProvider = {
-            com.example.search.SearchPersonalizationProfile.fromTracks(
-                favoriteTracks = repository.retainedFavoriteTracks,
-                recentTracks = repository.retainedRecentlyPlayed
-            )
-        },
+        personalizationProvider = SearchPersonalizationMemo(repository)::profile,
         regionProvider = { userProfile.value.countryCode.ifBlank { "US" } },
         languageProvider = { com.example.data.local.AppLanguage.catalogTag },
         recentEntriesProvider = { _searchState.value.recentSearchEntries },
@@ -525,6 +537,13 @@ class PlayerViewModel(
 
     private val _userProfile = MutableStateFlow(initialSettings.profile)
     val userProfile: StateFlow<com.example.data.local.UserProfile> = _userProfile.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            userProfile.map { it.countryCode }.distinctUntilChanged().collect { catalogBrowser.refreshSearchLocale() }
+        }
+    }
+
 
     private val _isOnboardingCompleted = MutableStateFlow(initialSettings.profile.isOnboardingCompleted)
     val isOnboardingCompleted: StateFlow<Boolean> = _isOnboardingCompleted.asStateFlow()

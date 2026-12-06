@@ -483,8 +483,14 @@ internal object YouTubeExploreParser {
         val albums: List<CatalogAlbum> = emptyList(),
         val artists: List<CatalogArtist> = emptyList(),
         val playlists: List<CatalogPlaylist> = emptyList(),
-        val catalogueSongIds: Set<String> = emptySet()
+        val catalogueSongIds: Set<String> = emptySet(),
+        val videoIds: Set<String> = emptySet(),
+        val continuations: Map<String, String> = emptyMap(),
+        val continuation: String? = null
     ) {
+        fun continuationFor(category: String): String? =
+            continuations[category] ?: continuation.takeIf { continuations.isEmpty() }
+
         fun toCatalogPage(): CatalogPage = CatalogPage(
             tracks = tracks,
             albums = albums,
@@ -508,6 +514,9 @@ internal object YouTubeExploreParser {
         var topDestination: CatalogDestination? = null
         val tracks = linkedMapOf<String, MusicTrack>()
         val catalogueSongIds = linkedSetOf<String>()
+        val videoIds = linkedSetOf<String>()
+        val continuations = linkedMapOf<String, String>()
+        var continuation: String? = null
         val albums = linkedMapOf<String, CatalogAlbum>()
         val linkedAlbums = linkedMapOf<String, CatalogAlbum>()
         val primaryArtists = linkedMapOf<String, CatalogArtist>()
@@ -567,7 +576,47 @@ internal object YouTubeExploreParser {
             return track
         }
 
-        walk(root.opt("contents"), checkpoint) { node ->
+        fun category(item: JSONObject): String? {
+            val target = browseEndpoint(item)
+            val id = target?.let { string(it, "browseId") }.orEmpty()
+            val type = target?.let(::pageType)
+            return when {
+                type == "MUSIC_PAGE_TYPE_ALBUM" || id.startsWith("MPRE") || id.startsWith("OLAK5uy_") -> "Albums"
+                type == "MUSIC_PAGE_TYPE_PLAYLIST" || id.startsWith("VL") || id.startsWith("PL") -> "Playlists"
+                target != null && isSearchArtist(target, id, text(title(item))) -> "Artists"
+                youtubeMusicVideoType(item) == YOUTUBE_AUDIO_TRACK -> "Tracks"
+                youtubeMusicVideoType(item).isNotBlank() -> "Videos"
+                else -> null
+            }
+        }
+        val sections = listOf("contents", "continuationContents", "onResponseReceivedActions",
+            "onResponseReceivedCommands", "onResponseReceivedEndpoints")
+        for (section in sections) walk(root.opt(section), checkpoint) { node ->
+            val shelf = node.optJSONObject("musicShelfRenderer")
+            if (shelf != null) YouTubeMusicApiService.extractContinuationToken(shelf)?.let { token ->
+                val rows = shelf.optJSONArray("contents")
+                val kinds = (0 until (rows?.length() ?: 0)).mapNotNull { index ->
+                    val row = rows?.optJSONObject(index)
+                    val item = row?.optJSONObject("musicResponsiveListItemRenderer")
+                        ?: row?.optJSONObject("musicTwoRowItemRenderer")
+                    item?.let(::category)
+                }.distinct()
+                val label = text(shelf.optJSONObject("title"))
+                val kind = kinds.singleOrNull() ?: when (label.lowercase(java.util.Locale.ROOT)) {
+                    "songs" -> "Tracks"
+                    "videos" -> "Videos"
+                    "artists" -> "Artists"
+                    "albums" -> "Albums"
+                    "playlists", "community playlists", "featured playlists" -> "Playlists"
+                    else -> null
+                }
+                if (kind != null) continuations.putIfAbsent(kind, token)
+                continuation = continuation ?: token
+            }
+            val next = node.optJSONObject("musicShelfContinuation") ?: node.optJSONObject("appendContinuationItemsAction")
+                ?: node.optJSONObject("reloadContinuationItemsCommand")
+            if (next != null) YouTubeMusicApiService.extractContinuationToken(next)?.let { continuation = it }
+
             val card = node.optJSONObject("musicCardShelfRenderer")
             if (card != null) {
                 val cardTarget = browseEndpoint(card) ?: endpoint(card.optJSONObject("onTap"))
@@ -624,13 +673,18 @@ internal object YouTubeExploreParser {
                         YouTubeMusicApiService.parseListItemRenderer(listItem)?.also { t ->
                             if (isYouTubeCatalogueSong(listItem, t)) {
                                 catalogueSongIds.add(t.id)
+                            } else if (youtubeMusicVideoType(listItem).isNotBlank()) {
+                                videoIds.add(t.id)
                             }
                         }
                     } else {
                         twoRow?.let(::twoRowTrack)
                     }
                     if (parsedTrack != null) {
-                        tracks.putIfAbsent(parsedTrack.id, parsedTrack.copy(audioUrl = "", bitrateKbps = 0, qualityBadge = ""))
+                        val existing = tracks[parsedTrack.id]
+                        if (existing == null || existing.durationMs <= 0 && parsedTrack.durationMs > 0 ||
+                            existing.primaryArtists.isEmpty() && parsedTrack.primaryArtists.isNotEmpty()
+                        ) tracks[parsedTrack.id] = parsedTrack.copy(audioUrl = "", bitrateKbps = 0, qualityBadge = "")
                         val credits = artists(item, searchArtistsOnly = true)
                         trackAlbum(item, country, language)?.let {
                             linkedAlbums.putIfAbsent(it.id, it.copy(artists = credits))
@@ -649,7 +703,10 @@ internal object YouTubeExploreParser {
             albums = (albums.values + linkedAlbums.values).distinctBy { it.id },
             artists = (primaryArtists.values + linkedArtists.values).distinctBy { it.id },
             playlists = playlists.values.toList(),
-            catalogueSongIds = catalogueSongIds
+            catalogueSongIds = catalogueSongIds,
+            videoIds = videoIds,
+            continuations = continuations,
+            continuation = continuation
         )
     }
 
@@ -764,8 +821,33 @@ internal object YouTubeExploreParser {
 
     /** Search shelves and links on matching songs both carry real browse destinations. */
     internal fun searchEntities(root: JSONObject, checkpoint: () -> Unit = {}): CatalogPage {
-        val parsed = parseUnfilteredSearch(root, "US", "en", checkpoint)
-        return CatalogPage(albums = parsed.albums, artists = parsed.artists)
+        validate(root)
+        val albums = linkedMapOf<String, CatalogAlbum>()
+        val linkedAlbums = linkedMapOf<String, CatalogAlbum>()
+        val primaryArtists = linkedMapOf<String, CatalogArtist>()
+        val linkedArtists = linkedMapOf<String, CatalogArtist>()
+        walk(root.opt("contents"), checkpoint) { node ->
+            val card = node.optJSONObject("musicCardShelfRenderer")
+            val item = card ?: node.optJSONObject("musicResponsiveListItemRenderer")
+                ?: node.optJSONObject("musicTwoRowItemRenderer") ?: return@walk true
+            val destination = collection(item, "US", "en")
+            val target = browseEndpoint(item)
+            val id = target?.let { string(it, "browseId") }.orEmpty()
+            val name = text(title(item))
+            when {
+                destination is CatalogDestination.Album -> albums.putIfAbsent(destination.album.id, destination.album)
+                target != null && isSearchArtist(target, id, name) ->
+                    primaryArtists.putIfAbsent(id, CatalogArtist(id, name, image = thumbnail(item)))
+                destination == null && YouTubeMusicApiService.parseAnyRenderer(node) != null -> {
+                    val credits = artists(item, searchArtistsOnly = true)
+                    trackAlbum(item, "US", "en")?.let { linkedAlbums.putIfAbsent(it.id, it.copy(artists = credits)) }
+                    credits.forEach { linkedArtists.putIfAbsent(it.id, it) }
+                }
+            }
+            card != null
+        }
+        return CatalogPage(albums = (albums.values + linkedAlbums.values).distinctBy { it.id },
+            artists = (primaryArtists.values + linkedArtists.values).distinctBy { it.id })
     }
 
     /** Artist identity is verified before this response is parsed. Only its own

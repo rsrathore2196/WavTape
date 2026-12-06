@@ -75,7 +75,7 @@ data class SearchPersonalizationProfile(
             recentTracks: List<MusicTrack>,
             topArtistNames: List<String> = emptyList()
         ): SearchPersonalizationProfile {
-            val favIds = favoriteTracks.mapTo(LinkedHashSet()) { it.id }
+            val favIds = favoriteTracks.take(200).mapTo(LinkedHashSet()) { it.id }
             val recentIds = recentTracks.take(40).mapTo(LinkedHashSet()) { it.id }
             val favArtists = LinkedHashMap<String, Float>()
             val recArtists = LinkedHashMap<String, Float>()
@@ -145,6 +145,20 @@ enum class RecentSearchEntryType {
     PLAYLIST
 }
 
+internal enum class RecentTrackProvider {
+    YOUTUBE_MUSIC, JIOSAAVN, STREAMING_ADDON, INTERNET_ARCHIVE, OTHER;
+
+    companion object {
+        fun of(id: String, source: String) = when {
+            id.startsWith("addon_") -> STREAMING_ADDON
+            id.startsWith("ia_") || source.equals("INTERNET_ARCHIVE", true) -> INTERNET_ARCHIVE
+            id.startsWith("yt_") -> YOUTUBE_MUSIC
+            id.startsWith("online_") && source.equals("JIOSAAVN", true) -> JIOSAAVN
+            else -> OTHER
+        }
+    }
+}
+
 @Immutable
 data class RecentSearchEntry(
     val id: String,
@@ -154,7 +168,7 @@ data class RecentSearchEntry(
     val subtitle: String = "",
     val artworkUrl: String = "",
     val entityId: String = "",
-    val provider: CatalogProvider = CatalogProvider.YOUTUBE_MUSIC,
+    val provider: CatalogProvider? = CatalogProvider.YOUTUBE_MUSIC,
     val browseParams: String? = null,
     val countryCode: String = "US",
     val languageCode: String = "en",
@@ -162,25 +176,20 @@ data class RecentSearchEntry(
     val albumName: String = "",
     val durationMs: Long = 0L,
     val source: String = "YouTube Music",
-    val timestampMs: Long = 0L
+    val timestampMs: Long = 0L,
+    val recording: MusicTrack? = null
 ) {
+    internal val trackProvider get() = RecentTrackProvider.of(entityId, source)
+
     fun dedupKey(): String = when (type) {
         RecentSearchEntryType.QUERY -> "q:${CatalogNames.normalize(query).ifBlank { query.trim().lowercase() }}"
-        else -> "${type.name}:${entityId.ifBlank { CatalogNames.normalize(title) }}"
+        RecentSearchEntryType.TRACK -> "${type.name}:$trackProvider:${entityId.ifBlank { CatalogNames.normalize(title) }}"
+        else -> "${type.name}:$provider:${entityId.ifBlank { CatalogNames.normalize(title) }}"
     }
 
-    fun toTrackOrNull(): MusicTrack? {
-        if (type != RecentSearchEntryType.TRACK || entityId.isBlank()) return null
-        return MusicTrack(
-            id = entityId,
-            title = title,
-            artist = artistName.ifBlank { subtitle.substringBefore(" • ").ifBlank { "Unknown" } },
-            album = albumName.ifBlank { "Single" },
-            durationMs = durationMs,
-            coverUrl = artworkUrl,
-            audioUrl = "",
-            source = source.ifBlank { "YouTube Music" }
-        )
+    fun toTrackOrNull(): MusicTrack? = recording?.takeIf {
+        type == RecentSearchEntryType.TRACK && entityId.isNotBlank() && it.id == entityId &&
+            RecentTrackProvider.of(it.id, it.source) == trackProvider
     }
 
     fun toDestinationOrNull(): CatalogDestination? = when (type) {
@@ -191,7 +200,7 @@ data class RecentSearchEntry(
                 artists = artistName.takeIf { it.isNotBlank() }?.let { listOf(CatalogArtist("", it)) }.orEmpty(),
                 image = artworkUrl,
                 year = "",
-                provider = provider,
+                provider = provider ?: CatalogProvider.JIOSAAVN,
                 browseParams = browseParams,
                 countryCode = countryCode,
                 languageCode = languageCode
@@ -209,7 +218,7 @@ data class RecentSearchEntry(
                 id = entityId,
                 title = title,
                 image = artworkUrl,
-                provider = provider,
+                provider = provider ?: CatalogProvider.JIOSAAVN,
                 browseParams = browseParams,
                 countryCode = countryCode,
                 languageCode = languageCode
@@ -217,6 +226,10 @@ data class RecentSearchEntry(
         )
         else -> null
     }
+
+    internal fun acceptsRecording(track: MusicTrack): Boolean =
+        track.id == entityId && RecentTrackProvider.of(track.id, track.source) == trackProvider &&
+            track.title.isNotBlank() && !track.source.equals("LOCAL", true)
 
     companion object {
         fun rawQuery(query: String, timestampMs: Long = System.currentTimeMillis()): RecentSearchEntry {
@@ -233,7 +246,7 @@ data class RecentSearchEntry(
 
         fun fromTrack(track: MusicTrack, timestampMs: Long = System.currentTimeMillis()): RecentSearchEntry =
             RecentSearchEntry(
-                id = "track:${track.id}",
+                id = "track:${RecentTrackProvider.of(track.id, track.source)}:${track.id}",
                 type = RecentSearchEntryType.TRACK,
                 query = track.title,
                 title = track.title,
@@ -243,18 +256,28 @@ data class RecentSearchEntry(
                 ).joinToString(" • "),
                 artworkUrl = track.coverUrl,
                 entityId = track.id,
-                provider = if (track.id.startsWith("yt_")) CatalogProvider.YOUTUBE_MUSIC else CatalogProvider.JIOSAAVN,
+                provider = when (RecentTrackProvider.of(track.id, track.source)) {
+                    RecentTrackProvider.YOUTUBE_MUSIC -> CatalogProvider.YOUTUBE_MUSIC
+                    RecentTrackProvider.JIOSAAVN -> CatalogProvider.JIOSAAVN
+                    else -> null
+                },
                 artistName = track.artist,
                 albumName = track.album,
                 durationMs = track.durationMs,
                 source = track.source,
-                timestampMs = timestampMs
+                timestampMs = timestampMs,
+                recording = track.copy(
+                    audioUrl = if (com.example.data.remote.ArchiveFileKey.fromId(track.id) ==
+                        com.example.data.remote.ArchiveFileKey.fromUrl(track.audioUrl) &&
+                        com.example.data.remote.ArchiveFileKey.fromId(track.id) != null) track.audioUrl else "",
+                    isCached = false, playlistEntryId = 0L, recommendationOnly = false
+                )
             )
 
         fun fromDestination(destination: CatalogDestination, timestampMs: Long = System.currentTimeMillis()): RecentSearchEntry? =
             when (destination) {
                 is CatalogDestination.Album -> RecentSearchEntry(
-                    id = "album:${destination.album.id}",
+                    id = destination.key,
                     type = RecentSearchEntryType.ALBUM,
                     query = destination.album.title,
                     title = destination.album.title,
@@ -283,7 +306,7 @@ data class RecentSearchEntry(
                     timestampMs = timestampMs
                 )
                 is CatalogDestination.Playlist -> RecentSearchEntry(
-                    id = "playlist:${destination.playlist.id}",
+                    id = destination.key,
                     type = RecentSearchEntryType.PLAYLIST,
                     query = destination.playlist.title,
                     title = destination.playlist.title,

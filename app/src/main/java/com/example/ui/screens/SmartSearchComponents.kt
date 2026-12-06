@@ -121,7 +121,7 @@ internal fun SearchCategoryFilterBar(
 internal fun RichRecentSearchList(
     entries: List<RecentSearchEntry>,
     onSelectQuery: (String) -> Unit,
-    onSelectTrack: (MusicTrack, RecentSearchEntry) -> Unit,
+    onSelectTrack: (RecentSearchEntry) -> Unit,
     onSelectDestination: (CatalogDestination, RecentSearchEntry) -> Unit,
     onRemove: (RecentSearchEntry) -> Unit,
     onClear: () -> Unit,
@@ -190,10 +190,7 @@ internal fun RichRecentSearchList(
                     .clickable {
                         when (entry.type) {
                             RecentSearchEntryType.QUERY -> onSelectQuery(entry.query)
-                            RecentSearchEntryType.TRACK -> {
-                                val track = entry.toTrackOrNull()
-                                if (track != null) onSelectTrack(track, entry) else onSelectQuery(entry.title)
-                            }
+                            RecentSearchEntryType.TRACK -> onSelectTrack(entry)
                             else -> {
                                 val dest = entry.toDestinationOrNull()
                                 if (dest != null) onSelectDestination(dest, entry) else onSelectQuery(entry.title)

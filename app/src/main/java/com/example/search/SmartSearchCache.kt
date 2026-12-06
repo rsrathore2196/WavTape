@@ -8,10 +8,8 @@ import com.example.data.repository.CatalogPage
 import com.example.data.repository.CatalogPlaylist
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Bounded 100-entry in-memory LRU search cache with 5-minute freshness,
@@ -27,7 +25,8 @@ class SmartSearchCache(
         val key: SearchContextKey,
         val page: CatalogPage,
         val storedAtMs: Long,
-        val complete: Boolean = true
+        val complete: Boolean = true,
+        internal val estimatedBytes: Int = 0
     )
 
     data class PrefixPreview(
@@ -42,34 +41,58 @@ class SmartSearchCache(
     }
 
     private val lock = Any()
-    private val lru = object : LinkedHashMap<SearchContextKey, CachedEntry>(maxEntries + 16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<SearchContextKey, CachedEntry>?): Boolean =
-            size > maxEntries
-    }
-
-    private val inFlight = ConcurrentHashMap<SearchContextKey, CompletableDeferred<CatalogPage>>()
+    private val lru = LinkedHashMap<SearchContextKey, CachedEntry>(maxEntries + 16, 0.75f, true)
+    private val inFlight = mutableMapOf<SearchContextKey, CompletableDeferred<CatalogPage>>()
 
     fun size(): Int = synchronized(lock) { lru.size }
 
     fun getFresh(key: SearchContextKey): CachedEntry? = synchronized(lock) {
         val entry = lru[key] ?: return null
-        if (clock() - entry.storedAtMs > ttlMs) {
+        if (clock() - entry.storedAtMs !in 0..ttlMs) {
             lru.remove(key)
             return null
         }
         entry
     }
 
-    fun put(key: SearchContextKey, page: CatalogPage, complete: Boolean = true) {
-        if (key.normalizedQuery.isBlank()) return
-        synchronized(lock) {
-            lru[key] = CachedEntry(
-                key = key,
-                page = page,
-                storedAtMs = clock(),
-                complete = complete
-            )
+    fun put(key: SearchContextKey, page: CatalogPage, complete: Boolean = true) = synchronized(lock) {
+        if (!complete || page.warning != null || key.normalizedQuery.isBlank()) return@synchronized
+        val count = resultCount(page)
+        // Large result collections remain usable by the active search. Never trim a
+        // cached page while retaining a continuation that has already consumed its rows.
+        if (count > MAX_RESULTS_PER_ENTRY) return@synchronized
+        val bytes = estimatedBytes(page)
+        if (bytes > MAX_ENTRY_BYTES) return@synchronized
+        lru[key] = CachedEntry(key, page, clock(), estimatedBytes = bytes)
+        var total = lru.values.sumOf { it.estimatedBytes }
+        val iterator = lru.entries.iterator()
+        while ((lru.size > maxEntries || total > MAX_CACHE_BYTES) && iterator.hasNext()) {
+            total -= iterator.next().value.estimatedBytes
+            iterator.remove()
         }
+    }
+
+    private fun resultCount(page: CatalogPage) = page.tracks.size + page.artists.size + page.albums.size +
+        page.playlists.size + (page.trackSearchContinuation?.pendingTracks?.size ?: 0) +
+        page.entitySearchContinuations.values.sumOf { it.seenTokens.size }
+
+    private fun estimatedBytes(page: CatalogPage): Int {
+        fun text(vararg fields: String) = 160 + fields.sumOf { it.length * 2 }
+        fun artist(row: CatalogArtist) = text(row.id, row.name, row.musicBrainzId, row.image) + row.aliases.sumOf { text(it) }
+        fun track(row: MusicTrack) = text(row.id, row.title, row.originalProviderTitle, row.artist, row.source,
+            row.album, row.coverUrl, row.audioUrl, row.genre, row.singers, row.writer, row.language, row.isrc,
+            row.motionArtworkUrl.orEmpty()) + row.primaryArtists.sumOf { text(it) }
+        val cursor = page.trackSearchContinuation
+        return 256 + page.tracks.sumOf(::track) + cursor?.pendingTracks.orEmpty().sumOf(::track) +
+            page.artists.sumOf(::artist) + page.albums.sumOf { album ->
+                text(album.id, album.title, album.image, album.browseParams.orEmpty()) + album.artists.sumOf(::artist)
+            } + page.playlists.sumOf { text(it.id, it.title, it.image, it.browseParams.orEmpty()) } +
+            page.entitySearchContinuations.values.sumOf { it.seenTokens.sumOf { token -> text(token) } + text(it.nativeToken.orEmpty()) } +
+            cursor?.seenYoutubeTokens.orEmpty().sumOf { text(it) } +
+            cursor?.seenYoutubeVideoTokens.orEmpty().sumOf { text(it) } +
+            text(cursor?.youtubeContinuation.orEmpty(), cursor?.youtubeVideoContinuation.orEmpty()) +
+            page.catalogueSongIds.sumOf { text(it) } + page.searchVideoIds.sumOf { text(it) } +
+            page.searchNativePositions.size * 72
     }
 
     /**
@@ -90,7 +113,7 @@ class SmartSearchCache(
         val now = clock()
         val matchingEntries = synchronized(lock) {
             lru.values.filter { entry ->
-                now - entry.storedAtMs <= ttlMs &&
+                now - entry.storedAtMs in 0..ttlMs &&
                     entry.key.language == key.language &&
                     entry.key.region == key.region &&
                     entry.key.accountIdentity == key.accountIdentity &&
@@ -105,8 +128,8 @@ class SmartSearchCache(
                 val exactBonus = if (entry.key.normalizedQuery == query) 10_000L else 0L
                 val categoryBonus = if (entry.key.category == key.category) 5_000L else 0L
                 val prefixBonus = if (entry.key.normalizedQuery.startsWith(query)) 2_000L else 0L
-                exactBonus + categoryBonus + prefixBonus + (entry.storedAtMs % 1_000L)
-            }
+                exactBonus + categoryBonus + prefixBonus
+            }.take(8)
         }
         if (matchingEntries.isEmpty()) return null
 
@@ -166,27 +189,31 @@ class SmartSearchCache(
         forceRefresh: Boolean = false,
         loader: suspend () -> CatalogPage
     ): CatalogPage {
-        if (!forceRefresh) {
-            getFresh(key)?.let { return it.page }
-        }
         while (true) {
             currentCoroutineContext().ensureActive()
-            val existing = inFlight[key]
+            val created = CompletableDeferred<CatalogPage>()
+            val existing = synchronized(lock) {
+                if (!forceRefresh) getFresh(key)?.let { return it.page }
+                inFlight.putIfAbsent(key, created)
+            }
             if (existing != null) {
                 try {
                     return existing.await()
                 } catch (cancelled: CancellationException) {
                     currentCoroutineContext().ensureActive()
-                    // The leader was cancelled; retry to become the new leader.
+                    if (cancelled is InvalidatedSearch) throw cancelled
+                    // A follower can take over when only the original caller was cancelled.
                     continue
                 }
             }
-            val created = CompletableDeferred<CatalogPage>()
-            if (inFlight.putIfAbsent(key, created) != null) continue
             try {
                 val loaded = loader()
-                put(key, loaded, complete = true)
-                created.complete(loaded)
+                currentCoroutineContext().ensureActive()
+                synchronized(lock) {
+                    if (inFlight[key] !== created) throw InvalidatedSearch()
+                    put(key, loaded)
+                    created.complete(loaded)
+                }
                 return loaded
             } catch (cancelled: CancellationException) {
                 created.cancel(cancelled)
@@ -195,55 +222,31 @@ class SmartSearchCache(
                 created.completeExceptionally(error)
                 throw error
             } finally {
-                inFlight.remove(key, created)
+                synchronized(lock) { inFlight.remove(key, created) }
             }
         }
     }
 
-    fun invalidateAccount(accountIdentity: String) {
-        synchronized(lock) {
-            val iterator = lru.entries.iterator()
-            while (iterator.hasNext()) {
-                if (iterator.next().key.accountIdentity == accountIdentity) iterator.remove()
-            }
+    fun invalidateAccount(accountIdentity: String) = invalidateWhere { it.accountIdentity == accountIdentity }
+
+    fun invalidateAuthenticated() = invalidateWhere { it.accountIdentity != "anonymous" }
+
+    fun invalidateConfig(configKey: String) = invalidateWhere { it.configKey == configKey }
+
+    fun invalidateWhere(predicate: (SearchContextKey) -> Boolean) = synchronized(lock) {
+        lru.keys.removeAll(predicate)
+        val flights = inFlight.entries.iterator()
+        while (flights.hasNext()) {
+            val flight = flights.next()
+            if (!predicate(flight.key)) continue
+            flight.value.cancel(InvalidatedSearch())
+            flights.remove()
         }
-        inFlight.keys.filter { it.accountIdentity == accountIdentity }.forEach { inFlight.remove(it) }
     }
 
-    fun invalidateAuthenticated() {
-        synchronized(lock) {
-            val iterator = lru.entries.iterator()
-            while (iterator.hasNext()) {
-                if (iterator.next().key.accountIdentity != "anonymous") iterator.remove()
-            }
-        }
-        inFlight.keys.filter { it.accountIdentity != "anonymous" }.forEach { inFlight.remove(it) }
-    }
+    fun clear() = invalidateWhere { true }
 
-    fun invalidateConfig(configKey: String) {
-        synchronized(lock) {
-            val iterator = lru.entries.iterator()
-            while (iterator.hasNext()) {
-                if (iterator.next().key.configKey == configKey) iterator.remove()
-            }
-        }
-        inFlight.keys.filter { it.configKey == configKey }.forEach { inFlight.remove(it) }
-    }
-
-    fun invalidateWhere(predicate: (SearchContextKey) -> Boolean) {
-        synchronized(lock) {
-            val iterator = lru.entries.iterator()
-            while (iterator.hasNext()) {
-                if (predicate(iterator.next().key)) iterator.remove()
-            }
-        }
-        inFlight.keys.filter(predicate).forEach { inFlight.remove(it) }
-    }
-
-    fun clear() {
-        synchronized(lock) { lru.clear() }
-        inFlight.clear()
-    }
+    private class InvalidatedSearch : CancellationException("Search context changed")
 
     private fun matchesPrefix(normalizedQuery: String, title: String, credits: List<String>): Boolean {
         val normTitle = CatalogNames.normalize(title)
@@ -261,6 +264,9 @@ class SmartSearchCache(
     }
 
     companion object {
+        private const val MAX_RESULTS_PER_ENTRY = 100
+        private const val MAX_ENTRY_BYTES = 256 * 1024
+        private const val MAX_CACHE_BYTES = 4 * 1024 * 1024
         const val DEFAULT_MAX_ENTRIES = 100
         const val DEFAULT_TTL_MS = 5 * 60 * 1000L
     }
