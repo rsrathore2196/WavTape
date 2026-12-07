@@ -478,7 +478,7 @@ class CatalogRepository(context: Context? = null,
                 personalization = personalization, onPartial = onPartial.takeIf { page == 1 }, retryFailed = retryFailed
             )
             else -> discoverEntities(native, type, requestedPage, previous?.entitySearchContinuations?.get(type),
-                onPartial.takeIf { page == 1 }, retryFailed)
+                onPartial.takeIf { page == 1 }, retryFailed, previousArtists = previous?.artists.orEmpty())
         }
         return result.copy(searchCursorContext = cursorContext)
     }
@@ -524,19 +524,20 @@ class CatalogRepository(context: Context? = null,
 
     private val entityCategories = listOf(SearchCategories.ALBUMS, SearchCategories.ARTISTS, SearchCategories.PLAYLISTS)
 
-    private fun verifiedYouTubeArtists(artists: List<CatalogArtist>): List<CatalogArtist> {
-        val merged = LinkedHashMap<String, CatalogArtist>()
-        artists.forEach { raw ->
-            if (raw.provider != CatalogProvider.YOUTUBE_MUSIC || !raw.verified ||
-                !CanonicalArtistIdentity.isVerifiedBrowseId(raw.id)) return@forEach
-            val canonical = CanonicalArtistIdentity.canonicalize(raw)
-            val existing = merged[canonical.id]
-            merged[canonical.id] = if (existing == null) canonical else existing.copy(
-                image = existing.image.ifBlank { canonical.image },
-                aliases = (existing.aliases + canonical.aliases).filter { it != existing.name }.distinct()
-            )
-        }
-        return merged.values.toList()
+    private fun verifiedYouTubeArtists(artists: List<CatalogArtist>): List<CatalogArtist> =
+        CanonicalArtistIdentity.consolidateArtists(artists)
+
+    private suspend fun reconcileDuplicateArtists(
+        artists: List<CatalogArtist>,
+        request: SearchDiscoveryRequest
+    ): List<CatalogArtist> {
+        if (artists.size < 2) return verifiedYouTubeArtists(artists)
+        return YouTubeMusicApiService.reconcileDuplicateArtists(
+            artists = artists,
+            context = application,
+            maxNetworkCalls = 4,
+            browseFetcher = { id -> browseLoader(id, null, null, request.region, request.language) }
+        )
     }
 
     private fun deriveArtistsFromTopResults(
@@ -652,7 +653,7 @@ class CatalogRepository(context: Context? = null,
 
     private suspend fun discoverEntities(request: SearchDiscoveryRequest, type: String, page: Int,
         previous: EntitySearchContinuation? = null, @Suppress("UNUSED_PARAMETER") onPartial: (suspend (CatalogPage) -> Unit)? = null,
-        retryFailed: Boolean = false): CatalogPage {
+        retryFailed: Boolean = false, previousArtists: List<CatalogArtist> = emptyList()): CatalogPage {
         CanonicalArtistIdentity.hydrate(application)
         val params = when (type) {
             SearchCategories.ALBUMS -> "EgWKAQIYAWoKEAkQChAFEAMQBA=="
@@ -670,7 +671,12 @@ class CatalogRepository(context: Context? = null,
         val native = if (wantsNative) nativeSearch(request, params, cursor.nativeToken, type) else null
         val verifiedArtists = if (type == SearchCategories.ARTISTS && native != null) {
             val newlyVerified = verifyUnverifiedArtists(native.unverifiedArtistCandidates, request)
-            mergeOrderedVerifiedArtists(native, newlyVerified)
+            val ordered = mergeOrderedVerifiedArtists(native, newlyVerified)
+            val combined = reconcileDuplicateArtists(previousArtists + ordered, request)
+            val previousCanonicalIds = previousArtists
+                .map { CanonicalArtistIdentity.canonicalBrowseId(it.id) }
+                .toHashSet()
+            if (previousArtists.isEmpty()) combined else combined.filterNot { it.id in previousCanonicalIds }
         } else native?.artists.orEmpty()
         val nativePage = searchableEntities(
             request.query,
@@ -758,7 +764,10 @@ class CatalogRepository(context: Context? = null,
             val newlyVerifiedArtists = if (native != null) {
                 verifyUnverifiedArtists(native.unverifiedArtistCandidates, request)
             } else emptyMap()
-            verifiedNativeArtists = mergeOrderedVerifiedArtists(native, newlyVerifiedArtists)
+            verifiedNativeArtists = reconcileDuplicateArtists(
+                mergeOrderedVerifiedArtists(native, newlyVerifiedArtists),
+                request
+            )
 
             val rawNativeTracks = buildList {
                 native?.tracks?.forEach(::add)
@@ -781,29 +790,48 @@ class CatalogRepository(context: Context? = null,
             val promotedTopArtist = native?.unverifiedTopArtistCandidate?.let { cand ->
                 newlyVerifiedArtists[cand.id]
                     ?: newlyVerifiedArtists[CanonicalArtistIdentity.canonicalBrowseId(cand.id)]
-            }
+            }?.let(CanonicalArtistIdentity::canonicalize)
 
-            val candidateTop = buildList {
+            val candidateTop = mutableListOf<NativeSearchResult>()
+            run {
                 val seenKeys = mutableSetOf<String>()
                 fun push(item: NativeSearchResult) {
-                    if (size >= 3) return
                     val normalized = when {
                         item.track != null -> {
                             val verified = verifiedById[item.track.id] ?: return
                             item.copy(track = verified)
                         }
                         item.destination is CatalogDestination.Artist -> {
-                            val a = item.destination.artist
-                            if (a.provider != CatalogProvider.YOUTUBE_MUSIC || !a.verified ||
-                                !CanonicalArtistIdentity.isVerifiedBrowseId(a.id)
-                            ) return
-                            item.copy(destination = CatalogDestination.Artist(CanonicalArtistIdentity.canonicalize(a)))
+                            val a = CanonicalArtistIdentity.canonicalize(item.destination.artist)
+                            if (!CanonicalArtistIdentity.isVerifiedBrowseId(a)) return
+                            item.copy(destination = CatalogDestination.Artist(a))
                         }
                         item.destination != null -> item
                         else -> return
                     }
+                    val trackCandidate = normalized.track
+                    if (trackCandidate != null) {
+                        val existingIdx = candidateTop.indexOfFirst { existing ->
+                            val existingTrack = existing.track ?: return@indexOfFirst false
+                            existingTrack.searchKey() == trackCandidate.searchKey() ||
+                                com.example.search.SearchTrackVersions.isSameRecording(
+                                    existingTrack,
+                                    trackCandidate,
+                                    catalogueSongIds = catalogueIds
+                                )
+                        }
+                        if (existingIdx >= 0) {
+                            val existingTrack = candidateTop[existingIdx].track!!
+                            val merged = TrackMetadataMerger.merge(existingTrack, trackCandidate)
+                            if (merged != existingTrack) {
+                                candidateTop[existingIdx] = candidateTop[existingIdx].copy(track = merged)
+                            }
+                            return
+                        }
+                    }
+                    if (candidateTop.size >= 3) return
                     val key = normalized.track?.searchKey() ?: normalized.destination?.searchKey() ?: return
-                    if (seenKeys.add(key)) add(normalized)
+                    if (seenKeys.add(key)) candidateTop.add(normalized)
                 }
                 if (promotedTopArtist != null && native?.topResultDestination == null && native?.topResultTrack == null) {
                     push(NativeSearchResult(destination = CatalogDestination.Artist(promotedTopArtist)))

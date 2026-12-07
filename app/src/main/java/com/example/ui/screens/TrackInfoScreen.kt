@@ -106,7 +106,7 @@ fun TrackInfoScreen(
     val instantPlayerSquare = remember(track.id, track.coverUrl) {
         cachedPlayerCover(track)?.url
     }
-    var metadata by remember(track.id, sourcePlaylistTitle, instantPlayerSquare) {
+    var metadata by remember(track.id, track.artistCredits, sourcePlaylistTitle, instantPlayerSquare) {
         mutableStateOf(TrackMetadataResolver.initial(track, sourcePlaylistTitle, instantPlayerSquare))
     }
 
@@ -337,10 +337,19 @@ fun TrackInfoScreen(
                         items = metadata.artists,
                         key = { idx, artist -> "artist_${artist.id}_${artist.name}_$idx" }
                     ) { index, artist ->
+                        val verifiedArtist = com.example.data.repository.CanonicalArtistIdentity.isVerifiedBrowseId(artist)
                         Column(
                             modifier = Modifier
                                 .width(108.dp)
-                                .clickable { onOpenArtist(artist) }
+                                .then(
+                                    if (verifiedArtist) {
+                                        Modifier.clickable {
+                                            onOpenArtist(com.example.data.repository.CanonicalArtistIdentity.canonicalize(artist))
+                                        }
+                                    } else {
+                                        Modifier
+                                    }
+                                )
                                 .testTag("track_info_artist_$index"),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
@@ -862,10 +871,19 @@ private fun LandscapeTrackInfoLayout(
                                     items = metadata.artists,
                                     key = { idx, artist -> "artist_${artist.id}_${artist.name}_$idx" }
                                 ) { index, artist ->
+                                    val verifiedArtist = com.example.data.repository.CanonicalArtistIdentity.isVerifiedBrowseId(artist)
                                     Column(
                                         modifier = Modifier
                                             .width(artistAvatarSize + 8.dp)
-                                            .clickable { onOpenArtist(artist) }
+                                            .then(
+                                                if (verifiedArtist) {
+                                                    Modifier.clickable {
+                                                        onOpenArtist(com.example.data.repository.CanonicalArtistIdentity.canonicalize(artist))
+                                                    }
+                                                } else {
+                                                    Modifier
+                                                }
+                                            )
                                             .testTag("track_info_artist_$index"),
                                         horizontalAlignment = Alignment.CenterHorizontally
                                     ) {

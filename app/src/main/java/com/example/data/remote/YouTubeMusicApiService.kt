@@ -69,6 +69,10 @@ object YouTubeMusicApiService {
     private val recordingMetaLocks = Array(8) { Mutex() }
     /** Bounded verification cache for artist candidates missing explicit pageType (positive & rejected channels). */
     private val verifiedArtistChannelCache = android.util.LruCache<String, Pair<Long, com.example.data.repository.CatalogArtist?>>(256)
+    /** Bounded cache of verified non-duplicate homonym artist pairs to prevent repeated profile probes. */
+    private val nonDuplicateArtistPairs = android.util.LruCache<String, Long>(256)
+    /** Bounded positive/negative cache for individual artist credit resolution by normalized name. */
+    private val individualArtistLookupCache = android.util.LruCache<String, Pair<Long, com.example.data.repository.CatalogArtist?>>(256)
     private val artistVerifyLocks = Array(8) { Mutex() }
     private val artistSearchClient by lazy { httpClient.newBuilder().callTimeout(15, TimeUnit.SECONDS).build() }
     private val artistSearchCache = android.util.LruCache<String, Pair<Long, SongSearchPage>>(48)
@@ -794,6 +798,253 @@ object YouTubeMusicApiService {
             }
         }
         return verified
+    }
+
+    private fun artistPairKey(firstId: String, secondId: String): String {
+        val a = com.example.data.repository.CanonicalArtistIdentity.canonicalBrowseId(firstId)
+        val b = com.example.data.repository.CanonicalArtistIdentity.canonicalBrowseId(secondId)
+        return if (a <= b) "$a|$b" else "$b|$a"
+    }
+
+    /**
+     * Reconciles confirmed duplicate artist profiles (such as an official artist profile alongside
+     * a "- Topic" or secondary channel) using bounded profile inspection and verified provider
+     * identity evidence, while keeping genuinely different homonymous artists separate and
+     * excluding non-artist/fan channels.
+     */
+    internal suspend fun reconcileDuplicateArtists(
+        artists: List<com.example.data.repository.CatalogArtist>,
+        context: android.content.Context? = null,
+        maxNetworkCalls: Int = 4,
+        browseFetcher: (suspend (String) -> String)? = null
+    ): List<com.example.data.repository.CatalogArtist> {
+        com.example.data.repository.CanonicalArtistIdentity.hydrate(context)
+        val consolidated = com.example.data.repository.CanonicalArtistIdentity.consolidateArtists(artists)
+        if (consolidated.size < 2) return consolidated
+
+        val now = System.currentTimeMillis()
+        // Group artists that share a normalized base name (ignoring "- Topic") or alias compatibility.
+        val groups = mutableListOf<MutableList<com.example.data.repository.CatalogArtist>>()
+        for (artist in consolidated) {
+            val baseName = com.example.data.repository.CanonicalArtistIdentity.stripTopicSuffix(artist.name)
+            val targetGroup = groups.firstOrNull { group ->
+                group.any { member ->
+                    val memberBase = com.example.data.repository.CanonicalArtistIdentity.stripTopicSuffix(member.name)
+                    com.example.data.repository.CatalogNames.same(baseName, memberBase) ||
+                        ((com.example.data.repository.CanonicalArtistIdentity.isTopicArtistName(artist.name) ||
+                            com.example.data.repository.CanonicalArtistIdentity.isTopicArtistName(member.name)) &&
+                            com.example.data.repository.CanonicalArtistIdentity.matchesCreditAlias(baseName, memberBase))
+                }
+            }
+            if (targetGroup != null) targetGroup.add(artist) else groups.add(mutableListOf(artist))
+        }
+
+        val collidingGroups = groups.filter { it.size >= 2 }
+        if (collidingGroups.isEmpty()) return consolidated
+
+        val toFetch = LinkedHashMap<String, com.example.data.repository.CatalogArtist>()
+        val cachedProfiles = LinkedHashMap<String, com.example.data.repository.CatalogArtistProfile>()
+        val rejectedIds = LinkedHashSet<String>()
+
+        for (group in collidingGroups) {
+            var hasUncheckedPair = false
+            for (i in group.indices) {
+                for (j in i + 1 until group.size) {
+                    val key = artistPairKey(group[i].id, group[j].id)
+                    val checkedUntil = nonDuplicateArtistPairs.get(key)
+                    if (checkedUntil == null || checkedUntil <= now) {
+                        hasUncheckedPair = true
+                        break
+                    }
+                }
+                if (hasUncheckedPair) break
+            }
+            if (!hasUncheckedPair) continue
+
+            for (artist in group) {
+                val id = com.example.data.repository.CanonicalArtistIdentity.canonicalBrowseId(artist.id)
+                verifiedArtistChannelCache.get(id)?.takeIf { it.first > now && it.second == null }?.let {
+                    rejectedIds.add(id)
+                    continue
+                }
+                val cached = profileCache.get("id:$id")?.takeIf { it.expires > now && !it.temporaryFailure }?.profile
+                if (cached != null) {
+                    cachedProfiles[id] = cached
+                } else if (toFetch.size < maxNetworkCalls) {
+                    toFetch.putIfAbsent(id, artist.copy(id = id))
+                }
+            }
+        }
+
+        if (toFetch.isNotEmpty()) {
+            val fetched = coroutineScope {
+                val semaphore = kotlinx.coroutines.sync.Semaphore(2)
+                toFetch.values.map { candidate ->
+                    async {
+                        val id = candidate.id
+                        artistVerifyLocks[(id.hashCode() and Int.MAX_VALUE) % artistVerifyLocks.size].withLock {
+                            val currentNow = System.currentTimeMillis()
+                            profileCache.get("id:$id")?.takeIf { it.expires > currentNow && !it.temporaryFailure }?.profile?.let {
+                                return@withLock Triple(id, it, false)
+                            }
+                            val body = try {
+                                semaphore.acquire().let {
+                                    try {
+                                        if (browseFetcher != null) {
+                                            kotlinx.coroutines.withTimeoutOrNull(3_500L) { browseFetcher(id) }
+                                        } else {
+                                            com.example.recommendation.DiscoveryRequestCoordinator.network(essential = false) {
+                                                timedSearchTransport(3_500L) {
+                                                    YouTubeAudioStreamService.discoveryResponse("browse", id, "US")
+                                                }
+                                            }
+                                        }
+                                    } finally {
+                                        semaphore.release()
+                                    }
+                                }
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                return@withLock Triple(id, null, false)
+                            } ?: return@withLock Triple(id, null, false)
+
+                            val parsedProfile = try {
+                                withContext(AppDispatchers.CpuBounded) {
+                                    YouTubeExploreParser.artistProfile(JSONObject(body), candidate)
+                                }
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                verifiedArtistChannelCache.put(id, System.currentTimeMillis() + 1_800_000L to null)
+                                return@withLock Triple(id, null, true)
+                            }
+
+                            val exp = System.currentTimeMillis() + 3_600_000L
+                            profileCache.put("id:$id", ProfileLookup(exp, parsedProfile))
+                            profileCache.put("id:${parsedProfile.artist.id}", ProfileLookup(exp, parsedProfile))
+                            Triple(id, parsedProfile, false)
+                        }
+                    }
+                }.awaitAll()
+            }
+            for ((id, profile, rejected) in fetched) {
+                if (rejected) rejectedIds.add(id)
+                else if (profile != null) cachedProfiles[id] = profile
+            }
+        }
+
+        val resolvedMap = LinkedHashMap<String, com.example.data.repository.CatalogArtist>()
+        val pairExpiry = System.currentTimeMillis() + 1_800_000L
+        for (group in collidingGroups) {
+            val profilesForGroup = group.mapNotNull { member ->
+                val id = com.example.data.repository.CanonicalArtistIdentity.canonicalBrowseId(member.id)
+                if (id in rejectedIds) null else cachedProfiles[id]
+            }
+            if (profilesForGroup.size >= 2) {
+                val reconciled = com.example.data.repository.CanonicalArtistIdentity.reconcileDuplicateArtistProfiles(
+                    profilesForGroup,
+                    context
+                )
+                resolvedMap.putAll(reconciled)
+                // Cache pairs that remained distinct after full profile inspection so they aren't re-probed.
+                for (i in profilesForGroup.indices) {
+                    for (j in i + 1 until profilesForGroup.size) {
+                        val idA = com.example.data.repository.CanonicalArtistIdentity.canonicalBrowseId(profilesForGroup[i].artist.id)
+                        val idB = com.example.data.repository.CanonicalArtistIdentity.canonicalBrowseId(profilesForGroup[j].artist.id)
+                        if (idA != idB) {
+                            nonDuplicateArtistPairs.put(artistPairKey(idA, idB), pairExpiry)
+                        }
+                    }
+                }
+            }
+        }
+
+        val updated = consolidated.mapNotNull { artist ->
+            val id = com.example.data.repository.CanonicalArtistIdentity.canonicalBrowseId(artist.id)
+            if (id in rejectedIds) return@mapNotNull null
+            resolvedMap[artist.id] ?: resolvedMap[id] ?: com.example.data.repository.CanonicalArtistIdentity.canonicalize(artist)
+        }
+        return com.example.data.repository.CanonicalArtistIdentity.consolidateArtists(updated)
+    }
+
+    /**
+     * Bounded, homonym-safe lookup for a single unverified credited artist name (such as a
+     * collaborator on a multi-artist track whose inline browseId was omitted). Returns a verified
+     * YouTube Music artist ONLY when there is a single unambiguous verified match; never guesses
+     * or merges homonymous artists.
+     */
+    internal suspend fun resolveIndividualArtistCredit(
+        name: String,
+        context: android.content.Context? = null,
+        sourceTrackId: String = "",
+        searchFetcher: (suspend (String) -> String)? = null,
+        browseFetcher: (suspend (String) -> String)? = null
+    ): com.example.data.repository.CatalogArtist? {
+        val clean = com.example.data.repository.CatalogNames.clean(name).trim()
+        if (YouTubeExploreParser.isUnknownArtist(clean) ||
+            com.example.data.repository.CanonicalArtistIdentity.isMalformedCombinedArtistName(clean) ||
+            com.example.data.repository.CanonicalArtistIdentity.isSuspectedImpersonatorOrFanName(clean)
+        ) return null
+        com.example.data.repository.CanonicalArtistIdentity.hydrate(context)
+
+        // 1. Existing unambiguous canonical registry hit (zero network)
+        com.example.data.repository.CanonicalArtistIdentity.byExactName(clean)?.let { record ->
+            return record.toCatalogArtist().copy(sourceTrackId = sourceTrackId)
+        }
+
+        // 2. Bounded positive/negative lookup cache (zero network)
+        val norm = com.example.data.repository.CatalogNames.normalize(clean)
+        val now = System.currentTimeMillis()
+        individualArtistLookupCache.get(norm)?.takeIf { it.first > now }?.let { cached ->
+            return cached.second?.copy(sourceTrackId = sourceTrackId)
+        }
+
+        val body = try {
+            if (searchFetcher != null) {
+                kotlinx.coroutines.withTimeoutOrNull(3_500L) { searchFetcher(clean) }
+            } else {
+                com.example.recommendation.DiscoveryRequestCoordinator.network(essential = false) {
+                    timedSearchTransport(3_500L) {
+                        YouTubeAudioStreamService.discoveryResponse(
+                            operation = "search",
+                            value = clean,
+                            countryCode = "US",
+                            languageCode = "en",
+                            params = "EgWKAQIgAWoKEAkQChAFEAMQBA=="
+                        )
+                    }
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return null
+        } ?: return null
+
+        val exactMatches = try {
+            withContext(AppDispatchers.CpuBounded) {
+                YouTubeExploreParser.artistMatches(JSONObject(body), clean)
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return null
+        }
+
+        val consolidated = if (exactMatches.size >= 2) {
+            reconcileDuplicateArtists(exactMatches, context, maxNetworkCalls = 2, browseFetcher = browseFetcher)
+        } else {
+            com.example.data.repository.CanonicalArtistIdentity.consolidateArtists(exactMatches)
+        }
+
+        val unique = consolidated.singleOrNull()
+        val exp = System.currentTimeMillis() + if (unique != null) 3_600_000L else 600_000L
+        val registered = unique?.let {
+            com.example.data.repository.CanonicalArtistIdentity.registerVerifiedArtist(it, context = context)
+        }
+        individualArtistLookupCache.put(norm, exp to registered)
+        return registered?.copy(sourceTrackId = sourceTrackId)
     }
 
     /** Ensures Top Results carry verified artist browse IDs by checking exact recording metadata when missing. */

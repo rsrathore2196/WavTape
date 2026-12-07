@@ -15,7 +15,8 @@ data class CatalogArtistProfile(val artist: CatalogArtist, val description: Stri
     val subscriberCount: String = "", val monthlyListeners: String = "", val songs: List<MusicTrack> = emptyList(),
     val moreSongsBrowseId: String? = null, val releases: List<ArtistReleaseSection> = emptyList(),
     val relatedArtists: List<CatalogArtist> = emptyList(),
-    val youtubeChannelId: String = "", val youtubeChannelUrl: String = "")
+    val youtubeChannelId: String = "", val youtubeChannelUrl: String = "",
+    val isDedicatedArtistHeader: Boolean = true)
 enum class CatalogProvider { JIOSAAVN, YOUTUBE_MUSIC }
 enum class ExploreCategoryKind { MOOD, GENRE, OTHER }
 
@@ -103,7 +104,7 @@ sealed interface CatalogDestination {
     data class Artist(val artist: CatalogArtist) : CatalogDestination {
         override val key: String = if (artist.provider == CatalogProvider.YOUTUBE_MUSIC &&
             artist.verified && CanonicalArtistIdentity.isVerifiedBrowseId(artist.id)
-        ) "artist:ytm:${artist.id}" else "artist:name:${CatalogNames.normalize(artist.name)}"
+        ) "artist:ytm:${CanonicalArtistIdentity.canonicalBrowseId(artist.id)}" else "artist:name:${CatalogNames.normalize(artist.name)}"
     }
     data class Album(val album: CatalogAlbum) : CatalogDestination { override val key =
         if (album.provider == CatalogProvider.JIOSAAVN) "album:${album.id}" else "album:${album.provider}:${album.id}:${album.browseParams.orEmpty()}" }

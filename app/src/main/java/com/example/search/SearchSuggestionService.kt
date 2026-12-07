@@ -304,16 +304,17 @@ class SearchSuggestionService(
             }
             when (val topDest = parsed.topResultDestination) {
                 is CatalogDestination.Artist -> {
-                    if (com.example.data.repository.CanonicalArtistIdentity.isVerifiedBrowseId(topDest.artist)) {
+                    val canonicalArtist = com.example.data.repository.CanonicalArtistIdentity.canonicalize(topDest.artist)
+                    if (com.example.data.repository.CanonicalArtistIdentity.isVerifiedBrowseId(canonicalArtist)) {
                         out.putIfAbsent(
-                            "artist:${topDest.artist.id}",
+                            "artist:${canonicalArtist.id}",
                             SearchLiveMediaItem(
-                                key = "artist:${topDest.artist.id}",
+                                key = "artist:${canonicalArtist.id}",
                                 kind = SearchMediaKind.ARTIST,
-                                title = topDest.artist.name,
+                                title = canonicalArtist.name,
                                 subtitle = "Artist",
-                                artworkUrl = topDest.artist.image,
-                                destination = topDest
+                                artworkUrl = canonicalArtist.image,
+                                destination = CatalogDestination.Artist(canonicalArtist)
                             )
                         )
                     }
@@ -336,7 +337,7 @@ class SearchSuggestionService(
             }
 
             // Balanced mix of verified artists, albums, and verified catalogue audio tracks capped at 15 total
-            parsed.artists.filter { com.example.data.repository.CanonicalArtistIdentity.isVerifiedBrowseId(it) }
+            com.example.data.repository.CanonicalArtistIdentity.consolidateArtists(parsed.artists)
                 .take(3).forEach { artist ->
                 if (out.size >= limit) return@forEach
                 out.putIfAbsent(

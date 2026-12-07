@@ -101,77 +101,129 @@ internal fun CatalogSearchState.withPage(page: CatalogPage, keepTop: Boolean = f
                 top = emptyList(),
                 songs = page.tracks.take(SearchCategories.MAX_RESULTS_PER_CATEGORY),
                 albums = page.albums.take(SearchCategories.MAX_RESULTS_PER_CATEGORY),
-                artists = page.artists.take(SearchCategories.MAX_RESULTS_PER_CATEGORY),
+                artists = CanonicalArtistIdentity.consolidateArtists(page.artists)
+                    .take(SearchCategories.MAX_RESULTS_PER_CATEGORY),
                 playlists = page.playlists.take(SearchCategories.MAX_RESULTS_PER_CATEGORY)
             )
         )
     }
 
     val byTrackKey = page.tracks.associateBy(MusicTrack::searchKey)
-    val top = if (keepTop && display.top.isNotEmpty()) {
-        display.top.mapNotNull { row ->
-            val track = row.track ?: return@mapNotNull row
-            byTrackKey[track.searchKey()]?.let { row.copy(track = it) } ?: row
-        }.take(3)
+    val topList = ArrayList<CatalogTopResult>(3)
+    val seenTopKeys = LinkedHashSet<String>()
+    fun pushTop(candidate: CatalogTopResult) {
+        val candidateTrack = candidate.track
+        if (candidateTrack != null) {
+            val duplicateIdx = topList.indexOfFirst { row ->
+                val existingTrack = row.track ?: return@indexOfFirst false
+                existingTrack.searchKey() == candidateTrack.searchKey() ||
+                    com.example.search.SearchTrackVersions.isSameRecording(
+                        existingTrack,
+                        candidateTrack,
+                        page.searchVideoIds,
+                        page.catalogueSongIds
+                    )
+            }
+            if (duplicateIdx >= 0) {
+                val existingRow = topList[duplicateIdx]
+                val mergedTrack = TrackMetadataMerger.merge(existingRow.track!!, candidateTrack)
+                topList[duplicateIdx] = existingRow.copy(track = mergedTrack)
+                return
+            }
+            if (topList.size < 3 && seenTopKeys.add(candidate.key)) {
+                topList.add(candidate)
+            }
+            return
+        }
+        if (topList.size < 3 && seenTopKeys.add(candidate.key)) {
+            topList.add(candidate)
+        }
+    }
+
+    if (keepTop && display.top.isNotEmpty()) {
+        display.top.forEach { row ->
+            val updated = when {
+                row.track != null -> byTrackKey[row.track.searchKey()]?.let { row.copy(track = it) } ?: row
+                row.destination is CatalogDestination.Artist -> {
+                    val artist = row.destination.artist
+                    if (artist.provider == CatalogProvider.YOUTUBE_MUSIC && artist.verified &&
+                        CanonicalArtistIdentity.isVerifiedBrowseId(artist.id)
+                    ) {
+                        val canonical = CatalogDestination.Artist(CanonicalArtistIdentity.canonicalize(artist))
+                        row.copy(key = canonical.searchKey(), destination = canonical)
+                    } else null
+                }
+                else -> row
+            }
+            if (updated != null) pushTop(updated)
+        }
     } else if (page.nativeTopResults.isNotEmpty()) {
-        page.nativeTopResults.mapIndexedNotNull { index, item ->
+        page.nativeTopResults.forEachIndexed { index, item ->
             val score = (100 - index).coerceAtLeast(1)
             when {
                 item.track != null -> {
                     val resolved = byTrackKey[item.track.searchKey()] ?: item.track
-                    CatalogTopResult(resolved.searchKey(), score, track = resolved)
+                    pushTop(CatalogTopResult(resolved.searchKey(), score, track = resolved))
                 }
                 item.destination is CatalogDestination.Artist -> {
                     val artist = item.destination.artist
-                    if (artist.provider != CatalogProvider.YOUTUBE_MUSIC || !artist.verified ||
-                        !CanonicalArtistIdentity.isVerifiedBrowseId(artist.id)) null
-                    else {
+                    if (artist.provider == CatalogProvider.YOUTUBE_MUSIC && artist.verified &&
+                        CanonicalArtistIdentity.isVerifiedBrowseId(artist.id)
+                    ) {
                         val canonical = CatalogDestination.Artist(CanonicalArtistIdentity.canonicalize(artist))
-                        CatalogTopResult(canonical.searchKey(), score, destination = canonical)
+                        pushTop(CatalogTopResult(canonical.searchKey(), score, destination = canonical))
                     }
                 }
-                item.destination != null -> CatalogTopResult(item.destination.searchKey(), score, destination = item.destination)
-                else -> null
+                item.destination != null -> {
+                    pushTop(CatalogTopResult(item.destination.searchKey(), score, destination = item.destination))
+                }
             }
-        }.distinctBy { it.key }.take(3)
+        }
     } else {
-        buildList {
-            val seen = mutableSetOf<String>()
-            fun push(result: CatalogTopResult) {
-                if (size < 3 && seen.add(result.key)) add(result)
-            }
-            page.nativeTopDestination?.let { dest ->
-                when (dest) {
-                    is CatalogDestination.Artist -> {
-                        if (dest.artist.provider == CatalogProvider.YOUTUBE_MUSIC && dest.artist.verified &&
-                            CanonicalArtistIdentity.isVerifiedBrowseId(dest.artist.id)) {
-                            val canonical = CatalogDestination.Artist(CanonicalArtistIdentity.canonicalize(dest.artist))
-                            push(CatalogTopResult(canonical.searchKey(), 100, destination = canonical))
-                        }
+        page.nativeTopDestination?.let { dest ->
+            when (dest) {
+                is CatalogDestination.Artist -> {
+                    if (dest.artist.provider == CatalogProvider.YOUTUBE_MUSIC && dest.artist.verified &&
+                        CanonicalArtistIdentity.isVerifiedBrowseId(dest.artist.id)
+                    ) {
+                        val canonical = CatalogDestination.Artist(CanonicalArtistIdentity.canonicalize(dest.artist))
+                        pushTop(CatalogTopResult(canonical.searchKey(), 100, destination = canonical))
                     }
-                    else -> push(CatalogTopResult(dest.searchKey(), 100, destination = dest))
                 }
+                else -> pushTop(CatalogTopResult(dest.searchKey(), 100, destination = dest))
             }
-            page.nativeTopTrack?.let { track ->
-                val resolved = byTrackKey[track.searchKey()] ?: track
-                push(CatalogTopResult(resolved.searchKey(), 99, track = resolved))
-            }
-            page.tracks.forEachIndexed { index, track ->
-                push(CatalogTopResult(track.searchKey(), (98 - index).coerceAtLeast(1), track = track))
-            }
+        }
+        page.nativeTopTrack?.let { track ->
+            val resolved = byTrackKey[track.searchKey()] ?: track
+            pushTop(CatalogTopResult(resolved.searchKey(), 99, track = resolved))
+        }
+        page.tracks.forEachIndexed { index, track ->
+            pushTop(CatalogTopResult(track.searchKey(), (98 - index).coerceAtLeast(1), track = track))
         }
     }
 
+    val top = topList.toList()
     val topKeys = top.mapTo(mutableSetOf()) { it.key }
-    val songs = page.tracks.asSequence().filterNot { it.searchKey() in topKeys }
-        .take(10 - top.count { it.track != null }).toList()
+    val topTracks = top.mapNotNull { it.track }
+    val songs = page.tracks.asSequence()
+        .filterNot { candidate ->
+            candidate.searchKey() in topKeys || topTracks.any { topTrack ->
+                com.example.search.SearchTrackVersions.isSameRecording(
+                    topTrack,
+                    candidate,
+                    page.searchVideoIds,
+                    page.catalogueSongIds
+                )
+            }
+        }
+        .take(10 - topTracks.size)
+        .toList()
     val albums = page.albums.filterNot { CatalogDestination.Album(it).searchKey() in topKeys }.take(5)
     val playlists = page.playlists.filterNot { CatalogDestination.Playlist(it).searchKey() in topKeys }.take(5)
 
     // Derive All's Artists section exclusively from the original verified artist credits of Top Results,
     // deduplicated by reconciled canonical browse ID in order of relevance (no fallback, no artificial cap).
-    val portraitsById = page.artists
-        .filter { it.provider == CatalogProvider.YOUTUBE_MUSIC && it.verified && CanonicalArtistIdentity.isVerifiedBrowseId(it.id) }
+    val portraitsById = CanonicalArtistIdentity.consolidateArtists(page.artists)
         .associateBy { CanonicalArtistIdentity.canonicalBrowseId(it.id) }
     val derivedArtists = LinkedHashMap<String, CatalogArtist>()
     fun addDerivedArtist(raw: CatalogArtist) {
@@ -213,7 +265,7 @@ internal fun CatalogSearchState.withPage(page: CatalogPage, keepTop: Boolean = f
             }
         }
     }
-    val artists = derivedArtists.values.toList()
+    val artists = CanonicalArtistIdentity.consolidateArtists(derivedArtists.values.toList())
 
     return copy(page = page.copy(nextPage = null), display = CatalogSearchDisplay(top, songs, albums, artists, playlists))
 }
@@ -301,6 +353,8 @@ class CatalogBrowserState(
     private val allowSupplementalDiscovery: Boolean = true,
     private val addonSearchOutcome: (suspend (String, com.example.playback.PlaybackSourcePolicy) ->
         com.example.data.remote.StreamingAddons.AddonSearchOutcome)? = null,
+    private val addonSelectiveSearchOutcome: (suspend (String, com.example.playback.PlaybackSourcePolicy, Set<String>?) ->
+        com.example.data.remote.StreamingAddons.AddonSearchOutcome)? = null,
     private val deferredArtistRecoverer: (suspend (List<MusicTrack>, Set<String>, Int) ->
         com.example.data.remote.YouTubeMusicApiService.DeferredRecoveryBatch)? = null
 ) {
@@ -330,6 +384,9 @@ class CatalogBrowserState(
     private var addonSearchJob: Job? = null
     @Volatile private var addonConfigurationKey = ""
     private var addonRequestKey: String? = null
+    private val addonServerOutcomes = LinkedHashMap<String, com.example.data.remote.StreamingAddons.AddonServerOutcome>()
+    private var addonRetryTargetIds: Set<String>? = null
+    private var addonAttemptNonce = 0L
     @Volatile private var addonCandidates = emptyList<MusicTrack>()
     @Volatile private var sourcePolicy = com.example.playback.PlaybackSourcePolicy(
         com.example.playback.AudioQualityCeiling.entries.first { it.audioQuality == initialQuality }
@@ -470,6 +527,9 @@ class CatalogBrowserState(
             addonConfigurationKey = key
             addonSearchJob?.cancel()
             addonRequestKey = null
+            addonServerOutcomes.clear()
+            addonRetryTargetIds = null
+            addonAttemptNonce++
             addonCandidates = emptyList()
             candidateRevision++
         }
@@ -518,6 +578,11 @@ class CatalogBrowserState(
             archiveStarted = archiveCandidates.isNotEmpty()
             if (!archiveStarted && archiveNext == null) archiveNext = 1
             archiveTriedAnchors = false
+            addonSearchJob?.cancel()
+            addonRequestKey = null
+            addonServerOutcomes.clear()
+            addonRetryTargetIds = null
+            addonAttemptNonce++
         }
         smartCache.invalidateConfig(previousConfig)
         setStreamingAddon(addonSettings)
@@ -691,8 +756,8 @@ class CatalogBrowserState(
         val revision = policyRevision
         fun current() = isCurrent(generation) && policyRevision == revision && sourcePolicy.key == policy.key &&
             (!moreArchive || searchActive)
-        val hasAddonProvider = addonSearchOutcome != null || addonSearch != null
-        val addonKey = "$generation|${policy.key}|$addonConfigurationKey"
+        val hasAddonProvider = addonSelectiveSearchOutcome != null || addonSearchOutcome != null || addonSearch != null
+        val addonBaseKey = "$generation|${policy.key}|$addonConfigurationKey"
         if (!hasAddonProvider || addonConfigurationKey.isBlank() || !policy.online) {
             _search.update {
                 if (!current()) it else it.copy(
@@ -701,9 +766,12 @@ class CatalogBrowserState(
                     addonError = null
                 )
             }
-        } else if (addonRequestKey != addonKey) {
+        } else if (addonRequestKey != addonBaseKey) {
             addonSearchJob?.cancel()
-            addonRequestKey = addonKey
+            addonRequestKey = addonBaseKey
+            val attemptId = ++addonAttemptNonce
+            val targetIds = addonRetryTargetIds
+            addonRetryTargetIds = null
             _search.update {
                 if (current()) it.copy(
                     addonLoading = true,
@@ -714,69 +782,196 @@ class CatalogBrowserState(
             addonSearchJob = dataScope.launch(start = CoroutineStart.LAZY) {
                 var finalStatus = OptionalProviderStatus.FAILED
                 var finalError: String? = "Streaming add-on search failed. Tap to retry."
+                fun isCurrentAttempt() =
+                    current() && addonRequestKey == addonBaseKey && addonAttemptNonce == attemptId
                 try {
                     val outcome = withContext(AppDispatchers.Io) {
-                        if (addonSearchOutcome != null) {
-                            addonSearchOutcome.invoke(state.query, policy)
-                        } else {
-                            val tracks = addonSearch!!.invoke(state.query, policy)
-                            com.example.data.remote.StreamingAddons.AddonSearchOutcome(
-                                tracks = tracks,
-                                eligibleCount = 1,
-                                succeededCount = 1,
-                                failedCount = 0
-                            )
-                        }
-                    }
-                    val ranked = rankSupplement(state.query, outcome.tracks.filter { eligible(it, policy) })
-                    ensureActive()
-                    if (ranked.isNotEmpty() || (!outcome.allFailed && outcome.eligibleCount > 0)) {
-                        synchronized(searchPublicationLock) {
-                            if (!current() || addonRequestKey != addonKey) return@launch
-                            addonCandidates = ranked
-                            candidateRevision++
-                        }
-                        if (ranked.isNotEmpty()) {
-                            publishEligibleSearch(generation = generation)
-                        }
-                    }
-                    when {
-                        outcome.eligibleCount == 0 -> {
-                            finalStatus = OptionalProviderStatus.DISABLED
-                            finalError = null
-                        }
-                        outcome.allFailed -> {
-                            finalStatus = OptionalProviderStatus.FAILED
-                            finalError = if (outcome.timedOut) {
-                                "Streaming add-on timed out. Tap to retry."
-                            } else {
-                                "Streaming add-on search failed. Tap to retry."
+                        when {
+                            addonSelectiveSearchOutcome != null ->
+                                addonSelectiveSearchOutcome.invoke(state.query, policy, targetIds)
+                            addonSearchOutcome != null ->
+                                addonSearchOutcome.invoke(state.query, policy)
+                            else -> {
+                                val tracks = addonSearch!!.invoke(state.query, policy)
+                                com.example.data.remote.StreamingAddons.AddonSearchOutcome(
+                                    tracks = tracks,
+                                    eligibleCount = 1,
+                                    succeededCount = 1,
+                                    failedCount = 0
+                                )
                             }
                         }
-                        outcome.partialFailure -> {
-                            finalStatus = OptionalProviderStatus.FAILED
-                            finalError = "Some streaming add-on servers failed. Tap to retry."
+                    }
+                    ensureActive()
+                    val orderedConfiguredIds = addonSettings.sourceList(policy.ceiling)
+                        .filter {
+                            it.kind == com.example.playback.PlaybackSourceKind.ADDON &&
+                                it.enabled && it.available(policy.ceiling)
                         }
-                        ranked.isNotEmpty() -> {
-                            finalStatus = OptionalProviderStatus.SUCCESS
-                            finalError = null
+                        .map { it.id }
+                    val granularCombined: Pair<List<MusicTrack>, List<com.example.data.remote.StreamingAddons.AddonServerOutcome>>? =
+                        synchronized(searchPublicationLock) {
+                            if (!isCurrentAttempt()) return@launch
+                            if (outcome.serverOutcomes.isNotEmpty()) {
+                                if (targetIds == null) addonServerOutcomes.clear()
+                                outcome.serverOutcomes.values.forEach { serverOutcome ->
+                                    if (targetIds == null || serverOutcome.sourceId in targetIds) {
+                                        addonServerOutcomes[serverOutcome.sourceId] = serverOutcome
+                                    }
+                                }
+                                val orderedOutcomes = buildList {
+                                    val seen = HashSet<String>()
+                                    orderedConfiguredIds.forEach { id ->
+                                        addonServerOutcomes[id]?.let {
+                                            if (seen.add(id)) add(it)
+                                        }
+                                    }
+                                    addonServerOutcomes.values.forEach {
+                                        if (seen.add(it.sourceId)) add(it)
+                                    }
+                                }
+                                orderedOutcomes.flatMap { it.tracks } to orderedOutcomes
+                            } else {
+                                null
+                            }
                         }
-                        else -> {
-                            finalStatus = OptionalProviderStatus.EMPTY
-                            finalError = null
+                    if (granularCombined != null) {
+                        val (rawTracks, serverList) = granularCombined
+                        val ranked = rankSupplement(state.query, rawTracks.filter { eligible(it, policy) })
+                        ensureActive()
+                        val eligibleCount = serverList.size
+                        val failedOutcomes = serverList.filter {
+                            it.status == com.example.data.remote.StreamingAddons.AddonServerStatus.FAILED ||
+                                it.status == com.example.data.remote.StreamingAddons.AddonServerStatus.TIMED_OUT
+                        }
+                        val failedCount = failedOutcomes.size
+                        val succeededCount = eligibleCount - failedCount
+                        val timedOut = failedOutcomes.any {
+                            it.status == com.example.data.remote.StreamingAddons.AddonServerStatus.TIMED_OUT
+                        }
+                        if (ranked.isNotEmpty() || succeededCount > 0) {
+                            synchronized(searchPublicationLock) {
+                                if (!isCurrentAttempt()) return@launch
+                                addonCandidates = ranked
+                                candidateRevision++
+                            }
+                            if (ranked.isNotEmpty()) {
+                                publishEligibleSearch(generation = generation)
+                            }
+                        }
+                        when {
+                            eligibleCount == 0 -> {
+                                finalStatus = OptionalProviderStatus.DISABLED
+                                finalError = null
+                            }
+                            succeededCount == 0 -> {
+                                finalStatus = OptionalProviderStatus.FAILED
+                                finalError = if (timedOut) {
+                                    "Streaming add-on timed out. Tap to retry."
+                                } else {
+                                    "Streaming add-on search failed. Tap to retry."
+                                }
+                            }
+                            failedCount > 0 -> {
+                                finalStatus = OptionalProviderStatus.FAILED
+                                finalError = "Some streaming add-on servers failed. Tap to retry."
+                            }
+                            ranked.isNotEmpty() -> {
+                                finalStatus = OptionalProviderStatus.SUCCESS
+                                finalError = null
+                            }
+                            else -> {
+                                finalStatus = OptionalProviderStatus.EMPTY
+                                finalError = null
+                            }
+                        }
+                    } else {
+                        val ranked = rankSupplement(state.query, outcome.tracks.filter { eligible(it, policy) })
+                        ensureActive()
+                        if (ranked.isNotEmpty() || (!outcome.allFailed && outcome.eligibleCount > 0)) {
+                            synchronized(searchPublicationLock) {
+                                if (!isCurrentAttempt()) return@launch
+                                addonCandidates = ranked
+                                candidateRevision++
+                            }
+                            if (ranked.isNotEmpty()) {
+                                publishEligibleSearch(generation = generation)
+                            }
+                        }
+                        when {
+                            outcome.eligibleCount == 0 -> {
+                                finalStatus = OptionalProviderStatus.DISABLED
+                                finalError = null
+                            }
+                            outcome.allFailed -> {
+                                finalStatus = OptionalProviderStatus.FAILED
+                                finalError = if (outcome.timedOut) {
+                                    "Streaming add-on timed out. Tap to retry."
+                                } else {
+                                    "Streaming add-on search failed. Tap to retry."
+                                }
+                            }
+                            outcome.partialFailure -> {
+                                finalStatus = OptionalProviderStatus.FAILED
+                                finalError = "Some streaming add-on servers failed. Tap to retry."
+                            }
+                            ranked.isNotEmpty() -> {
+                                finalStatus = OptionalProviderStatus.SUCCESS
+                                finalError = null
+                            }
+                            else -> {
+                                finalStatus = OptionalProviderStatus.EMPTY
+                                finalError = null
+                            }
                         }
                     }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: TimeoutCancellationException) {
+                    val hasOtherSuccess = synchronized(searchPublicationLock) {
+                        if (isCurrentAttempt() && targetIds != null) {
+                            targetIds.forEach { id ->
+                                addonServerOutcomes[id] = com.example.data.remote.StreamingAddons.AddonServerOutcome(
+                                    sourceId = id,
+                                    status = com.example.data.remote.StreamingAddons.AddonServerStatus.TIMED_OUT
+                                )
+                            }
+                            addonServerOutcomes.values.any {
+                                it.status == com.example.data.remote.StreamingAddons.AddonServerStatus.SUCCESS ||
+                                    it.status == com.example.data.remote.StreamingAddons.AddonServerStatus.EMPTY
+                            }
+                        } else false
+                    }
                     finalStatus = OptionalProviderStatus.FAILED
-                    finalError = "Streaming add-on timed out. Tap to retry."
+                    finalError = if (hasOtherSuccess) {
+                        "Some streaming add-on servers failed. Tap to retry."
+                    } else {
+                        "Streaming add-on timed out. Tap to retry."
+                    }
                 } catch (_: Exception) {
+                    val hasOtherSuccess = synchronized(searchPublicationLock) {
+                        if (isCurrentAttempt() && targetIds != null) {
+                            targetIds.forEach { id ->
+                                addonServerOutcomes[id] = com.example.data.remote.StreamingAddons.AddonServerOutcome(
+                                    sourceId = id,
+                                    status = com.example.data.remote.StreamingAddons.AddonServerStatus.FAILED
+                                )
+                            }
+                            addonServerOutcomes.values.any {
+                                it.status == com.example.data.remote.StreamingAddons.AddonServerStatus.SUCCESS ||
+                                    it.status == com.example.data.remote.StreamingAddons.AddonServerStatus.EMPTY
+                            }
+                        } else false
+                    }
                     finalStatus = OptionalProviderStatus.FAILED
-                    finalError = "Streaming add-on search failed. Tap to retry."
+                    finalError = if (hasOtherSuccess) {
+                        "Some streaming add-on servers failed. Tap to retry."
+                    } else {
+                        "Streaming add-on search failed. Tap to retry."
+                    }
                 } finally {
                     _search.update {
-                        if (current() && addonRequestKey == addonKey) {
+                        if (isCurrentAttempt()) {
                             it.copy(
                                 addonLoading = false,
                                 addonStatus = finalStatus,
@@ -1013,6 +1208,13 @@ class CatalogBrowserState(
             val retryArchive = archiveFailed && !current.archiveLoading
             if (!retryAddon && !retryArchive) return@synchronized
             if (retryAddon) {
+                val failedIds = addonServerOutcomes.values
+                    .filter {
+                        it.status == com.example.data.remote.StreamingAddons.AddonServerStatus.FAILED ||
+                            it.status == com.example.data.remote.StreamingAddons.AddonServerStatus.TIMED_OUT
+                    }
+                    .mapTo(LinkedHashSet()) { it.sourceId }
+                addonRetryTargetIds = failedIds.takeIf { it.isNotEmpty() }
                 addonSearchJob?.cancel()
                 addonRequestKey = null
             }
@@ -1077,9 +1279,7 @@ class CatalogBrowserState(
                         it.id in exact.page.catalogueSongIds &&
                         it.id !in exact.page.searchVideoIds
                 }.take(8),
-                artists = exact.page.artists.filter {
-                    CanonicalArtistIdentity.isVerifiedBrowseId(it)
-                }.take(3),
+                artists = CanonicalArtistIdentity.consolidateArtists(exact.page.artists).take(3),
                 albums = exact.page.albums.take(3),
                 playlists = exact.page.playlists.take(2)
             )
@@ -1088,7 +1288,7 @@ class CatalogBrowserState(
         } ?: return emptyList()
 
         val items = LinkedHashMap<String, SearchLiveMediaItem>()
-        preview.artists.forEach { artist ->
+        CanonicalArtistIdentity.consolidateArtists(preview.artists).forEach { artist ->
             items.putIfAbsent(
                 CatalogDestination.Artist(artist).searchKey(),
                 SearchLiveMediaItem(
@@ -1170,6 +1370,9 @@ class CatalogBrowserState(
             catalogNext = null
             addonCandidates = emptyList()
             addonRequestKey = null
+            addonServerOutcomes.clear()
+            addonRetryTargetIds = null
+            addonAttemptNonce++
             attemptedUnknownArtistIds.clear()
             deferredRecoveryRescan = false
             candidateRevision++
@@ -1319,8 +1522,21 @@ class CatalogBrowserState(
                 catalogCandidates = emptyList()
                 archiveCandidates = emptyList()
                 addonCandidates = emptyList()
+                addonServerOutcomes.clear()
+                addonRetryTargetIds = null
                 attemptedUnknownArtistIds.clear()
                 deferredRecoveryRescan = false
+            } else if (retryAddon) {
+                val failedIds = addonServerOutcomes.values
+                    .filter {
+                        it.status == com.example.data.remote.StreamingAddons.AddonServerStatus.FAILED ||
+                            it.status == com.example.data.remote.StreamingAddons.AddonServerStatus.TIMED_OUT
+                    }
+                    .mapTo(LinkedHashSet()) { it.sourceId }
+                addonRetryTargetIds = failedIds.takeIf { it.isNotEmpty() }
+                if (failedIds.isEmpty()) addonServerOutcomes.clear()
+            } else {
+                addonRetryTargetIds = null
             }
             archiveSearchJob = null
             if (preserve == null) {
@@ -1335,6 +1551,7 @@ class CatalogBrowserState(
                 archiveStarted = true
             }
             addonRequestKey = if (keepAddonResult) "$generation|${sourcePolicy.key}|$addonConfigurationKey" else null
+            addonAttemptNonce++
             candidateRevision++
         }
         val trimmed = query.trim()
@@ -1421,7 +1638,7 @@ class CatalogBrowserState(
                             if (it.requestId != generation) it
                             else {
                                 val page = if (preserve == null) result else result.copy(
-                                    artists = (it.page.artists + result.artists).distinctBy { artist -> CatalogDestination.Artist(artist).searchKey() },
+                                    artists = CanonicalArtistIdentity.consolidateArtists(it.page.artists + result.artists),
                                     albums = (it.page.albums + result.albums).distinctBy { album -> CatalogDestination.Album(album).searchKey() },
                                     playlists = (it.page.playlists + result.playlists).distinctBy { playlist -> CatalogDestination.Playlist(playlist).searchKey() }
                                 )
@@ -1763,8 +1980,7 @@ class CatalogBrowserState(
                 val albums = (previous.albums + result.albums)
                     .distinctBy { CatalogDestination.Album(it).searchKey() }
                     .take(SearchCategories.MAX_RESULTS_PER_CATEGORY)
-                val artists = (previous.artists + result.artists)
-                    .distinctBy { CatalogDestination.Artist(it).searchKey() }
+                val artists = CanonicalArtistIdentity.consolidateArtists(previous.artists + result.artists)
                     .take(SearchCategories.MAX_RESULTS_PER_CATEGORY)
                 val playlists = (previous.playlists + result.playlists)
                     .distinctBy { CatalogDestination.Playlist(it).searchKey() }

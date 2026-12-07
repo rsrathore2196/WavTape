@@ -130,8 +130,7 @@ object TrackMetadataResolver {
     internal fun splitNames(raw: String?): List<String> {
         val cleaned = CatalogNames.clean(raw.orEmpty()).trim()
         if (cleaned.isBlank()) return emptyList()
-        return cleaned.split(creditSeparators)
-            .map { it.trim() }
+        return CanonicalArtistIdentity.splitMalformedCombinedArtistNames(cleaned)
             .filter { it.isNotBlank() && CatalogNames.normalize(it) !in placeholderArtists }
             .distinctBy { CatalogNames.normalize(it) }
     }
@@ -195,6 +194,15 @@ object TrackMetadataResolver {
     ): ResolvedTrackMetadata {
         val instantSquare = cachedSquareCover?.takeIf { it.isNotBlank() && !isVideoThumbnailUrl(it) }
             ?: cachedNativeSongCover(track)?.takeIf { it.isNotBlank() && !isVideoThumbnailUrl(it) }
+        val rawStoredCredits = CanonicalArtistIdentity.mergeTrackArtistCredits(
+            track.artistCredits,
+            CanonicalArtistIdentity.creditsForTrack(track.id)
+        )
+        val storedCredits = CanonicalArtistIdentity.repairCredits(
+            credits = rawStoredCredits,
+            fallbackArtistText = track.artist,
+            fallbackPrimaryArtists = track.primaryArtists
+        )
         val cachedEntry = cached(track.id)
         if (cachedEntry != null) {
             val safeAlbum = cachedEntry.album?.takeIf {
@@ -211,19 +219,34 @@ object TrackMetadataResolver {
                     album.copy(image = upgradedCover)
                 } else album
             }
+            val incomingArtists = storedCredits.mapNotNull { credit ->
+                val name = CatalogNames.clean(credit.name).trim()
+                if (name.isBlank() || CatalogNames.normalize(name) in placeholderArtists) return@mapNotNull null
+                val verified = credit.verified && CanonicalArtistIdentity.isValidBrowseIdFormat(credit.browseId)
+                CanonicalArtistIdentity.canonicalize(
+                    CatalogArtist(
+                        id = if (verified) credit.browseId else "",
+                        name = name,
+                        provider = CatalogProvider.YOUTUBE_MUSIC,
+                        verified = verified,
+                        sourceTrackId = track.id
+                    )
+                )
+            }
+            val refreshedArtists = mergeArtists(cachedEntry.artists, incomingArtists)
             return cachedEntry.copy(
                 track = track,
                 coverUrl = upgradedCover,
+                artists = refreshedArtists,
                 album = upgradedAlbum,
                 hasVerifiedSquareCover = upgradedVerified
             )
         }
-        val storedCredits = track.artistCredits.ifEmpty { CanonicalArtistIdentity.creditsForTrack(track.id) }
         val artists = if (storedCredits.isNotEmpty()) {
             storedCredits.mapNotNull { credit ->
                 val name = CatalogNames.clean(credit.name).trim()
                 if (name.isBlank() || CatalogNames.normalize(name) in placeholderArtists) return@mapNotNull null
-                val verified = credit.verified && CanonicalArtistIdentity.isVerifiedBrowseId(credit.browseId)
+                val verified = credit.verified && CanonicalArtistIdentity.isValidBrowseIdFormat(credit.browseId)
                 CanonicalArtistIdentity.canonicalize(
                     CatalogArtist(
                         id = if (verified) credit.browseId else "",
@@ -281,7 +304,8 @@ object TrackMetadataResolver {
         context: Context,
         track: MusicTrack,
         sourcePlaylistTitle: String? = null,
-        resolveSquareCover: suspend (MusicTrack) -> String? = ::resolveYouTubePlayerCover
+        resolveSquareCover: suspend (MusicTrack) -> String? = ::resolveYouTubePlayerCover,
+        individualArtistResolver: (suspend (String) -> CatalogArtist?)? = null
     ): ResolvedTrackMetadata = withContext(AppDispatchers.Io) {
         CanonicalArtistIdentity.hydrate(context)
         val cacheKey = track.id
@@ -377,6 +401,73 @@ object TrackMetadataResolver {
                 }
             }
 
+            // 4. Bounded individual artist verification for any remaining unverified collaborators
+            // so multi-artist credits receive independent verified browseIds when unambiguously
+            // identifiable, while leaving genuinely ambiguous/unverified collaborators unlinked.
+            if (current.artists.any { !isVerifiedYouTubeArtist(it) }) {
+                var remainingLookups = 4
+                val resolvedIndividual = current.artists.map { artist ->
+                    if (isVerifiedYouTubeArtist(artist) || remainingLookups <= 0) {
+                        artist
+                    } else {
+                        remainingLookups--
+                        val found = try {
+                            withTimeoutOrNull(4_000L) {
+                                if (individualArtistResolver != null) {
+                                    individualArtistResolver(artist.name)
+                                } else {
+                                    YouTubeMusicApiService.resolveIndividualArtistCredit(
+                                        name = artist.name,
+                                        context = context,
+                                        sourceTrackId = track.id
+                                    )
+                                }
+                            }
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            null
+                        }
+                        if (found != null && isVerifiedYouTubeArtist(found)) {
+                            CanonicalArtistIdentity.canonicalize(found.copy(sourceTrackId = track.id))
+                        } else {
+                            artist
+                        }
+                    }
+                }
+                current = current.copy(artists = mergeArtists(resolvedIndividual, emptyList()))
+            }
+
+            // Persist repaired/resolved structured artist credits to canonical cache and any saved Room row.
+            val finalCredits = current.artists.mapNotNull { artist ->
+                val clean = CatalogNames.clean(artist.name).trim()
+                if (clean.isBlank() || CatalogNames.normalize(clean) in placeholderArtists) return@mapNotNull null
+                val verified = isVerifiedYouTubeArtist(artist)
+                com.example.data.model.TrackArtistCredit(
+                    name = clean,
+                    browseId = if (verified) CanonicalArtistIdentity.canonicalBrowseId(artist.id) else "",
+                    verified = verified
+                )
+            }
+            if (finalCredits.isNotEmpty()) {
+                CanonicalArtistIdentity.registerTrackCredits(track.id, finalCredits, context)
+                val updatedTrack = track.copy(
+                    artist = finalCredits.joinToString(", ") { it.name }.ifBlank { track.artist },
+                    primaryArtists = finalCredits.filter { it.verified }.map { it.name }
+                        .ifEmpty { finalCredits.map { it.name } },
+                    artistCredits = finalCredits
+                )
+                current = current.copy(track = updatedTrack)
+                try {
+                    val dao = com.example.data.local.MusicDatabase.getDatabase(context).musicDao()
+                    if (dao.getTrackById(track.id) != null) {
+                        dao.mergeTracksMetadata(listOf(com.example.data.local.TrackEntity.fromMusicTrack(updatedTrack)))
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) { /* Non-fatal persistence update for existing saved tracks. */ }
+            }
+
             val enriched = current.copy(isEnriched = true)
             synchronized(cache) { cache.put(cacheKey, enriched) }
             enriched
@@ -453,29 +544,70 @@ object TrackMetadataResolver {
     }
 
     private fun isVerifiedYouTubeArtist(artist: CatalogArtist): Boolean =
-        artist.provider == CatalogProvider.YOUTUBE_MUSIC && artist.verified &&
-            CanonicalArtistIdentity.isVerifiedBrowseId(artist.id)
+        CanonicalArtistIdentity.isVerifiedBrowseId(artist)
+
+    private fun expandArtistEntry(raw: CatalogArtist): List<CatalogArtist> {
+        val clean = CatalogNames.clean(raw.name).trim()
+        if (clean.isBlank() || CatalogNames.normalize(clean) in placeholderArtists) return emptyList()
+        if (!CanonicalArtistIdentity.isMalformedCombinedArtistName(clean)) {
+            return listOf(CanonicalArtistIdentity.canonicalize(raw))
+        }
+        val repaired = CanonicalArtistIdentity.repairCredits(
+            listOf(
+                com.example.data.model.TrackArtistCredit(
+                    name = clean,
+                    browseId = if (raw.verified) raw.id else "",
+                    verified = raw.verified
+                )
+            )
+        )
+        return repaired.map { credit ->
+            CanonicalArtistIdentity.canonicalize(
+                CatalogArtist(
+                    id = if (credit.verified) credit.browseId else "",
+                    name = credit.name,
+                    provider = CatalogProvider.YOUTUBE_MUSIC,
+                    verified = credit.verified,
+                    sourceTrackId = raw.sourceTrackId
+                )
+            )
+        }
+    }
 
     private fun mergeArtists(base: List<CatalogArtist>, incoming: List<CatalogArtist>): List<CatalogArtist> {
-        if (incoming.isEmpty()) return base
-        if (base.isEmpty()) return incoming.map(CanonicalArtistIdentity::canonicalize)
-        val baseHasVerifiedYt = base.any(::isVerifiedYouTubeArtist)
-        val incomingHasVerifiedYt = incoming.any(::isVerifiedYouTubeArtist)
+        val cleanBase = base.flatMap(::expandArtistEntry)
+        val cleanIncoming = incoming.flatMap(::expandArtistEntry)
+        if (cleanIncoming.isEmpty()) return cleanBase
+        if (cleanBase.isEmpty()) return cleanIncoming
+        val baseHasVerifiedYt = cleanBase.any(::isVerifiedYouTubeArtist)
+        val incomingHasVerifiedYt = cleanIncoming.any(::isVerifiedYouTubeArtist)
         // Never allow non-YouTube providers (e.g. JioSaavn) to replace original YouTube Music artist identities.
-        if (baseHasVerifiedYt && !incomingHasVerifiedYt) return base
-        val ordered = if (incomingHasVerifiedYt) incoming + base else base + incoming
+        if (baseHasVerifiedYt && !incomingHasVerifiedYt && cleanIncoming.all { it.provider != CatalogProvider.YOUTUBE_MUSIC }) {
+            return cleanBase
+        }
+        val ordered = if (incomingHasVerifiedYt) cleanIncoming + cleanBase else cleanBase + cleanIncoming
         val merged = LinkedHashMap<String, CatalogArtist>()
         val nameIndex = mutableMapOf<String, String>()
-        for (raw in ordered) {
-            val artist = CanonicalArtistIdentity.canonicalize(raw)
+        for (artist in ordered) {
             val norm = CatalogNames.normalize(artist.name)
             if (norm.isBlank() || norm in placeholderArtists) continue
             val verified = isVerifiedYouTubeArtist(artist)
             val key = if (verified) "id:${artist.id}" else nameIndex[norm] ?: "name:$norm"
             val existing = merged[key]
             if (existing == null) {
-                merged[key] = artist
-                nameIndex.putIfAbsent(norm, key)
+                val existingNameKey = nameIndex[norm]
+                val existingByName = existingNameKey?.let { merged[it] }
+                if (existingByName != null && !isVerifiedYouTubeArtist(existingByName) && verified) {
+                    merged.remove(existingNameKey)
+                    merged[key] = artist.copy(
+                        image = artist.image.ifBlank { existingByName.image },
+                        sourceTrackId = artist.sourceTrackId.ifBlank { existingByName.sourceTrackId }
+                    )
+                    nameIndex[norm] = key
+                } else if (existingByName == null) {
+                    merged[key] = artist
+                    nameIndex.putIfAbsent(norm, key)
+                }
             } else if (!isVerifiedYouTubeArtist(existing) && verified) {
                 merged[key] = artist.copy(
                     image = artist.image.ifBlank { existing.image },
@@ -681,8 +813,22 @@ object TrackMetadataResolver {
             findPanel(root)
             val panel = matchedRenderer ?: return null
             val runs = panel.optJSONObject("longBylineText")?.optJSONArray("runs") ?: return null
-            val artists = mutableListOf<CatalogArtist>()
-            val verifiedCredits = mutableListOf<com.example.data.model.TrackArtistCredit>()
+            val parsedCredits = YouTubeExploreParser.trackArtistCredits(panel)
+            val artists = parsedCredits.mapNotNull { credit ->
+                val name = CatalogNames.clean(credit.name).trim()
+                if (CatalogNames.normalize(name) in placeholderArtists) return@mapNotNull null
+                val verified = credit.verified && CanonicalArtistIdentity.isValidBrowseIdFormat(credit.browseId)
+                if (verified) {
+                    CanonicalArtistIdentity.register(credit.browseId, name, context = context)
+                }
+                CatalogArtist(
+                    id = if (verified) CanonicalArtistIdentity.canonicalBrowseId(credit.browseId) else "",
+                    name = name,
+                    provider = CatalogProvider.YOUTUBE_MUSIC,
+                    verified = verified,
+                    sourceTrackId = track.id
+                )
+            }
             var albumId = ""
             var albumName: String? = null
             var year: String? = null
@@ -696,27 +842,6 @@ object TrackMetadataResolver {
                     ?.optJSONObject("browseEndpointContextMusicConfig")
                     ?.optString("pageType").orEmpty()
                 when {
-                    pageType == "MUSIC_PAGE_TYPE_ARTIST" && CanonicalArtistIdentity.isValidBrowseIdFormat(browseId) -> {
-                        if (CatalogNames.normalize(text) !in placeholderArtists) {
-                            CanonicalArtistIdentity.register(browseId, text, context = context)
-                            artists.add(
-                                CatalogArtist(
-                                    id = browseId,
-                                    name = text,
-                                    provider = CatalogProvider.YOUTUBE_MUSIC,
-                                    verified = true,
-                                    sourceTrackId = track.id
-                                )
-                            )
-                            verifiedCredits.add(
-                                com.example.data.model.TrackArtistCredit(
-                                    name = text,
-                                    browseId = browseId,
-                                    verified = true
-                                )
-                            )
-                        }
-                    }
                     pageType == "MUSIC_PAGE_TYPE_ALBUM" || browseId.startsWith("MPRE") -> {
                         albumId = browseId
                         albumName = sanitizeAlbumName(text, sourcePlaylistTitle)
@@ -724,10 +849,10 @@ object TrackMetadataResolver {
                     text.matches(Regex("(?:19|20)[0-9]{2}")) -> year = text
                 }
             }
-            if (verifiedCredits.isNotEmpty()) {
-                CanonicalArtistIdentity.rememberTrackCredits(track.id, verifiedCredits)
+            if (parsedCredits.isNotEmpty()) {
+                CanonicalArtistIdentity.rememberTrackCredits(track.id, parsedCredits, context)
             }
-            val dedupedArtists = artists.distinctBy { it.id }
+            val dedupedArtists = mergeArtists(artists, emptyList())
             val squareCover = YouTubePlayerArtworkResolver.counterpartCover(root, videoId, track)
             val thumb = squareCover
                 ?: YouTubeExploreParser.thumbnail(panel).ifBlank { track.coverUrl }

@@ -47,6 +47,23 @@ object CanonicalArtistIdentity {
         "", "unknown", "unknown artist", "various artists", "various", "none", "null", "n/a"
     )
     private val browseIdPattern = Regex("^UC[A-Za-z0-9_-]{14,62}$")
+    private val topicSuffixPattern = Regex("""\s*[-–—]\s*topic\s*$""", RegexOption.IGNORE_CASE)
+    private val explicitImpersonatorPattern = Regex(
+        """(?i)(?:\bfan\s*(?:page|club|account|channel)\b|\bfanpage\b|\bfanclub\b|\bunofficial\b|\bimpersonator\b|\bparody\b|\bwhatsapp\s*status\b|\blyric\s*videos?\b|\bkaraoke\b|\bringtones?\b)"""
+    )
+    private val trailingFanSuffixPattern = Regex(
+        """(?i)^.+\S[\s\-–—|(\[]+(?:fans|edits?|editz|shorts|clips|status|lyrics|vlogs?|reactions?|fc|tribute)[\])]*$"""
+    )
+    private val explicitCollabDelimiterPattern = Regex(
+        """(?i)(?:\s*(?:;|\|)\s*|\s+(?:feat\.?|ft\.?|featuring|×)\s+|\s+x\s+)"""
+    )
+    private val commaTheEpithetPattern = Regex("""(?i)^[^,]+,\s+the\s+[^,]+$""")
+    // Matches classic single-entity bands like "Earth, Wind & Fire", "Blood, Sweat & Tears",
+    // "Crosby, Stills, Nash & Young", "Peter, Paul and Mary" where comma segments are single words.
+    private val singleWordSeriesBandPattern = Regex(
+        """(?i)^[A-Za-z0-9'.-]+(?:,\s+[A-Za-z0-9'.-]+)+\s*(?:&|\band\b)\s+(?:the\s+)?[A-Za-z0-9'.-]+$"""
+    )
+    private val trailingAmpersandSplitPattern = Regex("""\s*(?:&|\band\b)\s*""", RegexOption.IGNORE_CASE)
 
     private val byBrowseId = ConcurrentHashMap<String, VerifiedArtistRecord>()
     private val browseIdRedirects = ConcurrentHashMap<String, String>()
@@ -57,6 +74,91 @@ object CanonicalArtistIdentity {
     @Volatile
     private var hydrated = false
     private val persistenceLock = Any()
+
+    fun isTopicArtistName(name: String): Boolean =
+        topicSuffixPattern.containsMatchIn(name.trim())
+
+    fun stripTopicSuffix(name: String): String =
+        topicSuffixPattern.replace(name.trim(), "").trim()
+
+    /**
+     * Detects clear fan pages, impersonator accounts, and non-artist aggregator channels
+     * without rejecting legitimate artist or band names.
+     */
+    fun isSuspectedImpersonatorOrFanName(name: String): Boolean {
+        val cleaned = CatalogNames.clean(name).trim()
+        if (cleaned.isBlank()) return false
+        if (explicitImpersonatorPattern.containsMatchIn(cleaned)) return true
+        return trailingFanSuffixPattern.matches(cleaned)
+    }
+
+    /**
+     * Identifies combined multi-artist display strings (e.g., "Diljit Dosanjh, Hard Kaur",
+     * "Artist A feat. Artist B") while preserving legitimate single-entity artist and band names
+     * such as "Simon & Garfunkel", "Tyler, The Creator", "Earth, Wind & Fire", and "Above & Beyond".
+     */
+    fun isMalformedCombinedArtistName(name: String): Boolean {
+        val cleaned = CatalogNames.clean(name).trim()
+        if (cleaned.isBlank()) return false
+        if (explicitCollabDelimiterPattern.containsMatchIn(cleaned)) {
+            return splitMalformedCombinedArtistNames(cleaned).size > 1
+        }
+        if (',' !in cleaned) return false
+        if (commaTheEpithetPattern.matches(cleaned)) return false
+        if (singleWordSeriesBandPattern.matches(cleaned)) return false
+        val parts = cleaned.split(',').map { it.trim() }.filter { !isPlaceholderName(it) }
+        return parts.size > 1
+    }
+
+    /**
+     * Safely splits a malformed combined multi-artist string into individual artist names in order,
+     * preserving legitimate single-entity artist and band names intact.
+     */
+    fun splitMalformedCombinedArtistNames(raw: String): List<String> {
+        val cleaned = CatalogNames.clean(raw).trim()
+        if (cleaned.isBlank() || isPlaceholderName(cleaned)) return emptyList()
+        val hasExplicitCollab = explicitCollabDelimiterPattern.containsMatchIn(cleaned)
+        if (!hasExplicitCollab && ',' !in cleaned) {
+            return listOf(cleaned)
+        }
+        if (!hasExplicitCollab && (commaTheEpithetPattern.matches(cleaned) || singleWordSeriesBandPattern.matches(cleaned))) {
+            return listOf(cleaned)
+        }
+        val primaryParts = if (hasExplicitCollab) {
+            cleaned.split(explicitCollabDelimiterPattern)
+        } else {
+            listOf(cleaned)
+        }
+        val results = mutableListOf<String>()
+        for (segment in primaryParts) {
+            val trimmed = segment.trim().trim(',', ';', '|', '&')
+            if (trimmed.isBlank() || isPlaceholderName(trimmed)) continue
+            if (',' in trimmed && !commaTheEpithetPattern.matches(trimmed) && !singleWordSeriesBandPattern.matches(trimmed)) {
+                val commaParts = trimmed.split(',').map { it.trim() }.filter { !isPlaceholderName(it) }
+                for ((idx, part) in commaParts.withIndex()) {
+                    if (idx == commaParts.lastIndex && trailingAmpersandSplitPattern.containsMatchIn(part)) {
+                        val ampParts = part.split(trailingAmpersandSplitPattern)
+                            .map { it.trim() }
+                            .filter { !isPlaceholderName(it) }
+                        if (ampParts.size > 1 && commaParts.size >= 2) {
+                            results.addAll(ampParts)
+                        } else {
+                            results.add(part)
+                        }
+                    } else {
+                        results.add(part)
+                    }
+                }
+            } else {
+                results.add(trimmed)
+            }
+        }
+        return results
+            .map { CatalogNames.clean(it).trim() }
+            .filter { !isPlaceholderName(it) }
+            .distinctBy(CatalogNames::normalize)
+            .ifEmpty { listOf(cleaned) }
+    }
 
     fun isValidBrowseIdFormat(id: String): Boolean =
         id.isNotBlank() && browseIdPattern.matches(id.trim())
@@ -82,12 +184,15 @@ object CanonicalArtistIdentity {
         browseIdRedirects[alias] = target
         val existingAlias = byBrowseId.remove(alias)
         if (existingAlias != null) {
-            putInMemory(
-                browseId = target,
-                canonicalName = existingAlias.canonicalName,
-                aliases = existingAlias.aliases + existingAlias.canonicalName,
-                image = existingAlias.image
-            )
+            val aliasCleanName = stripTopicSuffix(existingAlias.canonicalName).ifBlank { existingAlias.canonicalName }
+            if (!isMalformedCombinedArtistName(aliasCleanName) && !isSuspectedImpersonatorOrFanName(aliasCleanName)) {
+                putInMemory(
+                    browseId = target,
+                    canonicalName = aliasCleanName,
+                    aliases = existingAlias.aliases + existingAlias.canonicalName,
+                    image = existingAlias.image
+                )
+            }
         }
         synchronized(nameToBrowseIds) {
             nameToBrowseIds.values.forEach { ids ->
@@ -95,6 +200,204 @@ object CanonicalArtistIdentity {
             }
         }
         if (context != null) persistAsync(context)
+    }
+
+    /**
+     * Reconciles confirmed duplicate YouTube Music artist profiles (for example, an official
+     * artist profile and its auto-generated "- Topic" or secondary channel) using strictly
+     * verified provider identity evidence:
+     * - Identical canonical browse ID or redirect
+     * - Shared verified YouTube channel ID (`youtubeChannelId`)
+     * - Verified cross-profile recording credits
+     * - Corroborating discography overlap (shared album IDs or overlapping recordings)
+     *
+     * Never merges genuinely different artists solely because their names or artwork match.
+     */
+    fun reconcileDuplicateArtistProfiles(
+        profiles: List<CatalogArtistProfile>,
+        context: Context? = null
+    ): Map<String, CatalogArtist> {
+        if (profiles.size < 2) return emptyMap()
+
+        fun profileScore(profile: CatalogArtistProfile, index: Int): Int {
+            var score = 0
+            if (!isTopicArtistName(profile.artist.name)) score += 1000
+            if (profile.isDedicatedArtistHeader) score += 300
+            if (profile.subscriberCount.isNotBlank() || profile.monthlyListeners.isNotBlank()) score += 150
+            if (profile.description.isNotBlank()) score += 40
+            if (profile.artist.image.isNotBlank()) score += 25
+            val albumCount = profile.releases.sumOf { it.albums.size }.coerceAtMost(20)
+            score += albumCount * 10 + profile.songs.size.coerceAtMost(20) * 5
+            score -= index // Preserve native ordering on exact ties
+            return score
+        }
+
+        fun albumIds(profile: CatalogArtistProfile): Set<String> =
+            profile.releases.flatMap { it.albums }.map { it.id.trim() }.filter { it.isNotBlank() }.toSet()
+
+        fun songIds(profile: CatalogArtistProfile): Set<String> =
+            profile.songs.map { it.id.trim() }.filter { it.isNotBlank() }.toSet()
+
+        fun normalizedSongSignatures(profile: CatalogArtistProfile): Set<String> =
+            profile.songs.mapNotNull { song ->
+                val title = CatalogNames.normalize(song.title)
+                if (title.isBlank()) null else "$title|${song.durationMs / 4_000L}"
+            }.toSet()
+
+        fun creditsLink(source: CatalogArtistProfile, targetId: String): Boolean {
+            val canonicalTarget = canonicalBrowseId(targetId)
+            return source.songs.any { song ->
+                song.artistCredits.any { credit ->
+                    credit.verified && isValidBrowseIdFormat(credit.browseId) &&
+                        canonicalBrowseId(credit.browseId) == canonicalTarget
+                }
+            }
+        }
+
+        fun hasDuplicateIdentityEvidence(a: CatalogArtistProfile, b: CatalogArtistProfile): Boolean {
+            val idA = canonicalBrowseId(a.artist.id)
+            val idB = canonicalBrowseId(b.artist.id)
+            if (!isValidBrowseIdFormat(idA) || !isValidBrowseIdFormat(idB)) return false
+            if (idA == idB) return true
+
+            val nameA = stripTopicSuffix(a.artist.name)
+            val nameB = stripTopicSuffix(b.artist.name)
+            val namesCompatible = CatalogNames.same(nameA, nameB) || matchesCreditAlias(nameA, nameB)
+
+            // 1. Official channel association (subscribe channelId matches the other's channelId or browseId)
+            val chA = a.youtubeChannelId.trim().takeIf(::isValidBrowseIdFormat)
+            val chB = b.youtubeChannelId.trim().takeIf(::isValidBrowseIdFormat)
+            if (chA != null && chB != null && chA == chB) return true
+            if (chA != null && chA == idB) return true
+            if (chB != null && chB == idA) return true
+
+            if (!namesCompatible) return false
+
+            val oneIsTopic = isTopicArtistName(a.artist.name) != isTopicArtistName(b.artist.name)
+
+            // 2. Verified recording credits linking one profile's top songs to the other's browseId
+            if (creditsLink(a, idB) || creditsLink(b, idA)) return true
+
+            // 3. Corroborating discography overlap (albums or songs)
+            val sharedAlbums = albumIds(a).intersect(albumIds(b))
+            if (sharedAlbums.isNotEmpty()) return true
+
+            val sharedSongs = songIds(a).intersect(songIds(b))
+            if (sharedSongs.size >= 2) return true
+            if (sharedSongs.isNotEmpty() && oneIsTopic) return true
+
+            val sharedSignatures = normalizedSongSignatures(a).intersect(normalizedSongSignatures(b))
+            if (sharedSignatures.size >= 2) return true
+            if (sharedSignatures.isNotEmpty() && oneIsTopic) return true
+
+            return false
+        }
+
+        // Union-find over profiles that share concrete provider identity evidence.
+        val parent = IntArray(profiles.size) { it }
+        fun find(x: Int): Int {
+            var cur = x
+            while (parent[cur] != cur) {
+                parent[cur] = parent[parent[cur]]
+                cur = parent[cur]
+            }
+            return cur
+        }
+        fun union(x: Int, y: Int) {
+            val rx = find(x)
+            val ry = find(y)
+            if (rx != ry) parent[ry] = rx
+        }
+
+        for (i in profiles.indices) {
+            for (j in i + 1 until profiles.size) {
+                if (hasDuplicateIdentityEvidence(profiles[i], profiles[j])) {
+                    union(i, j)
+                }
+            }
+        }
+
+        val groups = profiles.indices.groupBy(::find)
+        val reconciled = LinkedHashMap<String, CatalogArtist>()
+        for ((_, indices) in groups) {
+            if (indices.size < 2) continue
+            val winnerIdx = indices.maxByOrNull { idx -> profileScore(profiles[idx], idx) } ?: continue
+            val winnerProfile = profiles[winnerIdx]
+            val winnerCleanName = stripTopicSuffix(winnerProfile.artist.name).ifBlank { winnerProfile.artist.name }
+            val bestImage = winnerProfile.artist.image.ifBlank {
+                indices.firstNotNullOfOrNull { profiles[it].artist.image.takeIf(String::isNotBlank) }.orEmpty()
+            }
+            val collectedAliases = indices.flatMap { idx ->
+                val p = profiles[idx]
+                listOf(p.artist.name, stripTopicSuffix(p.artist.name)) + p.artist.aliases
+            }.map { CatalogNames.clean(it).trim() }
+                .filter { !isPlaceholderName(it) && !isTopicArtistName(it) && !isMalformedCombinedArtistName(it) && !CatalogNames.same(it, winnerCleanName) }
+                .distinctBy(CatalogNames::normalize)
+
+            val winnerArtist = registerVerifiedArtist(
+                winnerProfile.artist.copy(
+                    id = canonicalBrowseId(winnerProfile.artist.id),
+                    name = winnerCleanName,
+                    aliases = collectedAliases,
+                    image = bestImage,
+                    provider = CatalogProvider.YOUTUBE_MUSIC,
+                    verified = true
+                ),
+                extraAliases = collectedAliases,
+                context = context,
+                fromProfileHeader = true
+            )
+
+            for (idx in indices) {
+                val member = profiles[idx]
+                val memberId = canonicalBrowseId(member.artist.id)
+                if (memberId != winnerArtist.id) {
+                    registerAliasBrowseId(memberId, winnerArtist.id, context)
+                }
+                if (member.artist.id != winnerArtist.id) {
+                    registerAliasBrowseId(member.artist.id, winnerArtist.id, context)
+                }
+                reconciled[member.artist.id] = winnerArtist
+                reconciled[memberId] = winnerArtist
+            }
+        }
+        return reconciled
+    }
+
+    /**
+     * Consolidates a list of artists by filtering out unverified or suspected fan/impersonator
+     * channels, resolving canonical browse ID redirects, and deduplicating by canonical browse ID
+     * while preserving native ordering and preferring official non-Topic names and portraits.
+     */
+    fun consolidateArtists(artists: List<CatalogArtist>): List<CatalogArtist> {
+        val merged = LinkedHashMap<String, CatalogArtist>()
+        for (raw in artists) {
+            if (!isVerifiedBrowseId(raw)) continue
+            if (isSuspectedImpersonatorOrFanName(raw.name) || isMalformedCombinedArtistName(raw.name)) continue
+            val canonical = canonicalize(raw)
+            if (!isVerifiedBrowseId(canonical) || isSuspectedImpersonatorOrFanName(canonical.name)) continue
+            val existing = merged[canonical.id]
+            if (existing == null) {
+                merged[canonical.id] = canonical
+            } else {
+                val chosenName = when {
+                    isTopicArtistName(existing.name) && !isTopicArtistName(canonical.name) -> canonical.name
+                    else -> existing.name
+                }
+                merged[canonical.id] = existing.copy(
+                    name = chosenName,
+                    image = existing.image.ifBlank { canonical.image },
+                    aliases = (existing.aliases + canonical.aliases + existing.name + canonical.name)
+                        .map { CatalogNames.clean(it).trim() }
+                        .filter {
+                            !isPlaceholderName(it) && !isTopicArtistName(it) &&
+                                !isMalformedCombinedArtistName(it) && !CatalogNames.same(it, chosenName)
+                        }
+                        .distinctBy(CatalogNames::normalize)
+                )
+            }
+        }
+        return merged.values.toList()
     }
 
     /**
@@ -113,11 +416,14 @@ object CanonicalArtistIdentity {
     /**
      * Strict authenticity check for a CatalogArtist: a "UC" prefix alone is NEVER sufficient.
      * Requires YOUTUBE_MUSIC provider, valid browseId format, AND explicit provider verification
-     * (or an already-verified canonical registry entry).
+     * (or an already-verified canonical registry entry). Also rejects malformed combined strings
+     * and suspected fan/impersonator channels.
      */
     fun isVerifiedBrowseId(artist: CatalogArtist?): Boolean {
         if (artist == null) return false
         if (artist.provider != CatalogProvider.YOUTUBE_MUSIC) return false
+        val cleanName = CatalogNames.clean(artist.name).trim()
+        if (isMalformedCombinedArtistName(cleanName) || isSuspectedImpersonatorOrFanName(cleanName)) return false
         val id = canonicalBrowseId(artist.id)
         if (!isValidBrowseIdFormat(id)) return false
         return artist.verified || byBrowseId.containsKey(id)
@@ -135,6 +441,7 @@ object CanonicalArtistIdentity {
                 hydrated = true
                 return
             }
+            var repaired = false
             val rawRedirects = prefs.getString(PREFS_KEY_REDIRECTS, null)
             if (!rawRedirects.isNullOrBlank()) {
                 runCatching {
@@ -156,22 +463,35 @@ object CanonicalArtistIdentity {
                     for (i in 0 until array.length()) {
                         val obj = array.optJSONObject(i) ?: continue
                         val id = canonicalBrowseId(obj.optString("id"))
-                        val name = CatalogNames.clean(obj.optString("name")).trim()
-                        if (!isValidBrowseIdFormat(id) || isPlaceholderName(name)) continue
+                        val rawName = CatalogNames.clean(obj.optString("name")).trim()
+                        if (!isValidBrowseIdFormat(id) || isPlaceholderName(rawName)) continue
+                        // Self-heal historical malformed combined names or fan pages stored in prefs.
+                        if (isMalformedCombinedArtistName(rawName) || isSuspectedImpersonatorOrFanName(rawName)) {
+                            repaired = true
+                            continue
+                        }
+                        val name = stripTopicSuffix(rawName).ifBlank { rawName }
+                        if (name != rawName) repaired = true
                         val image = obj.optString("image").trim()
                         val aliases = mutableListOf<String>()
                         obj.optJSONArray("aliases")?.let { arr ->
                             for (j in 0 until arr.length()) {
                                 val alias = CatalogNames.clean(arr.optString(j)).trim()
-                                if (!isPlaceholderName(alias)) aliases.add(alias)
+                                if (!isPlaceholderName(alias) && !isMalformedCombinedArtistName(alias) &&
+                                    !isSuspectedImpersonatorOrFanName(alias) && !isTopicArtistName(alias)
+                                ) {
+                                    aliases.add(alias)
+                                } else if (alias.isNotBlank()) {
+                                    repaired = true
+                                }
                             }
                         }
                         putInMemory(id, name, aliases, image)
                     }
                 }
             }
-            if (version < CURRENT_VERSION) {
-                prefs.edit().putInt(PREFS_KEY_VERSION, CURRENT_VERSION).apply()
+            if (version < CURRENT_VERSION || repaired) {
+                persistAsync(ctx)
             }
             hydrated = true
         }
@@ -186,7 +506,11 @@ object CanonicalArtistIdentity {
      * maps to this normalized name. Never merges genuinely different artists sharing a name.
      */
     fun byExactName(name: String): VerifiedArtistRecord? {
-        val norm = CatalogNames.normalize(name)
+        val clean = CatalogNames.clean(name).trim()
+        if (isPlaceholderName(clean) || isMalformedCombinedArtistName(clean) || isSuspectedImpersonatorOrFanName(clean)) {
+            return null
+        }
+        val norm = CatalogNames.normalize(clean)
         if (norm.isBlank() || norm in placeholderArtists) return null
         val ids = synchronized(nameToBrowseIds) {
             nameToBrowseIds[norm]?.map(::canonicalBrowseId)?.distinct().orEmpty()
@@ -200,12 +524,21 @@ object CanonicalArtistIdentity {
         canonicalName: String,
         aliases: Collection<String> = emptyList(),
         image: String = "",
-        context: Context? = null
+        context: Context? = null,
+        fromProfileHeader: Boolean = false
     ): VerifiedArtistRecord? {
         val cleanId = canonicalBrowseId(browseId)
-        val cleanName = CatalogNames.clean(canonicalName).trim()
-        if (!isValidBrowseIdFormat(cleanId) || isPlaceholderName(cleanName)) return null
-        val record = putInMemory(cleanId, cleanName, aliases, image.trim())
+        val rawClean = CatalogNames.clean(canonicalName).trim()
+        if (!isValidBrowseIdFormat(cleanId) || isPlaceholderName(rawClean)) return null
+        if (isMalformedCombinedArtistName(rawClean) || isSuspectedImpersonatorOrFanName(rawClean)) return null
+        val cleanName = if (isTopicArtistName(rawClean)) {
+            stripTopicSuffix(rawClean).ifBlank { rawClean }
+        } else rawClean
+        val safeAliases = aliases.map { CatalogNames.clean(it).trim() }.filter {
+            !isPlaceholderName(it) && !isMalformedCombinedArtistName(it) &&
+                !isSuspectedImpersonatorOrFanName(it) && !isTopicArtistName(it)
+        }
+        val record = putInMemory(cleanId, cleanName, safeAliases, image.trim(), fromProfileHeader = fromProfileHeader)
         if (context != null) persistAsync(context)
         return record
     }
@@ -213,19 +546,25 @@ object CanonicalArtistIdentity {
     fun registerVerifiedArtist(
         artist: CatalogArtist,
         extraAliases: Collection<String> = emptyList(),
-        context: Context? = null
+        context: Context? = null,
+        fromProfileHeader: Boolean = false
     ): CatalogArtist {
         if (!isVerifiedBrowseId(artist)) return artist
         val allAliases = (artist.aliases + extraAliases)
             .map { CatalogNames.clean(it).trim() }
-            .filter { !isPlaceholderName(it) && !CatalogNames.same(it, artist.name) }
+            .filter {
+                !isPlaceholderName(it) && !isMalformedCombinedArtistName(it) &&
+                    !isSuspectedImpersonatorOrFanName(it) && !isTopicArtistName(it) &&
+                    !CatalogNames.same(it, artist.name)
+            }
             .distinctBy { CatalogNames.normalize(it) }
         val record = register(
             browseId = artist.id,
             canonicalName = artist.name,
             aliases = allAliases,
             image = artist.image,
-            context = context
+            context = context,
+            fromProfileHeader = fromProfileHeader
         ) ?: return artist
         return artist.copy(
             id = record.browseId,
@@ -237,13 +576,115 @@ object CanonicalArtistIdentity {
         )
     }
 
+    /**
+     * Repairs structured artist credits by splitting any malformed combined display strings
+     * (for example historical "Diljit Dosanjh, Hard Kaur" entries), ensuring a browseId is kept
+     * ONLY on the single artist proven to own it, and preserving legitimate band names intact.
+     */
+    fun repairCredits(
+        credits: List<TrackArtistCredit>,
+        fallbackArtistText: String = "",
+        fallbackPrimaryArtists: List<String> = emptyList()
+    ): List<TrackArtistCredit> {
+        val repaired = mutableListOf<TrackArtistCredit>()
+        val seenKeys = LinkedHashSet<String>()
+
+        fun emit(credit: TrackArtistCredit) {
+            val clean = CatalogNames.clean(credit.name).trim()
+            if (isPlaceholderName(clean)) return
+            val canonicalId = if (credit.verified && isValidBrowseIdFormat(credit.browseId) &&
+                !isSuspectedImpersonatorOrFanName(clean)
+            ) {
+                canonicalBrowseId(credit.browseId)
+            } else ""
+            val verified = credit.verified && isValidBrowseIdFormat(canonicalId)
+            val key = if (verified) "id:$canonicalId" else "name:${CatalogNames.normalize(clean)}"
+            if (!seenKeys.add(key)) return
+            repaired.add(TrackArtistCredit(name = clean, browseId = if (verified) canonicalId else "", verified = verified))
+        }
+
+        for (credit in credits) {
+            val cleanName = CatalogNames.clean(credit.name).trim()
+            if (isPlaceholderName(cleanName)) continue
+            if (!isMalformedCombinedArtistName(cleanName)) {
+                val canonicalId = if (credit.verified && isValidBrowseIdFormat(credit.browseId)) {
+                    canonicalBrowseId(credit.browseId)
+                } else ""
+                val resolvedRecord = canonicalId.takeIf(String::isNotBlank)?.let { byBrowseId[it] }
+                val finalName = when {
+                    resolvedRecord != null && !isMalformedCombinedArtistName(resolvedRecord.canonicalName) &&
+                        (CatalogNames.same(cleanName, resolvedRecord.canonicalName) ||
+                            matchesCreditAlias(cleanName, resolvedRecord.canonicalName)) -> resolvedRecord.canonicalName
+                    else -> cleanName
+                }
+                if (canonicalId.isNotBlank()) {
+                    emit(TrackArtistCredit(finalName, canonicalId, verified = true))
+                } else {
+                    val unambiguous = byExactName(finalName)
+                    if (unambiguous != null) {
+                        emit(TrackArtistCredit(unambiguous.canonicalName, unambiguous.browseId, verified = true))
+                    } else {
+                        emit(TrackArtistCredit(finalName, "", verified = false))
+                    }
+                }
+            } else {
+                // Historical or provider-malformed combined string: split into individual artists and
+                // NEVER share one artist's browseId across collaborators.
+                val parts = splitMalformedCombinedArtistNames(cleanName)
+                val rawVerifiedId = if (credit.verified && isValidBrowseIdFormat(credit.browseId)) {
+                    canonicalBrowseId(credit.browseId)
+                } else ""
+                val ownerRecord = rawVerifiedId.takeIf(String::isNotBlank)?.let { byBrowseId[it] }
+                    ?.takeUnless { isMalformedCombinedArtistName(it.canonicalName) }
+                val matchedOwnerIndex = if (ownerRecord != null) {
+                    parts.indexOfFirst { part ->
+                        CatalogNames.same(part, ownerRecord.canonicalName) ||
+                            ownerRecord.aliases.any { alias -> CatalogNames.same(part, alias) } ||
+                            matchesCreditAlias(part, ownerRecord.canonicalName)
+                    }
+                } else -1
+
+                parts.forEachIndexed { idx, part ->
+                    if (idx == matchedOwnerIndex && ownerRecord != null) {
+                        emit(TrackArtistCredit(ownerRecord.canonicalName, ownerRecord.browseId, verified = true))
+                    } else {
+                        val unambiguous = byExactName(part)
+                        if (unambiguous != null) {
+                            emit(TrackArtistCredit(unambiguous.canonicalName, unambiguous.browseId, verified = true))
+                        } else {
+                            emit(TrackArtistCredit(part, "", verified = false))
+                        }
+                    }
+                }
+            }
+        }
+
+        if (repaired.isEmpty()) {
+            val seeds = fallbackPrimaryArtists
+                .flatMap { splitMalformedCombinedArtistNames(it) }
+                .ifEmpty { splitMalformedCombinedArtistNames(fallbackArtistText) }
+            for (name in seeds) {
+                val unambiguous = byExactName(name)
+                if (unambiguous != null) {
+                    emit(TrackArtistCredit(unambiguous.canonicalName, unambiguous.browseId, verified = true))
+                } else {
+                    emit(TrackArtistCredit(name, "", verified = false))
+                }
+            }
+        }
+        return repaired
+    }
+
     fun registerTrackCredits(trackId: String, credits: List<TrackArtistCredit>, context: Context? = null) {
         if (trackId.isBlank() || credits.isEmpty()) return
         var anyVerified = false
-        val cleaned = credits.mapNotNull { credit ->
+        val repaired = repairCredits(credits)
+        val cleaned = repaired.mapNotNull { credit ->
             val name = CatalogNames.clean(credit.name).trim()
-            if (isPlaceholderName(name)) return@mapNotNull null
-            val canonicalId = if (credit.verified && isValidBrowseIdFormat(credit.browseId)) {
+            if (isPlaceholderName(name) || isMalformedCombinedArtistName(name)) return@mapNotNull null
+            val canonicalId = if (credit.verified && isValidBrowseIdFormat(credit.browseId) &&
+                !isSuspectedImpersonatorOrFanName(name)
+            ) {
                 canonicalBrowseId(credit.browseId)
             } else ""
             val verified = credit.verified && isValidBrowseIdFormat(canonicalId)
@@ -268,21 +709,22 @@ object CanonicalArtistIdentity {
         registerTrackCredits(trackId, credits, context)
 
     fun creditsForTrack(trackId: String): List<TrackArtistCredit> =
-        if (trackId.isBlank()) emptyList() else trackCredits.get(trackId).orEmpty()
+        if (trackId.isBlank()) emptyList() else repairCredits(trackCredits.get(trackId).orEmpty())
 
     fun encodeTrackCredits(credits: List<TrackArtistCredit>, trackId: String = ""): String {
         val registered = if (trackId.isNotBlank()) creditsForTrack(trackId) else emptyList()
+        val repairedInput = repairCredits(credits)
         val combined = when {
-            credits.isEmpty() -> registered
-            registered.isEmpty() -> credits
-            credits.any { it.verified } -> mergeTrackArtistCredits(credits, registered)
-            else -> mergeTrackArtistCredits(registered, credits)
+            repairedInput.isEmpty() -> registered
+            registered.isEmpty() -> repairedInput
+            repairedInput.any { it.verified } -> mergeTrackArtistCredits(repairedInput, registered)
+            else -> mergeTrackArtistCredits(registered, repairedInput)
         }
         val array = JSONArray()
         val seenKeys = LinkedHashSet<String>()
         for (credit in combined) {
             val name = CatalogNames.clean(credit.name).trim()
-            if (isPlaceholderName(name)) continue
+            if (isPlaceholderName(name) || isMalformedCombinedArtistName(name)) continue
             val canonicalId = if (credit.verified && isValidBrowseIdFormat(credit.browseId)) {
                 canonicalBrowseId(credit.browseId)
             } else ""
@@ -322,12 +764,13 @@ object CanonicalArtistIdentity {
                 }
             }.getOrDefault(emptyList())
         }
+        val repairedParsed = repairCredits(parsed)
         val registered = if (trackId.isNotBlank()) creditsForTrack(trackId) else emptyList()
         val merged = when {
-            parsed.isEmpty() -> registered
-            registered.isEmpty() -> parsed
-            parsed.any { it.verified } -> mergeTrackArtistCredits(parsed, registered)
-            else -> mergeTrackArtistCredits(registered, parsed)
+            repairedParsed.isEmpty() -> registered
+            registered.isEmpty() -> repairedParsed
+            repairedParsed.any { it.verified } -> mergeTrackArtistCredits(repairedParsed, registered)
+            else -> mergeTrackArtistCredits(registered, repairedParsed)
         }
         if (merged.isNotEmpty() && trackId.isNotBlank()) {
             registerTrackCredits(trackId, merged)
@@ -363,14 +806,16 @@ object CanonicalArtistIdentity {
         primary: List<TrackArtistCredit>,
         secondary: List<TrackArtistCredit>
     ): List<TrackArtistCredit> {
-        if (primary.isEmpty()) return secondary
-        if (secondary.isEmpty()) return primary
+        val cleanPrimary = repairCredits(primary)
+        val cleanSecondary = repairCredits(secondary)
+        if (cleanPrimary.isEmpty()) return cleanSecondary
+        if (cleanSecondary.isEmpty()) return cleanPrimary
         val merged = LinkedHashMap<String, TrackArtistCredit>()
         val nameIndex = LinkedHashMap<String, String>()
 
         fun add(credit: TrackArtistCredit) {
             val name = CatalogNames.clean(credit.name).trim()
-            if (isPlaceholderName(name)) return
+            if (isPlaceholderName(name) || isMalformedCombinedArtistName(name)) return
             val canonicalId = if (credit.verified && isValidBrowseIdFormat(credit.browseId)) {
                 canonicalBrowseId(credit.browseId)
             } else ""
@@ -422,8 +867,8 @@ object CanonicalArtistIdentity {
             nameIndex[norm] = key
         }
 
-        primary.forEach(::add)
-        secondary.forEach(::add)
+        cleanPrimary.forEach(::add)
+        cleanSecondary.forEach(::add)
         return merged.values.toList()
     }
 
@@ -436,14 +881,28 @@ object CanonicalArtistIdentity {
      */
     fun canonicalize(artist: CatalogArtist): CatalogArtist {
         val cleanName = CatalogNames.clean(artist.name).trim()
+        // Never allow a malformed combined multi-artist string or impersonator to bind to a single artist identity.
+        if (isMalformedCombinedArtistName(cleanName) || isSuspectedImpersonatorOrFanName(cleanName)) {
+            return artist.copy(
+                id = "",
+                name = cleanName,
+                provider = CatalogProvider.YOUTUBE_MUSIC,
+                verified = false
+            )
+        }
         // 1. Already verified YouTube Music browseId
         if (isVerifiedBrowseId(artist)) {
             val id = canonicalBrowseId(artist.id)
             val record = byBrowseId[id]
-            val resolvedName = record?.canonicalName?.takeIf { !isPlaceholderName(it) } ?: cleanName
+            val resolvedName = record?.canonicalName
+                ?.takeIf { !isPlaceholderName(it) && !isMalformedCombinedArtistName(it) }
+                ?: stripTopicSuffix(cleanName).ifBlank { cleanName }
             val mergedAliases = ((record?.aliases.orEmpty() + artist.aliases + cleanName)
                 .map { CatalogNames.clean(it).trim() }
-                .filter { !isPlaceholderName(it) && !CatalogNames.same(it, resolvedName) }
+                .filter {
+                    !isPlaceholderName(it) && !isMalformedCombinedArtistName(it) &&
+                        !isTopicArtistName(it) && !CatalogNames.same(it, resolvedName)
+                }
                 .distinctBy { CatalogNames.normalize(it) })
             return artist.copy(
                 id = id,
@@ -463,12 +922,14 @@ object CanonicalArtistIdentity {
             if (matched != null) {
                 val canonicalId = canonicalBrowseId(matched.browseId)
                 val record = byBrowseId[canonicalId]
-                val resolvedName = record?.canonicalName?.takeIf { !isPlaceholderName(it) } ?: matched.name
+                val resolvedName = record?.canonicalName
+                    ?.takeIf { !isPlaceholderName(it) && !isMalformedCombinedArtistName(it) }
+                    ?: matched.name
                 return artist.copy(
                     id = canonicalId,
                     name = resolvedName,
                     aliases = (artist.aliases + cleanName + record?.aliases.orEmpty())
-                        .filter { !isPlaceholderName(it) && !CatalogNames.same(it, resolvedName) }
+                        .filter { !isPlaceholderName(it) && !isMalformedCombinedArtistName(it) && !CatalogNames.same(it, resolvedName) }
                         .distinctBy { CatalogNames.normalize(it) },
                     image = artist.image.ifBlank { record?.image.orEmpty() },
                     provider = CatalogProvider.YOUTUBE_MUSIC,
@@ -484,7 +945,7 @@ object CanonicalArtistIdentity {
                 id = byName.browseId,
                 name = byName.canonicalName,
                 aliases = (artist.aliases + cleanName + byName.aliases)
-                    .filter { !isPlaceholderName(it) && !CatalogNames.same(it, byName.canonicalName) }
+                    .filter { !isPlaceholderName(it) && !isMalformedCombinedArtistName(it) && !CatalogNames.same(it, byName.canonicalName) }
                     .distinctBy { CatalogNames.normalize(it) },
                 image = artist.image.ifBlank { byName.image },
                 provider = CatalogProvider.YOUTUBE_MUSIC,
@@ -507,11 +968,11 @@ object CanonicalArtistIdentity {
      * Returns a record only when verified recording credits unambiguously identify one artist.
      */
     fun resolveFromTracks(artistName: String, tracks: Collection<MusicTrack>): VerifiedArtistRecord? {
-        if (isPlaceholderName(artistName)) return null
+        if (isPlaceholderName(artistName) || isMalformedCombinedArtistName(artistName)) return null
         val matchedIds = LinkedHashSet<String>()
         var matchedCredit: TrackArtistCredit? = null
         for (track in tracks) {
-            val credits = track.artistCredits.ifEmpty { creditsForTrack(track.id) }
+            val credits = repairCredits(track.artistCredits.ifEmpty { creditsForTrack(track.id) })
                 .filter { it.verified && isValidBrowseIdFormat(it.browseId) }
             val hit = credits.firstOrNull { CatalogNames.same(artistName, it.name) }
                 ?: credits.singleOrNull { matchesCreditAlias(artistName, it.name) }
@@ -532,12 +993,16 @@ object CanonicalArtistIdentity {
      * Dynamically determines whether a shortened/stage name and a canonical credited name refer to
      * the same artist (e.g. "Diljit" <-> "Diljit Dosanjh") without hardcoding any artist names.
      *
-     * Intended strictly for use alongside verified provider identities or recording credits,
-     * never for blind text matching across unrelated artists.
+     * Never matches a single artist name against a combined multi-artist string
+     * (e.g. "Diljit Dosanjh" must NEVER match "Diljit Dosanjh, Hard Kaur").
      */
     fun matchesCreditAlias(first: String, second: String): Boolean {
-        val a = CatalogNames.normalize(first)
-        val b = CatalogNames.normalize(second)
+        val rawFirst = CatalogNames.clean(first).trim()
+        val rawSecond = CatalogNames.clean(second).trim()
+        if (isMalformedCombinedArtistName(rawFirst) != isMalformedCombinedArtistName(rawSecond)) return false
+        if (isMalformedCombinedArtistName(rawFirst) || isMalformedCombinedArtistName(rawSecond)) return false
+        val a = CatalogNames.normalize(stripTopicSuffix(rawFirst))
+        val b = CatalogNames.normalize(stripTopicSuffix(rawSecond))
         if (a.isBlank() || b.isBlank()) return false
         if (a == b) return true
         val tokensA = a.split(' ').filter(String::isNotBlank)
@@ -564,22 +1029,38 @@ object CanonicalArtistIdentity {
         browseId: String,
         canonicalName: String,
         aliases: Collection<String>,
-        image: String
+        image: String,
+        fromProfileHeader: Boolean = false
     ): VerifiedArtistRecord {
         val canonicalId = canonicalBrowseId(browseId)
         val existing = byBrowseId[canonicalId]
-        val chosenName = chooseCanonicalName(existing?.canonicalName, canonicalName)
+        val chosenName = chooseCanonicalName(existing?.canonicalName, canonicalName, fromProfileHeader)
+        // If an older record had a malformed combined canonicalName, purge it from nameToBrowseIds.
+        if (existing != null && isMalformedCombinedArtistName(existing.canonicalName) &&
+            !CatalogNames.same(existing.canonicalName, chosenName)
+        ) {
+            removeNameIndex(existing.canonicalName, canonicalId)
+        }
         val mergedAliases = LinkedHashSet<String>().apply {
-            existing?.aliases?.forEach { add(it) }
-            if (existing != null && !CatalogNames.same(existing.canonicalName, chosenName)) {
+            existing?.aliases?.forEach {
+                if (!isPlaceholderName(it) && !isMalformedCombinedArtistName(it) && !isTopicArtistName(it)) add(it)
+            }
+            if (existing != null && !CatalogNames.same(existing.canonicalName, chosenName) &&
+                !isMalformedCombinedArtistName(existing.canonicalName) && !isTopicArtistName(existing.canonicalName)
+            ) {
                 add(existing.canonicalName)
             }
-            if (!CatalogNames.same(canonicalName, chosenName)) {
+            if (!CatalogNames.same(canonicalName, chosenName) &&
+                !isMalformedCombinedArtistName(canonicalName) && !isTopicArtistName(canonicalName)
+            ) {
                 add(canonicalName)
             }
             aliases.forEach { raw ->
                 val clean = CatalogNames.clean(raw).trim()
-                if (!isPlaceholderName(clean) && !CatalogNames.same(clean, chosenName)) {
+                if (!isPlaceholderName(clean) && !isMalformedCombinedArtistName(clean) &&
+                    !isSuspectedImpersonatorOrFanName(clean) && !isTopicArtistName(clean) &&
+                    !CatalogNames.same(clean, chosenName)
+                ) {
                     add(clean)
                 }
             }
@@ -597,9 +1078,17 @@ object CanonicalArtistIdentity {
         return record
     }
 
-    private fun chooseCanonicalName(existing: String?, incoming: String): String {
+    private fun chooseCanonicalName(
+        existing: String?,
+        incoming: String,
+        fromProfileHeader: Boolean = false
+    ): String {
         if (existing.isNullOrBlank() || isPlaceholderName(existing)) return incoming
         if (isPlaceholderName(incoming)) return existing
+        if (isMalformedCombinedArtistName(existing) && !isMalformedCombinedArtistName(incoming)) return incoming
+        if (!isMalformedCombinedArtistName(existing) && isMalformedCombinedArtistName(incoming)) return existing
+        if (isTopicArtistName(existing) && !isTopicArtistName(incoming)) return incoming
+        if (!isTopicArtistName(existing) && isTopicArtistName(incoming)) return existing
         if (CatalogNames.same(existing, incoming)) {
             return if (incoming.any(Char::isUpperCase) && !existing.any(Char::isUpperCase)) incoming else existing
         }
@@ -607,10 +1096,11 @@ object CanonicalArtistIdentity {
         if (matchesCreditAlias(existing, incoming)) {
             return if (incoming.length > existing.length) incoming else existing
         }
-        return incoming
+        return if (fromProfileHeader) incoming else existing
     }
 
     private fun indexName(name: String, browseId: String) {
+        if (isMalformedCombinedArtistName(name) || isSuspectedImpersonatorOrFanName(name)) return
         val norm = CatalogNames.normalize(name)
         if (norm.isBlank() || norm in placeholderArtists) return
         synchronized(nameToBrowseIds) {
@@ -618,9 +1108,20 @@ object CanonicalArtistIdentity {
         }
     }
 
+    private fun removeNameIndex(name: String, browseId: String) {
+        val norm = CatalogNames.normalize(name)
+        if (norm.isBlank()) return
+        synchronized(nameToBrowseIds) {
+            nameToBrowseIds[norm]?.remove(canonicalBrowseId(browseId))
+            if (nameToBrowseIds[norm]?.isEmpty() == true) nameToBrowseIds.remove(norm)
+        }
+    }
+
     private fun persistAsync(context: Context) {
         val app = context.applicationContext
-        val snapshot = byBrowseId.values.toList().takeLast(MAX_PERSISTED_RECORDS)
+        val snapshot = byBrowseId.values
+            .filter { !isMalformedCombinedArtistName(it.canonicalName) && !isSuspectedImpersonatorOrFanName(it.canonicalName) }
+            .takeLast(MAX_PERSISTED_RECORDS)
         val array = JSONArray()
         for (record in snapshot) {
             array.put(
@@ -647,6 +1148,10 @@ object CanonicalArtistIdentity {
 /**
  * Merges duplicate representations of the same recording by preferring complete, verified metadata
  * over incomplete or "Unknown" artist placeholders.
+ *
+ * Strictly isolates recording-identity-specific fields (`id`, `source`, `audioUrl`, `bitrateKbps`,
+ * `qualityBadge`, `isLossless`, `isLiked`, `isCached`) when merging distinct provider IDs
+ * (`existing.id != incoming.id`), enriching only safe descriptive metadata.
  */
 object TrackMetadataMerger {
     private val placeholderArtists = setOf(
@@ -665,7 +1170,10 @@ object TrackMetadataMerger {
     fun merge(existing: MusicTrack, incoming: MusicTrack): MusicTrack {
         val registered = CanonicalArtistIdentity.creditsForTrack(existing.id)
         val mergedCredits = CanonicalArtistIdentity.mergeTrackArtistCredits(
-            CanonicalArtistIdentity.mergeTrackArtistCredits(existing.artistCredits, incoming.artistCredits),
+            CanonicalArtistIdentity.mergeTrackArtistCredits(
+                CanonicalArtistIdentity.repairCredits(existing.artistCredits),
+                CanonicalArtistIdentity.repairCredits(incoming.artistCredits)
+            ),
             registered
         )
 
@@ -701,8 +1209,8 @@ object TrackMetadataMerger {
             bitrateKbps = if (sameIdentity) maxOf(existing.bitrateKbps, incoming.bitrateKbps) else existing.bitrateKbps,
             qualityBadge = if (sameIdentity) existing.qualityBadge.ifBlank { incoming.qualityBadge } else existing.qualityBadge,
             genre = if (existing.genre.equals("Unknown", true) || existing.genre.isBlank()) incoming.genre else existing.genre,
-            isLiked = existing.isLiked || incoming.isLiked,
-            isCached = existing.isCached || incoming.isCached,
+            isLiked = if (sameIdentity) existing.isLiked || incoming.isLiked else existing.isLiked,
+            isCached = if (sameIdentity) existing.isCached || incoming.isCached else existing.isCached,
             singers = chosenSingers,
             writer = existing.writer.ifBlank { incoming.writer },
             language = if (existing.language.equals("Unknown", true) || existing.language.isBlank()) incoming.language else existing.language,
@@ -723,8 +1231,8 @@ object TrackMetadataMerger {
     ): String {
         val existingUnknown = isUnknownArtist(existing.artist)
         val incomingUnknown = isUnknownArtist(incoming.artist)
-        val verifiedCreditDisplay = mergedCredits
-            .filter { it.verified && !isUnknownArtist(it.name) }
+        val creditDisplay = mergedCredits
+            .filter { !isUnknownArtist(it.name) }
             .map { it.name }
             .distinctBy { CatalogNames.normalize(it) }
             .joinToString(", ")
@@ -732,7 +1240,7 @@ object TrackMetadataMerger {
         if (existingUnknown && !incomingUnknown) return incoming.artist
         if (!existingUnknown && incomingUnknown) return existing.artist
         if (existingUnknown && incomingUnknown) {
-            return verifiedCreditDisplay.ifBlank { existing.artist }
+            return creditDisplay.ifBlank { existing.artist }
         }
         // Both non-unknown: prefer the one with more verified credits / complete collaborator list.
         val existingVerifiedCount = existing.artistCredits.count { it.verified }
@@ -747,10 +1255,10 @@ object TrackMetadataMerger {
         val incomingParts = splitArtists(incoming.artist)
         if (incomingParts.size > existingParts.size) return incoming.artist
         if (existingParts.size > incomingParts.size) return existing.artist
-        if (verifiedCreditDisplay.isNotBlank() &&
-            splitArtists(verifiedCreditDisplay).size > existingParts.size
+        if (creditDisplay.isNotBlank() &&
+            splitArtists(creditDisplay).size > existingParts.size
         ) {
-            return verifiedCreditDisplay
+            return creditDisplay
         }
         return if (incoming.artist.length > existing.artist.length &&
             CanonicalArtistIdentity.matchesCreditAlias(existing.artist, incoming.artist)
@@ -797,8 +1305,7 @@ object TrackMetadataMerger {
     }
 
     private fun splitArtists(raw: String): List<String> =
-        raw.split(",", "&", " feat. ", " ft. ", " featuring ", " x ", "×")
-            .map { it.trim() }
+        CanonicalArtistIdentity.splitMalformedCombinedArtistNames(raw)
             .filter { !isUnknownArtist(it) }
             .distinctBy { CatalogNames.normalize(it) }
 }

@@ -298,31 +298,59 @@ object StreamingAddons {
         return OtherSettingsPreferences.playbackIntegrations(context).sourceList(policy.ceiling)
             .any { it.id == source.id && it.enabled && it.baseUrl == source.baseUrl && it.available(policy.ceiling) }
     }
+    enum class AddonServerStatus {
+        SUCCESS,
+        EMPTY,
+        FAILED,
+        TIMED_OUT
+    }
+
+    data class AddonServerOutcome(
+        val sourceId: String,
+        val status: AddonServerStatus,
+        val tracks: List<MusicTrack> = emptyList()
+    )
+
     data class AddonSearchOutcome(
         val tracks: List<MusicTrack>,
         val eligibleCount: Int,
         val succeededCount: Int,
         val failedCount: Int,
-        val timedOut: Boolean = false
+        val timedOut: Boolean = false,
+        val serverOutcomes: Map<String, AddonServerOutcome> = emptyMap()
     ) {
         val allFailed: Boolean get() = eligibleCount > 0 && succeededCount == 0 && (failedCount > 0 || timedOut)
         val partialFailure: Boolean get() = eligibleCount > 0 && succeededCount > 0 && (failedCount > 0 || timedOut)
+        val failedServerIds: Set<String>
+            get() = serverOutcomes.values
+                .filter { it.status == AddonServerStatus.FAILED || it.status == AddonServerStatus.TIMED_OUT }
+                .mapTo(LinkedHashSet()) { it.sourceId }
+        val succeededServerIds: Set<String>
+            get() = serverOutcomes.values
+                .filter { it.status == AddonServerStatus.SUCCESS || it.status == AddonServerStatus.EMPTY }
+                .mapTo(LinkedHashSet()) { it.sourceId }
     }
 
     internal suspend fun searchDiscovery(
         context: Context,
         query: String,
-        policy: PlaybackSourcePolicy
+        policy: PlaybackSourcePolicy,
+        onlySourceIds: Set<String>? = null
     ): AddonSearchOutcome = withContext(AppDispatchers.Io) {
         if (!policy.online || query.isBlank()) {
             return@withContext AddonSearchOutcome(emptyList(), eligibleCount = 0, succeededCount = 0, failedCount = 0)
         }
-        val sources = activeAddons(context, policy)
+        val active = activeAddons(context, policy)
+        val sources = if (onlySourceIds != null) {
+            active.filter { it.id in onlySourceIds }
+        } else {
+            active
+        }
         if (sources.isEmpty()) {
             return@withContext AddonSearchOutcome(emptyList(), eligibleCount = 0, succeededCount = 0, failedCount = 0)
         }
         val completed = ConcurrentHashMap<String, List<MusicTrack>>()
-        val failed = java.util.concurrent.atomic.AtomicInteger(0)
+        val failedIds = ConcurrentHashMap.newKeySet<String>()
         // Retain successful servers if another server times out. Existing HTTP
         // permits bound all servers together, not a separate pool for each URL.
         val finished = withTimeoutOrNull(12_000L) {
@@ -339,21 +367,53 @@ object StreamingAddons {
                         } catch (e: CancellationException) {
                             throw e
                         } catch (_: Exception) {
-                            failed.incrementAndGet()
+                            failedIds.add(source.id)
                         }
                     }
                 }.awaitAll()
                 true
             }
         } != null
+        val outcomes = LinkedHashMap<String, AddonServerOutcome>(sources.size)
+        var succeededCount = 0
+        var failedCount = 0
+        var anyTimedOut = !finished
+        for (source in sources) {
+            val found = completed[source.id]
+            when {
+                found != null -> {
+                    succeededCount++
+                    outcomes[source.id] = AddonServerOutcome(
+                        sourceId = source.id,
+                        status = if (found.isNotEmpty()) AddonServerStatus.SUCCESS else AddonServerStatus.EMPTY,
+                        tracks = found
+                    )
+                }
+                source.id in failedIds -> {
+                    failedCount++
+                    outcomes[source.id] = AddonServerOutcome(
+                        sourceId = source.id,
+                        status = AddonServerStatus.FAILED
+                    )
+                }
+                else -> {
+                    failedCount++
+                    anyTimedOut = true
+                    outcomes[source.id] = AddonServerOutcome(
+                        sourceId = source.id,
+                        status = AddonServerStatus.TIMED_OUT
+                    )
+                }
+            }
+        }
         val tracks = sources.flatMap { completed[it.id].orEmpty() }
-        val timedOutCount = if (finished) 0 else (sources.size - completed.size - failed.get()).coerceAtLeast(0)
         AddonSearchOutcome(
             tracks = tracks,
             eligibleCount = sources.size,
-            succeededCount = completed.size,
-            failedCount = failed.get() + timedOutCount,
-            timedOut = !finished
+            succeededCount = succeededCount,
+            failedCount = failedCount,
+            timedOut = anyTimedOut,
+            serverOutcomes = outcomes
         )
     }
 

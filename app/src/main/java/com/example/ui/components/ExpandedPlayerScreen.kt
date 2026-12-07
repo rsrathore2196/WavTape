@@ -454,7 +454,16 @@ fun ExpandedPlayerScreen(
     var resolvedCredits by remember(track.id) {
         mutableStateOf(com.example.data.repository.TrackMetadataResolver.initial(track))
     }
-    LaunchedEffect(track.id, isScreenVisible, isFlipped) {
+    LaunchedEffect(track.id, track.artist, track.artistCredits, isScreenVisible, isFlipped) {
+        val freshInitial = com.example.data.repository.TrackMetadataResolver.initial(track)
+        if (!resolvedCredits.isEnriched) {
+            resolvedCredits = freshInitial
+        } else if (freshInitial.artists.size > resolvedCredits.artists.size ||
+            (freshInitial.artists.any { com.example.data.repository.CanonicalArtistIdentity.isVerifiedBrowseId(it) } &&
+                resolvedCredits.artists.none { com.example.data.repository.CanonicalArtistIdentity.isVerifiedBrowseId(it) })
+        ) {
+            resolvedCredits = resolvedCredits.copy(artists = freshInitial.artists)
+        }
         if (!isScreenVisible || resolvedCredits.isEnriched) return@LaunchedEffect
         try {
             resolvedCredits = com.example.data.repository.TrackMetadataResolver.resolve(context, track)
@@ -2760,19 +2769,24 @@ private fun CreditClickableArtistsRow(
         androidx.compose.ui.text.buildAnnotatedString {
             artists.forEachIndexed { index, artist ->
                 if (index > 0) append(", ")
-                val link = androidx.compose.ui.text.LinkAnnotation.Clickable(
-                    tag = "credit_artist_$index",
-                    styles = androidx.compose.ui.text.TextLinkStyles(
-                        style = androidx.compose.ui.text.SpanStyle(
-                            color = colors.primary,
-                            textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline
-                        )
-                    ),
-                    linkInteractionListener = { onOpenArtist(artist) }
-                )
-                pushLink(link)
-                append(artist.name)
-                pop()
+                if (com.example.data.repository.CanonicalArtistIdentity.isVerifiedBrowseId(artist)) {
+                    val canonicalArtist = com.example.data.repository.CanonicalArtistIdentity.canonicalize(artist)
+                    val link = androidx.compose.ui.text.LinkAnnotation.Clickable(
+                        tag = "credit_artist_$index",
+                        styles = androidx.compose.ui.text.TextLinkStyles(
+                            style = androidx.compose.ui.text.SpanStyle(
+                                color = colors.primary,
+                                textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline
+                            )
+                        ),
+                        linkInteractionListener = { onOpenArtist(canonicalArtist) }
+                    )
+                    pushLink(link)
+                    append(canonicalArtist.name)
+                    pop()
+                } else {
+                    append(artist.name)
+                }
             }
         }
     }

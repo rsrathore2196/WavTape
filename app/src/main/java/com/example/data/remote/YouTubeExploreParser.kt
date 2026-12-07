@@ -202,7 +202,11 @@ internal object YouTubeExploreParser {
             fun flushBuffer() {
                 val candidate = buffer.toString().trim().trim(',', '&', '-', '–', '—', '•', '·')
                 buffer.setLength(0)
-                if (!isNonArtistMetadata(candidate)) names.add(candidate)
+                if (isNonArtistMetadata(candidate)) return
+                val parts = CanonicalArtistIdentity.splitMalformedCombinedArtistNames(candidate)
+                for (p in parts) {
+                    if (!isNonArtistMetadata(p)) names.add(p)
+                }
             }
             for ((part, nav) in segment) {
                 if (isNonArtistEndpoint(nav)) {
@@ -210,6 +214,22 @@ internal object YouTubeExploreParser {
                     continue
                 }
                 sawExcludedEndpointOnly = false
+                val target = nav?.let(::endpoint)
+                val isVerifiedArtistRun = target != null && verifiedArtistBrowseId(target).isNotBlank()
+                if (isVerifiedArtistRun) {
+                    flushBuffer()
+                    val runText = part.trim()
+                    if (!isNonArtistMetadata(runText)) {
+                        if (CanonicalArtistIdentity.isMalformedCombinedArtistName(runText)) {
+                            CanonicalArtistIdentity.splitMalformedCombinedArtistNames(runText)
+                                .filterNot(::isNonArtistMetadata)
+                                .forEach(names::add)
+                        } else {
+                            names.add(runText)
+                        }
+                    }
+                    continue
+                }
                 val trimmed = part.trim()
                 if (trimmed.isEmpty()) {
                     if (buffer.isNotEmpty() && !buffer.endsWith(" ")) buffer.append(' ')
@@ -267,7 +287,10 @@ internal object YouTubeExploreParser {
             val target = endpoint(row.optJSONObject("navigationEndpoint")) ?: return@mapNotNull null
             val id = verifiedArtistBrowseId(target)
             val name = string(row, "text").trim()
-            if (id.isNotBlank() && !isUnknownArtist(name)) {
+            if (id.isNotBlank() && !isUnknownArtist(name) &&
+                !CanonicalArtistIdentity.isMalformedCombinedArtistName(name) &&
+                !CanonicalArtistIdentity.isSuspectedImpersonatorOrFanName(name)
+            ) {
                 CanonicalArtistIdentity.registerVerifiedArtist(
                     CatalogArtist(id, name, provider = CatalogProvider.YOUTUBE_MUSIC, verified = true)
                 )
@@ -335,7 +358,7 @@ internal object YouTubeExploreParser {
                 )
             )
         }
-        return credits
+        return CanonicalArtistIdentity.repairCredits(credits)
     }
 
     private fun headerLinkedArtists(textObj: JSONObject?): List<CatalogArtist> = runs(textObj).mapNotNull { row ->
@@ -581,6 +604,9 @@ internal object YouTubeExploreParser {
         item: JSONObject? = null
     ): Boolean {
         if (isUnknownArtist(name) || !CanonicalArtistIdentity.isValidBrowseIdFormat(id)) return false
+        if (CanonicalArtistIdentity.isSuspectedImpersonatorOrFanName(name) ||
+            CanonicalArtistIdentity.isMalformedCombinedArtistName(name)
+        ) return false
         val type = pageType(target)
         if (type == "MUSIC_PAGE_TYPE_ARTIST") return true
         return type.isEmpty() && CanonicalArtistIdentity.isRegisteredVerifiedBrowseId(id)
@@ -601,6 +627,9 @@ internal object YouTubeExploreParser {
         item: JSONObject?
     ): Boolean {
         if (isUnknownArtist(name) || !CanonicalArtistIdentity.isValidBrowseIdFormat(id)) return false
+        if (CanonicalArtistIdentity.isSuspectedImpersonatorOrFanName(name) ||
+            CanonicalArtistIdentity.isMalformedCombinedArtistName(name)
+        ) return false
         val type = pageType(target)
         // Explicit non-artist pageTypes (e.g. USER_CHANNEL, ALBUM, PLAYLIST) are never artist candidates.
         if (type.isNotEmpty()) return false
@@ -1086,9 +1115,12 @@ internal object YouTubeExploreParser {
                     )
                 }
                 target != null && isSearchArtist(target, id, name, allowSubtitleArtist = true, item = item) -> {
-                    val artist = CanonicalArtistIdentity.registerVerifiedArtist(
-                        CatalogArtist(id, name, image = thumbnail(item), provider = CatalogProvider.YOUTUBE_MUSIC, verified = true)
+                    val artist = CanonicalArtistIdentity.canonicalize(
+                        CanonicalArtistIdentity.registerVerifiedArtist(
+                            CatalogArtist(id, name, image = thumbnail(item), provider = CatalogProvider.YOUTUBE_MUSIC, verified = true)
+                        )
                     )
+                    if (!CanonicalArtistIdentity.isVerifiedBrowseId(artist)) return@walk false
                     val itemKey = "artist:${artist.id}"
                     mediaItems.putIfAbsent(
                         itemKey,
@@ -1199,10 +1231,16 @@ internal object YouTubeExploreParser {
         }
         val artistHeader = header ?: throw IOException("Unsupported artist header")
         val name = text(artistHeader.optJSONObject("title")).ifBlank { selected.name }
-        val knownNames = (listOf(selected.name) + selected.aliases).filterNot(::isUnknownArtist)
+        if (CanonicalArtistIdentity.isSuspectedImpersonatorOrFanName(name)) {
+            throw IOException("Not a verified YouTube Music artist profile")
+        }
+        val cleanNameForMatch = CanonicalArtistIdentity.stripTopicSuffix(name).ifBlank { name }
+        val knownNames = (listOf(selected.name) + selected.aliases)
+            .map { CanonicalArtistIdentity.stripTopicSuffix(it).ifBlank { it } }
+            .filterNot(::isUnknownArtist)
         val browseIdVerified = CanonicalArtistIdentity.isVerifiedBrowseId(selected)
         val nameMatches = knownNames.any {
-            CatalogNames.same(it, name) || CanonicalArtistIdentity.matchesCreditAlias(it, name)
+            CatalogNames.same(it, cleanNameForMatch) || CanonicalArtistIdentity.matchesCreditAlias(it, cleanNameForMatch)
         }
         if (!nameMatches && !(browseIdVerified && isDedicatedArtistHeader)) {
             throw IOException("Artist header identity mismatch")
@@ -1240,7 +1278,11 @@ internal object YouTubeExploreParser {
             CanonicalArtistIdentity.registerAliasBrowseId(selected.id, resolvedBrowseId)
         }
         val mergedAliases = (selected.aliases + selected.name)
-            .filter { !isUnknownArtist(it) && !CatalogNames.same(it, name) }
+            .filter {
+                !isUnknownArtist(it) && !CanonicalArtistIdentity.isTopicArtistName(it) &&
+                    !CanonicalArtistIdentity.isMalformedCombinedArtistName(it) &&
+                    !CatalogNames.same(it, cleanNameForMatch)
+            }
             .distinctBy(CatalogNames::normalize)
         val artist = CanonicalArtistIdentity.registerVerifiedArtist(
             selected.copy(
@@ -1251,7 +1293,8 @@ internal object YouTubeExploreParser {
                 provider = CatalogProvider.YOUTUBE_MUSIC,
                 verified = true
             ),
-            extraAliases = mergedAliases
+            extraAliases = mergedAliases,
+            fromProfileHeader = isDedicatedArtistHeader && !CanonicalArtistIdentity.isTopicArtistName(name)
         )
         val subscribers = buttons.firstNotNullOfOrNull { button ->
             listOf("longSubscriberCountText", "subscriberCountWithSubscribeText", "shortSubscriberCountText", "subscriberCountText")
@@ -1323,7 +1366,8 @@ internal object YouTubeExploreParser {
             }.orEmpty()
         return CatalogArtistProfile(artist, description, subscribers, monthly,
             songs.values.toList(), moreSongs, releases, related.values.filter { it.id != artist.id },
-            youtubeChannelId = youtubeChannelId)
+            youtubeChannelId = youtubeChannelId,
+            isDedicatedArtistHeader = isDedicatedArtistHeader)
     }
 
     private fun extractSubscribeChannelId(nodes: List<JSONObject>): String {
