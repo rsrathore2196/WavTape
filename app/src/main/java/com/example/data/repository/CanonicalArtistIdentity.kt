@@ -270,15 +270,25 @@ object CanonicalArtistIdentity {
     fun creditsForTrack(trackId: String): List<TrackArtistCredit> =
         if (trackId.isBlank()) emptyList() else trackCredits.get(trackId).orEmpty()
 
-    fun encodeTrackCredits(credits: List<TrackArtistCredit>): String {
+    fun encodeTrackCredits(credits: List<TrackArtistCredit>, trackId: String = ""): String {
+        val registered = if (trackId.isNotBlank()) creditsForTrack(trackId) else emptyList()
+        val combined = when {
+            credits.isEmpty() -> registered
+            registered.isEmpty() -> credits
+            credits.any { it.verified } -> mergeTrackArtistCredits(credits, registered)
+            else -> mergeTrackArtistCredits(registered, credits)
+        }
         val array = JSONArray()
-        for (credit in credits) {
+        val seenKeys = LinkedHashSet<String>()
+        for (credit in combined) {
             val name = CatalogNames.clean(credit.name).trim()
             if (isPlaceholderName(name)) continue
             val canonicalId = if (credit.verified && isValidBrowseIdFormat(credit.browseId)) {
                 canonicalBrowseId(credit.browseId)
             } else ""
             val verified = credit.verified && isValidBrowseIdFormat(canonicalId)
+            val key = if (verified) "id:$canonicalId" else "name:${CatalogNames.normalize(name)}"
+            if (!seenKeys.add(key)) continue
             array.put(
                 JSONObject()
                     .put("name", name)
@@ -290,25 +300,63 @@ object CanonicalArtistIdentity {
     }
 
     fun decodeTrackCredits(raw: String?, trackId: String = ""): List<TrackArtistCredit> {
-        val parsed = if (raw.isNullOrBlank() || raw == "[]") emptyList() else runCatching {
-            val array = JSONArray(raw)
-            buildList {
-                for (i in 0 until array.length()) {
-                    val obj = array.optJSONObject(i) ?: continue
-                    val name = CatalogNames.clean(obj.optString("name")).trim()
-                    if (isPlaceholderName(name)) continue
-                    val rawId = obj.optString("browseId").trim()
-                    val canonicalId = if (isValidBrowseIdFormat(rawId)) canonicalBrowseId(rawId) else ""
-                    val verified = obj.optBoolean("verified", false) && isValidBrowseIdFormat(canonicalId)
-                    add(TrackArtistCredit(name = name, browseId = if (verified) canonicalId else "", verified = verified))
+        val trimmed = raw?.trim().orEmpty()
+        val parsed = if (trimmed.isEmpty() || trimmed == "[]" || trimmed.equals("null", true)) {
+            emptyList()
+        } else {
+            runCatching {
+                val array = JSONArray(trimmed)
+                buildList {
+                    for (i in 0 until array.length()) {
+                        val obj = array.optJSONObject(i) ?: continue
+                        val rawName = obj.optString("name").ifBlank { obj.optString("n") }
+                        val name = CatalogNames.clean(rawName).trim()
+                        if (isPlaceholderName(name)) continue
+                        val rawId = obj.optString("browseId").ifBlank { obj.optString("id") }.trim()
+                        val canonicalId = if (isValidBrowseIdFormat(rawId)) canonicalBrowseId(rawId) else ""
+                        val rawVerified = if (obj.has("verified")) obj.optBoolean("verified", false)
+                            else obj.optBoolean("v", false)
+                        val verified = rawVerified && isValidBrowseIdFormat(canonicalId)
+                        add(TrackArtistCredit(name = name, browseId = if (verified) canonicalId else "", verified = verified))
+                    }
                 }
-            }
-        }.getOrDefault(emptyList())
-        if (parsed.isNotEmpty()) {
-            if (trackId.isNotBlank()) registerTrackCredits(trackId, parsed)
-            return parsed
+            }.getOrDefault(emptyList())
         }
-        return creditsForTrack(trackId)
+        val registered = if (trackId.isNotBlank()) creditsForTrack(trackId) else emptyList()
+        val merged = when {
+            parsed.isEmpty() -> registered
+            registered.isEmpty() -> parsed
+            parsed.any { it.verified } -> mergeTrackArtistCredits(parsed, registered)
+            else -> mergeTrackArtistCredits(registered, parsed)
+        }
+        if (merged.isNotEmpty() && trackId.isNotBlank()) {
+            registerTrackCredits(trackId, merged)
+        }
+        return merged
+    }
+
+    /**
+     * Resolves and canonically encodes artist credits from potentially empty, blank, `"[]"`,
+     * or invalid JSON strings by combining with an optional fallback JSON string and any
+     * verified credits registered for `trackId`.
+     */
+    fun resolveEncodedTrackCredits(
+        raw: String?,
+        trackId: String = "",
+        fallbackRaw: String? = null
+    ): String {
+        val primary = decodeTrackCredits(raw, trackId)
+        val fallback = if (!fallbackRaw.isNullOrBlank()) decodeTrackCredits(fallbackRaw, trackId) else emptyList()
+        val merged = when {
+            primary.isEmpty() -> fallback
+            fallback.isEmpty() -> primary
+            primary.any { it.verified } -> mergeTrackArtistCredits(primary, fallback)
+            else -> mergeTrackArtistCredits(fallback, primary)
+        }
+        if (merged.isNotEmpty() && trackId.isNotBlank()) {
+            registerTrackCredits(trackId, merged)
+        }
+        return encodeTrackCredits(merged, trackId)
     }
 
     fun mergeTrackArtistCredits(
@@ -615,9 +663,10 @@ object TrackMetadataMerger {
         value.trim().lowercase(Locale.ROOT) in placeholderAlbums
 
     fun merge(existing: MusicTrack, incoming: MusicTrack): MusicTrack {
+        val registered = CanonicalArtistIdentity.creditsForTrack(existing.id)
         val mergedCredits = CanonicalArtistIdentity.mergeTrackArtistCredits(
-            existing.artistCredits,
-            incoming.artistCredits
+            CanonicalArtistIdentity.mergeTrackArtistCredits(existing.artistCredits, incoming.artistCredits),
+            registered
         )
 
         val chosenArtist = pickBetterArtist(existing, incoming, mergedCredits)
@@ -640,6 +689,7 @@ object TrackMetadataMerger {
             else -> existing.title
         }
         val chosenOriginalTitle = existing.originalProviderTitle.ifBlank { incoming.originalProviderTitle }
+        val sameIdentity = existing.id == incoming.id
 
         return existing.copy(
             title = chosenTitle,
@@ -647,9 +697,9 @@ object TrackMetadataMerger {
             album = chosenAlbum,
             durationMs = chosenDuration,
             coverUrl = chosenCover,
-            audioUrl = existing.audioUrl.ifBlank { incoming.audioUrl },
-            bitrateKbps = maxOf(existing.bitrateKbps, incoming.bitrateKbps),
-            qualityBadge = existing.qualityBadge.ifBlank { incoming.qualityBadge },
+            audioUrl = if (sameIdentity) existing.audioUrl.ifBlank { incoming.audioUrl } else existing.audioUrl,
+            bitrateKbps = if (sameIdentity) maxOf(existing.bitrateKbps, incoming.bitrateKbps) else existing.bitrateKbps,
+            qualityBadge = if (sameIdentity) existing.qualityBadge.ifBlank { incoming.qualityBadge } else existing.qualityBadge,
             genre = if (existing.genre.equals("Unknown", true) || existing.genre.isBlank()) incoming.genre else existing.genre,
             isLiked = existing.isLiked || incoming.isLiked,
             isCached = existing.isCached || incoming.isCached,
@@ -658,7 +708,7 @@ object TrackMetadataMerger {
             language = if (existing.language.equals("Unknown", true) || existing.language.isBlank()) incoming.language else existing.language,
             year = existing.year.ifBlank { incoming.year },
             isrc = existing.isrc.ifBlank { incoming.isrc },
-            isLossless = existing.isLossless || incoming.isLossless,
+            isLossless = if (sameIdentity) existing.isLossless || incoming.isLossless else existing.isLossless,
             motionArtworkUrl = existing.motionArtworkUrl ?: incoming.motionArtworkUrl,
             primaryArtists = chosenPrimary,
             originalProviderTitle = chosenOriginalTitle,
@@ -730,7 +780,7 @@ object TrackMetadataMerger {
         val cleanExisting = existing.takeUnless(::isUnknownArtist).orEmpty()
         val cleanIncoming = incoming.takeUnless(::isUnknownArtist).orEmpty()
         if (cleanExisting.isBlank() && cleanIncoming.isBlank()) {
-            return artistFallback.takeUnless(::isUnknownArtist).orEmpty()
+            return if (existing.isBlank() && incoming.isBlank()) "" else artistFallback.takeUnless(::isUnknownArtist).orEmpty()
         }
         if (cleanExisting.isBlank()) return cleanIncoming
         if (cleanIncoming.isBlank()) return cleanExisting

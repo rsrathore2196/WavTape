@@ -43,9 +43,7 @@ fun MusicTrack.toMediaItem(): MediaItem {
             putStringArrayList("primaryArtists", ArrayList(primaryArtists))
             putString(
                 "artistCredits",
-                com.example.data.repository.CanonicalArtistIdentity.encodeTrackCredits(
-                    artistCredits.ifEmpty { com.example.data.repository.CanonicalArtistIdentity.creditsForTrack(id) }
-                )
+                com.example.data.repository.CanonicalArtistIdentity.encodeTrackCredits(artistCredits, id)
             )
             putLong("playlist_entry_id", playlistEntryId)
         })

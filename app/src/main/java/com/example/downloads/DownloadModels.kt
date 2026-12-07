@@ -45,9 +45,7 @@ internal object OfflineJson {
         put("primary", JSONArray(track.primaryArtists)); put("originalTitle", track.originalProviderTitle)
         put(
             "artistCredits",
-            com.example.data.repository.CanonicalArtistIdentity.encodeTrackCredits(
-                track.artistCredits.ifEmpty { com.example.data.repository.CanonicalArtistIdentity.creditsForTrack(track.id) }
-            )
+            com.example.data.repository.CanonicalArtistIdentity.encodeTrackCredits(track.artistCredits, track.id)
         )
     }
     fun track(value: JSONObject): MusicTrack {

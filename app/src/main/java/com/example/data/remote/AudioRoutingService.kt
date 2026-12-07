@@ -208,7 +208,7 @@ object AudioRoutingService {
                 songPage?.catalogueSongIds.orEmpty().filter { id -> verifiedSongTracks.any { it.id == id } }
             val filteredTracks = if (versionsOnly) {
                 verifiedSongTracks.filter {
-                    com.example.search.SearchTrackVersions.isAlternativeVersion(it, catalogueIds, emptySet())
+                    com.example.search.SearchTrackVersions.isAlternativeVersion(it, catalogueIds, emptySet(), query = text)
                 }
             } else {
                 verifiedSongTracks

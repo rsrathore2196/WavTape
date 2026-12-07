@@ -64,7 +64,12 @@ object YouTubeMusicApiService {
     }
 
     private val recordingMetaCache = android.util.LruCache<String, RecordingYouTubeMetadata>(512)
+    /** Bounded cooldown cache for failed/unresolved recording metadata lookups to avoid repeated retries. */
+    private val recordingMetaMissCache = android.util.LruCache<String, Long>(512)
     private val recordingMetaLocks = Array(8) { Mutex() }
+    /** Bounded verification cache for artist candidates missing explicit pageType (positive & rejected channels). */
+    private val verifiedArtistChannelCache = android.util.LruCache<String, Pair<Long, com.example.data.repository.CatalogArtist?>>(256)
+    private val artistVerifyLocks = Array(8) { Mutex() }
     private val artistSearchClient by lazy { httpClient.newBuilder().callTimeout(15, TimeUnit.SECONDS).build() }
     private val artistSearchCache = android.util.LruCache<String, Pair<Long, SongSearchPage>>(48)
     private val artistSearchLocks = Array(8) { Mutex() }
@@ -509,47 +514,286 @@ object YouTubeMusicApiService {
         }
     }
 
+    data class DeferredRecoveryBatch(
+        val recovered: Map<String, MusicTrack>,
+        val attemptedIds: Set<String>
+    )
+
     /**
      * Bounded deferred recovery for YouTube tracks that still have missing/"Unknown" artist
-     * metadata (for example, beyond the initial 10-request budget or after transient failures).
+     * metadata (for example, beyond the initial budget). Respects `excludeIds` and a bounded
+     * failure cooldown so subsequent batches advance cleanly without repeated or infinite requests.
      */
     suspend fun recoverDeferredUnknownArtists(
         tracks: List<MusicTrack>,
         context: android.content.Context? = null,
-        maxNetworkCalls: Int = 15
-    ): Map<String, MusicTrack> {
-        if (tracks.isEmpty() || maxNetworkCalls <= 0) return emptyMap()
+        maxNetworkCalls: Int = 10,
+        excludeIds: Set<String> = emptySet(),
+        metadataFetcher: (suspend (String) -> RecordingYouTubeMetadata?)? = null
+    ): Map<String, MusicTrack> = recoverDeferredUnknownArtistsBatch(
+        tracks = tracks,
+        context = context,
+        maxNetworkCalls = maxNetworkCalls,
+        excludeIds = excludeIds,
+        metadataFetcher = metadataFetcher
+    ).recovered
+
+    internal suspend fun recoverDeferredUnknownArtistsBatch(
+        tracks: List<MusicTrack>,
+        context: android.content.Context? = null,
+        maxNetworkCalls: Int = 10,
+        excludeIds: Set<String> = emptySet(),
+        metadataFetcher: (suspend (String) -> RecordingYouTubeMetadata?)? = null
+    ): DeferredRecoveryBatch {
+        if (tracks.isEmpty() || maxNetworkCalls <= 0) return DeferredRecoveryBatch(emptyMap(), emptySet())
         com.example.data.repository.CanonicalArtistIdentity.hydrate(context)
-        val candidates = tracks
-            .filter { it.id.startsWith("yt_") && YouTubeExploreParser.isUnknownArtist(it.artist) }
+        val now = System.currentTimeMillis()
+        val eligible = tracks
+            .filter {
+                it.id.startsWith("yt_") &&
+                    it.id !in excludeIds &&
+                    YouTubeExploreParser.isUnknownArtist(it.artist)
+            }
             .distinctBy { it.id }
-            .take(maxNetworkCalls)
-        if (candidates.isEmpty()) return emptyMap()
-        return coroutineScope {
-            val semaphore = kotlinx.coroutines.sync.Semaphore(3)
-            candidates.map { track ->
-                async {
-                    val videoId = track.id.removePrefix("yt_")
-                    val cached = recordingMetaCache.get(videoId)
-                    val meta = cached ?: semaphore.acquire().let {
-                        try {
-                            kotlinx.coroutines.withTimeoutOrNull(8_000L) {
-                                fetchRecordingMetadata(videoId, context)
+        if (eligible.isEmpty()) return DeferredRecoveryBatch(emptyMap(), emptySet())
+
+        val recovered = LinkedHashMap<String, MusicTrack>()
+        val attempted = LinkedHashSet<String>()
+        val networkBatch = mutableListOf<MusicTrack>()
+
+        for (track in eligible) {
+            val videoId = track.id.removePrefix("yt_")
+            val cached = recordingMetaCache.get(videoId)
+            if (cached != null) {
+                attempted.add(track.id)
+                val updated = applyRecordingMetadata(track, cached)
+                if (!YouTubeExploreParser.isUnknownArtist(updated.artist) ||
+                    (updated.artistCredits.any { it.verified } && track.artistCredits.none { it.verified })
+                ) {
+                    recovered[track.id] = updated
+                }
+                continue
+            }
+            val registeredCredits = com.example.data.repository.CanonicalArtistIdentity.creditsForTrack(track.id)
+            if (registeredCredits.any { it.verified } && registeredCredits.any { !YouTubeExploreParser.isUnknownArtist(it.name) }) {
+                attempted.add(track.id)
+                val names = registeredCredits.map { it.name }.filterNot(YouTubeExploreParser::isUnknownArtist)
+                    .distinctBy(com.example.data.repository.CatalogNames::normalize)
+                val verifiedNames = registeredCredits.filter { it.verified }.map { it.name }
+                    .distinctBy(com.example.data.repository.CatalogNames::normalize)
+                if (names.isNotEmpty()) {
+                    recovered[track.id] = track.copy(
+                        artist = names.joinToString(", "),
+                        primaryArtists = verifiedNames.ifEmpty { names },
+                        singers = YouTubeExploreParser.singerCredits(names, verifiedNames).ifBlank { track.singers },
+                        artistCredits = registeredCredits
+                    )
+                    continue
+                }
+            }
+            val missUntil = recordingMetaMissCache.get(videoId)
+            if (missUntil != null && missUntil > now) {
+                attempted.add(track.id)
+                continue
+            }
+            if (networkBatch.size < maxNetworkCalls) {
+                networkBatch.add(track)
+            }
+        }
+
+        if (networkBatch.isNotEmpty()) {
+            val fetched = coroutineScope {
+                val semaphore = kotlinx.coroutines.sync.Semaphore(3)
+                networkBatch.map { track ->
+                    async {
+                        val videoId = track.id.removePrefix("yt_")
+                        val meta = semaphore.acquire().let {
+                            try {
+                                kotlinx.coroutines.withTimeoutOrNull(8_000L) {
+                                    if (metadataFetcher != null) metadataFetcher(videoId)
+                                    else fetchRecordingMetadata(videoId, context)
+                                }
+                            } finally {
+                                semaphore.release()
                             }
-                        } finally {
-                            semaphore.release()
+                        }
+                        if (meta == null) {
+                            recordingMetaMissCache.put(videoId, System.currentTimeMillis() + 180_000L)
+                            return@async track.id to null
+                        }
+                        if (meta.artistCredits.isNotEmpty()) {
+                            com.example.data.repository.CanonicalArtistIdentity.registerTrackCredits(
+                                track.id,
+                                meta.artistCredits,
+                                context
+                            )
+                        }
+                        recordingMetaCache.put(videoId, meta)
+                        recordingMetaMissCache.remove(videoId)
+                        val updated = applyRecordingMetadata(track, meta)
+                        if (!YouTubeExploreParser.isUnknownArtist(updated.artist) ||
+                            (updated.artistCredits.any { it.verified } && track.artistCredits.none { it.verified })
+                        ) {
+                            track.id to updated
+                        } else {
+                            recordingMetaMissCache.put(videoId, System.currentTimeMillis() + 300_000L)
+                            track.id to null
                         }
                     }
-                    if (meta == null) return@async null
-                    val updated = applyRecordingMetadata(track, meta)
-                    if (!YouTubeExploreParser.isUnknownArtist(updated.artist) ||
-                        (updated.artistCredits.any { it.verified } && track.artistCredits.none { it.verified })
-                    ) {
-                        track.id to updated
-                    } else null
-                }
-            }.awaitAll().filterNotNull().toMap()
+                }.awaitAll()
+            }
+            for ((trackId, updated) in fetched) {
+                attempted.add(trackId)
+                if (updated != null) recovered[trackId] = updated
+            }
         }
+        return DeferredRecoveryBatch(recovered = recovered, attemptedIds = attempted)
+    }
+
+    /**
+     * Lightweight, bounded verification for legitimate artist candidates whose search endpoint
+     * omitted explicit `MUSIC_PAGE_TYPE_ARTIST`. Verifies each candidate via existing YouTube Music
+     * channel browse and strict artist header validation, caching both verified artists and
+     * rejected non-artist channels to avoid repeated network requests.
+     */
+    internal suspend fun verifyArtistCandidates(
+        candidates: List<com.example.data.repository.CatalogArtist>,
+        context: android.content.Context? = null,
+        maxNetworkCalls: Int = 4,
+        browseFetcher: (suspend (String) -> String)? = null
+    ): Map<String, com.example.data.repository.CatalogArtist> {
+        if (candidates.isEmpty()) return emptyMap()
+        com.example.data.repository.CanonicalArtistIdentity.hydrate(context)
+        val now = System.currentTimeMillis()
+        val verified = LinkedHashMap<String, com.example.data.repository.CatalogArtist>()
+        val uncached = mutableListOf<com.example.data.repository.CatalogArtist>()
+
+        for (candidate in candidates.distinctBy { com.example.data.repository.CanonicalArtistIdentity.canonicalBrowseId(it.id) }) {
+            val canonicalId = com.example.data.repository.CanonicalArtistIdentity.canonicalBrowseId(candidate.id)
+            if (!com.example.data.repository.CanonicalArtistIdentity.isValidBrowseIdFormat(canonicalId) ||
+                YouTubeExploreParser.isUnknownArtist(candidate.name)
+            ) continue
+
+            // 1. Already verified in canonical registry (zero network)
+            com.example.data.repository.CanonicalArtistIdentity.byBrowseId(canonicalId)?.let { record ->
+                val resolved = record.toCatalogArtist(candidate.image)
+                verified[candidate.id] = resolved
+                verified[canonicalId] = resolved
+                continue
+            }
+
+            // 2. Bounded positive/negative channel verification cache (zero network)
+            verifiedArtistChannelCache.get(canonicalId)?.takeIf { it.first > now }?.let { cached ->
+                cached.second?.let { artist ->
+                    verified[candidate.id] = artist
+                    verified[canonicalId] = artist
+                }
+                continue
+            }
+
+            // 3. Existing profile/identity caches (zero network)
+            profileCache.get("id:$canonicalId")?.takeIf { it.expires > now && !it.temporaryFailure }?.profile?.artist?.let { artist ->
+                val registered = com.example.data.repository.CanonicalArtistIdentity.registerVerifiedArtist(artist, context = context)
+                verifiedArtistChannelCache.put(canonicalId, now + 3_600_000L to registered)
+                verified[candidate.id] = registered
+                verified[canonicalId] = registered
+                continue
+            }
+            artistIdentityCache.get("id:$canonicalId")?.takeIf { it.first > now }?.second?.let { artist ->
+                val registered = com.example.data.repository.CanonicalArtistIdentity.registerVerifiedArtist(artist, context = context)
+                verifiedArtistChannelCache.put(canonicalId, now + 3_600_000L to registered)
+                verified[candidate.id] = registered
+                verified[canonicalId] = registered
+                continue
+            }
+
+            if (uncached.size < maxNetworkCalls) {
+                uncached.add(candidate.copy(id = canonicalId))
+            }
+        }
+
+        if (uncached.isEmpty()) return verified
+
+        val resolvedList = coroutineScope {
+            val semaphore = kotlinx.coroutines.sync.Semaphore(2)
+            uncached.map { candidate ->
+                async {
+                    val canonicalId = candidate.id
+                    artistVerifyLocks[(canonicalId.hashCode() and Int.MAX_VALUE) % artistVerifyLocks.size].withLock {
+                        val currentNow = System.currentTimeMillis()
+                        com.example.data.repository.CanonicalArtistIdentity.byBrowseId(canonicalId)?.let { record ->
+                            return@withLock candidate.id to record.toCatalogArtist(candidate.image)
+                        }
+                        verifiedArtistChannelCache.get(canonicalId)?.takeIf { it.first > currentNow }?.let { cached ->
+                            return@withLock candidate.id to cached.second
+                        }
+                        val body = try {
+                            semaphore.acquire().let {
+                                try {
+                                    if (browseFetcher != null) {
+                                        kotlinx.coroutines.withTimeoutOrNull(3_500L) { browseFetcher(canonicalId) }
+                                    } else {
+                                        com.example.recommendation.DiscoveryRequestCoordinator.network(essential = false) {
+                                            timedSearchTransport(3_500L) {
+                                                YouTubeAudioStreamService.discoveryResponse("browse", canonicalId, "US")
+                                            }
+                                        }
+                                    }
+                                } finally {
+                                    semaphore.release()
+                                }
+                            }
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            // Transient network failure: do NOT negatively cache and NEVER accept unverified channel.
+                            return@withLock candidate.id to null
+                        } ?: return@withLock candidate.id to null
+
+                        val profile = try {
+                            withContext(AppDispatchers.CpuBounded) {
+                                YouTubeExploreParser.artistProfile(JSONObject(body), candidate)
+                            }
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            // Explicit parser rejection (no dedicated YouTube Music artist header or wrong channel):
+                            // cache negative decision so non-artist channels are never re-queried repeatedly.
+                            verifiedArtistChannelCache.put(canonicalId, System.currentTimeMillis() + 1_800_000L to null)
+                            return@withLock candidate.id to null
+                        }
+
+                        if (com.example.data.repository.CanonicalArtistIdentity.isValidBrowseIdFormat(canonicalId) &&
+                            com.example.data.repository.CanonicalArtistIdentity.canonicalBrowseId(canonicalId) !=
+                            com.example.data.repository.CanonicalArtistIdentity.canonicalBrowseId(profile.artist.id)
+                        ) {
+                            com.example.data.repository.CanonicalArtistIdentity.registerAliasBrowseId(
+                                canonicalId, profile.artist.id, context
+                            )
+                        }
+                        val registered = com.example.data.repository.CanonicalArtistIdentity.registerVerifiedArtist(
+                            profile.artist.copy(image = profile.artist.image.ifBlank { candidate.image }),
+                            extraAliases = listOf(candidate.name) + candidate.aliases,
+                            context = context
+                        )
+                        val exp = System.currentTimeMillis() + 3_600_000L
+                        verifiedArtistChannelCache.put(canonicalId, exp to registered)
+                        verifiedArtistChannelCache.put(registered.id, exp to registered)
+                        artistIdentityCache.put("id:${registered.id}", exp to registered)
+                        profileCache.put("id:${registered.id}", ProfileLookup(exp, profile))
+                        candidate.id to registered
+                    }
+                }
+            }.awaitAll()
+        }
+
+        for ((rawId, resolved) in resolvedList) {
+            if (resolved != null) {
+                verified[rawId] = resolved
+                verified[resolved.id] = resolved
+            }
+        }
+        return verified
     }
 
     /** Ensures Top Results carry verified artist browse IDs by checking exact recording metadata when missing. */

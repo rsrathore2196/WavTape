@@ -27,18 +27,6 @@ object SearchRanking {
     private const val WEIGHT_VERSION_PREFERENCE = 150.0
     private const val WEIGHT_PERSONALIZATION = 50.0
 
-    private val qualifiedLabels = Regex(
-        """(?i)\b(remix(?:ed)?|rmx|rework(?:ed)?|bootleg|mash[ -]*up|slowed|reverb(?:ed)?|sped[ -]*up|nightcore|(?:8|16)d(?: audio)?|bass[ -]*boosted|acoustic|instrumental|karaoke|cover|unplugged|(?:(?:official |music |lyric )?video)|live|concert|mix|edit|extended|demo)\b"""
-    )
-    private val decoratedLabel = Regex("""\(([^)]*)\)|\[([^]]*)\]|(?:\s[-–—|]\s)([^|]+)$""")
-    private val plainIntent = Regex(
-        """(?i)\s+(?:live|mix|edit|demo|extended|concert|cover|video|remix(?:ed)?|rmx|rework(?:ed)?|bootleg|mash[ -]*up|reverb(?:ed)?|slowed(?:\s*(?:\+|and)\s*reverb)?|sped[ -]*up|nightcore|(?:8|16)d(?: audio)?|acoustic|instrumental|karaoke|unplugged|live (?:at|in|from) .+|(?:club|dance) mix|radio edit|bass[ -]*boosted|(?:official (?:music )?|music |lyric )video)(?: version)?$"""
-    )
-    private val recordingSuffix = Regex(
-        """(?i)\s+(?:remix(?:ed)?|rmx|rework(?:ed)?|bootleg|mash[ -]*up|reverb(?:ed)?|slowed(?:\s*(?:\+|and)\s*reverb)?|sped[ -]*up|nightcore|(?:8|16)d(?: audio)?|unplugged|karaoke|(?:acoustic|instrumental|demo|extended) version|live (?:at|in|from) .+|(?:club|dance) mix|radio edit|bass[ -]*boosted|(?:official (?:music )?|music |lyric )video)$"""
-    )
-    private val spaces = Regex("""\s+""")
-
     data class ScoreBreakdown(
         val queryTitle: Double,
         val nativeProvider: Double,
@@ -54,41 +42,27 @@ object SearchRanking {
                 personalization * WEIGHT_PERSONALIZATION).roundToInt()
     }
 
-    private data class LabeledTitle(val title: String, val tags: Set<String>)
+    private fun queryIntent(query: String): SearchTrackVersions.LabeledTitle =
+        SearchTrackVersions.parseQueryIntent(query)
 
-    private fun parseLabels(text: String, suffix: Regex): LabeledTitle {
-        val tags = linkedSetOf<String>()
-        fun read(label: String): Boolean {
-            if (label.startsWith("from ", true) || label.startsWith("feat", true)) return false
-            val found = qualifiedLabels.findAll(label).map { canonicalLabel(it.value) }.toSet()
-            tags += found
-            return found.isNotEmpty()
-        }
-        val base = text.trim().replace(decoratedLabel) { match ->
-            val label = match.groupValues.drop(1).firstOrNull(String::isNotBlank)?.trim().orEmpty()
-            if (read(label)) " " else match.value
-        }.trim()
-        val clean = base.replace(suffix) { if (read(it.value)) " " else it.value }
-        return LabeledTitle(clean.replace(spaces, " ").trim(), tags)
+    private fun recordingTitle(track: MusicTrack, query: String = ""): SearchTrackVersions.LabeledTitle =
+        SearchTrackVersions.parseRecordingTitle(track.originalProviderTitle.ifBlank { track.title }, query)
+
+    private fun versionTags(
+        track: MusicTrack,
+        title: SearchTrackVersions.LabeledTitle,
+        catalogueSongIds: Set<String>,
+        videoIds: Set<String>
+    ): Set<String> = buildSet {
+        addAll(title.tags)
+        addAll(SearchTrackVersions.albumVersionTags(track.album))
+        if ((track.source.equals("YouTube Music", true) || track.source.equals("YouTube", true)) &&
+            track.id in videoIds && track.id !in catalogueSongIds
+        ) add("video")
     }
 
-    private fun canonicalLabel(label: String): String = when (val value = label.lowercase(Locale.ROOT)) {
-        "8d audio" -> "8d"
-        "16d audio" -> "16d"
-        "reverbed" -> "reverb"
-        "rmx", "remixed" -> "remix"
-        "reworked" -> "rework"
-        "mash-up", "mash up" -> "mashup"
-        else -> if (value.endsWith("video")) "video" else value.replace('-', ' ').replace("spedup", "sped up")
-    }
-
-    private fun queryIntent(query: String) = parseLabels(query, plainIntent)
-    private fun recordingTitle(track: MusicTrack) = parseLabels(track.originalProviderTitle.ifBlank { track.title }, recordingSuffix)
-
-    private fun versionTags(track: MusicTrack, title: LabeledTitle, catalogueSongIds: Set<String>, videoIds: Set<String>): Set<String> =
-        title.tags
-
-    fun isAlternativeVersion(track: MusicTrack): Boolean = recordingTitle(track).tags.isNotEmpty()
+    fun isAlternativeVersion(track: MusicTrack, query: String = ""): Boolean =
+        SearchTrackVersions.isAlternativeVersion(track, query = query)
 
     fun queryRequestsVersion(query: String): Boolean = queryIntent(query).tags.isNotEmpty()
 
@@ -103,11 +77,11 @@ object SearchRanking {
         if (query.isBlank()) return false
         val intent = queryIntent(query)
         val rawQuery = CatalogNames.normalize(query)
-        val baseQuery = CatalogNames.normalize(intent.title)
+        val baseQuery = CatalogNames.normalize(intent.baseTitle)
         var best = 0
         var matches = 0
         for (track in youtubeTracks) {
-            val title = recordingTitle(track)
+            val title = recordingTitle(track, query)
             val relevance = relevance(query, intent, track, title)
             val tags = versionTags(track, title, catalogueSongIds, videoIds)
             val exactOfficialTitle = title.tags.isEmpty() && CatalogNames.same(query, track.fullTitle)
@@ -121,15 +95,15 @@ object SearchRanking {
     }
 
     fun titleQueryRelevanceScore(query: String, track: MusicTrack): Int =
-        relevance(query, queryIntent(query), track, recordingTitle(track))
+        relevance(query, queryIntent(query), track, recordingTitle(track, query))
 
-    private fun relevance(query: String, intent: LabeledTitle, track: MusicTrack, title: LabeledTitle): Int {
+    private fun relevance(query: String, intent: SearchTrackVersions.LabeledTitle, track: MusicTrack, title: SearchTrackVersions.LabeledTitle): Int {
         val credits = listOf(track.artist, track.album) + track.primaryArtists
         val raw = CatalogNames.score(query, track.title, credits)
         if (raw == 100) return raw
-        val clean = StreamResolver.extractCleanTitle(title.title, track.artist)
+        val clean = StreamResolver.extractCleanTitle(title.baseTitle, track.artist)
         val provider = track.originalProviderTitle.takeIf { it.isNotBlank() && it != track.title }
-        return maxOf(raw, CatalogNames.score(intent.title.ifBlank { query }, clean, credits),
+        return maxOf(raw, CatalogNames.score(intent.baseTitle.ifBlank { query }, clean, credits),
             provider?.let { CatalogNames.score(query, it, credits) } ?: 0)
     }
 
@@ -254,11 +228,11 @@ object SearchRanking {
     }
 
     internal fun matchTier(query: String, track: MusicTrack, relevance: Int): Int =
-        matchTier(CatalogNames.normalize(query), CatalogNames.normalize(queryIntent(query).title), track, recordingTitle(track), relevance)
+        matchTier(CatalogNames.normalize(query), CatalogNames.normalize(queryIntent(query).baseTitle), track, recordingTitle(track, query), relevance)
 
-    private fun matchTier(rawQuery: String, baseQuery: String, track: MusicTrack, title: LabeledTitle, relevance: Int): Int {
+    private fun matchTier(rawQuery: String, baseQuery: String, track: MusicTrack, title: SearchTrackVersions.LabeledTitle, relevance: Int): Int {
         val raw = CatalogNames.normalize(track.fullTitle)
-        val base = CatalogNames.normalize(title.title)
+        val base = CatalogNames.normalize(title.baseTitle)
         fun exact(query: String, name: String) = name.isNotBlank() && (query == name ||
             (track.primaryArtists + track.artist).any { artist ->
                 val credit = CatalogNames.normalize(artist)
@@ -330,12 +304,12 @@ object SearchRanking {
         }
         val intent = queryIntent(query)
         val rawQuery = CatalogNames.normalize(query)
-        val baseQuery = CatalogNames.normalize(intent.title)
+        val baseQuery = CatalogNames.normalize(intent.baseTitle)
         val queryTokens = rawQuery.split(' ').filter { it.isNotBlank() }
         val requested = intent.tags
         data class Ranked(val track: MusicTrack, val tier: Int, val version: Int, val score: Int, val index: Int)
         val ranked = candidates.mapNotNull { track ->
-            val title = recordingTitle(track)
+            val title = recordingTitle(track, query)
             val relevance = relevance(query, intent, track, title)
             if (relevance <= 0) return@mapNotNull null
             val tags = versionTags(track, title, catalogueSongIds, videoIds)

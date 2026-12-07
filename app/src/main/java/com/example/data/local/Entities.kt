@@ -94,7 +94,8 @@ data class TrackEntity(
             isrc = track.isrc,
             primaryArtists = JSONArray(track.primaryArtists).toString(),
             artistCredits = com.example.data.repository.CanonicalArtistIdentity.encodeTrackCredits(
-                track.artistCredits.ifEmpty { com.example.data.repository.CanonicalArtistIdentity.creditsForTrack(track.id) }
+                track.artistCredits,
+                track.id
             )
         )
     }

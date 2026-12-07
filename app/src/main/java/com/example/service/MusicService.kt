@@ -623,10 +623,17 @@ class MusicService : MediaLibraryService() {
                         putString("qualityBadge", candidate.qualityBadge); putString("source_policy_key", policy.key)
                         com.example.playback.SourceTransitionOrigin.write(this, targetOrigin(candidate))
                         putStringArrayList("primaryArtists", ArrayList(candidate.primaryArtists))
+                        val existingCredits = com.example.data.repository.CanonicalArtistIdentity.decodeTrackCredits(
+                            extras?.getString("artistCredits"),
+                            candidate.id
+                        )
+                        val mergedCredits = com.example.data.repository.CanonicalArtistIdentity.mergeTrackArtistCredits(
+                            candidate.artistCredits,
+                            existingCredits
+                        )
                         val encodedCredits = com.example.data.repository.CanonicalArtistIdentity.encodeTrackCredits(
-                            candidate.artistCredits.ifEmpty {
-                                com.example.data.repository.CanonicalArtistIdentity.creditsForTrack(candidate.id)
-                            }
+                            mergedCredits,
+                            candidate.id
                         )
                         if (encodedCredits.isNotBlank() && encodedCredits != "[]") {
                             putString("artistCredits", encodedCredits)
@@ -1865,9 +1872,7 @@ class MusicService : MediaLibraryService() {
                 putStringArrayList("primaryArtists", ArrayList(primaryArtists))
                 putString(
                     "artistCredits",
-                    com.example.data.repository.CanonicalArtistIdentity.encodeTrackCredits(
-                        artistCredits.ifEmpty { com.example.data.repository.CanonicalArtistIdentity.creditsForTrack(id) }
-                    )
+                    com.example.data.repository.CanonicalArtistIdentity.encodeTrackCredits(artistCredits, id)
                 )
                 putString("language", language); putString("year", year); putString("isrc", isrc)
             }

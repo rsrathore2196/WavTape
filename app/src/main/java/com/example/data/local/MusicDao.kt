@@ -282,7 +282,11 @@ private fun mergeSavedTrackEntity(existing: TrackEntity, incoming: TrackEntity):
         singers = mergedEntity.singers.ifBlank { existing.singers },
         writer = mergedEntity.writer.ifBlank { existing.writer },
         primaryArtists = mergedEntity.primaryArtists.takeUnless { it == "[]" || it.isBlank() } ?: existing.primaryArtists,
-        artistCredits = mergedEntity.artistCredits.takeUnless { it == "[]" || it.isBlank() } ?: existing.artistCredits,
+        artistCredits = com.example.data.repository.CanonicalArtistIdentity.resolveEncodedTrackCredits(
+            mergedEntity.artistCredits,
+            existing.id,
+            fallbackRaw = existing.artistCredits
+        ),
         language = if (existing.language.equals("Unknown", true) || existing.language.isBlank()) mergedEntity.language else existing.language,
         year = mergedEntity.year.ifBlank { existing.year },
         isrc = mergedEntity.isrc.ifBlank { existing.isrc },

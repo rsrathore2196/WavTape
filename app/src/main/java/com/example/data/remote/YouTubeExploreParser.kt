@@ -586,6 +586,29 @@ internal object YouTubeExploreParser {
         return type.isEmpty() && CanonicalArtistIdentity.isRegisteredVerifiedBrowseId(id)
     }
 
+    private val artistShelfTitles = setOf("artists", "artist", "artistas", "artistes", "künstler", "artisti")
+
+    private fun isArtistShelfTitle(title: String): Boolean =
+        title.trim().lowercase(java.util.Locale.ROOT) in artistShelfTitles
+
+    private fun isUnverifiedArtistCandidate(
+        target: JSONObject,
+        id: String,
+        name: String,
+        inArtistsShelf: Boolean,
+        isTopCandidate: Boolean,
+        requestedCategory: String?,
+        item: JSONObject?
+    ): Boolean {
+        if (isUnknownArtist(name) || !CanonicalArtistIdentity.isValidBrowseIdFormat(id)) return false
+        val type = pageType(target)
+        // Explicit non-artist pageTypes (e.g. USER_CHANNEL, ALBUM, PLAYLIST) are never artist candidates.
+        if (type.isNotEmpty()) return false
+        return inArtistsShelf ||
+            requestedCategory == "Artists" ||
+            (isTopCandidate && item != null && subtitleSaysArtist(item))
+    }
+
     internal data class UnfilteredSearchResult(
         val topResultTrack: MusicTrack? = null,
         val topResultDestination: CatalogDestination? = null,
@@ -597,7 +620,10 @@ internal object YouTubeExploreParser {
         val catalogueSongIds: Set<String> = emptySet(),
         val ambiguousTrackIds: Set<String> = emptySet(),
         val videoIds: Set<String> = emptySet(),
-        val continuations: Map<String, String> = emptyMap()
+        val continuations: Map<String, String> = emptyMap(),
+        val unverifiedArtistCandidates: List<CatalogArtist> = emptyList(),
+        val unverifiedTopArtistCandidate: CatalogArtist? = null,
+        val artistOrder: List<String> = emptyList()
     ) {
         fun continuationFor(category: String): String? =
             continuations[category]
@@ -638,6 +664,9 @@ internal object YouTubeExploreParser {
         val linkedAlbums = linkedMapOf<String, CatalogAlbum>()
         val primaryArtists = linkedMapOf<String, CatalogArtist>()
         val linkedArtists = linkedMapOf<String, CatalogArtist>()
+        val unverifiedArtists = linkedMapOf<String, CatalogArtist>()
+        var unverifiedTopArtist: CatalogArtist? = null
+        val artistOrder = linkedSetOf<String>()
         val playlists = linkedMapOf<String, CatalogPlaylist>()
 
         fun recordNativeTop(entry: NativeSearchResult) {
@@ -743,14 +772,15 @@ internal object YouTubeExploreParser {
             listItem: JSONObject?,
             twoRow: JSONObject?,
             parentArtist: CatalogArtist?,
-            isTopCandidate: Boolean
+            isTopCandidate: Boolean,
+            inArtistsShelf: Boolean = false
         ) {
             val item = listItem ?: twoRow ?: return
             val destination = collection(item, country, language)
             val target = browseEndpoint(item)
             val id = target?.let { string(it, "browseId") }.orEmpty()
             val name = text(title(item))
-            val allowArtistSubtitle = requestedCategory == "Artists" || isTopCandidate
+            val allowArtistSubtitle = requestedCategory == "Artists" || isTopCandidate || inArtistsShelf
 
             when {
                 destination is CatalogDestination.Album -> {
@@ -768,7 +798,28 @@ internal object YouTubeExploreParser {
                         CatalogArtist(id, name, image = thumbnail(item), provider = CatalogProvider.YOUTUBE_MUSIC, verified = true)
                     )
                     primaryArtists.putIfAbsent(artist.id, artist)
+                    artistOrder.add(artist.id)
                     if (isTopCandidate) recordNativeTop(NativeSearchResult(destination = CatalogDestination.Artist(artist)))
+                }
+                target != null && isUnverifiedArtistCandidate(target, id, name, inArtistsShelf, isTopCandidate, requestedCategory, item) -> {
+                    // Preserve legitimate artist candidates whose endpoint omits MUSIC_PAGE_TYPE_ARTIST
+                    // as unverified (verified = false) so CatalogRepository verifies them boundedly
+                    // before admitting them as verified artists.
+                    val candidate = CatalogArtist(
+                        id = CanonicalArtistIdentity.canonicalBrowseId(id),
+                        name = CatalogNames.clean(name).trim(),
+                        image = thumbnail(item),
+                        provider = CatalogProvider.YOUTUBE_MUSIC,
+                        verified = false
+                    )
+                    unverifiedArtists.putIfAbsent(candidate.id, candidate)
+                    artistOrder.add(candidate.id)
+                    if (inArtistsShelf) {
+                        primaryArtists.putIfAbsent(candidate.id, candidate)
+                    }
+                    if (isTopCandidate && unverifiedTopArtist == null) {
+                        unverifiedTopArtist = candidate
+                    }
                 }
                 else -> {
                     val parsedTrack = if (listItem != null) {
@@ -790,7 +841,10 @@ internal object YouTubeExploreParser {
             return when {
                 type == "MUSIC_PAGE_TYPE_ALBUM" || id.startsWith("MPRE") || id.startsWith("OLAK5uy_") -> "Albums"
                 type == "MUSIC_PAGE_TYPE_PLAYLIST" || id.startsWith("VL") || id.startsWith("PL") -> "Playlists"
-                target != null && isSearchArtist(target, id, text(title(item)), allowSubtitleArtist = requestedCategory == "Artists", item = item) -> "Artists"
+                target != null && (
+                    isSearchArtist(target, id, text(title(item)), allowSubtitleArtist = requestedCategory == "Artists", item = item) ||
+                        (type.isNullOrEmpty() && id.startsWith("UC") && (requestedCategory == "Artists" || subtitleSaysArtist(item)))
+                    ) -> "Artists"
                 youtubeMusicVideoType(item) == YOUTUBE_AUDIO_TRACK -> "Tracks"
                 youtubeMusicVideoType(item).isNotBlank() -> null // Never expose Videos continuation in music search
                 item.has("playlistItemData") && trackAlbum(item, country, language) != null -> "Tracks"
@@ -874,9 +928,22 @@ internal object YouTubeExploreParser {
                         )
                         cardParentArtist = artist
                         primaryArtists.putIfAbsent(artist.id, artist)
+                        artistOrder.add(artist.id)
                         val dest = CatalogDestination.Artist(artist)
                         if (topDestination == null && topTrack == null) topDestination = dest
                         recordNativeTop(NativeSearchResult(destination = dest))
+                    }
+                    cardTarget != null && isUnverifiedArtistCandidate(cardTarget, cardId, cardTitle, inArtistsShelf = false, isTopCandidate = true, requestedCategory = requestedCategory, item = card) -> {
+                        val candidate = CatalogArtist(
+                            id = CanonicalArtistIdentity.canonicalBrowseId(cardId),
+                            name = CatalogNames.clean(cardTitle).trim(),
+                            image = thumbnail(card),
+                            provider = CatalogProvider.YOUTUBE_MUSIC,
+                            verified = false
+                        )
+                        unverifiedArtists.putIfAbsent(candidate.id, candidate)
+                        artistOrder.add(candidate.id)
+                        if (unverifiedTopArtist == null) unverifiedTopArtist = candidate
                     }
                     else -> {
                         parseCardTopTrack(card)?.let { parsed ->
@@ -915,6 +982,18 @@ internal object YouTubeExploreParser {
                     }
                     return@walk false
                 }
+                if (isArtistShelfTitle(shelfTitle)) {
+                    val rows = shelf.optJSONArray("contents")
+                    for (i in 0 until (rows?.length() ?: 0)) {
+                        val row = rows?.optJSONObject(i) ?: continue
+                        val rowList = row.optJSONObject("musicResponsiveListItemRenderer")
+                        val rowTwoRow = row.optJSONObject("musicTwoRowItemRenderer")
+                        if (rowList != null || rowTwoRow != null) {
+                            parseListOrTwoRow(rowList, rowTwoRow, parentArtist = null, isTopCandidate = false, inArtistsShelf = true)
+                        }
+                    }
+                    return@walk false
+                }
             }
 
             val listItem = node.optJSONObject("musicResponsiveListItemRenderer")
@@ -939,7 +1018,10 @@ internal object YouTubeExploreParser {
             catalogueSongIds = catalogueSongIds,
             ambiguousTrackIds = ambiguousTrackIds,
             videoIds = videoIds,
-            continuations = continuations
+            continuations = continuations,
+            unverifiedArtistCandidates = unverifiedArtists.values.toList(),
+            unverifiedTopArtistCandidate = unverifiedTopArtist,
+            artistOrder = (artistOrder + linkedArtists.keys).toList()
         )
     }
 

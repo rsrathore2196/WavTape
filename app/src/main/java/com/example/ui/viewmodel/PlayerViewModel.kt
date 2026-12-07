@@ -248,6 +248,7 @@ class PlayerViewModel(
         scope = viewModelScope,
         initialQuality = playbackManager.uiState.value.selectedQuality,
         addonSearch = { query, policy -> com.example.data.remote.StreamingAddons.search(application, query, policy) },
+        addonSearchOutcome = { query, policy -> com.example.data.remote.StreamingAddons.searchDiscovery(application, query, policy) },
         regionProvider = { userProfile.value.countryCode.ifBlank { "US" } },
         languageProvider = { com.example.data.local.AppLanguage.catalogTag },
         recentEntriesProvider = { _searchState.value.recentSearchEntries },

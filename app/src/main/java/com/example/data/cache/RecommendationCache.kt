@@ -145,7 +145,10 @@ internal object RecommendationTrackCodec {
         .put("source", t.source).put("isrc", t.isrc).put("writer", t.writer)
         .put("liked", t.isLiked).put("cached", t.isCached).put("lossless", t.isLossless)
         .put("motion", t.motionArtworkUrl).put("recommendationOnly", t.recommendationOnly)
-        .put("artistCredits", JSONArray(t.artistCredits.map { c ->
+        .put("artistCredits", JSONArray(com.example.data.repository.CanonicalArtistIdentity.mergeTrackArtistCredits(
+            t.artistCredits,
+            com.example.data.repository.CanonicalArtistIdentity.creditsForTrack(t.id)
+        ).map { c ->
             JSONObject().put("n", c.name).put("id", c.browseId).put("v", c.verified)
         })) })
     fun decode(body: String, maxTracks: Int = 80): List<MusicTrack> = try {
@@ -153,21 +156,9 @@ internal object RecommendationTrackCodec {
     } catch (_: Exception) { emptyList() }
     fun decode(rows: JSONArray, maxTracks: Int = 80): List<MusicTrack> =
         (0 until minOf(rows.length(), maxTracks.coerceAtLeast(0))).mapNotNull { i -> try { rows.optJSONObject(i)?.let { t ->
-            val decodedCredits = t.optJSONArray("artistCredits")?.let { arr ->
-                (0 until arr.length()).mapNotNull { idx ->
-                    val o = arr.optJSONObject(idx) ?: return@mapNotNull null
-                    val n = o.optString("n").trim()
-                    if (n.isBlank()) null else com.example.data.model.TrackArtistCredit(
-                        name = n,
-                        browseId = o.optString("id").trim(),
-                        verified = o.optBoolean("v", false)
-                    )
-                }
-            }.orEmpty()
             val id = t.getString("id")
-            if (decodedCredits.isNotEmpty()) {
-                com.example.data.repository.CanonicalArtistIdentity.registerTrackCredits(id, decodedCredits)
-            }
+            val rawCredits = t.optJSONArray("artistCredits")?.toString() ?: t.optString("artistCredits")
+            val decodedCredits = com.example.data.repository.CanonicalArtistIdentity.decodeTrackCredits(rawCredits, id)
             MusicTrack(id = id, title = com.example.data.repository.CatalogNames.clean(t.optString("originalProviderTitle").ifBlank { t.getString("title") }), artist = t.getString("artist"),
                 originalProviderTitle = t.optString("originalProviderTitle"),
                 album = t.optString("album"), durationMs = t.optLong("duration"), coverUrl = t.optString("cover"),

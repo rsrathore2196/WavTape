@@ -188,12 +188,12 @@ class MusicDatabaseMigrationTest {
 
     @Test
     fun everySupportedVersionPreservesAllExistingRecordsAndOrder() = runBlocking {
-        for (version in 1..20) {
+        for (version in 1..21) {
             context.deleteDatabase(testDbName)
             val before = createOldDatabase(version)
             openCurrentDatabase().withClose { db ->
                 val sqlite = db.openHelper.writableDatabase // Force the real Room migration and validation.
-                assertEquals(21, sqlite.version)
+                assertEquals(22, sqlite.version)
                 sqlite.query("SELECT COUNT(*) FROM sqlite_master WHERE name = 'artwork_cache'").use {
                     assertTrue(it.moveToFirst()); assertEquals(0, it.getInt(0))
                 }
@@ -202,6 +202,7 @@ class MusicDatabaseMigrationTest {
                 assertTrue(oldTrack.isLiked)
                 assertTrue(oldTrack.isCached)
                 assertEquals("[]", oldTrack.primaryArtists)
+                assertEquals("[]", oldTrack.artistCredits)
                 if (version < 3) {
                     assertEquals("", oldTrack.singers)
                     assertEquals("", oldTrack.writer)
@@ -262,8 +263,39 @@ class MusicDatabaseMigrationTest {
     }
 
     @Test
+    fun migration21To22PreservesUserDataAndDoesNotOverwriteValidArtistCreditsWithEmptyPayload() = runBlocking {
+        val before = createOldDatabase(21)
+        openCurrentDatabase().withClose { db ->
+            val sqlite = db.openHelper.writableDatabase
+            assertEquals(22, sqlite.version)
+            assertPreserved(before, snapshot(sqlite))
+            val existing = requireNotNull(db.musicDao().getTrackById("old_favorite"))
+            assertEquals("[]", existing.artistCredits)
+
+            val verifiedCredit = com.example.data.model.TrackArtistCredit(
+                name = "Original Artist",
+                browseId = "UC1234567890123456789012",
+                verified = true
+            )
+            com.example.data.repository.CanonicalArtistIdentity.registerTrackCredits("old_favorite", listOf(verifiedCredit))
+            val withCredits = existing.toMusicTrack().copy(artistCredits = listOf(verifiedCredit))
+            db.musicDao().mergeTracksMetadata(listOf(com.example.data.local.TrackEntity.fromMusicTrack(withCredits)))
+
+            val stored = requireNotNull(db.musicDao().getTrackById("old_favorite"))
+            assertTrue(stored.isLiked)
+            assertTrue(stored.isCached)
+            assertEquals(listOf(verifiedCredit), stored.toMusicTrack().artistCredits)
+
+            // Merging an incoming entity with empty "[]" artistCredits must NOT wipe valid stored credits.
+            db.musicDao().mergeTracksMetadata(listOf(stored.copy(artistCredits = "[]")))
+            val afterEmptyMerge = requireNotNull(db.musicDao().getTrackById("old_favorite"))
+            assertEquals(listOf(verifiedCredit), afterEmptyMerge.toMusicTrack().artistCredits)
+        }
+    }
+
+    @Test
     fun unsupportedFutureDowngradeFailsWithoutDeletingAnyRecords() {
-        val before = createOldDatabase(version = 22, schemaVersion = 12)
+        val before = createOldDatabase(version = 23, schemaVersion = 12)
         val room = openCurrentDatabase()
         try {
             room.openHelper.writableDatabase
@@ -273,8 +305,8 @@ class MusicDatabaseMigrationTest {
         } finally {
             room.close()
         }
-        helper(22).use { original ->
-            assertEquals(22, original.writableDatabase.version)
+        helper(23).use { original ->
+            assertEquals(23, original.writableDatabase.version)
             assertPreserved(before, snapshot(original.writableDatabase))
         }
     }

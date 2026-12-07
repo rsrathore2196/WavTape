@@ -298,25 +298,67 @@ object StreamingAddons {
         return OtherSettingsPreferences.playbackIntegrations(context).sourceList(policy.ceiling)
             .any { it.id == source.id && it.enabled && it.baseUrl == source.baseUrl && it.available(policy.ceiling) }
     }
-    suspend fun search(context: Context, query: String, policy: PlaybackSourcePolicy): List<MusicTrack> = withContext(AppDispatchers.Io) {
-        if (!policy.online || query.isBlank()) return@withContext emptyList()
+    data class AddonSearchOutcome(
+        val tracks: List<MusicTrack>,
+        val eligibleCount: Int,
+        val succeededCount: Int,
+        val failedCount: Int,
+        val timedOut: Boolean = false
+    ) {
+        val allFailed: Boolean get() = eligibleCount > 0 && succeededCount == 0 && (failedCount > 0 || timedOut)
+        val partialFailure: Boolean get() = eligibleCount > 0 && succeededCount > 0 && (failedCount > 0 || timedOut)
+    }
+
+    internal suspend fun searchDiscovery(
+        context: Context,
+        query: String,
+        policy: PlaybackSourcePolicy
+    ): AddonSearchOutcome = withContext(AppDispatchers.Io) {
+        if (!policy.online || query.isBlank()) {
+            return@withContext AddonSearchOutcome(emptyList(), eligibleCount = 0, succeededCount = 0, failedCount = 0)
+        }
         val sources = activeAddons(context, policy)
+        if (sources.isEmpty()) {
+            return@withContext AddonSearchOutcome(emptyList(), eligibleCount = 0, succeededCount = 0, failedCount = 0)
+        }
         val completed = ConcurrentHashMap<String, List<MusicTrack>>()
+        val failed = java.util.concurrent.atomic.AtomicInteger(0)
         // Retain successful servers if another server times out. Existing HTTP
         // permits bound all servers together, not a separate pool for each URL.
-        withTimeoutOrNull(12_000L) { coroutineScope {
-            sources.map { source -> async {
-                try {
-                    val found = com.example.recommendation.DiscoveryRequestCoordinator.shared(
-                        "addon-search:${source.id}:${query.trim()}:${policy.key}", essential = true, network = false) {
-                        searchPreferred(source.baseUrl, source.name, query, policy.ceiling, requestConfiguration(source.baseUrl))
+        val finished = withTimeoutOrNull(12_000L) {
+            coroutineScope {
+                sources.map { source ->
+                    async {
+                        try {
+                            val found = com.example.recommendation.DiscoveryRequestCoordinator.shared(
+                                "addon-search:${source.id}:${query.trim()}:${policy.key}", essential = true, network = false
+                            ) {
+                                searchPreferred(source.baseUrl, source.name, query, policy.ceiling, requestConfiguration(source.baseUrl))
+                            }
+                            if (stillEnabled(context, source, policy)) completed[source.id] = found
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            failed.incrementAndGet()
+                        }
                     }
-                    if (stillEnabled(context, source, policy)) completed[source.id] = found
-                } catch (e: CancellationException) { throw e } catch (_: Exception) { }
-            } }.awaitAll()
-        } }
-        sources.flatMap { completed[it.id].orEmpty() }
+                }.awaitAll()
+                true
+            }
+        } != null
+        val tracks = sources.flatMap { completed[it.id].orEmpty() }
+        val timedOutCount = if (finished) 0 else (sources.size - completed.size - failed.get()).coerceAtLeast(0)
+        AddonSearchOutcome(
+            tracks = tracks,
+            eligibleCount = sources.size,
+            succeededCount = completed.size,
+            failedCount = failed.get() + timedOutCount,
+            timedOut = !finished
+        )
     }
+
+    suspend fun search(context: Context, query: String, policy: PlaybackSourcePolicy): List<MusicTrack> =
+        searchDiscovery(context, query, policy).tracks
     suspend fun resolve(context: Context, track: MusicTrack, policy: PlaybackSourcePolicy,
         rejected: Set<String> = emptySet(), source: PlaybackSource? = null, overlapStreamRequests: Boolean = false): MusicTrack? = withContext(AppDispatchers.Io) {
         if (!policy.online) return@withContext null
