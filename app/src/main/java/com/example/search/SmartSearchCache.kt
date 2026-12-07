@@ -47,24 +47,67 @@ class SmartSearchCache(
 
     fun size(): Int = synchronized(lock) { lru.size }
 
+    private fun isVerifiedCatalogueTrack(track: MusicTrack, page: CatalogPage): Boolean {
+        if (!track.id.startsWith("yt_")) return false
+        if (track.source.equals("LOCAL", ignoreCase = true) ||
+            track.source.equals("JioSaavn", ignoreCase = true) ||
+            track.source.equals("INTERNET_ARCHIVE", ignoreCase = true)) return false
+        if (track.id in page.searchVideoIds) return false
+        return track.id in page.catalogueSongIds
+    }
+
+    private fun sanitizeCataloguePage(page: CatalogPage): CatalogPage {
+        val cleanTracks = page.tracks.filter { isVerifiedCatalogueTrack(it, page) }
+        val cleanContinuation = page.trackSearchContinuation?.let { cursor ->
+            cursor.copy(
+                standardPage = null,
+                standardState = com.example.data.repository.SearchProviderState.EXHAUSTED,
+                youtubeVideoContinuation = null,
+                youtubeVideoHasMore = false,
+                videoState = com.example.data.repository.SearchProviderState.EXHAUSTED,
+                pendingTracks = cursor.pendingTracks.filter { isVerifiedCatalogueTrack(it, page) }
+            )
+        }
+        val cleanNativeTopTrack = page.nativeTopTrack?.takeIf { isVerifiedCatalogueTrack(it, page) }
+        val cleanNativeTopResults = page.nativeTopResults.filter { entry ->
+            when {
+                entry.track != null -> isVerifiedCatalogueTrack(entry.track, page)
+                entry.destination is CatalogDestination.Artist ->
+                    com.example.data.repository.CanonicalArtistIdentity.isVerifiedBrowseId(entry.destination.artist)
+                else -> entry.destination != null
+            }
+        }
+        val cleanArtists = page.artists.filter {
+            com.example.data.repository.CanonicalArtistIdentity.isVerifiedBrowseId(it)
+        }
+        return page.copy(
+            tracks = cleanTracks,
+            artists = cleanArtists,
+            trackSearchContinuation = cleanContinuation,
+            nativeTopTrack = cleanNativeTopTrack,
+            nativeTopResults = cleanNativeTopResults
+        )
+    }
+
     fun getFresh(key: SearchContextKey): CachedEntry? = synchronized(lock) {
         val entry = lru[key] ?: return null
         if (clock() - entry.storedAtMs !in 0..ttlMs) {
             lru.remove(key)
             return null
         }
-        entry
+        entry.copy(page = sanitizeCataloguePage(entry.page))
     }
 
     fun put(key: SearchContextKey, page: CatalogPage, complete: Boolean = true) = synchronized(lock) {
         if (!complete || page.warning != null || key.normalizedQuery.isBlank()) return@synchronized
-        val count = resultCount(page)
+        val sanitized = sanitizeCataloguePage(page)
+        val count = resultCount(sanitized)
         // Large result collections remain usable by the active search. Never trim a
         // cached page while retaining a continuation that has already consumed its rows.
         if (count > MAX_RESULTS_PER_ENTRY) return@synchronized
-        val bytes = estimatedBytes(page)
+        val bytes = estimatedBytes(sanitized)
         if (bytes > MAX_ENTRY_BYTES) return@synchronized
-        lru[key] = CachedEntry(key, page, clock(), estimatedBytes = bytes)
+        lru[key] = CachedEntry(key, sanitized, clock(), estimatedBytes = bytes)
         var total = lru.values.sumOf { it.estimatedBytes }
         val iterator = lru.entries.iterator()
         while ((lru.size > maxEntries || total > MAX_CACHE_BYTES) && iterator.hasNext()) {
@@ -82,7 +125,8 @@ class SmartSearchCache(
         fun artist(row: CatalogArtist) = text(row.id, row.name, row.musicBrainzId, row.image) + row.aliases.sumOf { text(it) }
         fun track(row: MusicTrack) = text(row.id, row.title, row.originalProviderTitle, row.artist, row.source,
             row.album, row.coverUrl, row.audioUrl, row.genre, row.singers, row.writer, row.language, row.isrc,
-            row.motionArtworkUrl.orEmpty()) + row.primaryArtists.sumOf { text(it) }
+            row.motionArtworkUrl.orEmpty()) + row.primaryArtists.sumOf { text(it) } +
+            row.artistCredits.sumOf { text(it.name, it.browseId) }
         val cursor = page.trackSearchContinuation
         return 256 + page.tracks.sumOf(::track) + cursor?.pendingTracks.orEmpty().sumOf(::track) +
             page.artists.sumOf(::artist) + page.albums.sumOf { album ->
@@ -145,8 +189,7 @@ class SmartSearchCache(
             val page = entry.page
             for (track in page.tracks) {
                 if (tracks.size >= maxTracks) break
-                if (track.id in page.searchVideoIds) continue
-                if (track.id.startsWith("yt_") && page.catalogueSongIds.isNotEmpty() && track.id !in page.catalogueSongIds) continue
+                if (!isVerifiedCatalogueTrack(track, page)) continue
                 val identity = track.searchKey()
                 if (identity !in tracks && matchesPrefix(query, track.title, listOf(track.artist, track.album))) {
                     tracks[identity] = track

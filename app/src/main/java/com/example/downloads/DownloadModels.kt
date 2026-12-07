@@ -43,16 +43,29 @@ internal object OfflineJson {
         put("genre", track.genre); put("language", track.language); put("singers", track.singers)
         put("writer", track.writer); put("motion", track.motionArtworkUrl)
         put("primary", JSONArray(track.primaryArtists)); put("originalTitle", track.originalProviderTitle)
+        put(
+            "artistCredits",
+            com.example.data.repository.CanonicalArtistIdentity.encodeTrackCredits(
+                track.artistCredits.ifEmpty { com.example.data.repository.CanonicalArtistIdentity.creditsForTrack(track.id) }
+            )
+        )
     }
-    fun track(value: JSONObject) = MusicTrack(value.getString("id"), value.getString("title"),
-        value.optString("artist"), value.optString("album"), value.optLong("duration"),
-        value.optString("cover"), value.optString("audio"), value.optInt("bitrate", 0),
-        value.optString("quality"), source = value.optString("source"), isrc = value.optString("isrc"),
-        isLossless = value.optBoolean("lossless"), year = value.optString("year"),
-        genre = value.optString("genre"), language = value.optString("language"), singers = value.optString("singers"),
-        writer = value.optString("writer"), motionArtworkUrl = value.optString("motion").takeIf { it.isNotBlank() && it != "null" },
-        primaryArtists = value.optJSONArray("primary")?.let { a -> (0 until a.length()).map { a.getString(it) } }.orEmpty(),
-        originalProviderTitle = value.optString("originalTitle"))
+    fun track(value: JSONObject): MusicTrack {
+        val id = value.getString("id")
+        return MusicTrack(id, value.getString("title"),
+            value.optString("artist"), value.optString("album"), value.optLong("duration"),
+            value.optString("cover"), value.optString("audio"), value.optInt("bitrate", 0),
+            value.optString("quality"), source = value.optString("source"), isrc = value.optString("isrc"),
+            isLossless = value.optBoolean("lossless"), year = value.optString("year"),
+            genre = value.optString("genre"), language = value.optString("language"), singers = value.optString("singers"),
+            writer = value.optString("writer"), motionArtworkUrl = value.optString("motion").takeIf { it.isNotBlank() && it != "null" },
+            primaryArtists = value.optJSONArray("primary")?.let { a -> (0 until a.length()).map { a.getString(it) } }.orEmpty(),
+            originalProviderTitle = value.optString("originalTitle"),
+            artistCredits = com.example.data.repository.CanonicalArtistIdentity.decodeTrackCredits(
+                value.optString("artistCredits"),
+                id
+            ))
+    }
     fun record(record: DownloadRecord) = JSONObject().apply {
         put("track", track(record.track)); put("status", record.status.name); put("bytes", record.bytes)
         put("total", record.total); put("error", record.error); put("artwork", record.artwork)

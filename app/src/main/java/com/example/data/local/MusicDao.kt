@@ -7,7 +7,7 @@ import androidx.room.Query
 import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
 
-data class ArtistTrackCredits(val id: String, val artist: String, val singers: String, val writer: String, val primaryArtists: String)
+data class ArtistTrackCredits(val id: String, val artist: String, val singers: String, val writer: String, val primaryArtists: String, val artistCredits: String = "[]")
 
 @Dao
 interface MusicDao {
@@ -93,7 +93,7 @@ interface MusicDao {
     @Query("SELECT * FROM tracks WHERE id IN (:trackIds)")
     suspend fun getTracksByIds(trackIds: List<String>): List<TrackEntity>
 
-    @Query("SELECT id, artist, singers, writer, primaryArtists FROM tracks WHERE id IN (:trackIds)")
+    @Query("SELECT id, artist, singers, writer, primaryArtists, artistCredits FROM tracks WHERE id IN (:trackIds)")
     suspend fun getArtistCreditsByIds(trackIds: List<String>): List<ArtistTrackCredits>
 
     @Query("SELECT * FROM tracks WHERE id IN (:trackIds)")
@@ -282,6 +282,7 @@ private fun mergeSavedTrackEntity(existing: TrackEntity, incoming: TrackEntity):
         singers = mergedEntity.singers.ifBlank { existing.singers },
         writer = mergedEntity.writer.ifBlank { existing.writer },
         primaryArtists = mergedEntity.primaryArtists.takeUnless { it == "[]" || it.isBlank() } ?: existing.primaryArtists,
+        artistCredits = mergedEntity.artistCredits.takeUnless { it == "[]" || it.isBlank() } ?: existing.artistCredits,
         language = if (existing.language.equals("Unknown", true) || existing.language.isBlank()) mergedEntity.language else existing.language,
         year = mergedEntity.year.ifBlank { existing.year },
         isrc = mergedEntity.isrc.ifBlank { existing.isrc },

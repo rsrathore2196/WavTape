@@ -28,7 +28,8 @@ internal object LocalArtistHistory {
             val next = if (rows == totals && identities == aliases) ranked else withContext(AppDispatchers.CpuBounded) {
                 ListeningSummary.from(emptyList(), totals, artistLimit = 15).artists.map { artist ->
                     val repTrack = artist.track()
-                    val verifiedId = artist.artistId.takeIf { CanonicalArtistIdentity.isRegisteredVerifiedBrowseId(it) }
+                    val canonicalCandidate = CanonicalArtistIdentity.canonicalBrowseId(artist.artistId)
+                    val verifiedId = canonicalCandidate.takeIf { CanonicalArtistIdentity.isRegisteredVerifiedBrowseId(it) }
                         ?: CanonicalArtistIdentity.resolveFromTracks(artist.artist, listOf(repTrack))?.browseId.orEmpty()
                     val canonicalName = verifiedId.takeIf(String::isNotBlank)
                         ?.let { CanonicalArtistIdentity.byBrowseId(it)?.canonicalName }
@@ -86,7 +87,8 @@ internal object LocalArtistHistory {
                 singers = credit.singers, writer = credit.writer,
                 primaryArtists = runCatching { JSONArray(credit.primaryArtists).let { names ->
                     (0 until names.length()).map { names.optString(it) }.filter(String::isNotBlank)
-                } }.getOrDefault(emptyList())) })
+                } }.getOrDefault(emptyList()),
+                artistCredits = CanonicalArtistIdentity.decodeTrackCredits(credit.artistCredits, credit.id)) })
         }
     }
     private suspend fun loadRepresentatives(database: MusicDatabase, ranked: List<MostListenedArtist>, retainFallback: Boolean = false): List<MostListenedArtist> {
@@ -98,7 +100,8 @@ internal object LocalArtistHistory {
             val byId = representatives.associate { it.id to it.toMusicTrack() }
             ranked.map { artist ->
                 val repTracks = artist.tracks.mapNotNull { byId[it.id] ?: it.takeIf { retainFallback } }
-                val resolvedId = artist.browseId.takeIf { CanonicalArtistIdentity.isVerifiedBrowseId(it) }
+                val canonicalExisting = CanonicalArtistIdentity.canonicalBrowseId(artist.browseId)
+                val resolvedId = canonicalExisting.takeIf { CanonicalArtistIdentity.isRegisteredVerifiedBrowseId(it) }
                     ?: CanonicalArtistIdentity.resolveFromTracks(artist.name, repTracks)?.browseId.orEmpty()
                 val canonicalName = resolvedId.takeIf(String::isNotBlank)
                     ?.let { CanonicalArtistIdentity.byBrowseId(it)?.canonicalName }

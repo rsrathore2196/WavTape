@@ -201,23 +201,33 @@ object AudioRoutingService {
             val songPage = songs?.await()
             val verifiedSongTracks = songPage?.let {
                 YouTubeMusicApiService.verifyAndRecoverTracks(it.tracks, it.ambiguousTrackIds)
-            }.orEmpty()
+            }.orEmpty().filter { track ->
+                track.id.startsWith("yt_") && !track.source.equals("LOCAL", ignoreCase = true)
+            }
             val catalogueIds = verifiedSongTracks.mapTo(linkedSetOf()) { it.id } +
                 songPage?.catalogueSongIds.orEmpty().filter { id -> verifiedSongTracks.any { it.id == id } }
-            val positions = verifiedSongTracks.mapIndexed { index, track -> track.id to index }
+            val filteredTracks = if (versionsOnly) {
+                verifiedSongTracks.filter {
+                    com.example.search.SearchTrackVersions.isAlternativeVersion(it, catalogueIds, emptySet())
+                }
+            } else {
+                verifiedSongTracks
+            }
+            val orderedTracks = com.example.search.SearchTrackVersions.mergeUniqueTracks(
+                existing = emptyList(),
+                candidates = filteredTracks,
+                videoIds = emptySet(),
+                catalogueSongIds = catalogueIds
+            )
+            val positions = orderedTracks.mapIndexed { index, track -> track.id to index }
                 .distinctBy { it.first }.toMap()
+            val songFailed = fetchYouTube && songPage == null
             val native = SearchPage(
-                tracks = rankDiscoveryTracks(
-                    query = query,
-                    tracks = verifiedSongTracks,
-                    versionsOnly = versionsOnly,
-                    personalization = personalization,
-                    catalogueSongIds = catalogueIds,
-                    nativePositions = positions,
-                    videoIds = emptySet()
-                ),
-                standardNext = standardPage,
+                tracks = orderedTracks,
+                standardNext = null,
                 youtubeNext = songPage?.continuation,
+                standardFailed = false,
+                youtubeFailed = songFailed,
                 youtubeVideoNext = null,
                 youtubeVideoFailed = false,
                 catalogueSongIds = catalogueIds,
@@ -229,40 +239,7 @@ object AudioRoutingService {
                 coroutineContext.ensureActive()
                 onNativePartial(native)
             }
-
-            val songFailed = fetchYouTube && songPage == null
-            val useStandard = standardPage != null && (retryStandard || SearchRanking.shouldFallbackToStandardCatalog(
-                query, native.tracks, limit, youtubeFailed = songFailed,
-                catalogueSongIds = native.catalogueSongIds, videoIds = emptySet()
-            ))
-            val standard = if (useStandard) request {
-                withContext(AppDispatchers.Io) { searchStandard(text, limit, standardPage) }
-            } else null
-
-            val mergedRanked = if (standard != null && standard.tracks.isNotEmpty()) {
-                rankDiscoveryTracks(
-                    query = query,
-                    tracks = verifiedSongTracks + standard.tracks,
-                    deduplicateRecordings = true,
-                    versionsOnly = versionsOnly,
-                    personalization = personalization,
-                    catalogueSongIds = native.catalogueSongIds,
-                    nativePositions = native.nativePositions,
-                    videoIds = emptySet()
-                )
-            } else {
-                native.tracks
-            }
-
-            native.copy(
-                tracks = mergedRanked,
-                standardNext = standard?.nextPage,
-                standardFailed = useStandard && standard == null,
-                youtubeFailed = songFailed,
-                youtubeVideoNext = null,
-                youtubeVideoFailed = false,
-                standardRequested = useStandard
-            )
+            native
         }
     }
 

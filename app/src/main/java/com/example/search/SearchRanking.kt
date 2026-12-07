@@ -272,93 +272,22 @@ object SearchRanking {
         }
     }
 
-    /** Deduplicate a ranked batch while merging duplicate tracks to retain complete verified metadata. */
+    /** Deduplicate a batch strictly by provider identity while merging complete verified metadata. */
     internal fun deduplicateWithMerge(
         candidates: List<MusicTrack>,
         videoIds: Set<String> = emptySet(),
         catalogueSongIds: Set<String> = emptySet()
-    ): List<MusicTrack> {
-        if (candidates.size <= 1) return candidates
-        val out = mutableListOf<MusicTrack>()
-        val keyToIndex = HashMap<String, Int>()
-        val indexes = HashMap<String, MutableList<Pair<Int, RecordingEvidence>>>()
-        fun evidence(track: MusicTrack): RecordingEvidence {
-            val title = recordingTitle(track)
-            val tags = versionTags(track, title, catalogueSongIds, videoIds)
-            val signature = RecordingIdentity.signature(track).copy(versions = tags)
-            return RecordingEvidence(searchTrackProvider(track.id, track.source), signature)
-        }
-        fun add(index: Int, row: RecordingEvidence) {
-            indexes.getOrPut("title:${row.recording.title}", ::mutableListOf).add(index to row)
-            row.recording.isrc?.let { indexes.getOrPut("isrc:$it", ::mutableListOf).add(index to row) }
-        }
-        for (track in candidates) {
-            val key = track.searchKey()
-            val byKey = keyToIndex[key]
-            if (byKey != null) {
-                out[byKey] = com.example.data.repository.TrackMetadataMerger.merge(out[byKey], track)
-                continue
-            }
-            val row = evidence(track)
-            val signature = row.recording
-            val sameTitle = indexes["title:${signature.title}"].orEmpty()
-            val sameIsrc = signature.isrc?.let { indexes["isrc:$it"].orEmpty() }.orEmpty()
-            val matchIndex = (sameTitle.asSequence() + sameIsrc.asSequence()).firstOrNull { (_, previous) ->
-                val sameCode = previous.recording.isrc != null && previous.recording.isrc == signature.isrc
-                (sameCode || previous.provider != row.provider) &&
-                    RecordingIdentity.same(previous.recording, signature, requireDuration = !sameCode, requireAlbum = true)
-            }?.first
-            if (matchIndex != null) {
-                out[matchIndex] = com.example.data.repository.TrackMetadataMerger.merge(out[matchIndex], track)
-            } else {
-                val index = out.size
-                out.add(track)
-                keyToIndex[key] = index
-                add(index, row)
-            }
-        }
-        return out
-    }
+    ): List<MusicTrack> =
+        SearchTrackVersions.mergeUniqueTracks(emptyList(), candidates, videoIds, catalogueSongIds)
 
-    /** Keep displayed rows in place. Distinct versions and distinct files retain their identities. */
-    internal fun appendUniqueTracks(existing: List<MusicTrack>, candidates: List<MusicTrack>,
-        videoIds: Set<String> = emptySet(), catalogueSongIds: Set<String> = emptySet()): List<MusicTrack> {
-        if (candidates.isEmpty()) return emptyList()
-        val ids = existing.mapTo(HashSet(), MusicTrack::searchKey)
-        if (candidates.all { it.searchKey() in ids }) return emptyList()
-        val indexes = HashMap<String, MutableList<RecordingEvidence>>()
-        fun evidence(track: MusicTrack): RecordingEvidence {
-            val title = recordingTitle(track)
-            val tags = versionTags(track, title, catalogueSongIds, videoIds)
-            val signature = RecordingIdentity.signature(track).copy(versions = tags)
-            return RecordingEvidence(searchTrackProvider(track.id, track.source), signature)
-        }
-        fun add(row: RecordingEvidence) {
-            indexes.getOrPut("title:${row.recording.title}", ::mutableListOf).add(row)
-            row.recording.isrc?.let { indexes.getOrPut("isrc:$it", ::mutableListOf).add(row) }
-        }
-        existing.forEach { add(evidence(it)) }
-        return candidates.filter { track ->
-            val key = track.searchKey()
-            if (key in ids) return@filter false
-            val row = evidence(track)
-            val signature = row.recording
-            val sameTitle = indexes["title:${signature.title}"].orEmpty()
-            val sameIsrc = signature.isrc?.let { indexes["isrc:$it"].orEmpty() }.orEmpty()
-            val duplicate = (sameTitle.asSequence() + sameIsrc.asSequence()).any { previous ->
-                val sameCode = previous.recording.isrc != null && previous.recording.isrc == signature.isrc
-                (sameCode || previous.provider != row.provider) &&
-                    RecordingIdentity.same(previous.recording, signature, requireDuration = !sameCode, requireAlbum = true)
-            }
-            if (!duplicate) {
-                ids.add(key)
-                add(row)
-            }
-            !duplicate
-        }
-    }
-
-    private data class RecordingEvidence(val provider: String, val recording: RecordingIdentity.Signature)
+    /** Keep displayed rows in place. Deduplicates strictly by provider identity. */
+    internal fun appendUniqueTracks(
+        existing: List<MusicTrack>,
+        candidates: List<MusicTrack>,
+        videoIds: Set<String> = emptySet(),
+        catalogueSongIds: Set<String> = emptySet()
+    ): List<MusicTrack> =
+        SearchTrackVersions.appendUniqueTracks(existing, candidates, videoIds, catalogueSongIds)
 
     private fun computePersonalizationSignal(
         track: MusicTrack,

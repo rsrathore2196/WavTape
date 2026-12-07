@@ -189,6 +189,10 @@ class MusicService : MediaLibraryService() {
             isrc = previous?.getString("isrc").orEmpty(),
             originalProviderTitle = previous?.getString("originalProviderTitle").orEmpty(),
             primaryArtists = previous?.getStringArrayList("primaryArtists")?.toList().orEmpty(),
+            artistCredits = com.example.data.repository.CanonicalArtistIdentity.decodeTrackCredits(
+                previous?.getString("artistCredits"),
+                item.mediaId
+            ),
             recommendationOnly = previous?.getBoolean("recommendation_only") == true)
         repeat(3) {
             val policy = networkQuality.sourcePolicySnapshot()
@@ -454,7 +458,11 @@ class MusicService : MediaLibraryService() {
             playlistEntryId = extras?.getLong("playlist_entry_id", 0L) ?: 0L,
             singers = extras?.getString("singers").orEmpty(), writer = extras?.getString("writer").orEmpty(),
             primaryArtists = extras?.getStringArrayList("primaryArtists")?.toList().orEmpty(), isrc = extras?.getString("isrc").orEmpty(),
-            originalProviderTitle = extras?.getString("originalProviderTitle").orEmpty())
+            originalProviderTitle = extras?.getString("originalProviderTitle").orEmpty(),
+            artistCredits = com.example.data.repository.CanonicalArtistIdentity.decodeTrackCredits(
+                extras?.getString("artistCredits"),
+                item.mediaId
+            ))
     }
 
     /** Headless discovery hands its result to the same source replacement/recovery owner. */
@@ -615,6 +623,14 @@ class MusicService : MediaLibraryService() {
                         putString("qualityBadge", candidate.qualityBadge); putString("source_policy_key", policy.key)
                         com.example.playback.SourceTransitionOrigin.write(this, targetOrigin(candidate))
                         putStringArrayList("primaryArtists", ArrayList(candidate.primaryArtists))
+                        val encodedCredits = com.example.data.repository.CanonicalArtistIdentity.encodeTrackCredits(
+                            candidate.artistCredits.ifEmpty {
+                                com.example.data.repository.CanonicalArtistIdentity.creditsForTrack(candidate.id)
+                            }
+                        )
+                        if (encodedCredits.isNotBlank() && encodedCredits != "[]") {
+                            putString("artistCredits", encodedCredits)
+                        }
                     }
                     return item.buildUpon().setUri(candidate.audioUrl).apply { if (fastSwitch) setCustomCacheKey(null) }
                         .setMimeType(com.example.data.remote.StreamingAddons.mime(candidate.audioUrl))
@@ -1847,6 +1863,12 @@ class MusicService : MediaLibraryService() {
                 putBoolean("isLiked", isLiked); putBoolean("isLossless", isLossless)
                 putString("singers", singers); putString("writer", writer)
                 putStringArrayList("primaryArtists", ArrayList(primaryArtists))
+                putString(
+                    "artistCredits",
+                    com.example.data.repository.CanonicalArtistIdentity.encodeTrackCredits(
+                        artistCredits.ifEmpty { com.example.data.repository.CanonicalArtistIdentity.creditsForTrack(id) }
+                    )
+                )
                 putString("language", language); putString("year", year); putString("isrc", isrc)
             }
             return MediaItem.Builder()

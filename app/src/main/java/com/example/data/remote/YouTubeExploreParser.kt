@@ -569,9 +569,9 @@ internal object YouTubeExploreParser {
     }
 
     /**
-     * Strict YouTube Music artist verification: a bare "UC" prefix is NEVER sufficient proof.
-     * Requires explicit `MUSIC_PAGE_TYPE_ARTIST`, or (only in artist-labelled cards/shelves)
-     * an explicit "Artist" subtitle paired with a valid channel browse ID.
+     * Strict YouTube Music artist verification: a bare "UC" prefix or "Artist" subtitle alone
+     * is NEVER sufficient proof. Requires explicit `MUSIC_PAGE_TYPE_ARTIST`, or an already-verified
+     * canonical registry entry when the endpoint omits pageType.
      */
     private fun isSearchArtist(
         target: JSONObject,
@@ -583,7 +583,7 @@ internal object YouTubeExploreParser {
         if (isUnknownArtist(name) || !CanonicalArtistIdentity.isValidBrowseIdFormat(id)) return false
         val type = pageType(target)
         if (type == "MUSIC_PAGE_TYPE_ARTIST") return true
-        return allowSubtitleArtist && type.isEmpty() && item != null && subtitleSaysArtist(item)
+        return type.isEmpty() && CanonicalArtistIdentity.isRegisteredVerifiedBrowseId(id)
     }
 
     internal data class UnfilteredSearchResult(
@@ -654,11 +654,7 @@ internal object YouTubeExploreParser {
         }
 
         fun recordTrack(parsed: MusicTrack, row: JSONObject, isTopCandidate: Boolean = false, fromCardSong: Boolean = false): MusicTrack? {
-            val verdict = if (fromCardSong && youtubeMusicVideoType(row).isEmpty()) {
-                YouTubeTrackVerdict.VERIFIED_CATALOGUE_SONG
-            } else {
-                classifyYouTubeTrack(row, parsed)
-            }
+            val verdict = classifyYouTubeTrack(row, parsed)
             if (verdict == YouTubeTrackVerdict.REJECTED_VIDEO) {
                 videoIds.add(parsed.id)
                 return null
@@ -1131,19 +1127,6 @@ internal object YouTubeExploreParser {
         }
         val portrait = artistHeader.optJSONObject("foregroundThumbnail") ?: artistHeader.optJSONObject("thumbnail")
         val image = portrait?.let { thumbnail(JSONObject().put("thumbnail", it)) }.orEmpty().ifBlank { selected.image }
-        val mergedAliases = (selected.aliases + selected.name)
-            .filter { !isUnknownArtist(it) && !CatalogNames.same(it, name) }
-            .distinctBy(CatalogNames::normalize)
-        val artist = CanonicalArtistIdentity.registerVerifiedArtist(
-            selected.copy(
-                name = name,
-                aliases = mergedAliases,
-                image = image,
-                provider = CatalogProvider.YOUTUBE_MUSIC,
-                verified = true
-            ),
-            extraAliases = mergedAliases
-        )
         val buttons = mutableListOf<JSONObject>().apply { addAll(listOfNotNull(artistHeader.optJSONObject("subscriptionButton2")?.optJSONObject("subscribeButtonRenderer"),
             artistHeader.optJSONObject("subscriptionButton")?.optJSONObject("subscribeButtonRenderer"))) }
         val buttonViewModels = mutableListOf<JSONObject>().apply { addAll(listOfNotNull(
@@ -1156,6 +1139,38 @@ internal object YouTubeExploreParser {
             true
         }
         val youtubeChannelId = extractSubscribeChannelId(buttons + buttonViewModels)
+        val canonicalUrl = root.optJSONObject("microformat")
+            ?.optJSONObject("microformatDataRenderer")
+            ?.optString("urlCanonical")
+            .orEmpty()
+        val canonicalUrlBrowseId = Regex("""/channel/(UC[A-Za-z0-9_-]{14,62})""")
+            .find(canonicalUrl)?.groupValues?.getOrNull(1).orEmpty()
+        val resolvedBrowseId = when {
+            CanonicalArtistIdentity.isValidBrowseIdFormat(canonicalUrlBrowseId) -> canonicalUrlBrowseId
+            isDedicatedArtistHeader && CanonicalArtistIdentity.isValidBrowseIdFormat(youtubeChannelId) -> youtubeChannelId
+            CanonicalArtistIdentity.isValidBrowseIdFormat(selected.id) -> CanonicalArtistIdentity.canonicalBrowseId(selected.id)
+            else -> selected.id
+        }
+        if (CanonicalArtistIdentity.isValidBrowseIdFormat(selected.id) &&
+            CanonicalArtistIdentity.isValidBrowseIdFormat(resolvedBrowseId) &&
+            CanonicalArtistIdentity.canonicalBrowseId(selected.id) != CanonicalArtistIdentity.canonicalBrowseId(resolvedBrowseId)
+        ) {
+            CanonicalArtistIdentity.registerAliasBrowseId(selected.id, resolvedBrowseId)
+        }
+        val mergedAliases = (selected.aliases + selected.name)
+            .filter { !isUnknownArtist(it) && !CatalogNames.same(it, name) }
+            .distinctBy(CatalogNames::normalize)
+        val artist = CanonicalArtistIdentity.registerVerifiedArtist(
+            selected.copy(
+                id = CanonicalArtistIdentity.canonicalBrowseId(resolvedBrowseId),
+                name = name,
+                aliases = mergedAliases,
+                image = image,
+                provider = CatalogProvider.YOUTUBE_MUSIC,
+                verified = true
+            ),
+            extraAliases = mergedAliases
+        )
         val subscribers = buttons.firstNotNullOfOrNull { button ->
             listOf("longSubscriberCountText", "subscriberCountWithSubscribeText", "shortSubscriberCountText", "subscriberCountText")
                 .firstNotNullOfOrNull { field -> text(button.optJSONObject(field)).takeIf(String::isNotBlank) }
@@ -1284,50 +1299,38 @@ internal object YouTubeExploreParser {
      * Ambiguous same-name artists are NEVER merged or guessed.
      */
     internal fun artistMatch(root: JSONObject, name: String): CatalogArtist? {
-        val featuredExact = linkedMapOf<String, CatalogArtist>()
+        val exactMatches = artistMatches(root, name)
+        if (exactMatches.size > 1) return null
+        if (exactMatches.size == 1) return exactMatches.single()
         val featuredAlias = linkedMapOf<String, CatalogArtist>()
-        val listAlias = linkedMapOf<String, CatalogArtist>()
         walk(root, {}) { node ->
             val card = node.optJSONObject("musicCardShelfRenderer")
             if (card != null) {
                 val target = browseEndpoint(card) ?: endpoint(card.optJSONObject("onTap"))
                 val id = target?.let { string(it, "browseId") }.orEmpty()
                 val label = text(title(card))
-                if (target != null && isSearchArtist(target, id, label, allowSubtitleArtist = true, item = card)) {
-                    val artist = CatalogArtist(id, label, image = thumbnail(card), provider = CatalogProvider.YOUTUBE_MUSIC, verified = true)
-                    when {
-                        CatalogNames.same(name, label) -> featuredExact[id] = artist
-                        CanonicalArtistIdentity.matchesCreditAlias(name, label) -> featuredAlias[id] = artist
-                    }
-                }
-                return@walk false
-            }
-            val item = node.optJSONObject("musicResponsiveListItemRenderer") ?: node.optJSONObject("musicTwoRowItemRenderer")
-            if (item != null) {
-                val target = browseEndpoint(item)
-                val id = target?.let { string(it, "browseId") }.orEmpty()
-                val label = text(title(item))
-                if (target != null && isSearchArtist(target, id, label, allowSubtitleArtist = true, item = item) &&
-                    CanonicalArtistIdentity.matchesCreditAlias(name, label) && !CatalogNames.same(name, label)) {
-                    listAlias.putIfAbsent(
-                        id,
-                        CatalogArtist(id, label, image = thumbnail(item), provider = CatalogProvider.YOUTUBE_MUSIC, verified = true)
+                if (target != null && isSearchArtist(target, id, label) &&
+                    CanonicalArtistIdentity.matchesCreditAlias(name, label)) {
+                    val canonicalId = CanonicalArtistIdentity.canonicalBrowseId(id)
+                    featuredAlias[canonicalId] = CatalogArtist(
+                        canonicalId,
+                        label,
+                        image = thumbnail(card),
+                        provider = CatalogProvider.YOUTUBE_MUSIC,
+                        verified = true
                     )
                 }
                 return@walk false
             }
             true
         }
-        return featuredExact.values.singleOrNull()
-            ?: artistMatches(root, name).singleOrNull()
-            ?: featuredAlias.values.singleOrNull()
-            ?: listAlias.values.singleOrNull()
+        return featuredAlias.values.singleOrNull()
     }
 
     internal fun encodeArtistIdentity(artist: CatalogArtist): String = JSONObject()
-        .put("identityVersion", 3)
+        .put("identityVersion", 4)
         .put("verified", true)
-        .put("id", artist.id)
+        .put("id", CanonicalArtistIdentity.canonicalBrowseId(artist.id))
         .put("name", artist.name)
         .put("image", artist.image)
         .put("aliases", JSONArray(artist.aliases))
@@ -1337,13 +1340,14 @@ internal object YouTubeExploreParser {
         val row = JSONObject(body)
         val version = row.optInt("identityVersion", 0)
         val verified = row.optBoolean("verified", false)
-        val id = string(row, "id").trim()
+        val id = CanonicalArtistIdentity.canonicalBrowseId(string(row, "id"))
         val name = string(row, "name").trim()
-        if (version < 3 || !verified || !CanonicalArtistIdentity.isValidBrowseIdFormat(id)) {
+        if (version < 4 || !verified || !CanonicalArtistIdentity.isValidBrowseIdFormat(id)) {
             throw IOException("Outdated or unverified artist identity cache")
         }
         val selectedVerified = CanonicalArtistIdentity.isVerifiedBrowseId(selected)
-        if (selectedVerified && id != selected.id) {
+        val selectedCanonicalId = CanonicalArtistIdentity.canonicalBrowseId(selected.id)
+        if (selectedVerified && id != selectedCanonicalId) {
             throw IOException("Cached artist identity mismatch")
         }
         val storedAliases = buildList {
@@ -1356,9 +1360,7 @@ internal object YouTubeExploreParser {
         val candidateNames = (listOf(name) + storedAliases).filterNot(::isUnknownArtist)
         val selectedNames = (listOf(selected.name) + selected.aliases).filterNot(::isUnknownArtist)
         val nameCompatible = selectedVerified || selectedNames.any { sel ->
-            candidateNames.any { cand ->
-                CatalogNames.same(sel, cand) || CanonicalArtistIdentity.matchesCreditAlias(sel, cand)
-            }
+            candidateNames.any { cand -> CatalogNames.same(sel, cand) }
         }
         if (!nameCompatible) throw IOException("Cached artist identity mismatch")
         return CanonicalArtistIdentity.registerVerifiedArtist(
@@ -1375,7 +1377,7 @@ internal object YouTubeExploreParser {
         )
     }
 
-    internal fun encodeArtistProfile(profile: CatalogArtistProfile): String = JSONObject().put("profileVersion", 3)
+    internal fun encodeArtistProfile(profile: CatalogArtistProfile): String = JSONObject().put("profileVersion", 4)
         .put("artist", JSONObject(encodeArtistIdentity(profile.artist)))
         .put("description", profile.description).put("subscribers", profile.subscriberCount)
         .put("listeners", profile.monthlyListeners).put("songs", JSONArray(RecommendationTrackCodec.encode(profile.songs)))
@@ -1389,7 +1391,7 @@ internal object YouTubeExploreParser {
 
     internal fun decodeArtistProfile(body: String, selected: CatalogArtist): CatalogArtistProfile {
         val row = JSONObject(body)
-        if (row.optInt("profileVersion", 0) < 3) {
+        if (row.optInt("profileVersion", 0) < 4) {
             throw IOException("Outdated artist profile cache version")
         }
         val artist = decodeArtistIdentity(row.getJSONObject("artist").toString(), selected)
@@ -1401,7 +1403,7 @@ internal object YouTubeExploreParser {
                 ArtistReleaseSection(string(it, "title"), decodePage(it.getJSONObject("page").toString(), "US", "en").albums,
                     nullable(it, "moreId"), nullable(it, "moreParams")) } },
             (0 until minOf(related?.length() ?: 0, 40)).mapNotNull { i -> related?.optJSONObject(i)?.let {
-                val id = string(it, "id"); val name = string(it, "name")
+                val id = CanonicalArtistIdentity.canonicalBrowseId(string(it, "id")); val name = string(it, "name")
                 val verified = it.optBoolean("verified", false)
                 if (verified && CanonicalArtistIdentity.isValidBrowseIdFormat(id) && !isUnknownArtist(name)) {
                     CatalogArtist(id, name, image = string(it, "image"), provider = CatalogProvider.YOUTUBE_MUSIC, verified = true)

@@ -119,6 +119,12 @@ internal object PlaybackSessionStore {
                         }
                     })
                     put("primaryArtists", JSONArray(extras?.getStringArrayList("primaryArtists").orEmpty()))
+                    val encodedCredits = extras?.getString("artistCredits").orEmpty().ifBlank {
+                        com.example.data.repository.CanonicalArtistIdentity.encodeTrackCredits(
+                            com.example.data.repository.CanonicalArtistIdentity.creditsForTrack(item.mediaId)
+                        )
+                    }
+                    put("artistCredits", encodedCredits)
                     put("playlistEntryId", extras?.getLong("playlist_entry_id", 0L) ?: 0L)
                     put("isLiked", extras?.getBoolean("isLiked", false) ?: false)
                     put("isLossless", extras?.getBoolean("isLossless", false) ?: false)
@@ -217,6 +223,13 @@ internal object PlaybackSessionStore {
                                 val primary = entry.optJSONArray("primaryArtists")
                                 putStringArrayList("primaryArtists", ArrayList((0 until (primary?.length() ?: 0))
                                     .map { primary!!.getString(it) }.filter(String::isNotBlank)))
+                                val savedCredits = entry.optString("artistCredits")
+                                    .takeUnless { it.isBlank() || it == "[]" }
+                                    ?: known[id]?.artistCredits.orEmpty()
+                                if (savedCredits.isNotBlank() && savedCredits != "[]") {
+                                    putString("artistCredits", savedCredits)
+                                    com.example.data.repository.CanonicalArtistIdentity.decodeTrackCredits(savedCredits, id)
+                                }
                                 putLong("playlist_entry_id", entry.optLong("playlistEntryId", 0L))
                                 putBoolean("isLiked", known[id]?.isLiked ?: entry.optBoolean("isLiked"))
                                 putBoolean("isLossless", entry.optBoolean("isLossless"))

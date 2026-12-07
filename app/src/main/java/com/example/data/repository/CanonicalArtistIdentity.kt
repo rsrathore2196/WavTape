@@ -39,7 +39,8 @@ object CanonicalArtistIdentity {
     private const val PREFS_NAME = "canonical_artist_identity_v1"
     private const val PREFS_KEY_VERSION = "schema_version"
     private const val PREFS_KEY_RECORDS = "verified_records"
-    private const val CURRENT_VERSION = 1
+    private const val PREFS_KEY_REDIRECTS = "browse_id_redirects"
+    private const val CURRENT_VERSION = 2
     private const val MAX_PERSISTED_RECORDS = 512
 
     private val placeholderArtists = setOf(
@@ -48,6 +49,7 @@ object CanonicalArtistIdentity {
     private val browseIdPattern = Regex("^UC[A-Za-z0-9_-]{14,62}$")
 
     private val byBrowseId = ConcurrentHashMap<String, VerifiedArtistRecord>()
+    private val browseIdRedirects = ConcurrentHashMap<String, String>()
     /** Maps normalized name/alias -> set of verified browseIds. Only unambiguous (size == 1) lookups resolve by name. */
     private val nameToBrowseIds = ConcurrentHashMap<String, MutableSet<String>>()
     private val trackCredits = LruCache<String, List<TrackArtistCredit>>(2048)
@@ -59,6 +61,42 @@ object CanonicalArtistIdentity {
     fun isValidBrowseIdFormat(id: String): Boolean =
         id.isNotBlank() && browseIdPattern.matches(id.trim())
 
+    fun canonicalBrowseId(browseId: String): String {
+        var current = browseId.trim()
+        if (!isValidBrowseIdFormat(current)) return current
+        var hops = 0
+        while (hops < 5) {
+            val next = browseIdRedirects[current] ?: break
+            if (next == current || !isValidBrowseIdFormat(next)) break
+            current = next
+            hops++
+        }
+        return current
+    }
+
+    fun registerAliasBrowseId(aliasBrowseId: String, targetBrowseId: String, context: Context? = null) {
+        val alias = aliasBrowseId.trim()
+        val target = canonicalBrowseId(targetBrowseId.trim())
+        if (!isValidBrowseIdFormat(alias) || !isValidBrowseIdFormat(target) || alias == target) return
+        if (canonicalBrowseId(target) == alias) return
+        browseIdRedirects[alias] = target
+        val existingAlias = byBrowseId.remove(alias)
+        if (existingAlias != null) {
+            putInMemory(
+                browseId = target,
+                canonicalName = existingAlias.canonicalName,
+                aliases = existingAlias.aliases + existingAlias.canonicalName,
+                image = existingAlias.image
+            )
+        }
+        synchronized(nameToBrowseIds) {
+            nameToBrowseIds.values.forEach { ids ->
+                if (ids.remove(alias)) ids.add(target)
+            }
+        }
+        if (context != null) persistAsync(context)
+    }
+
     /**
      * Checks valid YouTube Music artist channel browseId format.
      * Callers inspecting untrusted strings must ALSO require provider verification
@@ -67,8 +105,10 @@ object CanonicalArtistIdentity {
     fun isVerifiedBrowseId(id: String): Boolean = isValidBrowseIdFormat(id)
 
     /** Checks whether a raw browseId string has already been verified and registered in the canonical registry. */
-    fun isRegisteredVerifiedBrowseId(id: String): Boolean =
-        isValidBrowseIdFormat(id) && byBrowseId.containsKey(id.trim())
+    fun isRegisteredVerifiedBrowseId(id: String): Boolean {
+        val canonical = canonicalBrowseId(id)
+        return isValidBrowseIdFormat(canonical) && byBrowseId.containsKey(canonical)
+    }
 
     /**
      * Strict authenticity check for a CatalogArtist: a "UC" prefix alone is NEVER sufficient.
@@ -78,7 +118,7 @@ object CanonicalArtistIdentity {
     fun isVerifiedBrowseId(artist: CatalogArtist?): Boolean {
         if (artist == null) return false
         if (artist.provider != CatalogProvider.YOUTUBE_MUSIC) return false
-        val id = artist.id.trim()
+        val id = canonicalBrowseId(artist.id)
         if (!isValidBrowseIdFormat(id)) return false
         return artist.verified || byBrowseId.containsKey(id)
     }
@@ -90,10 +130,24 @@ object CanonicalArtistIdentity {
             if (hydrated) return
             val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val version = prefs.getInt(PREFS_KEY_VERSION, 0)
-            if (version != CURRENT_VERSION) {
+            if (version !in 1..CURRENT_VERSION) {
                 prefs.edit().clear().putInt(PREFS_KEY_VERSION, CURRENT_VERSION).apply()
                 hydrated = true
                 return
+            }
+            val rawRedirects = prefs.getString(PREFS_KEY_REDIRECTS, null)
+            if (!rawRedirects.isNullOrBlank()) {
+                runCatching {
+                    val obj = JSONObject(rawRedirects)
+                    val keys = obj.keys()
+                    while (keys.hasNext()) {
+                        val alias = keys.next().trim()
+                        val target = obj.optString(alias).trim()
+                        if (isValidBrowseIdFormat(alias) && isValidBrowseIdFormat(target) && alias != target) {
+                            browseIdRedirects[alias] = target
+                        }
+                    }
+                }
             }
             val raw = prefs.getString(PREFS_KEY_RECORDS, null)
             if (!raw.isNullOrBlank()) {
@@ -101,7 +155,7 @@ object CanonicalArtistIdentity {
                     val array = JSONArray(raw)
                     for (i in 0 until array.length()) {
                         val obj = array.optJSONObject(i) ?: continue
-                        val id = obj.optString("id").trim()
+                        val id = canonicalBrowseId(obj.optString("id"))
                         val name = CatalogNames.clean(obj.optString("name")).trim()
                         if (!isValidBrowseIdFormat(id) || isPlaceholderName(name)) continue
                         val image = obj.optString("image").trim()
@@ -116,12 +170,15 @@ object CanonicalArtistIdentity {
                     }
                 }
             }
+            if (version < CURRENT_VERSION) {
+                prefs.edit().putInt(PREFS_KEY_VERSION, CURRENT_VERSION).apply()
+            }
             hydrated = true
         }
     }
 
     fun byBrowseId(browseId: String): VerifiedArtistRecord? =
-        browseId.trim().takeIf(::isValidBrowseIdFormat)?.let { byBrowseId[it] }
+        canonicalBrowseId(browseId).takeIf(::isValidBrowseIdFormat)?.let { byBrowseId[it] }
 
     /**
      * Exact normalized name/alias lookup.
@@ -131,7 +188,9 @@ object CanonicalArtistIdentity {
     fun byExactName(name: String): VerifiedArtistRecord? {
         val norm = CatalogNames.normalize(name)
         if (norm.isBlank() || norm in placeholderArtists) return null
-        val ids = synchronized(nameToBrowseIds) { nameToBrowseIds[norm]?.toList().orEmpty() }
+        val ids = synchronized(nameToBrowseIds) {
+            nameToBrowseIds[norm]?.map(::canonicalBrowseId)?.distinct().orEmpty()
+        }
         val singleId = ids.singleOrNull() ?: return null
         return byBrowseId[singleId]
     }
@@ -143,7 +202,7 @@ object CanonicalArtistIdentity {
         image: String = "",
         context: Context? = null
     ): VerifiedArtistRecord? {
-        val cleanId = browseId.trim()
+        val cleanId = canonicalBrowseId(browseId)
         val cleanName = CatalogNames.clean(canonicalName).trim()
         if (!isValidBrowseIdFormat(cleanId) || isPlaceholderName(cleanName)) return null
         val record = putInMemory(cleanId, cleanName, aliases, image.trim())
@@ -184,14 +243,17 @@ object CanonicalArtistIdentity {
         val cleaned = credits.mapNotNull { credit ->
             val name = CatalogNames.clean(credit.name).trim()
             if (isPlaceholderName(name)) return@mapNotNull null
-            val verified = credit.verified && isValidBrowseIdFormat(credit.browseId)
+            val canonicalId = if (credit.verified && isValidBrowseIdFormat(credit.browseId)) {
+                canonicalBrowseId(credit.browseId)
+            } else ""
+            val verified = credit.verified && isValidBrowseIdFormat(canonicalId)
             if (verified) {
-                putInMemory(credit.browseId.trim(), name, emptyList(), "")
+                putInMemory(canonicalId, name, emptyList(), "")
                 anyVerified = true
             }
             TrackArtistCredit(
                 name = name,
-                browseId = if (verified) credit.browseId.trim() else "",
+                browseId = if (verified) canonicalId else "",
                 verified = verified
             )
         }
@@ -208,6 +270,47 @@ object CanonicalArtistIdentity {
     fun creditsForTrack(trackId: String): List<TrackArtistCredit> =
         if (trackId.isBlank()) emptyList() else trackCredits.get(trackId).orEmpty()
 
+    fun encodeTrackCredits(credits: List<TrackArtistCredit>): String {
+        val array = JSONArray()
+        for (credit in credits) {
+            val name = CatalogNames.clean(credit.name).trim()
+            if (isPlaceholderName(name)) continue
+            val canonicalId = if (credit.verified && isValidBrowseIdFormat(credit.browseId)) {
+                canonicalBrowseId(credit.browseId)
+            } else ""
+            val verified = credit.verified && isValidBrowseIdFormat(canonicalId)
+            array.put(
+                JSONObject()
+                    .put("name", name)
+                    .put("browseId", canonicalId)
+                    .put("verified", verified)
+            )
+        }
+        return array.toString()
+    }
+
+    fun decodeTrackCredits(raw: String?, trackId: String = ""): List<TrackArtistCredit> {
+        val parsed = if (raw.isNullOrBlank() || raw == "[]") emptyList() else runCatching {
+            val array = JSONArray(raw)
+            buildList {
+                for (i in 0 until array.length()) {
+                    val obj = array.optJSONObject(i) ?: continue
+                    val name = CatalogNames.clean(obj.optString("name")).trim()
+                    if (isPlaceholderName(name)) continue
+                    val rawId = obj.optString("browseId").trim()
+                    val canonicalId = if (isValidBrowseIdFormat(rawId)) canonicalBrowseId(rawId) else ""
+                    val verified = obj.optBoolean("verified", false) && isValidBrowseIdFormat(canonicalId)
+                    add(TrackArtistCredit(name = name, browseId = if (verified) canonicalId else "", verified = verified))
+                }
+            }
+        }.getOrDefault(emptyList())
+        if (parsed.isNotEmpty()) {
+            if (trackId.isNotBlank()) registerTrackCredits(trackId, parsed)
+            return parsed
+        }
+        return creditsForTrack(trackId)
+    }
+
     fun mergeTrackArtistCredits(
         primary: List<TrackArtistCredit>,
         secondary: List<TrackArtistCredit>
@@ -220,12 +323,15 @@ object CanonicalArtistIdentity {
         fun add(credit: TrackArtistCredit) {
             val name = CatalogNames.clean(credit.name).trim()
             if (isPlaceholderName(name)) return
-            val verified = credit.verified && isValidBrowseIdFormat(credit.browseId)
+            val canonicalId = if (credit.verified && isValidBrowseIdFormat(credit.browseId)) {
+                canonicalBrowseId(credit.browseId)
+            } else ""
+            val verified = credit.verified && isValidBrowseIdFormat(canonicalId)
             val norm = CatalogNames.normalize(name)
-            val key = if (verified) "id:${credit.browseId.trim()}" else "name:$norm"
+            val key = if (verified) "id:$canonicalId" else "name:$norm"
             val normalizedCredit = TrackArtistCredit(
                 name = name,
-                browseId = if (verified) credit.browseId.trim() else "",
+                browseId = if (verified) canonicalId else "",
                 verified = verified
             )
             val existingByKey = merged[key]
@@ -284,7 +390,7 @@ object CanonicalArtistIdentity {
         val cleanName = CatalogNames.clean(artist.name).trim()
         // 1. Already verified YouTube Music browseId
         if (isVerifiedBrowseId(artist)) {
-            val id = artist.id.trim()
+            val id = canonicalBrowseId(artist.id)
             val record = byBrowseId[id]
             val resolvedName = record?.canonicalName?.takeIf { !isPlaceholderName(it) } ?: cleanName
             val mergedAliases = ((record?.aliases.orEmpty() + artist.aliases + cleanName)
@@ -307,10 +413,11 @@ object CanonicalArtistIdentity {
             val matched = credits.firstOrNull { CatalogNames.same(cleanName, it.name) }
                 ?: credits.singleOrNull { matchesCreditAlias(cleanName, it.name) }
             if (matched != null) {
-                val record = byBrowseId[matched.browseId]
+                val canonicalId = canonicalBrowseId(matched.browseId)
+                val record = byBrowseId[canonicalId]
                 val resolvedName = record?.canonicalName?.takeIf { !isPlaceholderName(it) } ?: matched.name
                 return artist.copy(
-                    id = matched.browseId,
+                    id = canonicalId,
                     name = resolvedName,
                     aliases = (artist.aliases + cleanName + record?.aliases.orEmpty())
                         .filter { !isPlaceholderName(it) && !CatalogNames.same(it, resolvedName) }
@@ -361,7 +468,7 @@ object CanonicalArtistIdentity {
             val hit = credits.firstOrNull { CatalogNames.same(artistName, it.name) }
                 ?: credits.singleOrNull { matchesCreditAlias(artistName, it.name) }
             if (hit != null) {
-                matchedIds.add(hit.browseId)
+                matchedIds.add(canonicalBrowseId(hit.browseId))
                 if (matchedCredit == null) matchedCredit = hit
             }
         }
@@ -411,7 +518,8 @@ object CanonicalArtistIdentity {
         aliases: Collection<String>,
         image: String
     ): VerifiedArtistRecord {
-        val existing = byBrowseId[browseId]
+        val canonicalId = canonicalBrowseId(browseId)
+        val existing = byBrowseId[canonicalId]
         val chosenName = chooseCanonicalName(existing?.canonicalName, canonicalName)
         val mergedAliases = LinkedHashSet<String>().apply {
             existing?.aliases?.forEach { add(it) }
@@ -430,14 +538,14 @@ object CanonicalArtistIdentity {
         }
         val chosenImage = image.ifBlank { existing?.image.orEmpty() }
         val record = VerifiedArtistRecord(
-            browseId = browseId,
+            browseId = canonicalId,
             canonicalName = chosenName,
             aliases = mergedAliases,
             image = chosenImage
         )
-        byBrowseId[browseId] = record
-        indexName(chosenName, browseId)
-        mergedAliases.forEach { indexName(it, browseId) }
+        byBrowseId[canonicalId] = record
+        indexName(chosenName, canonicalId)
+        mergedAliases.forEach { indexName(it, canonicalId) }
         return record
     }
 
@@ -458,7 +566,7 @@ object CanonicalArtistIdentity {
         val norm = CatalogNames.normalize(name)
         if (norm.isBlank() || norm in placeholderArtists) return
         synchronized(nameToBrowseIds) {
-            nameToBrowseIds.getOrPut(norm) { LinkedHashSet() }.add(browseId)
+            nameToBrowseIds.getOrPut(norm) { LinkedHashSet() }.add(canonicalBrowseId(browseId))
         }
     }
 
@@ -475,10 +583,15 @@ object CanonicalArtistIdentity {
                     .put("aliases", JSONArray(record.aliases.toList()))
             )
         }
+        val redirectsObj = JSONObject()
+        browseIdRedirects.entries.toList().takeLast(MAX_PERSISTED_RECORDS).forEach { (alias, target) ->
+            redirectsObj.put(alias, target)
+        }
         app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putInt(PREFS_KEY_VERSION, CURRENT_VERSION)
             .putString(PREFS_KEY_RECORDS, array.toString())
+            .putString(PREFS_KEY_REDIRECTS, redirectsObj.toString())
             .apply()
     }
 }

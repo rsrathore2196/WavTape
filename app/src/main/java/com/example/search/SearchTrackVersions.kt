@@ -48,43 +48,48 @@ internal object SearchTrackVersions {
         else -> if (value.endsWith("video")) "video" else value.replace('-', ' ').replace("spedup", "sped up")
     }
 
-    /** Keep displayed rows in place. Distinct versions and distinct files retain their identities. */
-    internal fun appendUniqueTracks(existing: List<MusicTrack>, candidates: List<MusicTrack>,
-        videoIds: Set<String> = emptySet(), catalogueSongIds: Set<String> = emptySet()): List<MusicTrack> {
-        if (candidates.isEmpty()) return emptyList()
-        val ids = existing.mapTo(HashSet(), MusicTrack::searchKey)
-        if (candidates.all { it.searchKey() in ids }) return emptyList()
-        val indexes = HashMap<String, MutableList<RecordingEvidence>>()
-        fun evidence(track: MusicTrack): RecordingEvidence {
-            val tags = versionTags(track, catalogueSongIds, videoIds)
-            val signature = RecordingIdentity.signature(track).copy(versions = tags)
-            return RecordingEvidence(searchTrackProvider(track.id, track.source), signature)
-        }
-        fun add(row: RecordingEvidence) {
-            indexes.getOrPut("title:${row.recording.title}", ::mutableListOf).add(row)
-            row.recording.isrc?.let { indexes.getOrPut("isrc:$it", ::mutableListOf).add(row) }
-        }
-        existing.forEach { add(evidence(it)) }
-        return candidates.filter { track ->
+    /**
+     * Merge candidate tracks into existing tracks strictly by provider identity (`searchKey`),
+     * preserving native provider ordering and updating existing entries in place when a duplicate
+     * brings more complete/verified metadata.
+     */
+    internal fun mergeUniqueTracks(
+        existing: List<MusicTrack>,
+        candidates: List<MusicTrack>,
+        @Suppress("UNUSED_PARAMETER") videoIds: Set<String> = emptySet(),
+        @Suppress("UNUSED_PARAMETER") catalogueSongIds: Set<String> = emptySet()
+    ): List<MusicTrack> {
+        if (existing.isEmpty() && candidates.isEmpty()) return emptyList()
+        val merged = LinkedHashMap<String, MusicTrack>(existing.size + candidates.size)
+        for (track in existing) {
             val key = track.searchKey()
-            if (key in ids) return@filter false
-            val row = evidence(track)
-            val signature = row.recording
-            val sameTitle = indexes["title:${signature.title}"].orEmpty()
-            val sameIsrc = signature.isrc?.let { indexes["isrc:$it"].orEmpty() }.orEmpty()
-            val duplicate = (sameTitle.asSequence() + sameIsrc.asSequence()).any { previous ->
-                val sameCode = previous.recording.isrc != null && previous.recording.isrc == signature.isrc
-                (sameCode || previous.provider != row.provider) &&
-                    RecordingIdentity.same(previous.recording, signature, requireDuration = !sameCode, requireAlbum = true)
-            }
-            if (!duplicate) {
-                ids.add(key)
-                add(row)
-            }
-            !duplicate
+            val prev = merged[key]
+            merged[key] = if (prev == null) track else com.example.data.repository.TrackMetadataMerger.merge(prev, track)
         }
+        for (track in candidates) {
+            val key = track.searchKey()
+            val prev = merged[key]
+            merged[key] = if (prev == null) track else com.example.data.repository.TrackMetadataMerger.merge(prev, track)
+        }
+        return merged.values.toList()
     }
 
-    private data class RecordingEvidence(val provider: String, val recording: RecordingIdentity.Signature)
-
+    /** Keep displayed rows in place. Deduplicates strictly by provider identity (`searchKey`). */
+    internal fun appendUniqueTracks(
+        existing: List<MusicTrack>,
+        candidates: List<MusicTrack>,
+        @Suppress("UNUSED_PARAMETER") videoIds: Set<String> = emptySet(),
+        @Suppress("UNUSED_PARAMETER") catalogueSongIds: Set<String> = emptySet()
+    ): List<MusicTrack> {
+        if (candidates.isEmpty()) return emptyList()
+        val existingKeys = existing.mapTo(HashSet(), MusicTrack::searchKey)
+        val additions = LinkedHashMap<String, MusicTrack>()
+        for (track in candidates) {
+            val key = track.searchKey()
+            if (key in existingKeys) continue
+            val prev = additions[key]
+            additions[key] = if (prev == null) track else com.example.data.repository.TrackMetadataMerger.merge(prev, track)
+        }
+        return additions.values.toList()
+    }
 }

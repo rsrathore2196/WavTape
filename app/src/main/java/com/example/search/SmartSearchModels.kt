@@ -26,7 +26,7 @@ object SearchCategories {
 }
 
 internal fun CatalogArtist.isYouTubeSearchArtist(): Boolean =
-    provider == CatalogProvider.YOUTUBE_MUSIC && id.startsWith("UC") && id.length > 2
+    com.example.data.repository.CanonicalArtistIdentity.isVerifiedBrowseId(this)
 
 @Immutable
 data class SearchTextSuggestion(

@@ -509,6 +509,49 @@ object YouTubeMusicApiService {
         }
     }
 
+    /**
+     * Bounded deferred recovery for YouTube tracks that still have missing/"Unknown" artist
+     * metadata (for example, beyond the initial 10-request budget or after transient failures).
+     */
+    suspend fun recoverDeferredUnknownArtists(
+        tracks: List<MusicTrack>,
+        context: android.content.Context? = null,
+        maxNetworkCalls: Int = 15
+    ): Map<String, MusicTrack> {
+        if (tracks.isEmpty() || maxNetworkCalls <= 0) return emptyMap()
+        com.example.data.repository.CanonicalArtistIdentity.hydrate(context)
+        val candidates = tracks
+            .filter { it.id.startsWith("yt_") && YouTubeExploreParser.isUnknownArtist(it.artist) }
+            .distinctBy { it.id }
+            .take(maxNetworkCalls)
+        if (candidates.isEmpty()) return emptyMap()
+        return coroutineScope {
+            val semaphore = kotlinx.coroutines.sync.Semaphore(3)
+            candidates.map { track ->
+                async {
+                    val videoId = track.id.removePrefix("yt_")
+                    val cached = recordingMetaCache.get(videoId)
+                    val meta = cached ?: semaphore.acquire().let {
+                        try {
+                            kotlinx.coroutines.withTimeoutOrNull(8_000L) {
+                                fetchRecordingMetadata(videoId, context)
+                            }
+                        } finally {
+                            semaphore.release()
+                        }
+                    }
+                    if (meta == null) return@async null
+                    val updated = applyRecordingMetadata(track, meta)
+                    if (!YouTubeExploreParser.isUnknownArtist(updated.artist) ||
+                        (updated.artistCredits.any { it.verified } && track.artistCredits.none { it.verified })
+                    ) {
+                        track.id to updated
+                    } else null
+                }
+            }.awaitAll().filterNotNull().toMap()
+        }
+    }
+
     /** Ensures Top Results carry verified artist browse IDs by checking exact recording metadata when missing. */
     suspend fun ensureVerifiedArtistCredits(
         tracks: List<MusicTrack>,
@@ -583,14 +626,15 @@ object YouTubeMusicApiService {
         val name = com.example.data.repository.CatalogNames.normalize(selected.name)
         val now = System.currentTimeMillis()
         val verifiedSelected = com.example.data.repository.CanonicalArtistIdentity.isVerifiedBrowseId(selected)
-        val key = if (verifiedSelected) "id:${selected.id}" else "name:$name"
+        val canonicalSelectedId = com.example.data.repository.CanonicalArtistIdentity.canonicalBrowseId(selected.id)
+        val key = if (verifiedSelected) "id:$canonicalSelectedId" else "name:$name"
         fun compatible(artist: com.example.data.repository.CatalogArtist): Boolean =
             com.example.data.repository.CanonicalArtistIdentity.isVerifiedBrowseId(artist) &&
-                (!verifiedSelected || artist.id == selected.id)
+                (!verifiedSelected || com.example.data.repository.CanonicalArtistIdentity.canonicalBrowseId(artist.id) == canonicalSelectedId)
         artistIdentityCache.get(key)?.takeIf { it.first > now && compatible(it.second) }?.let { return it.second }
 
         val metadata = context?.let(com.example.data.cache.RecommendationCache::get)
-        val channelKey = if (verifiedSelected) "artist-channel-v2:id:${selected.id}" else "artist-channel-v2:name:$name"
+        val channelKey = if (verifiedSelected) "artist-channel-v3:id:$canonicalSelectedId" else "artist-channel-v3:name:$name"
         var expires = now + TimeUnit.DAYS.toMillis(7)
         val saved = metadata?.get(channelKey)?.takeIf { it.expiresAt > now }?.let { row ->
             expires = row.expiresAt
@@ -645,7 +689,7 @@ object YouTubeMusicApiService {
             val encoded = withContext(AppDispatchers.CpuBounded) {
                 YouTubeExploreParser.encodeArtistIdentity(registered)
             }
-            metadata?.putBody("artist-channel-v2:id:${registered.id}", encoded, TimeUnit.DAYS.toMillis(7), checkpoint = true)
+            metadata?.putBody("artist-channel-v3:id:${registered.id}", encoded, TimeUnit.DAYS.toMillis(7), checkpoint = true)
             if (!verifiedSelected) {
                 metadata?.putBody(channelKey, encoded, TimeUnit.DAYS.toMillis(7), checkpoint = true)
             }
@@ -663,12 +707,13 @@ object YouTubeMusicApiService {
             val name = com.example.data.repository.CatalogNames.normalize(canonical.name)
             val verifiedSelected = com.example.data.repository.CanonicalArtistIdentity.isVerifiedBrowseId(canonical)
             if (name.isBlank() && !verifiedSelected) return@withContext null
-            val lockKey = if (verifiedSelected) canonical.id else name
+            val canonicalId = com.example.data.repository.CanonicalArtistIdentity.canonicalBrowseId(canonical.id)
+            val lockKey = if (verifiedSelected) canonicalId else name
             profileLocks[(lockKey.hashCode() and Int.MAX_VALUE) % profileLocks.size].withLock {
-                val key = if (verifiedSelected) "id:${canonical.id}" else "name:$name"
+                val key = if (verifiedSelected) "id:$canonicalId" else "name:$name"
                 val cached = profileCache.get(key)
                     ?: if (!verifiedSelected) null else profileCache.get("name:$name")?.takeIf {
-                        it.profile?.artist?.id == canonical.id
+                        com.example.data.repository.CanonicalArtistIdentity.canonicalBrowseId(it.profile?.artist?.id.orEmpty()) == canonicalId
                     }
                 val now = System.currentTimeMillis()
                 if (cached != null && cached.expires > now) {
@@ -676,7 +721,7 @@ object YouTubeMusicApiService {
                     return@withLock cached.profile
                 }
                 val metadata = context?.let(com.example.data.cache.RecommendationCache::get)
-                val profileKey = if (verifiedSelected) "artist-profile-v2:id:${canonical.id}" else "artist-profile-v2:name:$name"
+                val profileKey = if (verifiedSelected) "artist-profile-v3:id:$canonicalId" else "artist-profile-v3:name:$name"
                 var fallback = cached?.profile
                 suspend fun <T> restored(cacheKey: String, decode: (String) -> T): Pair<Long, T>? {
                     val entry = metadata?.get(cacheKey)?.takeIf {
@@ -702,7 +747,7 @@ object YouTubeMusicApiService {
                 try {
                     val artist = fallback?.artist ?: lookupArtistIdentity(canonical, context)
                         ?: return@withLock null.also { profileCache.put(key, ProfileLookup(now + 60_000L, null)) }
-                    val idProfileKey = "artist-profile-v2:id:${artist.id}"
+                    val idProfileKey = "artist-profile-v3:id:${artist.id}"
                     if (fallback == null && idProfileKey != profileKey) {
                         restored(idProfileKey) { YouTubeExploreParser.decodeArtistProfile(it, artist) }?.let { byIdSaved ->
                             fallback = byIdSaved.second
@@ -718,6 +763,18 @@ object YouTubeMusicApiService {
                         YouTubeAudioStreamService.discoveryResponse("browse", artist.id, "US")
                     }
                     val profile = withContext(AppDispatchers.CpuBounded) { YouTubeExploreParser.artistProfile(JSONObject(body), artist) }
+                    if (com.example.data.repository.CanonicalArtistIdentity.isValidBrowseIdFormat(artist.id) &&
+                        com.example.data.repository.CanonicalArtistIdentity.canonicalBrowseId(artist.id) !=
+                        com.example.data.repository.CanonicalArtistIdentity.canonicalBrowseId(profile.artist.id)
+                    ) {
+                        com.example.data.repository.CanonicalArtistIdentity.registerAliasBrowseId(artist.id, profile.artist.id, context)
+                    }
+                    if (com.example.data.repository.CanonicalArtistIdentity.isValidBrowseIdFormat(selected.id) &&
+                        com.example.data.repository.CanonicalArtistIdentity.canonicalBrowseId(selected.id) !=
+                        com.example.data.repository.CanonicalArtistIdentity.canonicalBrowseId(profile.artist.id)
+                    ) {
+                        com.example.data.repository.CanonicalArtistIdentity.registerAliasBrowseId(selected.id, profile.artist.id, context)
+                    }
                     com.example.data.repository.CanonicalArtistIdentity.registerVerifiedArtist(
                         profile.artist,
                         extraAliases = listOf(selected.name, canonical.name) + selected.aliases + canonical.aliases,
@@ -728,7 +785,7 @@ object YouTubeMusicApiService {
                     profileCache.put("id:${profile.artist.id}", entry)
                     val encoded = withContext(AppDispatchers.CpuBounded) { YouTubeExploreParser.encodeArtistProfile(profile) }
                     if (encoded.length <= 512 * 1024) {
-                        metadata?.putBody("artist-profile-v2:id:${profile.artist.id}", encoded, 3_600_000L, checkpoint = true)
+                        metadata?.putBody("artist-profile-v3:id:${profile.artist.id}", encoded, 3_600_000L, checkpoint = true)
                     }
                     profile
                 } catch (timeout: kotlinx.coroutines.TimeoutCancellationException) {

@@ -880,6 +880,10 @@ class PlaybackManager(
             isLiked = extras?.getBoolean("isLiked", false) ?: false,
             singers = extras?.getString("singers").orEmpty(), writer = extras?.getString("writer").orEmpty(),
             primaryArtists = extras?.getStringArrayList("primaryArtists")?.toList().orEmpty(),
+            artistCredits = com.example.data.repository.CanonicalArtistIdentity.decodeTrackCredits(
+                extras?.getString("artistCredits"),
+                item.mediaId
+            ),
             playlistEntryId = extras?.getLong("playlist_entry_id", 0L) ?: 0L,
             language = extras?.getString("language") ?: "Unknown", year = extras?.getString("year").orEmpty(),
             isrc = extras?.getString("isrc").orEmpty(),
@@ -2940,6 +2944,12 @@ class PlaybackManager(
                         }
                         putString("singers", singers); putString("writer", writer)
                         putStringArrayList("primaryArtists", ArrayList(primaryArtists))
+                        putString(
+                            "artistCredits",
+                            com.example.data.repository.CanonicalArtistIdentity.encodeTrackCredits(
+                                artistCredits.ifEmpty { com.example.data.repository.CanonicalArtistIdentity.creditsForTrack(id) }
+                            )
+                        )
                         putLong("playlist_entry_id", playlistEntryId)
                         putString("language", language); putString("year", year); putString("isrc", isrc)
                         putString("originalProviderTitle", originalProviderTitle)

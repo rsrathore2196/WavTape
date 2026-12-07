@@ -17,7 +17,7 @@ import java.util.concurrent.ConcurrentHashMap
 object ArtistPhotoRepository {
     private val locks = Array(8) { Mutex() }
     private val persistenceLock = Mutex()
-    private const val PHOTO_VERSION = 8
+    private const val PHOTO_VERSION = 9
     private const val PHOTO_TTL = 7 * 86_400_000L
     internal const val MAX_RESTORED_PORTRAITS = 512
     internal const val HOT_PORTRAIT_KEYS = "portrait_hot_keys_v1"
@@ -43,9 +43,10 @@ object ArtistPhotoRepository {
         it.matches(mbidPattern) && it != "00000000-0000-0000-0000-000000000000"
     }.orEmpty()
     private fun verifiedBrowseId(artist: CatalogArtist): String? {
+        val canonical = CanonicalArtistIdentity.canonicalBrowseId(artist.id)
         if (artist.provider == CatalogProvider.YOUTUBE_MUSIC && artist.verified &&
-            CanonicalArtistIdentity.isVerifiedBrowseId(artist.id)) return artist.id
-        return CanonicalArtistIdentity.byBrowseId(artist.id)?.browseId
+            CanonicalArtistIdentity.isValidBrowseIdFormat(canonical)) return canonical
+        return CanonicalArtistIdentity.byBrowseId(canonical)?.browseId
     }
     private fun key(artist: CatalogArtist): String = verifiedBrowseId(artist)?.let { "portrait:channel:$it" }
         ?: mbid(artist.musicBrainzId).lowercase(java.util.Locale.ROOT)
@@ -65,7 +66,7 @@ object ArtistPhotoRepository {
             return photo.musicBrainzId.equals(requested, true)
         val artistVerifiedId = verifiedBrowseId(artist)
         if (photo.catalogId.isNotBlank() && artistVerifiedId != null) {
-            return photo.catalogId == artistVerifiedId
+            return CanonicalArtistIdentity.canonicalBrowseId(photo.catalogId) == artistVerifiedId
         }
         return true
     }
@@ -94,7 +95,8 @@ object ArtistPhotoRepository {
         }
         val saved = memory.get("portrait:${CatalogNames.normalize(name)}")
             ?.takeIf { it.source == "youtube" && it.verified }
-        val browseId = saved?.catalogId?.takeIf { CanonicalArtistIdentity.isVerifiedBrowseId(it) }.orEmpty()
+        val browseId = saved?.catalogId?.let(CanonicalArtistIdentity::canonicalBrowseId)
+            ?.takeIf { CanonicalArtistIdentity.isValidBrowseIdFormat(it) }.orEmpty()
         return CatalogArtist(
             id = browseId,
             name = saved?.canonicalName?.takeIf(String::isNotBlank) ?: name,
@@ -151,7 +153,7 @@ object ArtistPhotoRepository {
                 val url = image(row.optString("image"))
                 val expires = row.optLong("expires")
                 val canonical = row.optString("canonicalName")
-                val catalogId = row.optString("catalogId")
+                val catalogId = CanonicalArtistIdentity.canonicalBrowseId(row.optString("catalogId"))
                 val validBrowseId = CanonicalArtistIdentity.isValidBrowseIdFormat(catalogId)
                 if (!validBrowseId) continue
                 if (canonical.isNotBlank()) {
@@ -311,9 +313,10 @@ object ArtistPhotoRepository {
                 android.util.Log.d("ArtistPortrait", "lookup-end key=${identity.hashCode()} elapsedMs=${android.os.SystemClock.elapsedRealtime() - started} verified=$identityVerified photo=${result != null} failed=$failed")
                 val completed = System.currentTimeMillis()
                 val retry = if (failed) 60_000L else if (result == null) 3_600_000L else PHOTO_TTL
-                val validVerifiedId = verifiedIdentity.id.takeIf {
-                    identityVerified && CanonicalArtistIdentity.isVerifiedBrowseId(it)
-                } ?: cached?.takeIf { it.verified }?.catalogId?.takeIf { CanonicalArtistIdentity.isVerifiedBrowseId(it) }.orEmpty()
+                val validVerifiedId = verifiedIdentity.id.let(CanonicalArtistIdentity::canonicalBrowseId).takeIf {
+                    identityVerified && CanonicalArtistIdentity.isValidBrowseIdFormat(it)
+                } ?: cached?.takeIf { it.verified }?.catalogId?.let(CanonicalArtistIdentity::canonicalBrowseId)
+                    ?.takeIf { CanonicalArtistIdentity.isValidBrowseIdFormat(it) }.orEmpty()
                 val isVerifiedEntry = validVerifiedId.isNotBlank()
                 val canonical = if (isVerifiedEntry) verifiedIdentity.name else cached?.canonicalName.orEmpty()
                 if (isVerifiedEntry && canonical.isNotBlank()) {
@@ -351,7 +354,8 @@ object ArtistPhotoRepository {
                             val previous = memory.get(aliasKey)
                             // Never let a different verified artist overwrite an existing homonym's name entry.
                             val conflict = previous != null && previous.verified &&
-                                previous.catalogId.isNotBlank() && previous.catalogId != validVerifiedId
+                                previous.catalogId.isNotBlank() &&
+                                CanonicalArtistIdentity.canonicalBrowseId(previous.catalogId) != validVerifiedId
                             if (!conflict && !(previous != null && previous.expires > completed && image(previous.url) != null &&
                                     previous.expires > photo.expires) && (previous == null || compatible(previous, verifiedIdentity))) {
                                 if (photo.canonicalName.isNotBlank() &&

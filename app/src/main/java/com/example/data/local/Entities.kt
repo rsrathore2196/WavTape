@@ -35,7 +35,8 @@ data class TrackEntity(
     val year: String = "",
     val source: String = "HD Stream",
     val isrc: String = "",
-    @ColumnInfo(defaultValue = "'[]'") val primaryArtists: String = "[]"
+    @ColumnInfo(defaultValue = "'[]'") val primaryArtists: String = "[]",
+    @ColumnInfo(defaultValue = "'[]'") val artistCredits: String = "[]"
 ) {
     fun toMusicTrack(): MusicTrack = MusicTrack(
         id = id,
@@ -62,7 +63,8 @@ data class TrackEntity(
         isrc = isrc,
         primaryArtists = runCatching { JSONArray(primaryArtists).let { names ->
             (0 until names.length()).map { names.getString(it) }.filter(String::isNotBlank)
-        } }.getOrDefault(emptyList())
+        } }.getOrDefault(emptyList()),
+        artistCredits = com.example.data.repository.CanonicalArtistIdentity.decodeTrackCredits(artistCredits, id)
     )
 
     companion object {
@@ -90,7 +92,10 @@ data class TrackEntity(
                 else -> track.source
             },
             isrc = track.isrc,
-            primaryArtists = JSONArray(track.primaryArtists).toString()
+            primaryArtists = JSONArray(track.primaryArtists).toString(),
+            artistCredits = com.example.data.repository.CanonicalArtistIdentity.encodeTrackCredits(
+                track.artistCredits.ifEmpty { com.example.data.repository.CanonicalArtistIdentity.creditsForTrack(track.id) }
+            )
         )
     }
 }
