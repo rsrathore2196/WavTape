@@ -361,7 +361,7 @@ internal fun LazyListScope.catalogSearchResults(
             Text(state.archiveMessage, color = LocalAppColors.current.textMuted, modifier = Modifier.padding(20.dp))
         }
     }
-    if (!state.archiveLoading && state.archiveNextPage != null) {
+    if (!isAll && !state.archiveLoading && state.archiveNextPage != null) {
         item("archive_more", contentType = "action") {
             Text(
                 if (state.archiveMessage != null) "Retry Internet Archive" else "More from Internet Archive",

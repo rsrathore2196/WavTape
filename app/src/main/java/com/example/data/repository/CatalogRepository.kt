@@ -463,7 +463,7 @@ class CatalogRepository(context: Context? = null,
         retryFailed: Boolean = false
     ): CatalogPage {
         val text = query.trim()
-        if (text.isBlank()) return CatalogPage()
+        if (text.isBlank() || (type == SearchCategories.ALL && page != 1)) return CatalogPage()
         val (region, language) = locale(countryCode, languageCode)
         val native = SearchDiscoveryRequest(text, region, language, session, standardEnabled)
         val cursorContext = com.example.search.SearchContextKey.of(text, type, language, region,
@@ -471,7 +471,7 @@ class CatalogRepository(context: Context? = null,
         val previous = previousPage?.takeIf { it.searchCursorContext == cursorContext }
         val requestedPage = if (previous != null) page else 1
         val result = when {
-            type == SearchCategories.ALL && requestedPage == 1 -> discoverAll(native, personalization, onPartial)
+            type == SearchCategories.ALL -> discoverAll(native, personalization, onPartial)
             SearchCategories.isTrackBearing(type) -> discoverTracks(
                 native, requestedPage, previous, versionsOnly = type == SearchCategories.VERSIONS,
                 personalization = personalization, onPartial = onPartial.takeIf { page == 1 }, retryFailed = retryFailed
@@ -760,7 +760,6 @@ class CatalogRepository(context: Context? = null,
             albums = base.albums.distinctBy { CatalogDestination.Album(it).searchKey() },
             artists = derivedArtists,
             playlists = base.playlists.distinctBy { CatalogDestination.Playlist(it).searchKey() },
-            nextPage = 2,
             trackSearchContinuation = cursor,
             entitySearchContinuations = entities,
             nativeTopTrack = topTrack,
@@ -775,7 +774,8 @@ class CatalogRepository(context: Context? = null,
         // All's Artists section is derived exclusively from the verified credits of Top Results,
         // so never launch an independent text-matched ARTISTS backfill inside discoverAll.
         val kinds = buildList {
-            if (orderedTracks.size < 10) add(SearchCategories.TRACKS)
+            // Keep the native Songs continuation available for the Tracks tab.
+            if (orderedTracks.size < 10 && cursor.youtubeContinuation == null) add(SearchCategories.TRACKS)
             if (current.albums.size < 2) add(SearchCategories.ALBUMS)
             if (current.playlists.isEmpty()) add(SearchCategories.PLAYLISTS)
         }
@@ -832,7 +832,6 @@ class CatalogRepository(context: Context? = null,
                         tracks = combinedTracks,
                         artists = refreshedArtists,
                         nativeTopResults = refreshedTop,
-                        nextPage = if (complete && outcome.isSuccess) result.nextPage else current.nextPage,
                         trackSearchContinuation = result.trackSearchContinuation ?: current.trackSearchContinuation,
                         catalogueSongIds = catalogueIds + result.catalogueSongIds,
                         searchVideoIds = emptySet(),

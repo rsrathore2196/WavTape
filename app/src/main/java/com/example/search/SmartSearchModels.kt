@@ -61,6 +61,22 @@ data class SearchSuggestionsSnapshot(
     val isComplete: Boolean = false
 )
 
+@Immutable
+data class SearchPersonalizationProfile(
+    val favoriteTrackIds: Set<String> = emptySet(),
+    val recentTrackIds: Set<String> = emptySet(),
+    val favoriteArtists: Map<String, Float> = emptyMap(),
+    val recentArtists: Map<String, Float> = emptyMap()
+) {
+    val isEmpty: Boolean
+        get() = favoriteTrackIds.isEmpty() && recentTrackIds.isEmpty() &&
+            favoriteArtists.isEmpty() && recentArtists.isEmpty()
+
+    companion object {
+        val EMPTY = SearchPersonalizationProfile()
+    }
+}
+
 data class SearchContextKey(
     val normalizedQuery: String,
     val category: String,

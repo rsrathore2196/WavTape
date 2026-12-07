@@ -2,6 +2,7 @@ package com.example
 
 import android.app.Application
 import com.example.data.model.MusicTrack
+import com.example.data.model.TrackArtistCredit
 import com.example.data.remote.AudioRoutingService
 import com.example.data.remote.OnlineMusicApiService
 import com.example.data.remote.YouTubeAudioStreamService
@@ -9,6 +10,9 @@ import com.example.data.remote.YouTubeMusicApiService
 import com.example.data.repository.CatalogProvider
 import com.example.data.repository.CatalogPage
 import com.example.data.repository.CatalogRepository
+import com.example.playback.AudioQualityCeiling
+import com.example.playback.PlaybackSource
+import com.example.playback.PlaybackSourcePolicy
 import com.example.search.SearchAuthenticationExpired
 import com.example.search.SearchCategories
 import com.example.search.SearchContextKey
@@ -231,6 +235,45 @@ class SearchDiscoveryRegressionTest {
                 result.artists.isEmpty() && result.playlists.isEmpty())
             assertNull(result.nextPage)
         }
+    }
+
+    @Test fun allDoesNotPaginateAndTracksCanUseItsSavedContinuation() = runTest {
+        val credit = TrackArtistCredit("Artist", "UCabcdefghijklmnopqrstuv", verified = true)
+        val first = (1..13).map { track("yt_song$it", "Song $it").copy(artistCredits = listOf(credit)) }
+        val more = track("yt_more", "Song 14").copy(artistCredits = listOf(credit))
+        val tokens = mutableListOf<String?>()
+        val repository = CatalogRepository(
+            unfilteredSearchLoader = { _, _, _, _ -> searchBody() },
+            nativeEntitySearchLoader = { _, _, _ -> searchBody() },
+            trackSearchLoader = { _, cursor ->
+                tokens += cursor.youtubeContinuation
+                if (cursor.youtubeContinuation == null) AudioRoutingService.SearchPage(first, null, "more-songs")
+                else AudioRoutingService.SearchPage(listOf(more), null, null)
+            }
+        )
+        val browser = CatalogBrowserState(repository, backgroundScope,
+            preparationDispatcher = StandardTestDispatcher(testScheduler), observeAccountChanges = false)
+        browser.setSourcePolicy(PlaybackSourcePolicy(AudioQualityCeiling.HIGH, sources = listOf(PlaybackSource.youtube)))
+        browser.submitSearch("Song", SearchCategories.ALL)
+        runCurrent()
+        val all = browser.search.value
+        assertFalse(all.loading)
+        assertNull(all.page.nextPage)
+        assertEquals(10, all.display.top.count { it.track != null } + all.display.songs.size)
+
+        repeat(3) { browser.loadMoreSearch(); runCurrent() }
+        assertEquals(all, browser.search.value)
+        assertTrue(repository.discover("Song", SearchCategories.ALL, 2, all.page, standardEnabled = false).tracks.isEmpty())
+        assertEquals(listOf<String?>(null), tokens)
+
+        browser.selectType(SearchCategories.TRACKS)
+        runCurrent()
+        assertEquals(2, browser.search.value.page.nextPage)
+        browser.loadMoreSearch()
+        runCurrent()
+        assertEquals(listOf(null, "more-songs"), tokens)
+        assertEquals((first + more).map { it.id }, browser.search.value.display.songs.map { it.id })
+        assertNull(browser.search.value.page.nextPage)
     }
 
     @Test fun searchStopsFetchingTracksAndAlbumsWhenTheResultsReachTheirLimit() = runTest {

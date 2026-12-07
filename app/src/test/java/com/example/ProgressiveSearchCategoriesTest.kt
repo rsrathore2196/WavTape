@@ -2,6 +2,7 @@ package com.example
 
 import com.example.data.model.MusicTrack
 import com.example.data.repository.CatalogPage
+import com.example.data.repository.NativeSearchResult
 import com.example.data.repository.CatalogAlbum
 import com.example.data.repository.CatalogArtist
 import com.example.data.repository.TrackSearchContinuation
@@ -98,14 +99,17 @@ class ProgressiveSearchCategoriesTest {
     }
     @Test fun allPreviewKeepsTheProviderPromotionAndBoundsTheRemainingSongs() {
         val initialRows = (1..13).map { track.copy(id = "yt_song$it", title = "Song $it") }
-        val promoted = initialRows[4]
-        val initial = CatalogSearchState(query = "Song").withPage(CatalogPage(tracks = initialRows, nativeTopTrack = promoted))
+        val promoted = listOf(initialRows[4], initialRows[6])
+        val initial = CatalogSearchState(query = "Song").withPage(CatalogPage(
+            tracks = initialRows, nextPage = 2, nativeTopResults = promoted.map { NativeSearchResult(track = it) }
+        ))
         val next = track.copy(id = "yt_new", title = "Song")
-        val paged = initial.withPage(initial.page.copy(tracks = initialRows + next))
-        assertEquals(promoted, paged.display.top.single().track)
-        assertEquals(initialRows + next, paged.page.tracks)
-        assertEquals(initialRows.filterNot { it == promoted }.take(10), paged.display.songs)
-        assertTrue(initial.withPage(initial.page.copy(nativeTopTrack = null)).display.top.isEmpty())
+        val updated = initial.withPage(initial.page.copy(tracks = initialRows + next), keepTop = true)
+        assertNull(initial.page.nextPage)
+        assertNull(updated.page.nextPage)
+        assertEquals(promoted, updated.display.top.mapNotNull { it.track })
+        assertEquals(initialRows.filterNot { it in promoted }.take(8), updated.display.songs)
+        assertEquals(10, updated.display.top.count { it.track != null } + updated.display.songs.size)
     }
 
     @Test fun promotingRowsOnlyHidesTheMatchingProviderIdentity() {

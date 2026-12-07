@@ -97,6 +97,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import com.example.search.RecentSearchEntry
 import com.example.search.RecentSearchEntryType
+import com.example.search.SearchCategories
 import com.example.search.isYouTubeSearchArtist
 import com.example.data.repository.CatalogDestination
 import kotlinx.coroutines.launch
@@ -772,6 +773,7 @@ fun SearchScreen(
         listState,
         isScreenActive,
         hasQuery,
+        catalogState.type,
         catalogState.isTypingPreview,
         catalogState.page.nextPage,
         catalogState.loading,
@@ -780,7 +782,7 @@ fun SearchScreen(
         catalogState.page.warning,
         catalogState.paginationError
     ) {
-        if (!isScreenActive || !hasQuery ||
+        if (!isScreenActive || !hasQuery || catalogState.type == SearchCategories.ALL ||
             catalogState.isTypingPreview ||
             catalogState.page.nextPage == null ||
             catalogState.loading ||

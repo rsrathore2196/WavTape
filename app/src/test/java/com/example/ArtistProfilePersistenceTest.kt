@@ -56,20 +56,24 @@ class ArtistProfilePersistenceTest {
     }
 
     @Test fun artistSongsUseTheNativeBrowseShelfAndItsContinuation() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
         val calls = mutableListOf<Pair<String, String?>>()
-        val repository = CatalogRepository(browseLoader = { id, _, token, _, _ ->
+        val repository = CatalogRepository(context, browseLoader = { id, _, token, _, _ ->
             calls += id to token
             val video = if (token == null) "abcdefghijk" else "bcdefghijkl"
             val next = if (token == null) ""","continuations":[{"nextContinuationData":{"continuation":"next"}}]""" else ""
             """{"contents":{"musicPlaylistShelfRenderer":{"contents":[{"playlistVideoRenderer":{
                 "videoId":"$video","title":{"simpleText":"Song"},"lengthSeconds":"180"}}]$next}}}"""
         })
-        val artist = CatalogArtist("UCverified", "Verified Artist")
+        val artist = CatalogArtist("UC9876543210987654321098", "Verified Artist", verified = true)
         val profile = CatalogArtistProfile(artist, moreSongsBrowseId = "VLverified")
-        val first = repository.artistSongs(profile)
+        RecommendationCache.get(context).putBody("artist-profile-v2:id:${artist.id}",
+            YouTubeExploreParser.encodeArtistProfile(profile), 3_600_000L, checkpoint = true)
+        val first = repository.artistSongs(artist, page = 0)
         assertEquals(listOf("yt_abcdefghijk"), first.tracks.map { it.id })
         assertEquals(artist, first.resolvedArtist)
-        val second = repository.artistSongs(profile, requireNotNull(first.browseContinuation))
+        val second = repository.artistSongs(artist, page = requireNotNull(first.nextPage),
+            existing = first.tracks, browseContinuation = requireNotNull(first.browseContinuation))
         assertEquals(listOf("yt_bcdefghijkl"), second.tracks.map { it.id })
         assertNull(second.nextPage)
         assertEquals(listOf("VLverified" to null, "VLverified" to "next"), calls)

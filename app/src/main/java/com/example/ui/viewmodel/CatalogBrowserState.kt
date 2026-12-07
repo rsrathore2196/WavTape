@@ -142,7 +142,8 @@ internal fun CatalogSearchState.withPage(page: CatalogPage, keepTop: Boolean = f
     }
 
     val topKeys = top.mapTo(mutableSetOf()) { it.key }
-    val songs = page.tracks.filterNot { it.searchKey() in topKeys }
+    val songs = page.tracks.asSequence().filterNot { it.searchKey() in topKeys }
+        .take(10 - top.count { it.track != null }).toList()
     val albums = page.albums.filterNot { CatalogDestination.Album(it).searchKey() in topKeys }.take(5)
     val playlists = page.playlists.filterNot { CatalogDestination.Playlist(it).searchKey() in topKeys }.take(5)
 
@@ -199,7 +200,7 @@ internal fun CatalogSearchState.withPage(page: CatalogPage, keepTop: Boolean = f
         }
         .take(5)
 
-    return copy(page = page, display = CatalogSearchDisplay(top, songs, albums, artists, playlists))
+    return copy(page = page.copy(nextPage = null), display = CatalogSearchDisplay(top, songs, albums, artists, playlists))
 }
 
 data class CatalogDetailState(
@@ -281,7 +282,8 @@ class CatalogBrowserState(
     private val recentEntriesProvider: () -> List<RecentSearchEntry> = { emptyList() },
     private val appContext: Context? = null,
     private val isPlaybackBuffering: () -> Boolean = { false },
-    observeAccountChanges: Boolean = true
+    observeAccountChanges: Boolean = true,
+    private val allowSupplementalDiscovery: Boolean = true
 ) {
     // CPU preparation shares the process budget; generation checks and atomic state
     // updates protect publication. UI control stays on the caller's application scope.
@@ -433,6 +435,7 @@ class CatalogBrowserState(
 
     private fun applyStreamingAddon(settings: com.example.data.local.PlaybackIntegrationSettings) {
         addonSettings = settings
+        if (!allowSupplementalDiscovery) return
         val key = settings.sourceList(sourcePolicy.ceiling).filter {
             it.kind == com.example.playback.PlaybackSourceKind.ADDON && it.enabled && it.available(sourcePolicy.ceiling)
         }.joinToString(",") { it.id }
@@ -499,8 +502,11 @@ class CatalogBrowserState(
                 albums = state.page.albums.filterNot { !policy.allowsArchive && it.id.startsWith("ia_") },
                 artists = state.page.artists.filterNot { !policy.allowsArchive && it.id.startsWith("ia_") },
                 playlists = state.page.playlists.filterNot { !policy.allowsArchive && it.id.startsWith("ia_") },
-                nextPage = if (trackBearing) catalogNext ?: archiveNext.takeIf { archiveSearch != null && policy.allowsArchive }
-                else state.page.nextPage
+                nextPage = when {
+                    state.type == SearchCategories.ALL -> null
+                    trackBearing -> catalogNext ?: archiveNext.takeIf { archiveSearch != null && policy.allowsArchive }
+                    else -> state.page.nextPage
+                }
             )
             state.copy(
                 page = page,
@@ -598,7 +604,8 @@ class CatalogBrowserState(
                 loadingMore = loadingMore ?: state.loadingMore,
                 isCachedResult = isCachedResult ?: state.isCachedResult,
                 initialCompleted = state.initialCompleted || loading == false,
-                archiveOwnsContinuation = catalogNext == null && archiveSearch != null && policy.allowsArchive && !versionsOnly
+                archiveOwnsContinuation = state.type == SearchCategories.TRACKS && catalogNext == null &&
+                    archiveSearch != null && policy.allowsArchive
             )
             val published = synchronized(searchPublicationLock) {
                 if (!isCurrent(generation)) return
@@ -630,6 +637,7 @@ class CatalogBrowserState(
     }
 
     private fun enrichSearchLocked(generation: Int, loadArchivePage: Boolean, moreArchive: Boolean) {
+        if (!allowSupplementalDiscovery) return
         val state = _search.value
         if (!isCurrent(generation) || typingGeneration == generation ||
             state.query.isBlank() || state.type !in setOf(SearchCategories.ALL, SearchCategories.TRACKS)
@@ -1245,9 +1253,13 @@ class CatalogBrowserState(
                 )
             val matches = filter(tracks)
             if (matches.isEmpty()) return null
+            val pending = filter(cursor.pendingTracks)
             return copy(tracks = matches, albums = emptyList(), artists = emptyList(), playlists = emptyList(),
+                nextPage = 2.takeIf {
+                    pending.isNotEmpty() || cursor.youtubeHasMore || cursor.youtubeVideoHasMore || cursor.standardPage != null
+                },
                 nativeTopDestination = null, entitySearchContinuations = emptyMap(), searchCursorContext = cursorContext,
-                trackSearchContinuation = cursor.copy(pendingTracks = filter(cursor.pendingTracks)))
+                trackSearchContinuation = cursor.copy(pendingTracks = pending))
         }
         if (type == SearchCategories.ARTISTS) return null
         val entityCursor = entitySearchContinuations[type] ?: return null
@@ -1286,7 +1298,7 @@ class CatalogBrowserState(
         val state = _search.value
         val revision = policyRevision
         if (!searchActive || state.isTypingPreview || archiveNext == null || archiveSearch == null || !sourcePolicy.allowsArchive ||
-            archivePaginationJob?.isActive == true || state.type !in setOf(SearchCategories.ALL, SearchCategories.TRACKS)
+            archivePaginationJob?.isActive == true || state.type != SearchCategories.TRACKS
         ) return@synchronized
         if (combined) _search.update { it.copy(loadingMore = true, paginationError = null) }
         val previous = archiveSearchJob
@@ -1321,12 +1333,13 @@ class CatalogBrowserState(
 
     private fun loadMoreSearch(manual: Boolean) = synchronized(searchPublicationLock) {
         val state = _search.value
+        if (state.type == SearchCategories.ALL) return@synchronized
         val page = state.page.nextPage ?: return@synchronized
         if (!searchActive || state.isTypingPreview || state.loading || state.loadingMore ||
             (!manual && (state.paginationError != null || state.page.warning != null || state.error != null)) ||
             paginationJob?.isActive == true || archivePaginationJob?.isActive == true
         ) return@synchronized
-        if (state.type in setOf(SearchCategories.ALL, SearchCategories.TRACKS) &&
+        if (state.type == SearchCategories.TRACKS &&
             catalogNext == null && archiveSearch != null && sourcePolicy.allowsArchive
         ) {
             loadMoreArchiveSearch(combined = true)
