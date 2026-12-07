@@ -71,8 +71,9 @@ object YouTubeMusicApiService {
     private val verifiedArtistChannelCache = android.util.LruCache<String, Pair<Long, com.example.data.repository.CatalogArtist?>>(256)
     /** Bounded cache of verified non-duplicate homonym artist pairs to prevent repeated profile probes. */
     private val nonDuplicateArtistPairs = android.util.LruCache<String, Long>(256)
-    /** Bounded positive/negative cache for individual artist credit resolution by normalized name. */
-    private val individualArtistLookupCache = android.util.LruCache<String, Pair<Long, com.example.data.repository.CatalogArtist?>>(256)
+    /** Bounded positive/negative cache for recording-aware individual artist verification keyed by (trackId, normalizedName). */
+    private val recordingArtistLookupCache = android.util.LruCache<String, Pair<Long, com.example.data.repository.CatalogArtist?>>(256)
+    private val recordingArtistLookupLocks = Array(16) { Mutex() }
     private val artistVerifyLocks = Array(8) { Mutex() }
     private val artistSearchClient by lazy { httpClient.newBuilder().callTimeout(15, TimeUnit.SECONDS).build() }
     private val artistSearchCache = android.util.LruCache<String, Pair<Long, SongSearchPage>>(48)
@@ -968,83 +969,322 @@ object YouTubeMusicApiService {
         return com.example.data.repository.CanonicalArtistIdentity.consolidateArtists(updated)
     }
 
+    internal fun clearRecordingArtistLookupCache(trackId: String? = null) {
+        if (trackId.isNullOrBlank()) {
+            recordingArtistLookupCache.evictAll()
+        } else {
+            val prefix = "$trackId|"
+            val keys = recordingArtistLookupCache.snapshot().keys.filter { it.startsWith(prefix) }
+            keys.forEach { recordingArtistLookupCache.remove(it) }
+        }
+    }
+
+    private fun isGenericAlbumTitle(albumTitle: String): Boolean {
+        val norm = com.example.data.repository.CatalogNames.normalize(albumTitle)
+        return norm.isBlank() || norm in setOf(
+            "unknown", "unknown album", "single", "youtube music", "youtube playlist", "online stream", "various artists"
+        )
+    }
+
+    private fun profileCorroboratesRecording(
+        profile: com.example.data.repository.CatalogArtistProfile,
+        track: MusicTrack,
+        albumId: String
+    ): Boolean {
+        val trackId = track.id.trim()
+        val trackTitle = track.cleanTitle.ifBlank { track.title }
+        val trackTitleNorm = com.example.data.repository.CatalogNames.normalize(trackTitle)
+        val trackAlbum = track.album.trim()
+        val trackAlbumGeneric = isGenericAlbumTitle(trackAlbum)
+        val trackYear = track.year.trim().takeIf { it.matches(Regex("(?:19|20)[0-9]{2}")) }.orEmpty()
+        val candidateBaseName = com.example.data.repository.CanonicalArtistIdentity.stripTopicSuffix(profile.artist.name)
+        val coArtistNorms = (track.artistCredits.map { it.name } +
+            com.example.data.repository.CanonicalArtistIdentity.splitMalformedCombinedArtistNames(track.artist))
+            .map { com.example.data.repository.CatalogNames.normalize(it) }
+            .filter {
+                it.isNotBlank() &&
+                    !com.example.data.repository.CatalogNames.same(it, candidateBaseName)
+            }
+            .toSet()
+
+        // 1. Exact recording ID or corroborated song match in the artist's discography.
+        for (song in profile.songs) {
+            if (trackId.isNotBlank() && song.id == trackId) return true
+            val songTitle = song.cleanTitle.ifBlank { song.title }
+            val songTitleNorm = com.example.data.repository.CatalogNames.normalize(songTitle)
+            if (trackTitleNorm.length >= 2 && songTitleNorm == trackTitleNorm) {
+                val durationCompatible = track.durationMs > 0L && song.durationMs > 0L &&
+                    kotlin.math.abs(track.durationMs - song.durationMs) <= 5_000L
+                val albumCompatible = !trackAlbumGeneric && !isGenericAlbumTitle(song.album) &&
+                    com.example.data.repository.CatalogNames.same(trackAlbum, song.album)
+                val songArtists = (song.artistCredits.map { it.name } +
+                    com.example.data.repository.CanonicalArtistIdentity.splitMalformedCombinedArtistNames(song.artist))
+                    .map { com.example.data.repository.CatalogNames.normalize(it) }
+                val coArtistCompatible = coArtistNorms.isNotEmpty() && songArtists.any { it in coArtistNorms }
+                if (durationCompatible || albumCompatible || coArtistCompatible) return true
+            }
+        }
+
+        // 2. Exact album browseId or corroborated non-generic release match in the artist's discography.
+        val albums = profile.releases.flatMap { it.albums }
+        for (album in albums) {
+            if (albumId.isNotBlank() && album.id == albumId) return true
+            if (!trackAlbumGeneric && com.example.data.repository.CatalogNames.same(album.title, trackAlbum)) {
+                val yearMatch = trackYear.isNotBlank() && album.year.trim() == trackYear
+                val coArtistOnAlbum = coArtistNorms.isNotEmpty() && album.artists.any {
+                    com.example.data.repository.CatalogNames.normalize(it.name) in coArtistNorms
+                }
+                val distinctTitle = com.example.data.repository.CatalogNames.normalize(trackAlbum).length >= 6
+                if (yearMatch || coArtistOnAlbum || distinctTitle) return true
+            }
+        }
+        return false
+    }
+
     /**
-     * Bounded, homonym-safe lookup for a single unverified credited artist name (such as a
-     * collaborator on a multi-artist track whose inline browseId was omitted). Returns a verified
-     * YouTube Music artist ONLY when there is a single unambiguous verified match; never guesses
-     * or merges homonymous artists.
+     * Strictly recording-aware lookup for a single unverified credited artist name on a specific track.
+     *
+     * Never auto-verifies from a global name-only registry match or from an uncorroborated search hit.
+     * Accepts a verified browseId ONLY when corroborated against this specific recording via:
+     * 1. Verified structured credits on the recording itself (or exact recording metadata),
+     * 2. Exact album browse track credits containing this recording, or
+     * 3. A single canonical candidate artist profile whose discography explicitly corroborates this recording.
      */
     internal suspend fun resolveIndividualArtistCredit(
         name: String,
+        track: MusicTrack,
         context: android.content.Context? = null,
-        sourceTrackId: String = "",
+        albumId: String = "",
+        recordingMetadataFetcher: (suspend (String) -> RecordingYouTubeMetadata?)? = null,
+        albumBrowseFetcher: (suspend (String) -> String)? = null,
         searchFetcher: (suspend (String) -> String)? = null,
         browseFetcher: (suspend (String) -> String)? = null
     ): com.example.data.repository.CatalogArtist? {
         val clean = com.example.data.repository.CatalogNames.clean(name).trim()
         if (YouTubeExploreParser.isUnknownArtist(clean) ||
             com.example.data.repository.CanonicalArtistIdentity.isMalformedCombinedArtistName(clean) ||
-            com.example.data.repository.CanonicalArtistIdentity.isSuspectedImpersonatorOrFanName(clean)
+            com.example.data.repository.CanonicalArtistIdentity.isSuspectedImpersonatorOrFanName(clean, providerVerified = false)
         ) return null
         com.example.data.repository.CanonicalArtistIdentity.hydrate(context)
 
-        // 1. Existing unambiguous canonical registry hit (zero network)
-        com.example.data.repository.CanonicalArtistIdentity.byExactName(clean)?.let { record ->
-            return record.toCatalogArtist().copy(sourceTrackId = sourceTrackId)
-        }
-
-        // 2. Bounded positive/negative lookup cache (zero network)
         val norm = com.example.data.repository.CatalogNames.normalize(clean)
-        val now = System.currentTimeMillis()
-        individualArtistLookupCache.get(norm)?.takeIf { it.first > now }?.let { cached ->
-            return cached.second?.copy(sourceTrackId = sourceTrackId)
-        }
+        val cacheKey = "${track.id}|$norm"
+        val lock = recordingArtistLookupLocks[(cacheKey.hashCode() and Int.MAX_VALUE) % recordingArtistLookupLocks.size]
 
-        val body = try {
-            if (searchFetcher != null) {
-                kotlinx.coroutines.withTimeoutOrNull(3_500L) { searchFetcher(clean) }
-            } else {
-                com.example.recommendation.DiscoveryRequestCoordinator.network(essential = false) {
-                    timedSearchTransport(3_500L) {
-                        YouTubeAudioStreamService.discoveryResponse(
-                            operation = "search",
-                            value = clean,
-                            countryCode = "US",
-                            languageCode = "en",
-                            params = "EgWKAQIgAWoKEAkQChAFEAMQBA=="
-                        )
+        return lock.withLock {
+            val now = System.currentTimeMillis()
+            recordingArtistLookupCache.get(cacheKey)?.takeIf { it.first > now }?.let { cached ->
+                return@withLock cached.second?.let {
+                    com.example.data.repository.CanonicalArtistIdentity.canonicalize(it.copy(sourceTrackId = track.id))
+                }
+            }
+
+            fun cacheAndReturn(artist: com.example.data.repository.CatalogArtist?): com.example.data.repository.CatalogArtist? {
+                val registered = artist?.takeIf {
+                    com.example.data.repository.CanonicalArtistIdentity.isVerifiedBrowseId(it)
+                }?.let { verified ->
+                    val saved = com.example.data.repository.CanonicalArtistIdentity.registerVerifiedArtist(
+                        verified.copy(sourceTrackId = track.id),
+                        extraAliases = listOf(clean),
+                        context = context
+                    )
+                    com.example.data.repository.CanonicalArtistIdentity.registerTrackCredits(
+                        track.id,
+                        listOf(
+                            com.example.data.model.TrackArtistCredit(
+                                name = saved.name,
+                                browseId = saved.id,
+                                verified = true
+                            )
+                        ),
+                        context = context
+                    )
+                    saved.copy(sourceTrackId = track.id)
+                }
+                val ttlMs = if (registered != null) 3_600_000L else 300_000L
+                recordingArtistLookupCache.put(cacheKey, (System.currentTimeMillis() + ttlMs) to registered)
+                return registered
+            }
+
+            fun matchVerifiedCredit(credits: List<com.example.data.model.TrackArtistCredit>): com.example.data.repository.CatalogArtist? {
+                val verified = com.example.data.repository.CanonicalArtistIdentity.repairCredits(credits)
+                    .filter {
+                        it.verified && com.example.data.repository.CanonicalArtistIdentity.isValidBrowseIdFormat(it.browseId)
+                    }
+                val hit = verified.firstOrNull { com.example.data.repository.CatalogNames.same(clean, it.name) }
+                    ?: verified.singleOrNull { com.example.data.repository.CanonicalArtistIdentity.matchesCreditAlias(clean, it.name) }
+                    ?: return null
+                return com.example.data.repository.CatalogArtist(
+                    id = com.example.data.repository.CanonicalArtistIdentity.canonicalBrowseId(hit.browseId),
+                    name = hit.name,
+                    provider = com.example.data.repository.CatalogProvider.YOUTUBE_MUSIC,
+                    verified = true,
+                    sourceTrackId = track.id
+                )
+            }
+
+            // Path A: Existing verified credits already known for THIS exact recording.
+            matchVerifiedCredit(
+                track.artistCredits + com.example.data.repository.CanonicalArtistIdentity.creditsForTrack(track.id)
+            )?.let { return@withLock cacheAndReturn(it) }
+
+            // Path B: Exact recording metadata from YouTube Music for THIS track's videoId.
+            val videoId = track.id.removePrefix("yt_").takeIf { track.id.startsWith("yt_") && it.isNotBlank() }.orEmpty()
+            if (videoId.isNotBlank() || recordingMetadataFetcher != null) {
+                val meta = try {
+                    kotlinx.coroutines.withTimeoutOrNull(3_500L) {
+                        if (recordingMetadataFetcher != null) recordingMetadataFetcher(videoId.ifBlank { track.id })
+                        else fetchRecordingMetadata(videoId, context)
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    null
+                }
+                if (meta != null) {
+                    matchVerifiedCredit(meta.artistCredits)?.let { return@withLock cacheAndReturn(it) }
+                }
+            }
+
+            // Path C: Exact album browse for THIS track's album browseId (MPRE/OLAK5uy_).
+            val normalizedAlbumId = albumId.trim()
+            if (normalizedAlbumId.startsWith("MPRE") || normalizedAlbumId.startsWith("OLAK5uy_") || albumBrowseFetcher != null) {
+                val albumBody = try {
+                    if (albumBrowseFetcher != null) {
+                        kotlinx.coroutines.withTimeoutOrNull(3_500L) { albumBrowseFetcher(normalizedAlbumId) }
+                    } else if (normalizedAlbumId.isNotBlank()) {
+                        com.example.recommendation.DiscoveryRequestCoordinator.network(essential = false) {
+                            timedSearchTransport(3_500L) {
+                                YouTubeAudioStreamService.discoveryResponse(
+                                    operation = "browse",
+                                    value = normalizedAlbumId,
+                                    countryCode = "US",
+                                    languageCode = "en"
+                                )
+                            }
+                        }
+                    } else null
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    null
+                }
+                if (!albumBody.isNullOrBlank()) {
+                    val albumPage = try {
+                        withContext(AppDispatchers.CpuBounded) {
+                            YouTubeExploreParser.page(
+                                JSONObject(albumBody),
+                                country = "US",
+                                language = "en",
+                                collectionOnly = true,
+                                isAlbumCollection = true
+                            )
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        null
+                    }
+                    val targetTitle = track.cleanTitle.ifBlank { track.title }
+                    val matchedRow = albumPage?.tracks?.firstOrNull { row ->
+                        row.id == track.id || (
+                            com.example.data.repository.CatalogNames.same(row.cleanTitle.ifBlank { row.title }, targetTitle) &&
+                                (track.durationMs <= 0L || row.durationMs <= 0L ||
+                                    kotlin.math.abs(track.durationMs - row.durationMs) <= 5_000L)
+                            )
+                    }
+                    if (matchedRow != null) {
+                        matchVerifiedCredit(matchedRow.artistCredits)?.let { return@withLock cacheAndReturn(it) }
                     }
                 }
             }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            return null
-        } ?: return null
 
-        val exactMatches = try {
-            withContext(AppDispatchers.CpuBounded) {
-                YouTubeExploreParser.artistMatches(JSONObject(body), clean)
+            // Path D: Bounded candidate artist search + recording-corroborating profile discography check.
+            // A unique exact-name search hit alone NEVER establishes identity without recording corroboration.
+            val searchBody = try {
+                if (searchFetcher != null) {
+                    kotlinx.coroutines.withTimeoutOrNull(3_500L) { searchFetcher(clean) }
+                } else {
+                    com.example.recommendation.DiscoveryRequestCoordinator.network(essential = false) {
+                        timedSearchTransport(3_500L) {
+                            YouTubeAudioStreamService.discoveryResponse(
+                                operation = "search",
+                                value = clean,
+                                countryCode = "US",
+                                languageCode = "en",
+                                params = "EgWKAQIgAWoKEAkQChAFEAMQBA=="
+                            )
+                        }
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                return@withLock cacheAndReturn(null)
+            } ?: return@withLock cacheAndReturn(null)
+
+            val exactMatches = try {
+                withContext(AppDispatchers.CpuBounded) {
+                    YouTubeExploreParser.artistMatches(JSONObject(searchBody), clean)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                return@withLock cacheAndReturn(null)
             }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            return null
-        }
 
-        val consolidated = if (exactMatches.size >= 2) {
-            reconcileDuplicateArtists(exactMatches, context, maxNetworkCalls = 2, browseFetcher = browseFetcher)
-        } else {
-            com.example.data.repository.CanonicalArtistIdentity.consolidateArtists(exactMatches)
-        }
+            val consolidated = if (exactMatches.size >= 2) {
+                reconcileDuplicateArtists(exactMatches, context, maxNetworkCalls = 2, browseFetcher = browseFetcher)
+            } else {
+                com.example.data.repository.CanonicalArtistIdentity.consolidateArtists(exactMatches)
+            }
 
-        val unique = consolidated.singleOrNull()
-        val exp = System.currentTimeMillis() + if (unique != null) 3_600_000L else 600_000L
-        val registered = unique?.let {
-            com.example.data.repository.CanonicalArtistIdentity.registerVerifiedArtist(it, context = context)
+            val corroboratedByCanonicalId = LinkedHashMap<String, com.example.data.repository.CatalogArtist>()
+            for (candidate in consolidated.take(2)) {
+                val candId = com.example.data.repository.CanonicalArtistIdentity.canonicalBrowseId(candidate.id)
+                if (!com.example.data.repository.CanonicalArtistIdentity.isValidBrowseIdFormat(candId)) continue
+                val cachedProfile = profileCache.get("id:$candId")?.takeIf { it.expires > now }?.profile
+                val profile = cachedProfile ?: run {
+                    val body = try {
+                        if (browseFetcher != null) {
+                            kotlinx.coroutines.withTimeoutOrNull(3_500L) { browseFetcher(candId) }
+                        } else {
+                            com.example.recommendation.DiscoveryRequestCoordinator.network(essential = false) {
+                                timedSearchTransport(3_500L) {
+                                    YouTubeAudioStreamService.discoveryResponse(
+                                        operation = "browse",
+                                        value = candId,
+                                        countryCode = "US",
+                                        languageCode = "en"
+                                    )
+                                }
+                            }
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        null
+                    } ?: return@run null
+                    try {
+                        withContext(AppDispatchers.CpuBounded) {
+                            YouTubeExploreParser.artistProfile(JSONObject(body), candidate)
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        null
+                    }
+                } ?: continue
+
+                if (profileCorroboratesRecording(profile, track, normalizedAlbumId)) {
+                    val canonicalId = com.example.data.repository.CanonicalArtistIdentity.canonicalBrowseId(profile.artist.id)
+                    corroboratedByCanonicalId.putIfAbsent(canonicalId, profile.artist.copy(id = canonicalId))
+                }
+            }
+
+            val singleCorroborated = corroboratedByCanonicalId.values.singleOrNull()
+            cacheAndReturn(singleCorroborated)
         }
-        individualArtistLookupCache.put(norm, exp to registered)
-        return registered?.copy(sourceTrackId = sourceTrackId)
     }
 
     /** Ensures Top Results carry verified artist browse IDs by checking exact recording metadata when missing. */

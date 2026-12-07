@@ -233,14 +233,18 @@ object TrackMetadataResolver {
                     )
                 )
             }
-            val refreshedArtists = mergeArtists(cachedEntry.artists, incomingArtists)
-            return cachedEntry.copy(
+            val refreshedArtists = refreshCachedArtists(cachedEntry.artists, incomingArtists, track.id)
+            val updated = cachedEntry.copy(
                 track = track,
                 coverUrl = upgradedCover,
                 artists = refreshedArtists,
                 album = upgradedAlbum,
                 hasVerifiedSquareCover = upgradedVerified
             )
+            if (hasMeaningfulArtistChange(cachedEntry.artists, refreshedArtists)) {
+                synchronized(cache) { cache.put(track.id, updated) }
+            }
+            return updated
         }
         val artists = if (storedCredits.isNotEmpty()) {
             storedCredits.mapNotNull { credit ->
@@ -312,7 +316,48 @@ object TrackMetadataResolver {
         locks[(cacheKey.hashCode() and Int.MAX_VALUE) % locks.size].withLock {
             cached(cacheKey)?.takeIf { it.isEnriched }?.let { hit ->
                 val safeAlbum = hit.album?.takeIf { sanitizeAlbumName(it.title, sourcePlaylistTitle) != null }
-                return@withLock hit.copy(track = track, album = safeAlbum)
+                val storedCredits = CanonicalArtistIdentity.mergeTrackArtistCredits(
+                    track.artistCredits,
+                    CanonicalArtistIdentity.creditsForTrack(track.id)
+                )
+                val incomingArtists = storedCredits.mapNotNull { credit ->
+                    val name = CatalogNames.clean(credit.name).trim()
+                    if (name.isBlank() || CatalogNames.normalize(name) in placeholderArtists) return@mapNotNull null
+                    val verified = credit.verified && CanonicalArtistIdentity.isValidBrowseIdFormat(credit.browseId)
+                    CanonicalArtistIdentity.canonicalize(
+                        CatalogArtist(
+                            id = if (verified) credit.browseId else "",
+                            name = name,
+                            provider = CatalogProvider.YOUTUBE_MUSIC,
+                            verified = verified,
+                            sourceTrackId = track.id
+                        )
+                    )
+                }
+                var synced = hit.copy(
+                    track = track,
+                    album = safeAlbum,
+                    artists = refreshCachedArtists(hit.artists, incomingArtists, track.id)
+                )
+                val creditsChanged = hasMeaningfulArtistChange(hit.artists, synced.artists)
+                if (synced.artists.any { !isVerifiedYouTubeArtist(it) } &&
+                    (individualArtistResolver != null || creditsChanged)
+                ) {
+                    val upgraded = resolveRemainingUnverifiedCollaborators(
+                        current = synced,
+                        context = context,
+                        individualArtistResolver = individualArtistResolver
+                    )
+                    if (hasMeaningfulArtistChange(synced.artists, upgraded.artists)) {
+                        synced = persistTrackCredits(context, track, upgraded)
+                    }
+                } else if (creditsChanged) {
+                    synced = persistTrackCredits(context, track, synced)
+                }
+                if (hasMeaningfulArtistChange(hit.artists, synced.artists) || safeAlbum != hit.album) {
+                    synchronized(cache) { cache.put(cacheKey, synced) }
+                }
+                return@withLock synced
             }
 
             var current = initial(track, sourcePlaylistTitle)
@@ -401,77 +446,145 @@ object TrackMetadataResolver {
                 }
             }
 
-            // 4. Bounded individual artist verification for any remaining unverified collaborators
-            // so multi-artist credits receive independent verified browseIds when unambiguously
-            // identifiable, while leaving genuinely ambiguous/unverified collaborators unlinked.
+            // 4. Bounded recording-aware individual artist verification for any remaining unverified collaborators
+            // so multi-artist credits receive independent verified browseIds ONLY when corroborated against
+            // this specific recording, while leaving unverified collaborators plain/non-clickable.
             if (current.artists.any { !isVerifiedYouTubeArtist(it) }) {
-                var remainingLookups = 4
-                val resolvedIndividual = current.artists.map { artist ->
-                    if (isVerifiedYouTubeArtist(artist) || remainingLookups <= 0) {
-                        artist
-                    } else {
-                        remainingLookups--
-                        val found = try {
-                            withTimeoutOrNull(4_000L) {
-                                if (individualArtistResolver != null) {
-                                    individualArtistResolver(artist.name)
-                                } else {
-                                    YouTubeMusicApiService.resolveIndividualArtistCredit(
-                                        name = artist.name,
-                                        context = context,
-                                        sourceTrackId = track.id
-                                    )
-                                }
-                            }
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (_: Exception) {
-                            null
-                        }
-                        if (found != null && isVerifiedYouTubeArtist(found)) {
-                            CanonicalArtistIdentity.canonicalize(found.copy(sourceTrackId = track.id))
-                        } else {
-                            artist
-                        }
-                    }
-                }
-                current = current.copy(artists = mergeArtists(resolvedIndividual, emptyList()))
+                current = resolveRemainingUnverifiedCollaborators(
+                    current = current,
+                    context = context,
+                    individualArtistResolver = individualArtistResolver
+                )
             }
 
             // Persist repaired/resolved structured artist credits to canonical cache and any saved Room row.
-            val finalCredits = current.artists.mapNotNull { artist ->
-                val clean = CatalogNames.clean(artist.name).trim()
-                if (clean.isBlank() || CatalogNames.normalize(clean) in placeholderArtists) return@mapNotNull null
-                val verified = isVerifiedYouTubeArtist(artist)
-                com.example.data.model.TrackArtistCredit(
-                    name = clean,
-                    browseId = if (verified) CanonicalArtistIdentity.canonicalBrowseId(artist.id) else "",
-                    verified = verified
-                )
-            }
-            if (finalCredits.isNotEmpty()) {
-                CanonicalArtistIdentity.registerTrackCredits(track.id, finalCredits, context)
-                val updatedTrack = track.copy(
-                    artist = finalCredits.joinToString(", ") { it.name }.ifBlank { track.artist },
-                    primaryArtists = finalCredits.filter { it.verified }.map { it.name }
-                        .ifEmpty { finalCredits.map { it.name } },
-                    artistCredits = finalCredits
-                )
-                current = current.copy(track = updatedTrack)
-                try {
-                    val dao = com.example.data.local.MusicDatabase.getDatabase(context).musicDao()
-                    if (dao.getTrackById(track.id) != null) {
-                        dao.mergeTracksMetadata(listOf(com.example.data.local.TrackEntity.fromMusicTrack(updatedTrack)))
-                    }
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) { /* Non-fatal persistence update for existing saved tracks. */ }
-            }
+            current = persistTrackCredits(context, track, current)
 
             val enriched = current.copy(isEnriched = true)
             synchronized(cache) { cache.put(cacheKey, enriched) }
             enriched
         }
+    }
+
+    data class ArtistCreditSnapshot(
+        val id: String,
+        val name: String,
+        val verified: Boolean
+    )
+
+    fun artistCreditSignature(artists: List<CatalogArtist>): List<ArtistCreditSnapshot> =
+        artists.map { artist ->
+            val verified = isVerifiedYouTubeArtist(artist)
+            val canonicalId = if (verified) CanonicalArtistIdentity.canonicalBrowseId(artist.id) else ""
+            val resolvedName = canonicalId.takeIf(String::isNotBlank)
+                ?.let { CanonicalArtistIdentity.byBrowseId(it)?.canonicalName }
+                ?: CatalogNames.clean(artist.name).trim()
+            ArtistCreditSnapshot(
+                id = canonicalId,
+                name = resolvedName,
+                verified = verified
+            )
+        }
+
+    fun hasMeaningfulArtistChange(
+        current: List<CatalogArtist>,
+        incoming: List<CatalogArtist>
+    ): Boolean = artistCreditSignature(current) != artistCreditSignature(incoming)
+
+    private fun refreshCachedArtists(
+        cachedArtists: List<CatalogArtist>,
+        incomingArtists: List<CatalogArtist>,
+        trackId: String
+    ): List<CatalogArtist> {
+        val recanonicalizedCached = cachedArtists.map { artist ->
+            val verified = isVerifiedYouTubeArtist(artist)
+            CanonicalArtistIdentity.canonicalize(
+                artist.copy(
+                    id = if (verified) CanonicalArtistIdentity.canonicalBrowseId(artist.id) else "",
+                    verified = verified,
+                    sourceTrackId = artist.sourceTrackId.ifBlank { trackId }
+                )
+            )
+        }
+        return if (incomingArtists.isNotEmpty()) {
+            mergeArtists(incomingArtists, recanonicalizedCached)
+        } else {
+            mergeArtists(recanonicalizedCached, emptyList())
+        }
+    }
+
+    private suspend fun resolveRemainingUnverifiedCollaborators(
+        current: ResolvedTrackMetadata,
+        context: Context,
+        individualArtistResolver: (suspend (String) -> CatalogArtist?)?
+    ): ResolvedTrackMetadata {
+        var remainingLookups = 4
+        val albumId = current.album?.id.orEmpty()
+        val resolvedIndividual = current.artists.map { artist ->
+            if (isVerifiedYouTubeArtist(artist) || remainingLookups <= 0) {
+                artist
+            } else {
+                remainingLookups--
+                val found = try {
+                    withTimeoutOrNull(4_000L) {
+                        if (individualArtistResolver != null) {
+                            individualArtistResolver(artist.name)
+                        } else {
+                            YouTubeMusicApiService.resolveIndividualArtistCredit(
+                                name = artist.name,
+                                track = current.track,
+                                context = context,
+                                albumId = albumId
+                            )
+                        }
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    null
+                }
+                if (found != null && isVerifiedYouTubeArtist(found)) {
+                    CanonicalArtistIdentity.canonicalize(found.copy(sourceTrackId = current.track.id))
+                } else {
+                    artist
+                }
+            }
+        }
+        return current.copy(artists = mergeArtists(resolvedIndividual, emptyList()))
+    }
+
+    private suspend fun persistTrackCredits(
+        context: Context,
+        track: MusicTrack,
+        current: ResolvedTrackMetadata
+    ): ResolvedTrackMetadata {
+        val finalCredits = current.artists.mapNotNull { artist ->
+            val clean = CatalogNames.clean(artist.name).trim()
+            if (clean.isBlank() || CatalogNames.normalize(clean) in placeholderArtists) return@mapNotNull null
+            val verified = isVerifiedYouTubeArtist(artist)
+            com.example.data.model.TrackArtistCredit(
+                name = clean,
+                browseId = if (verified) CanonicalArtistIdentity.canonicalBrowseId(artist.id) else "",
+                verified = verified
+            )
+        }
+        if (finalCredits.isEmpty()) return current
+        CanonicalArtistIdentity.registerTrackCredits(track.id, finalCredits, context)
+        val updatedTrack = track.copy(
+            artist = finalCredits.joinToString(", ") { it.name }.ifBlank { track.artist },
+            primaryArtists = finalCredits.filter { it.verified }.map { it.name }
+                .ifEmpty { finalCredits.map { it.name } },
+            artistCredits = finalCredits
+        )
+        try {
+            val dao = com.example.data.local.MusicDatabase.getDatabase(context).musicDao()
+            if (dao.getTrackById(track.id) != null) {
+                dao.mergeTracksMetadata(listOf(com.example.data.local.TrackEntity.fromMusicTrack(updatedTrack)))
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) { /* Non-fatal persistence update for existing saved tracks. */ }
+        return current.copy(track = updatedTrack)
     }
 
     internal fun selectPreferredCover(
@@ -549,7 +662,13 @@ object TrackMetadataResolver {
     private fun expandArtistEntry(raw: CatalogArtist): List<CatalogArtist> {
         val clean = CatalogNames.clean(raw.name).trim()
         if (clean.isBlank() || CatalogNames.normalize(clean) in placeholderArtists) return emptyList()
-        if (!CanonicalArtistIdentity.isMalformedCombinedArtistName(clean)) {
+        val hasVerifiedId = raw.verified && CanonicalArtistIdentity.isValidBrowseIdFormat(raw.id)
+        val shouldSplit = if (hasVerifiedId) {
+            CanonicalArtistIdentity.isDemonstrablyMalformedVerifiedCredit(clean, raw.id)
+        } else {
+            CanonicalArtistIdentity.isMalformedCombinedArtistName(clean)
+        }
+        if (!shouldSplit) {
             return listOf(CanonicalArtistIdentity.canonicalize(raw))
         }
         val repaired = CanonicalArtistIdentity.repairCredits(

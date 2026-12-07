@@ -73,7 +73,7 @@ data class SavedHomeCards(
     val serverFetchSucceeded: Boolean = false,
     val profileFetchSucceeded: Boolean = false,
     val consumedContinuations: Set<String> = emptySet(),
-    val artistDataVersion: Int = 3,
+    val artistDataVersion: Int = 4,
     val serverContentVersion: Int = SERVER_HOME_CONTENT_VERSION,
     val sourceBrowseId: String = "FEmusic_home",
     val completedBrowseIds: Set<String> = emptySet(),
@@ -276,7 +276,12 @@ class HomeCardCache(context: Context, private val workerDispatcher: CoroutineDis
             history = SectionState("Jump Back In", tracks = tracks(local?.optJSONArray("recent")), isLoaded = true),
             artists = (0 until minOf(15, artists?.length() ?: 0)).mapNotNull { i -> runCatching {
                 val artist = artists!!.getJSONObject(i)
-                MostListenedArtist(artist.getString("name"), artist.getInt("playCount"), tracks(artist.optJSONArray("tracks")))
+                MostListenedArtist(
+                    artist.getString("name"),
+                    artist.getInt("playCount"),
+                    tracks(artist.optJSONArray("tracks")),
+                    artist.optString("browseId")
+                )
             }.getOrNull() }, inputRevision = local?.let { nullable(it, "inputRevision") }, serverShelves = shelves(home),
             continuationToken = home?.let { nullable(it, "continuationToken") }, serverFetchSucceeded = home?.optBoolean("success") == true,
             consumedContinuations = home?.optJSONArray("consumedContinuations")?.let { a -> (0 until a.length()).map(a::getString).toSet() }.orEmpty(),
@@ -411,7 +416,8 @@ class HomeCardCache(context: Context, private val workerDispatcher: CoroutineDis
         write("local", LocalCheckpoint(cards.inputRevision, cards.artistDataVersion, cards.history.tracks.take(30), cards.artists.take(15))) {
             JSONObject().put("inputRevision", cards.inputRevision).put("artistDataVersion", cards.artistDataVersion)
             .put("recent", tracks(cards.history.tracks.take(30))).put("artists", JSONArray(cards.artists.take(15).map {
-                JSONObject().put("name", it.name).put("playCount", it.playCount).put("tracks", tracks(it.tracks.take(3)))
+                JSONObject().put("name", it.name).put("playCount", it.playCount)
+                    .put("tracks", tracks(it.tracks.take(3))).put("browseId", it.browseId)
             }))
         }
     }

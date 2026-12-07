@@ -547,8 +547,8 @@ fun HomeScreenContent(
                                 contentPadding = PaddingValues(horizontal = HomeShelfInset),
                                 horizontalArrangement = Arrangement.spacedBy(14.dp)
                             ) {
-                                items(visibleArtists, key = { it.name }, contentType = { "artist_card" }) { artist ->
-                                    VisibleItemArtwork(artistListState, artist.name) {
+                                items(visibleArtists, key = { it.browseId.ifBlank { it.name } }, contentType = { "artist_card" }) { artist ->
+                                    VisibleItemArtwork(artistListState, artist.browseId.ifBlank { artist.name }) {
                                         MostListenedArtistCard(
                                             artist = artist,
                                             portraitsReady = enrichArtists,

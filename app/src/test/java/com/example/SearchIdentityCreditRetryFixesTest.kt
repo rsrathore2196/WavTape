@@ -1,6 +1,7 @@
 package com.example
 
 import android.app.Application
+import com.example.data.local.ListeningTotal
 import com.example.data.local.PlaybackIntegrationSettings
 import com.example.data.local.TrackEntity
 import com.example.data.model.MusicTrack
@@ -8,15 +9,20 @@ import com.example.data.model.TrackArtistCredit
 import com.example.data.remote.StreamingAddons
 import com.example.data.remote.YouTubeExploreParser
 import com.example.data.remote.YouTubeMusicApiService
+import com.example.data.repository.ArtistReleaseSection
 import com.example.data.repository.CanonicalArtistIdentity
+import com.example.data.repository.CatalogAlbum
 import com.example.data.repository.CatalogArtist
+import com.example.data.repository.CatalogArtistProfile
 import com.example.data.repository.CatalogDestination
 import com.example.data.repository.CatalogPage
 import com.example.data.repository.CatalogProvider
 import com.example.data.repository.CatalogRepository
+import com.example.data.repository.ListeningSummary
 import com.example.data.repository.NativeSearchResult
 import com.example.data.repository.TrackMetadataMerger
 import com.example.data.repository.TrackMetadataResolver
+import com.example.recommendation.HomeRecommendationPolicy
 import com.example.playback.AudioQualityCeiling
 import com.example.playback.PlaybackSource
 import com.example.playback.PlaybackSourceKind
@@ -684,6 +690,476 @@ class SearchIdentityCreditRetryFixesTest {
         )
         assertNotEquals(officialAudio.id, thirdDuplicateInSongsShelf.id)
         assertNotNull(state.display.top.firstOrNull { it.track?.id == liveVersion.id })
+    }
+
+    // =========================================================================
+    // Final Reliability Fixes: Strict reconciliation, schema v3 upgrade,
+    // band/multilingual protection, recording-aware verification, stale refresh,
+    // and Most Listened Artists combined-name separation
+    // =========================================================================
+
+    @Test
+    fun canonicalReconciliationRequiresExplicitChannelProofPreventsCyclesAndDropsLegacyRedirectsOnV3Upgrade() {
+        val context = RuntimeEnvironment.getApplication()
+        val artistA = "UC_COLLAB_ALPHA_3000001"
+        val artistB = "UC_COLLAB_BETA_30000002"
+        val sameNameA = "UC_HOMONYM_ONE_30000003"
+        val sameNameB = "UC_HOMONYM_TWO_30000004"
+
+        // 1. Collaborating or same-name artists sharing songs/albums WITHOUT shared channel ID MUST NOT merge.
+        val sharedSong = MusicTrack(
+            id = "yt_shared_collab_1",
+            title = "Shared Single",
+            artist = "Maya, Maya",
+            album = "Joint EP",
+            durationMs = 200_000L,
+            coverUrl = "https://img.example/joint.jpg",
+            audioUrl = ""
+        )
+        val sharedAlbum = CatalogAlbum(
+            id = "MPREb_joint_ep_001",
+            title = "Joint EP",
+            artists = emptyList(),
+            image = "https://img.example/joint.jpg",
+            year = "2024",
+            provider = CatalogProvider.YOUTUBE_MUSIC
+        )
+        val profileA = CatalogArtistProfile(
+            artist = CatalogArtist(sameNameA, "Maya", verified = true),
+            songs = listOf(sharedSong),
+            releases = listOf(ArtistReleaseSection("Albums", listOf(sharedAlbum))),
+            youtubeChannelId = sameNameA,
+            isDedicatedArtistHeader = true
+        )
+        val profileB = CatalogArtistProfile(
+            artist = CatalogArtist(sameNameB, "Maya - Topic", verified = true),
+            songs = listOf(sharedSong),
+            releases = listOf(ArtistReleaseSection("Albums", listOf(sharedAlbum))),
+            youtubeChannelId = sameNameB, // Different explicit channel ID — no proof they are the same entity!
+            isDedicatedArtistHeader = false
+        )
+        val reconciled = CanonicalArtistIdentity.reconcileDuplicateArtistProfiles(listOf(profileA, profileB))
+        assertEquals(sameNameA, CanonicalArtistIdentity.canonicalBrowseId(sameNameA))
+        assertEquals(sameNameB, CanonicalArtistIdentity.canonicalBrowseId(sameNameB))
+        assertTrue("Distinct profiles without shared channel proof must produce no merge redirects", reconciled.isEmpty())
+
+        // 2. Circular redirects are blocked and contradictory persisted redirects are revoked on revalidation.
+        CanonicalArtistIdentity.register(artistA, "Artist Alpha")
+        CanonicalArtistIdentity.register(artistB, "Artist Alpha")
+        CanonicalArtistIdentity.registerAliasBrowseId(artistB, artistA)
+        assertEquals(artistA, CanonicalArtistIdentity.canonicalBrowseId(artistB))
+        // Reverse redirect would create a cycle A -> B -> A and must be ignored.
+        CanonicalArtistIdentity.registerAliasBrowseId(artistA, artistB)
+        assertEquals(artistA, CanonicalArtistIdentity.canonicalBrowseId(artistA))
+        assertEquals(artistA, CanonicalArtistIdentity.canonicalBrowseId(artistB))
+        // Revalidation with distinct explicit channel IDs revokes the stale redirect.
+        CanonicalArtistIdentity.revalidateDistinctProfiles(
+            listOf(
+                CatalogArtistProfile(CatalogArtist(artistA, "Artist Alpha", verified = true), youtubeChannelId = artistA),
+                CatalogArtistProfile(CatalogArtist(artistB, "Artist Alpha", verified = true), youtubeChannelId = artistB)
+            )
+        )
+        assertEquals(artistA, CanonicalArtistIdentity.canonicalBrowseId(artistA))
+        assertEquals(artistB, CanonicalArtistIdentity.canonicalBrowseId(artistB))
+
+        // 3. Schema v2 -> v3 upgrade drops unverified legacy redirects while keeping verified artist records.
+        val legacyKeepId = "UC_LEGACY_KEEP_30000005"
+        val legacyAliasId = "UC_LEGACY_ALIAS_3000006"
+        val prefs = context.getSharedPreferences("canonical_artist_identity_v1", android.content.Context.MODE_PRIVATE)
+        val recordsArray = JSONArray()
+            .put(JSONObject().put("id", legacyKeepId).put("name", "Legacy Verified Artist").put("aliases", JSONArray()).put("image", ""))
+            .put(JSONObject().put("id", legacyAliasId).put("name", "Other Artist").put("aliases", JSONArray()).put("image", ""))
+        val redirectsObj = JSONObject().put(legacyAliasId, legacyKeepId)
+        prefs.edit()
+            .putInt("schema_version", 2)
+            .putString("verified_records", recordsArray.toString())
+            .putString("browse_id_redirects", redirectsObj.toString())
+            .commit()
+
+        CanonicalArtistIdentity.clearForTests()
+        CanonicalArtistIdentity.hydrate(context)
+        assertEquals("Legacy Verified Artist", CanonicalArtistIdentity.byBrowseId(legacyKeepId)?.canonicalName)
+        assertEquals("Other Artist", CanonicalArtistIdentity.byBrowseId(legacyAliasId)?.canonicalName)
+        assertEquals(
+            "Legacy v2 unverified redirect must be dropped on v3 upgrade",
+            legacyAliasId,
+            CanonicalArtistIdentity.canonicalBrowseId(legacyAliasId)
+        )
+        assertEquals(3, prefs.getInt("schema_version", 0))
+    }
+
+    @Test
+    fun verifiedBandNamesMultilingualCreditsAndAmbiguousProviderVerifiedNamesStayProtected() {
+        val csnId = "UC_CROSBY_STILL_4000001"
+        val lilNasId = "UC_LIL_NAS_X_ID_4000002"
+        val gimmeId = "UC_ME_FIRST_GIM_4000003"
+        val hindiBandId = "UC_HINDI_BAND_I_4000004"
+        val royalStatusId = "UC_ROYAL_STATUS_4000005"
+
+        // Verified structured provider credits with punctuation, conjunctions, x, multilingual scripts, or trailing "Status"
+        // are NEVER split or rejected when provider-verified.
+        assertFalse(CanonicalArtistIdentity.isDemonstrablyMalformedVerifiedCredit("Crosby, Stills & Nash", csnId))
+        assertFalse(CanonicalArtistIdentity.isDemonstrablyMalformedVerifiedCredit("Lil Nas X", lilNasId))
+        assertFalse(CanonicalArtistIdentity.isDemonstrablyMalformedVerifiedCredit("Me First and the Gimme Gimmes", gimmeId))
+        assertFalse(CanonicalArtistIdentity.isDemonstrablyMalformedVerifiedCredit("अरिजीत & बैंड", hindiBandId))
+        assertFalse(CanonicalArtistIdentity.isSuspectedImpersonatorOrFanName("Royal Status", providerVerified = true))
+        assertFalse(CanonicalArtistIdentity.isSuspectedImpersonatorOrFanName("The Reactions", providerVerified = true))
+
+        // Unverified ambiguous trailing fan words and explicit impersonators ARE still rejected.
+        assertTrue(CanonicalArtistIdentity.isSuspectedImpersonatorOrFanName("Royal Status", providerVerified = false))
+        assertTrue(CanonicalArtistIdentity.isSuspectedImpersonatorOrFanName("Some Artist Fan Page", providerVerified = true))
+
+        // Register verified band names and verify parser keeps MUSIC_PAGE_TYPE_ARTIST runs intact.
+        CanonicalArtistIdentity.register(csnId, "Crosby, Stills & Nash")
+        CanonicalArtistIdentity.register(hindiBandId, "अरिजीत & बैंड")
+        CanonicalArtistIdentity.register(royalStatusId, "Royal Status")
+        assertEquals(listOf("Crosby, Stills & Nash"), CanonicalArtistIdentity.splitMalformedCombinedArtistNames("Crosby, Stills & Nash"))
+        assertEquals(listOf("अरिजीत & बैंड"), CanonicalArtistIdentity.splitMalformedCombinedArtistNames("अरिजीत & बैंड"))
+
+        val searchJson = JSONObject().put(
+            "contents", JSONObject().put(
+                "tabbedSearchResultsRenderer", JSONObject().put(
+                    "tabs", JSONArray().put(
+                        JSONObject().put(
+                            "tabRenderer", JSONObject().put(
+                                "content", JSONObject().put(
+                                    "sectionListRenderer", JSONObject().put(
+                                        "contents", JSONArray().put(
+                                            JSONObject().put(
+                                                "musicShelfRenderer", JSONObject()
+                                                    .put("title", JSONObject().put("runs", JSONArray().put(JSONObject().put("text", "Artists"))))
+                                                    .put(
+                                                        "contents", JSONArray()
+                                                            .put(artistShelfItem("Royal Status", royalStatusId))
+                                                            .put(artistShelfItem("Crosby, Stills & Nash", csnId))
+                                                            .put(artistShelfItem("अरिजीत & बैंड", hindiBandId))
+                                                    )
+                                            )
+                                        )
+                                    )
+                                )
+                            )
+                        )
+                    )
+                )
+            )
+        )
+        val parsed = YouTubeExploreParser.parseUnfilteredSearch(searchJson, "US", "en", requestedCategory = "Artists")
+        val ids = parsed.artists.map { it.id }.toSet()
+        assertTrue(royalStatusId in ids)
+        assertTrue(csnId in ids)
+        assertTrue(hindiBandId in ids)
+    }
+
+    @Test
+    fun individualArtistVerificationRequiresRecordingCorroborationAndNeverAutoVerifiesByNameAlone() = runBlocking {
+        CanonicalArtistIdentity.clearForTests()
+        YouTubeMusicApiService.clearRecordingArtistLookupCache()
+
+        val diljitId = "UC_DILJIT_REC_500000001"
+        val hardKaurId = "UC_HARDKAUR_REC_5000002"
+        val unrelatedArtistId = "UC_UNRELATED_AR_5000003"
+        CanonicalArtistIdentity.register(diljitId, "Diljit Dosanjh")
+        // Pre-register Hard Kaur in global registry to prove global name-only lookup does NOT auto-verify unrelated tracks!
+        CanonicalArtistIdentity.register(hardKaurId, "Hard Kaur")
+        CanonicalArtistIdentity.register(unrelatedArtistId, "Unique Solo Name")
+
+        val trackWithoutEvidence = MusicTrack(
+            id = "yt_unverified_rec_01",
+            title = "Mystery Track",
+            artist = "Diljit Dosanjh, Unique Solo Name",
+            album = "Unknown Album",
+            durationMs = 200_000L,
+            coverUrl = "",
+            audioUrl = "",
+            artistCredits = listOf(
+                TrackArtistCredit("Diljit Dosanjh", diljitId, verified = true),
+                TrackArtistCredit("Unique Solo Name", "", verified = false)
+            )
+        )
+        val uniqueSearchResponse = JSONObject().put(
+            "contents", JSONObject().put(
+                "tabbedSearchResultsRenderer", JSONObject().put(
+                    "tabs", JSONArray().put(
+                        JSONObject().put(
+                            "tabRenderer", JSONObject().put(
+                                "content", JSONObject().put(
+                                    "sectionListRenderer", JSONObject().put(
+                                        "contents", JSONArray().put(
+                                            JSONObject().put(
+                                                "musicShelfRenderer", JSONObject()
+                                                    .put("title", JSONObject().put("runs", JSONArray().put(JSONObject().put("text", "Artists"))))
+                                                    .put("contents", JSONArray().put(artistShelfItem("Unique Solo Name", unrelatedArtistId)))
+                                            )
+                                        )
+                                    )
+                                )
+                            )
+                        )
+                    )
+                )
+            )
+        ).toString()
+
+        // Unique search result whose profile does NOT corroborate this recording MUST return null (plain text).
+        val uncorroborated = YouTubeMusicApiService.resolveIndividualArtistCredit(
+            name = "Unique Solo Name",
+            track = trackWithoutEvidence,
+            recordingMetadataFetcher = { null },
+            searchFetcher = { uniqueSearchResponse },
+            browseFetcher = {
+                artistBrowseJson(
+                    title = "Unique Solo Name",
+                    channelId = unrelatedArtistId,
+                    subscribers = "100K subscribers",
+                    songId = "completely_other_song",
+                    songTitle = "Unrelated Song",
+                    albumId = "MPREb_unrelated_album",
+                    albumTitle = "Different LP",
+                    dedicatedHeader = true
+                )
+            }
+        )
+        assertNull("Unique exact-name search hit without recording corroboration must remain unverified", uncorroborated)
+
+        // Now verify Hard Kaur when her artist profile discography DOES corroborate this exact recording!
+        val corroboratedTrack = MusicTrack(
+            id = "yt_juliet_jatt_01",
+            title = "Tu Juliet Jatt Di",
+            artist = "Diljit Dosanjh & Hard Kaur",
+            album = "Jatt & Juliet 3",
+            durationMs = 212_000L,
+            coverUrl = "",
+            audioUrl = "",
+            artistCredits = listOf(
+                TrackArtistCredit("Diljit Dosanjh", diljitId, verified = true),
+                TrackArtistCredit("Hard Kaur", "", verified = false)
+            )
+        )
+        val hardKaurSearchResponse = JSONObject().put(
+            "contents", JSONObject().put(
+                "tabbedSearchResultsRenderer", JSONObject().put(
+                    "tabs", JSONArray().put(
+                        JSONObject().put(
+                            "tabRenderer", JSONObject().put(
+                                "content", JSONObject().put(
+                                    "sectionListRenderer", JSONObject().put(
+                                        "contents", JSONArray().put(
+                                            JSONObject().put(
+                                                "musicShelfRenderer", JSONObject()
+                                                    .put("title", JSONObject().put("runs", JSONArray().put(JSONObject().put("text", "Artists"))))
+                                                    .put("contents", JSONArray().put(artistShelfItem("Hard Kaur", hardKaurId)))
+                                            )
+                                        )
+                                    )
+                                )
+                            )
+                        )
+                    )
+                )
+            )
+        ).toString()
+
+        val corroborated = YouTubeMusicApiService.resolveIndividualArtistCredit(
+            name = "Hard Kaur",
+            track = corroboratedTrack,
+            recordingMetadataFetcher = { null },
+            searchFetcher = { hardKaurSearchResponse },
+            browseFetcher = {
+                artistBrowseJson(
+                    title = "Hard Kaur",
+                    channelId = hardKaurId,
+                    subscribers = "1.2M subscribers",
+                    songId = "juliet_jatt_01",
+                    songTitle = "Tu Juliet Jatt Di",
+                    albumId = "MPREb_jatt_juliet_3",
+                    albumTitle = "Jatt & Juliet 3",
+                    dedicatedHeader = true
+                )
+            }
+        )
+        assertNotNull(corroborated)
+        assertEquals(hardKaurId, corroborated?.id)
+        assertEquals("Hard Kaur", corroborated?.name)
+        assertTrue(corroborated?.verified == true)
+
+        // Recording-scoped cache isolation: another unrelated track mentioning "Hard Kaur" is NOT auto-verified!
+        val otherTrack = MusicTrack(
+            id = "yt_other_track_99",
+            title = "Different Recording",
+            artist = "Hard Kaur",
+            album = "Other Album",
+            durationMs = 190_000L,
+            coverUrl = "",
+            audioUrl = ""
+        )
+        val notContaminated = YouTubeMusicApiService.resolveIndividualArtistCredit(
+            name = "Hard Kaur",
+            track = otherTrack,
+            recordingMetadataFetcher = { null },
+            searchFetcher = { hardKaurSearchResponse },
+            browseFetcher = {
+                artistBrowseJson(
+                    title = "Hard Kaur",
+                    channelId = hardKaurId,
+                    subscribers = "1.2M subscribers",
+                    songId = "juliet_jatt_01",
+                    songTitle = "Tu Juliet Jatt Di",
+                    albumId = "MPREb_jatt_juliet_3",
+                    albumTitle = "Jatt & Juliet 3",
+                    dedicatedHeader = true
+                )
+            }
+        )
+        assertNull("Verification on one track must not auto-verify an uncorroborated different track", notContaminated)
+    }
+
+    @Test
+    fun staleArtistCreditsRefreshWhenCollaboratorUpgradesWithSameArtistCount() = runBlocking {
+        CanonicalArtistIdentity.clearForTests()
+        val context = RuntimeEnvironment.getApplication()
+        val diljitId = "UC_DILJIT_REF_600000001"
+        val hardKaurId = "UC_HARDKAUR_REF_6000002"
+        CanonicalArtistIdentity.register(diljitId, "Diljit Dosanjh")
+
+        val track = MusicTrack(
+            id = "yt_refresh_same_count_1",
+            title = "Tu Juliet Jatt Di",
+            artist = "Diljit Dosanjh, Hard Kaur",
+            album = "Jatt & Juliet 3",
+            durationMs = 212_000L,
+            coverUrl = "https://img.example/jj3.jpg",
+            audioUrl = "",
+            artistCredits = listOf(
+                TrackArtistCredit("Diljit Dosanjh", diljitId, verified = true),
+                TrackArtistCredit("Hard Kaur", "", verified = false)
+            )
+        )
+
+        // First enrichment leaves Hard Kaur unverified (count = 2).
+        val firstResolved = TrackMetadataResolver.resolve(
+            context = context,
+            track = track,
+            individualArtistResolver = { null }
+        )
+        assertTrue(firstResolved.isEnriched)
+        assertEquals(2, firstResolved.artists.size)
+        assertTrue(CanonicalArtistIdentity.isVerifiedBrowseId(firstResolved.artists[0]))
+        assertFalse(CanonicalArtistIdentity.isVerifiedBrowseId(firstResolved.artists[1]))
+
+        // Later recording evidence arrives verifying Hard Kaur (count is STILL 2!).
+        val revBefore = CanonicalArtistIdentity.updates.value
+        CanonicalArtistIdentity.registerTrackCredits(
+            track.id,
+            listOf(
+                TrackArtistCredit("Diljit Dosanjh", diljitId, verified = true),
+                TrackArtistCredit("Hard Kaur", hardKaurId, verified = true)
+            )
+        )
+        assertTrue("CanonicalArtistIdentity.updates must increment on track credit update", CanonicalArtistIdentity.updates.value > revBefore)
+
+        val refreshedInitial = TrackMetadataResolver.initial(track)
+        assertEquals(2, refreshedInitial.artists.size)
+        assertTrue(
+            "hasMeaningfulArtistChange must detect collaborator verification even when artist count is unchanged",
+            TrackMetadataResolver.hasMeaningfulArtistChange(firstResolved.artists, refreshedInitial.artists)
+        )
+        assertEquals(diljitId, refreshedInitial.artists[0].id)
+        assertEquals(hardKaurId, refreshedInitial.artists[1].id)
+        assertTrue(CanonicalArtistIdentity.isVerifiedBrowseId(refreshedInitial.artists[1]))
+    }
+
+    @Test
+    fun mostListenedArtistsAndListeningSummarySplitCombinedCollaborationsWhileProtectingBands() {
+        CanonicalArtistIdentity.clearForTests()
+        val diljitId = "UC_DILJIT_MLA_700000001"
+        val bandId = "UC_SIMON_GARF_700000002"
+        CanonicalArtistIdentity.register(diljitId, "Diljit Dosanjh")
+        CanonicalArtistIdentity.register(bandId, "Simon & Garfunkel")
+
+        // Historical persisted ListeningTotal row with combined "Diljit Dosanjh & Hard Kaur"
+        // alongside an existing Diljit row and a verified single-entity band row ("Simon & Garfunkel").
+        val rows = listOf(
+            ListeningTotal(
+                origin = "",
+                bucket = "2026-12",
+                kind = "artist",
+                identity = "name:diljit dosanjh & hard kaur",
+                trackId = "yt_tu_juliet_01",
+                title = "Tu Juliet Jatt Di",
+                artist = "Diljit Dosanjh & Hard Kaur",
+                artistId = diljitId,
+                coverUrl = "https://img.example/jj3.jpg",
+                durationMs = 212_000L,
+                isrc = "",
+                listenedMs = 180_000L,
+                plays = 2L
+            ),
+            ListeningTotal(
+                origin = "",
+                bucket = "2026-12",
+                kind = "artist",
+                identity = "id:$diljitId",
+                trackId = "yt_lehnga_01",
+                title = "Lehnga",
+                artist = "Diljit Dosanjh",
+                artistId = diljitId,
+                coverUrl = "https://img.example/lehnga.jpg",
+                durationMs = 200_000L,
+                isrc = "",
+                listenedMs = 120_000L,
+                plays = 1L
+            ),
+            ListeningTotal(
+                origin = "",
+                bucket = "2026-12",
+                kind = "artist",
+                identity = "id:$bandId",
+                trackId = "yt_sound_of_silence_01",
+                title = "The Sound of Silence",
+                artist = "Simon & Garfunkel",
+                artistId = bandId,
+                coverUrl = "https://img.example/sg.jpg",
+                durationMs = 185_000L,
+                isrc = "",
+                listenedMs = 150_000L,
+                plays = 1L
+            )
+        )
+
+        val summary = ListeningSummary.from(emptyList(), rows, artistLimit = 15)
+        val names = summary.artists.map { it.artist }
+
+        // Combined "Diljit Dosanjh & Hard Kaur" card must NEVER appear as a single card.
+        assertFalse(names.any { it.contains("Diljit Dosanjh & Hard Kaur", ignoreCase = true) })
+        // Diljit Dosanjh merges his plays cleanly (3 plays, 300_000ms) with his verified browseId.
+        val diljitRow = summary.artists.firstOrNull { it.artist == "Diljit Dosanjh" }
+        assertNotNull(diljitRow)
+        assertEquals(diljitId, diljitRow?.artistId)
+        assertEquals(3L, diljitRow?.plays)
+        assertEquals(300_000L, diljitRow?.listenedMs)
+        // Hard Kaur becomes her own separate card WITHOUT inheriting Diljit's browseId!
+        val hardKaurRow = summary.artists.firstOrNull { it.artist == "Hard Kaur" }
+        assertNotNull(hardKaurRow)
+        assertEquals("", hardKaurRow?.artistId)
+        assertEquals(2L, hardKaurRow?.plays)
+        // Legitimate verified single-entity band "Simon & Garfunkel" stays intact as ONE card!
+        val bandRow = summary.artists.firstOrNull { it.artist == "Simon & Garfunkel" }
+        assertNotNull(bandRow)
+        assertEquals(bandId, bandRow?.artistId)
+
+        // HomeRecommendationPolicy.mainArtists also splits combined "Diljit Dosanjh & Hard Kaur" even in primaryArtists.
+        val track = MusicTrack(
+            id = "yt_tu_juliet_01",
+            title = "Tu Juliet Jatt Di",
+            artist = "Diljit Dosanjh & Hard Kaur",
+            album = "Jatt & Juliet 3",
+            durationMs = 212_000L,
+            coverUrl = "",
+            audioUrl = "",
+            primaryArtists = listOf("Diljit Dosanjh & Hard Kaur")
+        )
+        assertEquals(listOf("Diljit Dosanjh", "Hard Kaur"), HomeRecommendationPolicy.mainArtists(track))
     }
 
     private fun artistBrowseJson(

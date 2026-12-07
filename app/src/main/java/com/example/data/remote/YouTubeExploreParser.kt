@@ -215,13 +215,13 @@ internal object YouTubeExploreParser {
                 }
                 sawExcludedEndpointOnly = false
                 val target = nav?.let(::endpoint)
-                val isVerifiedArtistRun = target != null && verifiedArtistBrowseId(target).isNotBlank()
-                if (isVerifiedArtistRun) {
+                val verifiedId = target?.let(::verifiedArtistBrowseId).orEmpty()
+                if (verifiedId.isNotBlank()) {
                     flushBuffer()
                     val runText = part.trim()
                     if (!isNonArtistMetadata(runText)) {
-                        if (CanonicalArtistIdentity.isMalformedCombinedArtistName(runText)) {
-                            CanonicalArtistIdentity.splitMalformedCombinedArtistNames(runText)
+                        if (CanonicalArtistIdentity.isDemonstrablyMalformedVerifiedCredit(runText, verifiedId)) {
+                            CanonicalArtistIdentity.splitMalformedCombinedArtistNames(runText, verifiedId)
                                 .filterNot(::isNonArtistMetadata)
                                 .forEach(names::add)
                         } else {
@@ -288,8 +288,8 @@ internal object YouTubeExploreParser {
             val id = verifiedArtistBrowseId(target)
             val name = string(row, "text").trim()
             if (id.isNotBlank() && !isUnknownArtist(name) &&
-                !CanonicalArtistIdentity.isMalformedCombinedArtistName(name) &&
-                !CanonicalArtistIdentity.isSuspectedImpersonatorOrFanName(name)
+                !CanonicalArtistIdentity.isDemonstrablyMalformedVerifiedCredit(name, id) &&
+                !CanonicalArtistIdentity.isSuspectedImpersonatorOrFanName(name, providerVerified = true)
             ) {
                 CanonicalArtistIdentity.registerVerifiedArtist(
                     CatalogArtist(id, name, provider = CatalogProvider.YOUTUBE_MUSIC, verified = true)
@@ -604,12 +604,14 @@ internal object YouTubeExploreParser {
         item: JSONObject? = null
     ): Boolean {
         if (isUnknownArtist(name) || !CanonicalArtistIdentity.isValidBrowseIdFormat(id)) return false
-        if (CanonicalArtistIdentity.isSuspectedImpersonatorOrFanName(name) ||
-            CanonicalArtistIdentity.isMalformedCombinedArtistName(name)
-        ) return false
         val type = pageType(target)
-        if (type == "MUSIC_PAGE_TYPE_ARTIST") return true
-        return type.isEmpty() && CanonicalArtistIdentity.isRegisteredVerifiedBrowseId(id)
+        val providerVerified = type == "MUSIC_PAGE_TYPE_ARTIST" ||
+            (type.isEmpty() && CanonicalArtistIdentity.isRegisteredVerifiedBrowseId(id))
+        if (!providerVerified) return false
+        if (CanonicalArtistIdentity.isSuspectedImpersonatorOrFanName(name, providerVerified = true) ||
+            CanonicalArtistIdentity.isDemonstrablyMalformedVerifiedCredit(name, id)
+        ) return false
+        return true
     }
 
     private val artistShelfTitles = setOf("artists", "artist", "artistas", "artistes", "künstler", "artisti")
@@ -1231,7 +1233,7 @@ internal object YouTubeExploreParser {
         }
         val artistHeader = header ?: throw IOException("Unsupported artist header")
         val name = text(artistHeader.optJSONObject("title")).ifBlank { selected.name }
-        if (CanonicalArtistIdentity.isSuspectedImpersonatorOrFanName(name)) {
+        if (CanonicalArtistIdentity.isSuspectedImpersonatorOrFanName(name, providerVerified = isDedicatedArtistHeader)) {
             throw IOException("Not a verified YouTube Music artist profile")
         }
         val cleanNameForMatch = CanonicalArtistIdentity.stripTopicSuffix(name).ifBlank { name }
@@ -1271,16 +1273,17 @@ internal object YouTubeExploreParser {
             CanonicalArtistIdentity.isValidBrowseIdFormat(selected.id) -> CanonicalArtistIdentity.canonicalBrowseId(selected.id)
             else -> selected.id
         }
-        if (CanonicalArtistIdentity.isValidBrowseIdFormat(selected.id) &&
+        val hasExplicitChannelRedirect = CanonicalArtistIdentity.isValidBrowseIdFormat(selected.id) &&
             CanonicalArtistIdentity.isValidBrowseIdFormat(resolvedBrowseId) &&
+            (canonicalUrlBrowseId == resolvedBrowseId || (isDedicatedArtistHeader && youtubeChannelId == resolvedBrowseId)) &&
             CanonicalArtistIdentity.canonicalBrowseId(selected.id) != CanonicalArtistIdentity.canonicalBrowseId(resolvedBrowseId)
-        ) {
+        if (hasExplicitChannelRedirect && (nameMatches || (browseIdVerified && isDedicatedArtistHeader))) {
             CanonicalArtistIdentity.registerAliasBrowseId(selected.id, resolvedBrowseId)
         }
         val mergedAliases = (selected.aliases + selected.name)
             .filter {
                 !isUnknownArtist(it) && !CanonicalArtistIdentity.isTopicArtistName(it) &&
-                    !CanonicalArtistIdentity.isMalformedCombinedArtistName(it) &&
+                    !CanonicalArtistIdentity.hasExplicitMultiArtistFeatureDelimiter(it) &&
                     !CatalogNames.same(it, cleanNameForMatch)
             }
             .distinctBy(CatalogNames::normalize)

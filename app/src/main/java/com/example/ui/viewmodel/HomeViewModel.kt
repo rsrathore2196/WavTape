@@ -489,6 +489,17 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
                 }
             }
         }
+        owner.launch {
+            restored.await()
+            var canonicalRevision = com.example.data.repository.CanonicalArtistIdentity.updates.value
+            com.example.data.repository.CanonicalArtistIdentity.updates.collect { next ->
+                if (next != canonicalRevision) {
+                    canonicalRevision = next
+                    if (visible && artistSectionRelevant.value) artistRequests.update { it + 1 }
+                    else artistIdentityDirty = true
+                }
+            }
+        }
     }
     /** Cached presentation is independent of discovery and historical aggregation. */
     private suspend fun restoreCachedPresentation(current: () -> Unit) {
@@ -530,8 +541,12 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
                     BackgroundWorkCoordinator.localDataPreparation(awaitFrameQuiet = false) { cache.readArtists(homeKey) }
                 }
                 current()
-                saved?.takeIf { it.artistDataVersion == 3 }?.artists
-                    ?.filterNot { artist -> artist.tracks.isNotEmpty() && artist.tracks.all(MusicTrack::isLocalAudioFile) }
+                saved?.takeIf { it.artistDataVersion == 4 }?.artists
+                    ?.filterNot { artist ->
+                        (artist.tracks.isNotEmpty() && artist.tracks.all(MusicTrack::isLocalAudioFile)) ||
+                            (artist.browseId.isBlank() &&
+                                com.example.data.repository.CanonicalArtistIdentity.isMalformedCombinedArtistName(artist.name))
+                    }
                     ?.take(15)?.let { artists ->
                     _mostListenedArtists.value = artists
                     _hasListenedArtists.value = artists.isNotEmpty()

@@ -49,6 +49,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -106,23 +107,38 @@ fun TrackInfoScreen(
     val instantPlayerSquare = remember(track.id, track.coverUrl) {
         cachedPlayerCover(track)?.url
     }
-    var metadata by remember(track.id, track.artistCredits, sourcePlaylistTitle, instantPlayerSquare) {
+    val identityRevision by com.example.data.repository.CanonicalArtistIdentity.updates.collectAsStateWithLifecycle()
+    var metadata by remember(track.id, sourcePlaylistTitle, instantPlayerSquare) {
         mutableStateOf(TrackMetadataResolver.initial(track, sourcePlaylistTitle, instantPlayerSquare))
+    }
+
+    LaunchedEffect(track.id, track.artist, track.artistCredits, identityRevision, sourcePlaylistTitle, instantPlayerSquare) {
+        val freshInitial = TrackMetadataResolver.initial(track, sourcePlaylistTitle, instantPlayerSquare)
+        if (metadata.track.id != track.id || !metadata.isEnriched) {
+            metadata = freshInitial
+        } else if (TrackMetadataResolver.hasMeaningfulArtistChange(metadata.artists, freshInitial.artists)) {
+            metadata = metadata.copy(track = track, artists = freshInitial.artists)
+        }
     }
 
     LaunchedEffect(track.id, sourcePlaylistTitle, resolveRemoteMetadata) {
         if (!resolveRemoteMetadata) return@LaunchedEffect
+        val expectedTrackId = track.id
         try {
             val resolved = TrackMetadataResolver.resolve(context, track, sourcePlaylistTitle)
-            metadata = if (!resolved.hasVerifiedSquareCover && !instantPlayerSquare.isNullOrBlank()) {
-                resolved.copy(coverUrl = instantPlayerSquare, hasVerifiedSquareCover = true)
-            } else {
-                resolved
+            if (resolved.track.id == expectedTrackId) {
+                metadata = if (!resolved.hasVerifiedSquareCover && !instantPlayerSquare.isNullOrBlank()) {
+                    resolved.copy(coverUrl = instantPlayerSquare, hasVerifiedSquareCover = true)
+                } else {
+                    resolved
+                }
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            metadata = metadata.copy(isEnriched = true)
+            if (metadata.track.id == expectedTrackId) {
+                metadata = metadata.copy(isEnriched = true)
+            }
         }
     }
 
@@ -335,16 +351,24 @@ fun TrackInfoScreen(
                 ) {
                     itemsIndexed(
                         items = metadata.artists,
-                        key = { idx, artist -> "artist_${artist.id}_${artist.name}_$idx" }
+                        key = { idx, artist ->
+                            val sig = TrackMetadataResolver.artistCreditSignature(listOf(artist)).first()
+                            "artist_${sig.id}_${sig.name}_${sig.verified}_$idx"
+                        }
                     ) { index, artist ->
-                        val verifiedArtist = com.example.data.repository.CanonicalArtistIdentity.isVerifiedBrowseId(artist)
+                        val verifiedArtist = remember(artist, identityRevision) {
+                            com.example.data.repository.CanonicalArtistIdentity.isVerifiedBrowseId(artist)
+                        }
+                        val displayArtist = remember(artist, verifiedArtist, identityRevision) {
+                            if (verifiedArtist) com.example.data.repository.CanonicalArtistIdentity.canonicalize(artist) else artist
+                        }
                         Column(
                             modifier = Modifier
                                 .width(108.dp)
                                 .then(
                                     if (verifiedArtist) {
                                         Modifier.clickable {
-                                            onOpenArtist(com.example.data.repository.CanonicalArtistIdentity.canonicalize(artist))
+                                            onOpenArtist(displayArtist)
                                         }
                                     } else {
                                         Modifier
@@ -354,14 +378,14 @@ fun TrackInfoScreen(
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             ArtistPortrait(
-                                artist = artist,
+                                artist = displayArtist,
                                 modifier = Modifier
                                     .size(104.dp)
                                     .clip(CircleShape)
                                     .border(1.dp, colors.cardBorder, CircleShape)
                             )
                             Text(
-                                text = localizedCatalogText(artist.name),
+                                text = localizedCatalogText(displayArtist.name),
                                 color = colors.textPrimary,
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.SemiBold,
@@ -869,16 +893,25 @@ private fun LandscapeTrackInfoLayout(
                             ) {
                                 itemsIndexed(
                                     items = metadata.artists,
-                                    key = { idx, artist -> "artist_${artist.id}_${artist.name}_$idx" }
+                                    key = { idx, artist ->
+                                        val sig = TrackMetadataResolver.artistCreditSignature(listOf(artist)).first()
+                                        "artist_${sig.id}_${sig.name}_${sig.verified}_$idx"
+                                    }
                                 ) { index, artist ->
-                                    val verifiedArtist = com.example.data.repository.CanonicalArtistIdentity.isVerifiedBrowseId(artist)
+                                    val landscapeIdentityRevision by com.example.data.repository.CanonicalArtistIdentity.updates.collectAsStateWithLifecycle()
+                                    val verifiedArtist = remember(artist, landscapeIdentityRevision) {
+                                        com.example.data.repository.CanonicalArtistIdentity.isVerifiedBrowseId(artist)
+                                    }
+                                    val displayArtist = remember(artist, verifiedArtist, landscapeIdentityRevision) {
+                                        if (verifiedArtist) com.example.data.repository.CanonicalArtistIdentity.canonicalize(artist) else artist
+                                    }
                                     Column(
                                         modifier = Modifier
                                             .width(artistAvatarSize + 8.dp)
                                             .then(
                                                 if (verifiedArtist) {
                                                     Modifier.clickable {
-                                                        onOpenArtist(com.example.data.repository.CanonicalArtistIdentity.canonicalize(artist))
+                                                        onOpenArtist(displayArtist)
                                                     }
                                                 } else {
                                                     Modifier
@@ -888,14 +921,14 @@ private fun LandscapeTrackInfoLayout(
                                         horizontalAlignment = Alignment.CenterHorizontally
                                     ) {
                                         ArtistPortrait(
-                                            artist = artist,
+                                            artist = displayArtist,
                                             modifier = Modifier
                                                 .size(artistAvatarSize)
                                                 .clip(CircleShape)
                                                 .border(1.dp, colors.cardBorder, CircleShape)
                                         )
                                         Text(
-                                            text = localizedCatalogText(artist.name),
+                                            text = localizedCatalogText(displayArtist.name),
                                             color = colors.textPrimary,
                                             style = MaterialTheme.typography.bodySmall,
                                             fontWeight = FontWeight.SemiBold,

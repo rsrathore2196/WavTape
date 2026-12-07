@@ -2,6 +2,7 @@ package com.example.recommendation
 
 import android.util.LruCache
 import com.example.data.model.MusicTrack
+import com.example.data.repository.CanonicalArtistIdentity
 import com.example.data.repository.CatalogNames
 import com.example.data.repository.ArtistPhotoRepository
 import java.text.Normalizer
@@ -99,11 +100,23 @@ object HomeRecommendationPolicy {
      * Structured primary credits retain every credited collaborator. Older combined
      * contributor fields cannot establish that every comma-separated person is primary. */
     fun mainArtists(track: MusicTrack): List<String> {
+        val structured = CanonicalArtistIdentity.repairCredits(
+            track.artistCredits.ifEmpty { CanonicalArtistIdentity.creditsForTrack(track.id) }
+        )
+        if (structured.isNotEmpty()) {
+            return structured.map { CatalogNames.clean(it.name).replace(topicSuffix, "").trim() }
+                .filter { known(it) && !guestCredit.containsMatchIn(it) }
+                .distinctBy(::mainArtistKey)
+        }
         val verified = track.primaryArtists.isNotEmpty()
         val writers = track.writer.split(artistSeparator).map(CatalogNames::normalize).toSet()
         fun eligibleLegacy(name: String) = known(name) && !secondaryRole.containsMatchIn(name) &&
             CatalogNames.normalize(name) !in writers
-        val names = if (verified) track.primaryArtists else {
+        val names = if (verified) {
+            track.primaryArtists.flatMap { raw ->
+                CanonicalArtistIdentity.splitMalformedCombinedArtistNames(raw)
+            }
+        } else {
             // Exclude explicit writers/guests and require independent performer
             // evidence before trusting an older combined contributor list.
             val credits = track.artist.replace(topicSuffix, "").split(guestCredit, limit = 2).first()
@@ -113,8 +126,19 @@ object HomeRecommendationPolicy {
             // A clean performer list independently corroborated by singer credits
             // can retain every collaborator. Mixed writer/producer lists remain conservative.
             if (credits.size > 1 && credits.all(::eligibleLegacy) &&
-                credits.all { CatalogNames.normalize(it) in singers }) credits
-            else credits.firstOrNull(::eligibleLegacy).orEmpty().split(mainCollaboration)
+                credits.all { CatalogNames.normalize(it) in singers }) {
+                credits.flatMap { CanonicalArtistIdentity.splitMalformedCombinedArtistNames(it) }
+            } else {
+                val first = credits.firstOrNull(::eligibleLegacy).orEmpty()
+                CanonicalArtistIdentity.splitMalformedCombinedArtistNames(first)
+                    .flatMap { segment ->
+                        if (CanonicalArtistIdentity.isMalformedCombinedArtistName(segment)) {
+                            CanonicalArtistIdentity.splitMalformedCombinedArtistNames(segment)
+                        } else if (!CanonicalArtistIdentity.isRegisteredVerifiedSingleArtistName(segment)) {
+                            segment.split(mainCollaboration)
+                        } else listOf(segment)
+                    }
+            }
         }
         return names.map(CatalogNames::clean).map { it.replace(topicSuffix, "").trim() }
             .filter { known(it) && !guestCredit.containsMatchIn(it) && (verified || eligibleLegacy(it)) }
@@ -127,12 +151,19 @@ object HomeRecommendationPolicy {
     internal fun listeningArtists(saved: MusicTrack, playing: MusicTrack): List<String> {
         fun split(credits: String): List<String> = bracketedGuestCredit
             .replace(credits) { ", ${it.groupValues[1]}, " }.split(artistSeparator)
-        val primary = saved.primaryArtists + playing.primaryArtists
+        val primary = (saved.primaryArtists + playing.primaryArtists).flatMap { raw ->
+            CanonicalArtistIdentity.splitMalformedCombinedArtistNames(raw)
+        }
         val singers = split(saved.singers) + split(playing.singers)
         val writers = (split(saved.writer) + split(playing.writer)).map(CatalogNames::normalize).toSet()
         val artists = primary.ifEmpty {
-            (split(saved.artist) + split(playing.artist)).flatMap { it.split(mainCollaboration) }
-                .filter { CatalogNames.normalize(it) !in writers }
+            (split(saved.artist) + split(playing.artist)).flatMap { segment ->
+                val repaired = CanonicalArtistIdentity.splitMalformedCombinedArtistNames(segment)
+                repaired.flatMap { part ->
+                    if (CanonicalArtistIdentity.isRegisteredVerifiedSingleArtistName(part)) listOf(part)
+                    else part.split(mainCollaboration)
+                }
+            }.filter { CatalogNames.normalize(it) !in writers }
         }
         return (artists + singers).map { CatalogNames.clean(it).replace(topicSuffix, "").trim() }
             .filter { known(it) && !secondaryRole.containsMatchIn(it) }

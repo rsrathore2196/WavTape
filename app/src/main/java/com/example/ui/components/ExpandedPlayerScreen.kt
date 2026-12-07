@@ -451,22 +451,28 @@ fun ExpandedPlayerScreen(
         }
     }
     var isFlipped by remember(track.id) { mutableStateOf(false) }
+    val identityRevision by com.example.data.repository.CanonicalArtistIdentity.updates.collectAsStateWithLifecycle()
     var resolvedCredits by remember(track.id) {
         mutableStateOf(com.example.data.repository.TrackMetadataResolver.initial(track))
     }
-    LaunchedEffect(track.id, track.artist, track.artistCredits, isScreenVisible, isFlipped) {
+    LaunchedEffect(track.id, track.artist, track.artistCredits, identityRevision, isScreenVisible, isFlipped) {
+        val expectedTrackId = track.id
         val freshInitial = com.example.data.repository.TrackMetadataResolver.initial(track)
-        if (!resolvedCredits.isEnriched) {
+        if (resolvedCredits.track.id != expectedTrackId || !resolvedCredits.isEnriched) {
             resolvedCredits = freshInitial
-        } else if (freshInitial.artists.size > resolvedCredits.artists.size ||
-            (freshInitial.artists.any { com.example.data.repository.CanonicalArtistIdentity.isVerifiedBrowseId(it) } &&
-                resolvedCredits.artists.none { com.example.data.repository.CanonicalArtistIdentity.isVerifiedBrowseId(it) })
+        } else if (com.example.data.repository.TrackMetadataResolver.hasMeaningfulArtistChange(
+                resolvedCredits.artists,
+                freshInitial.artists
+            )
         ) {
-            resolvedCredits = resolvedCredits.copy(artists = freshInitial.artists)
+            resolvedCredits = resolvedCredits.copy(track = track, artists = freshInitial.artists)
         }
         if (!isScreenVisible || resolvedCredits.isEnriched) return@LaunchedEffect
         try {
-            resolvedCredits = com.example.data.repository.TrackMetadataResolver.resolve(context, track)
+            val resolved = com.example.data.repository.TrackMetadataResolver.resolve(context, track)
+            if (resolved.track.id == expectedTrackId) {
+                resolvedCredits = resolved
+            }
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -2765,7 +2771,11 @@ private fun CreditClickableArtistsRow(
     onOpenArtist: (com.example.data.repository.CatalogArtist) -> Unit
 ) {
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
-    val annotated = remember(artists, colors.primary, onOpenArtist) {
+    val identityRevision by com.example.data.repository.CanonicalArtistIdentity.updates.collectAsStateWithLifecycle()
+    val artistSignature = remember(artists, identityRevision) {
+        com.example.data.repository.TrackMetadataResolver.artistCreditSignature(artists)
+    }
+    val annotated = remember(artistSignature, colors.primary, onOpenArtist) {
         androidx.compose.ui.text.buildAnnotatedString {
             artists.forEachIndexed { index, artist ->
                 if (index > 0) append(", ")
