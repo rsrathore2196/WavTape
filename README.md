@@ -32,6 +32,11 @@
   </p>
 
   <p>
+    <a href="docs/privacy-policy.md"><img src="https://img.shields.io/badge/Privacy%20Policy-0F766E?style=flat&amp;logo=letsencrypt&amp;logoColor=white" alt="Privacy Policy"></a>
+    <a href="docs/user-agreement.md"><img src="https://img.shields.io/badge/User%20Agreement-6D28D9?style=flat&amp;logo=readthedocs&amp;logoColor=white" alt="User Agreement"></a>
+  </p>
+
+  <p>
     <a href="https://t.me/WavTapeOfficial"><img src="https://img.shields.io/badge/Updates%20%26%20Support-176B92?style=flat&amp;logo=telegram&amp;logoColor=white" alt="Telegram Updates"></a>
     <a href="https://t.me/WavTapeDiscussion"><img src="https://img.shields.io/badge/Discussion-176B92?style=flat&amp;logo=telegram&amp;logoColor=white" alt="Telegram Discussion"></a>
   </p>
