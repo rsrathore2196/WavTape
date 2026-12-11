@@ -82,7 +82,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -123,18 +122,15 @@ import com.example.ui.util.LocalArtworkRequestsActive
 import com.example.ui.util.rememberOptimizedImageRequest
 import com.example.ui.viewmodel.MostListenedArtist
 import com.example.ui.viewmodel.HomeViewModel
+import com.example.ui.viewmodel.HomePageDemand
 import com.example.ui.viewmodel.SectionState
-import com.example.ui.viewmodel.HomeFeedWindow
-import com.example.ui.viewmodel.HomeRevealGesture
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Velocity
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.saveable.Saver
 import java.util.Calendar
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -231,7 +227,8 @@ fun HomeScreen(
     onPlayMoodRadio: ((MoodRadio) -> Unit)? = null,
     startingMood: MoodRadio? = null,
     moodRadioFailed: Boolean = false,
-    moodArtwork: Map<MoodRadio, List<String>> = emptyMap()
+    moodArtwork: Map<MoodRadio, List<String>> = emptyMap(),
+    onMoodArtworkDemand: (List<MoodRadio>) -> Unit = {}
 ) {
     val isRefreshing by homeViewModel.isRefreshing.collectAsStateWithLifecycle()
     val scrollMonitor: (Any, Boolean) -> Unit = remember(homeViewModel) {
@@ -263,6 +260,7 @@ fun HomeScreen(
             startingMood = startingMood,
             moodRadioFailed = moodRadioFailed,
             moodArtwork = moodArtwork,
+            onMoodArtworkDemand = onMoodArtworkDemand,
             onAddToQueue = onAddToQueue,
             modifier = modifier,
             isRefreshing = isRefreshing,
@@ -304,7 +302,8 @@ fun HomeScreenContent(
     onPlayMoodRadio: ((MoodRadio) -> Unit)? = null,
     startingMood: MoodRadio? = null,
     moodRadioFailed: Boolean = false,
-    moodArtwork: Map<MoodRadio, List<String>> = emptyMap()
+    moodArtwork: Map<MoodRadio, List<String>> = emptyMap(),
+    onMoodArtworkDemand: (List<MoodRadio>) -> Unit = {}
 ) {
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     // Only structural visibility is observed by the lazy-list owner. Section
@@ -314,13 +313,6 @@ fun HomeScreenContent(
     val optionalShelvesVisible = homeViewModel?.artistPortraitsReady?.collectAsStateWithLifecycle()?.value ?: true
     val hasArtists = (homeViewModel?.hasListenedArtists?.collectAsStateWithLifecycle()?.value
         ?: mostListenedArtists.isNotEmpty()) && optionalShelvesVisible
-    val retainedWindow = rememberSaveable(stateSaver = Saver<HomeFeedWindow, Int>(
-        save = { it.visibleCount }, restore = { HomeFeedWindow(it) }
-    )) { mutableStateOf(HomeFeedWindow()) }
-    val revealModifier = rememberHomeRevealModifier(listState) {
-        if (homeViewModel != null) homeViewModel.revealNextHomeSection()
-        else retainedWindow.value = retainedWindow.value.appendNext(serverShelves.size)
-    }
     val greeting = rememberGreeting()
     val resolvedCurrentTrack = currentTrack
     val currentPlayingId = currentPlayingTrackId ?: resolvedCurrentTrack?.id
@@ -350,26 +342,37 @@ fun HomeScreenContent(
         } finally { homeViewModel.setArtistSectionRelevant(false) }
     }
     val homeView = androidx.compose.ui.platform.LocalView.current
-    val initialPreparedAt = homeViewModel?.initialHomePreparedAt?.collectAsStateWithLifecycle()?.value
-    LaunchedEffect(homeViewModel, artworkActive, homeView, initialPreparedAt) {
+    LaunchedEffect(homeViewModel, artworkActive, homeView) {
         if (artworkActive && homeViewModel != null) {
-            homeView.awaitContentDraw { homeViewModel.onHomeFrameDrawn(initialPreparedAt) }
+            homeView.awaitContentDraw { homeViewModel.onHomeFrameDrawn() }
         }
     }
     val profileVisible = homeViewModel?.profileShelfVisible?.collectAsStateWithLifecycle()?.value ?: true
     val resolvedProfile = (if (presentation != null) presentation.profile
         else homeViewModel?.profileShelf?.collectAsStateWithLifecycle()?.value ?: profileShelf)
         ?.takeIf { profileVisible }
-    val revealedCount = homeViewModel?.revealedShelfCount?.collectAsStateWithLifecycle()?.value ?: retainedWindow.value.visibleCount
-
-    // Reuse the visible projection when only playback or another local shelf changes.
-    val cardsToShow = remember(nativeCards, revealedCount) {
-        nativeCards.filterIndexed { index, card ->
-            card.status == ShelfLoadStatus.LOADING || index < revealedCount
-        }
-    }
+    val cardsToShow = nativeCards
     val quickPicksKey = remember(cardsToShow) {
         cardsToShow.firstOrNull { it.shelf?.nativeKind() == NativeShelfKind.QUICK_PICKS }?.key
+    }
+    val hasMood = onPlayMoodRadio != null
+    val hasProfile = resolvedProfile?.tracks?.isNotEmpty() == true
+    val rowIndices = remember(cardsToShow, quickPicksKey, hasMood, hasProfile, hasRecent, landscape, hasArtists) {
+        buildList {
+            add("header_bar")
+            add("hero_infinite_radio_card")
+            if (hasRecent && !landscape) add("card_1_recently_played_grid")
+            if (hasProfile) add("profile_shelf")
+            if (hasArtists) add("most_listened_artists")
+            for (card in cardsToShow) {
+                add(card.key)
+                if (hasMood && card.key == quickPicksKey) add("mood_radio")
+            }
+            if (hasMood && quickPicksKey == null) add("mood_radio")
+        }.withIndex().associate { (index, key) -> key to index }
+    }
+    val pageDemand = rememberHomePageDemand(listState, artworkActive && homeViewModel != null) { visible ->
+        homeViewModel?.requestUpcomingHomePage(visible)
     }
 
     ObserveHomeScroll(listState)
@@ -390,7 +393,7 @@ fun HomeScreenContent(
                 .fillMaxWidth()
                 .widthIn(max = 640.dp)
                 .landscapeContentBounds(landscape, maxWidthDp = null)
-                .then(revealModifier)
+                .then(pageDemand)
                 .graphicsLayer {
                     translationY = contentOffset() + boundaryOffset()
                 }
@@ -445,7 +448,7 @@ fun HomeScreenContent(
             // and a radio-only glass button reflecting the actual radio session.
             // Always visible even when user has no listening history.
             // =========================================================================
-            artworkItem(state = listState, key = "hero_infinite_radio_card", contentType = "hero", defaultVisible = true) {
+            artworkItem(state = listState, key = "hero_infinite_radio_card", index = rowIndices.getValue("hero_infinite_radio_card"), contentType = "hero", defaultVisible = true) {
                 if (landscape) {
                     val history = if (hasRecent) homeViewModel?.listeningHistoryCard?.collectAsStateWithLifecycle()?.value else null
                     LandscapeHomeOverview(
@@ -470,7 +473,7 @@ fun HomeScreenContent(
 
             // Admit the portrait grid once there are four distinct recorded tracks to fill it.
             if (hasRecent && !landscape) {
-                artworkItem(state = listState, key = "card_1_recently_played_grid", contentType = "recent_grid") {
+                artworkItem(state = listState, key = "card_1_recently_played_grid", index = rowIndices.getValue("card_1_recently_played_grid"), contentType = "recent_grid") {
                     val history = homeViewModel?.listeningHistoryCard?.collectAsStateWithLifecycle()?.value
                     val pillsTracks = remember(history?.tracks, pillsCardTracks) {
                         (history?.tracks ?: pillsCardTracks).take(RECENTLY_PLAYED_CARD_LIMIT)
@@ -502,7 +505,7 @@ fun HomeScreenContent(
             // Placement is independent of the ViewModel's native -> profile -> artist fetch stages.
             // Independent shelf slots keep successful content and scroll anchors stable.
             if (resolvedProfile != null && resolvedProfile.tracks.isNotEmpty()) {
-                artworkItem(state = listState, key = "profile_shelf", contentType = "server_song_shelf") {
+                artworkItem(state = listState, key = "profile_shelf", index = rowIndices.getValue("profile_shelf"), contentType = "server_song_shelf") {
                     val title = if (resolvedProfile.title == "Music for You") stringResource(R.string.music_for_you)
                         else resolvedProfile.title
                     val subtitle = if (resolvedProfile.subtitle.isBlank() || resolvedProfile.subtitle == "Based on your music preferences")
@@ -519,7 +522,7 @@ fun HomeScreenContent(
             }
 
             if (hasArtists) {
-                artworkItem(state = listState, key = "most_listened_artists", contentType = "artist_shelf") {
+                artworkItem(state = listState, key = "most_listened_artists", index = rowIndices.getValue("most_listened_artists"), contentType = "artist_shelf") {
                     val artists = homeViewModel?.mostListenedArtists?.collectAsStateWithLifecycle()?.value ?: mostListenedArtists
                     val enrichArtists = optionalShelvesVisible
                     if (artists.isEmpty()) return@artworkItem
@@ -547,8 +550,9 @@ fun HomeScreenContent(
                                 contentPadding = PaddingValues(horizontal = HomeShelfInset),
                                 horizontalArrangement = Arrangement.spacedBy(14.dp)
                             ) {
-                                items(visibleArtists, key = { it.browseId.ifBlank { it.name } }, contentType = { "artist_card" }) { artist ->
-                                    VisibleItemArtwork(artistListState, artist.browseId.ifBlank { artist.name }) {
+                                itemsIndexed(visibleArtists, key = { _, artist -> artist.browseId.ifBlank { artist.name } },
+                                    contentType = { _, _ -> "artist_card" }) { index, artist ->
+                                    VisibleItemArtwork(artistListState, artist.browseId.ifBlank { artist.name }, index) {
                                         MostListenedArtistCard(
                                             artist = artist,
                                             portraitsReady = enrichArtists,
@@ -564,7 +568,7 @@ fun HomeScreenContent(
                 }
             }
             for (card in cardsToShow) {
-                artworkItem(state = listState, key = card.key, contentType = "server_song_shelf") {
+                artworkItem(state = listState, key = card.key, index = rowIndices.getValue(card.key), contentType = "server_song_shelf") {
                     when (card.status) {
                         ShelfLoadStatus.LOADING, ShelfLoadStatus.SUCCESS -> {
                             val shelf = card.shelf
@@ -587,11 +591,13 @@ fun HomeScreenContent(
                     }
                 }
                 if (card.key == quickPicksKey && onPlayMoodRadio != null) {
-                    moodRadioItem(startingMood, moodRadioFailed, moodArtwork, textPrimaryColor, textMutedColor, onPlayMoodRadio)
+                    moodRadioItem(listState, rowIndices.getValue("mood_radio"), startingMood, moodRadioFailed, moodArtwork,
+                        textPrimaryColor, textMutedColor, onPlayMoodRadio, onMoodArtworkDemand)
                 }
             }
             if (quickPicksKey == null && onPlayMoodRadio != null) {
-                moodRadioItem(startingMood, moodRadioFailed, moodArtwork, textPrimaryColor, textMutedColor, onPlayMoodRadio)
+                moodRadioItem(listState, rowIndices.getValue("mood_radio"), startingMood, moodRadioFailed, moodArtwork,
+                        textPrimaryColor, textMutedColor, onPlayMoodRadio, onMoodArtworkDemand)
             }
 
         }
@@ -600,46 +606,45 @@ fun HomeScreenContent(
     }
 }
 
-private fun androidx.compose.foundation.lazy.LazyListScope.moodRadioItem(startingMood: MoodRadio?, failed: Boolean, artwork: Map<MoodRadio, List<String>>,
-    titleColor: Color, secondaryColor: Color, onPlay: (MoodRadio) -> Unit) {
-    item(key = "mood_radio", contentType = "mood_radio") {
+private fun androidx.compose.foundation.lazy.LazyListScope.moodRadioItem(
+    homeList: LazyListState, index: Int, startingMood: MoodRadio?, failed: Boolean, artwork: Map<MoodRadio, List<String>>,
+    titleColor: Color, secondaryColor: Color, onPlay: (MoodRadio) -> Unit, onDemand: (List<MoodRadio>) -> Unit
+) {
+    artworkItem(homeList, "mood_radio", index, "mood_radio") {
         val moodList = rememberLazyListState()
         ObserveHomeScroll(moodList)
-        MoodRadioShelf(moodList, HomeShelfInset, startingMood, failed, titleColor, secondaryColor, onPlay, artwork)
+        MoodRadioShelf(moodList, HomeShelfInset, startingMood, failed, titleColor, secondaryColor, onPlay, artwork, onDemand)
     }
 }
 
-/** Observe user intent without consuming scroll or changing any gesture/animation. */
+/** Ask for one page near the tail and promote that flight when the tail is visible.
+ * Layout changes alone never start a chain of requests. */
 @Composable
-private fun rememberHomeRevealModifier(state: LazyListState, reveal: () -> Unit): Modifier {
-    val currentReveal by rememberUpdatedState(reveal)
-    val gesture = remember(state) { HomeRevealGesture() }
-    val intent = remember(state) { mutableLongStateOf(0L) }
-    val threshold = with(LocalDensity.current) { 192.dp.toPx() }
+private fun rememberHomePageDemand(state: LazyListState, active: Boolean, request: (Boolean) -> Unit): Modifier {
+    val currentRequest by rememberUpdatedState(request)
+    val forward = remember(state) { mutableStateOf(false) }
     val connection = remember(state) { object : NestedScrollConnection {
         override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-            if (source == NestedScrollSource.UserInput && (consumed.y < 0f || available.y < 0f))
-                intent.longValue = gesture.forwardInput()
+            if (source == NestedScrollSource.UserInput) {
+                val delta = if (consumed.y != 0f) consumed.y else available.y
+                if (delta != 0f) forward.value = delta < 0f
+            }
             return Offset.Zero
         }
         override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-            gesture.settled()
+            forward.value = false
             return Velocity.Zero
         }
     } }
-    androidx.compose.runtime.LaunchedEffect(state, threshold) {
-        androidx.compose.runtime.snapshotFlow {
+    LaunchedEffect(state, active) {
+        if (!active) return@LaunchedEffect
+        val demand = HomePageDemand()
+        snapshotFlow {
             val layout = state.layoutInfo
-            val last = layout.visibleItemsInfo.lastOrNull()
-            intent.longValue to (last != null && last.index == layout.totalItemsCount - 1 &&
-                last.offset + last.size <= layout.viewportEndOffset + threshold)
-        }.collect { (token, nearTail) ->
-            if (gesture.consumeNearTail(token, nearTail)) currentReveal()
-        }
-    }
-    androidx.compose.runtime.LaunchedEffect(state) {
-        androidx.compose.runtime.snapshotFlow { state.isScrollInProgress }.collect { scrolling ->
-            if (!scrolling) gesture.settled()
+            val remaining = layout.visibleItemsInfo.lastOrNull()?.let { layout.totalItemsCount - 1 - it.index }
+            Triple(forward.value, layout.totalItemsCount, remaining)
+        }.collect { (movingForward, total, remaining) ->
+            demand.update(movingForward, total, remaining)?.let { currentRequest(it == HomePageDemand.Priority.VISIBLE) }
         }
     }
     return Modifier.nestedScroll(connection)
@@ -683,32 +688,51 @@ private fun LandscapeHomeOverview(seed: MusicTrack?, currentPlayingId: String?, 
 
 /** Preserve item keys/geometry while admitting image work only for the visible viewport. */
 private fun androidx.compose.foundation.lazy.LazyListScope.artworkItem(
-    state: LazyListState, key: String, contentType: String, defaultVisible: Boolean = false,
+    state: LazyListState, key: String, index: Int, contentType: String, defaultVisible: Boolean = false,
     itemContent: @Composable androidx.compose.foundation.lazy.LazyItemScope.() -> Unit
 ) {
     item(key = key, contentType = contentType) {
-        VisibleItemArtwork(state, key, defaultVisible) {
+        VisibleItemArtwork(state, key, index, defaultVisible) {
             com.example.performance.BackgroundWorkCoordinator.traceSection("Home row composition") { itemContent() }
         }
     }
 }
 
-/** No layout node: image work and effects share viewport bounds with independent parent gates. */
+internal fun upcomingHomeIndex(first: Int, last: Int, backward: Boolean): Int =
+    if (backward) first - 1 else last + 1
+
+/** A lazy list decides what to precompose. Only one directional neighbor may
+ * load art, and a prefetched nested row is limited to its first card. */
 @Composable
-internal fun VisibleItemArtwork(state: LazyListState, key: String, defaultVisible: Boolean = false, content: @Composable () -> Unit) {
-    val parentActive = com.example.ui.util.LocalArtworkRequestsActive.current
-    val parentEffectsActive = com.example.ui.components.LocalVisualEffectsActive.current
+internal fun VisibleItemArtwork(state: LazyListState, key: String, index: Int = -1,
+    defaultVisible: Boolean = false, content: @Composable () -> Unit) {
+    val parentActive = LocalArtworkRequestsActive.current
+    val parentUpcoming = com.example.ui.util.LocalHomeArtworkUpcoming.current
+    val parentEffects = com.example.ui.components.LocalVisualEffectsActive.current
     val inViewport by remember(state, key, defaultVisible) {
         androidx.compose.runtime.derivedStateOf {
             val layout = state.layoutInfo
-            if (defaultVisible && layout.visibleItemsInfo.isEmpty()) true
-            else layout.visibleItemsInfo.any { item -> item.key == key &&
-                item.offset + item.size > layout.viewportStartOffset && item.offset < layout.viewportEndOffset }
+            (defaultVisible && layout.visibleItemsInfo.isEmpty()) || layout.visibleItemsInfo.any { item ->
+                item.key == key && item.offset + item.size > layout.viewportStartOffset && item.offset < layout.viewportEndOffset
+            }
         }
     }
+    val upcoming by remember(state, index, parentUpcoming) {
+        androidx.compose.runtime.derivedStateOf {
+            if (parentUpcoming) index == 0
+            else if (index < 0) false
+            else {
+                val visible = state.layoutInfo.visibleItemsInfo
+                visible.isNotEmpty() && index == upcomingHomeIndex(
+                    visible.first().index, visible.last().index, state.lastScrolledBackward)
+            }
+        }
+    }
+    val prefetch = parentActive && (upcoming || parentUpcoming && inViewport && index == 0)
     androidx.compose.runtime.CompositionLocalProvider(
-        com.example.ui.util.LocalArtworkRequestsActive provides (parentActive && inViewport),
-        com.example.ui.components.LocalVisualEffectsActive provides (parentEffectsActive && inViewport), content = content)
+        LocalArtworkRequestsActive provides (parentActive && (inViewport && !parentUpcoming || prefetch)),
+        com.example.ui.util.LocalHomeArtworkUpcoming provides (prefetch && (!inViewport || parentUpcoming)),
+        com.example.ui.components.LocalVisualEffectsActive provides (parentEffects && inViewport), content = content)
 }
 
 @Composable
@@ -856,8 +880,8 @@ fun SectionCardLayout(
                 contentPadding = PaddingValues(horizontal = contentInset),
                 horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                if (shelfItems.isNotEmpty()) items(shelfItems, key = { it.key }, contentType = { "home_item" }) { item ->
-                    VisibleItemArtwork(shelfListState, item.key) {
+                if (shelfItems.isNotEmpty()) itemsIndexed(shelfItems, key = { _, item -> item.key }, contentType = { _, _ -> "home_item" }) { index, item ->
+                    VisibleItemArtwork(shelfListState, item.key, index) {
                         when (item) {
                             is ServerHomeItem.Song -> {
                                 val cover = if (resolveSongCovers) com.example.ui.util.rememberNativeSongArtworkRequest(
@@ -881,8 +905,8 @@ fun SectionCardLayout(
                     }
                 }
                 else
-                itemsIndexed(safeTracks, key = { _, track -> track.id }, contentType = { _, _ -> "home_track" }) { _, track ->
-                    VisibleItemArtwork(shelfListState, track.id) {
+                itemsIndexed(safeTracks, key = { _, track -> track.id }, contentType = { _, _ -> "home_track" }) { index, track ->
+                    VisibleItemArtwork(shelfListState, track.id, index) {
                         ShelfTrackCard(
                             track = track,
                             isPlaying = track.id == currentPlayingId,

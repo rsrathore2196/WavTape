@@ -97,7 +97,7 @@ class HomeFrameAdmissionTest {
                     homeLoader = { _, _, _ -> YouTubeHomeParser.ParsedHomeFeed((1..4).map {
                         ServerHomeShelf("native-$it", "Native $it", tracks = listOf(song(it))) }, null) },
                     profileLoader = { _, _, _ -> DiscoveryRequestCoordinator.network {
-                        assertFalse("Visible Home discovery must keep its optional lane", DiscoveryRequestCoordinator.requestUrgency()?.value == true)
+                        assertTrue("A missing visible shelf gets P1 admission", DiscoveryRequestCoordinator.requestUrgency()?.value == true)
                         calls.incrementAndGet()
                         YouTubeMusicApiService.ProfileShelfResult(ServerHomeShelf("profile", "Music for You", tracks = listOf(song(5))))
                     } },
@@ -107,7 +107,6 @@ class HomeFrameAdmissionTest {
             val vm = ViewModelProvider(store, factory)[HomeViewModel::class.java]
             vm.onHomeFrameDrawn(); vm.setHomeVisible(true)
             withTimeout(5_000) { vm.serverShelves.first { it.size == 4 } }
-            vm.onHomeFrameDrawn(withTimeout(5_000) { vm.initialHomePreparedAt.filterNotNull().first() })
             val initial = SystemClock.elapsedRealtime()
             val ready = withTimeoutOrNull(5_000) {
                 vm.mostListenedArtists.first { it.isNotEmpty() }

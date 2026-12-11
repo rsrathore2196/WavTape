@@ -9,7 +9,7 @@ import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 
 /** Classification of automatic work, not of playback renderers or user commands. */
-internal enum class WorkClass { VISIBLE_CONTENT, ENRICHMENT, PERSISTENCE, MAINTENANCE }
+internal enum class WorkClass { VISIBLE_CONTENT, PREFETCH, ENRICHMENT, PERSISTENCE, MAINTENANCE }
 
 internal class WorkClassification(val kind: WorkClass) : AbstractCoroutineContextElement(Key) {
     companion object Key : CoroutineContext.Key<WorkClassification>
@@ -25,7 +25,8 @@ internal object WorkStages {
     private val lock = Any()
     private val cpu = mutableListOf<Ticket>()
     private val disk = mutableListOf<Ticket>()
-    private var cpuActive = false
+    private val cpuLimit = backgroundCpuParallelism(Runtime.getRuntime().availableProcessors())
+    private var cpuActive = 0
     private var diskActive = false
     // CPU slices wake resource waiters, not every startup/lifecycle collector.
     private val changes = MutableStateFlow(0L)
@@ -38,7 +39,11 @@ internal object WorkStages {
             BackgroundWorkCoordinator.trace("${if (cpuStage) "CPU" else "Disk"} admission $kind") else null
         private var runTrace: AutoCloseable? = null
         private fun queue() = if (cpuStage) cpu else disk
-        private fun available() = if (cpuStage) !cpuActive else !diskActive
+        private fun available(): Boolean {
+            if (!cpuStage) return !diskActive
+            val limit = if (priority() == WorkClass.VISIBLE_CONTENT.ordinal) cpuLimit else 1
+            return cpuActive < limit
+        }
         private fun priority() = if (urgent()) WorkClass.VISIBLE_CONTENT.ordinal else kind.ordinal
         fun tryEnter(): Boolean = synchronized(lock) {
             if (removed || !eligible() || !available()) return@synchronized false
@@ -46,7 +51,7 @@ internal object WorkStages {
             if (next !== this) return@synchronized false
             queue().remove(this)
             acquired = true
-            if (cpuStage) cpuActive = true else diskActive = true
+            if (cpuStage) cpuActive++ else diskActive = true
             waitTrace?.close()
             runTrace = if (androidx.tracing.Trace.isEnabled())
                 BackgroundWorkCoordinator.trace("${if (cpuStage) "CPU" else "Disk"} stage $kind") else null
@@ -65,7 +70,7 @@ internal object WorkStages {
                 if (removed) return
                 removed = true
                 queue().remove(this)
-                if (acquired) { if (cpuStage) cpuActive = false else diskActive = false }
+                if (acquired) { if (cpuStage) cpuActive-- else diskActive = false }
             }
             waitTrace?.close(); runTrace?.close()
             changes.update { it + 1 }

@@ -62,8 +62,8 @@ internal class BackgroundDispatcher(
                     val gateContext = context.minusKey(ContinuationInterceptor).minusKey(NonEssentialWork) + Dispatchers.IO
                     gateScope.launch(gateContext, start = CoroutineStart.UNDISPATCHED) {
                         try {
-                            optional?.awaitAdmission?.invoke()
-                            ticket?.awaitTurn()
+                            if (ticket != null) ticket.awaitTurn()
+                            else optional?.awaitAdmission?.invoke()
                         } finally { schedule() }
                     }
                 } else try { atBackgroundPriority(block) } finally { ticket?.close() }

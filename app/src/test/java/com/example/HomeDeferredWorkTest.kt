@@ -29,7 +29,7 @@ import org.robolectric.shadows.ShadowSystemClock
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [32], application = Application::class, instrumentedPackages = ["com.example.ui.viewmodel"])
 class HomeDeferredWorkTest {
-    @Test fun localStagesUseShortQuietWindowsAfterEachPreviousStageSettles() = runBlocking<Unit> {
+    @Test fun localStagesRunIndependentlyOffMainAndRetainDataAcrossTabs() = runBlocking<Unit> {
         Dispatchers.setMain(UnconfinedTestDispatcher())
         val app = ApplicationProvider.getApplicationContext<Application>()
         val coordinator = BackgroundWorkCoordinator
@@ -63,32 +63,15 @@ class HomeDeferredWorkTest {
                     supplementalLoader = { _, _, _ -> YouTubeHomeParser.ParsedHomeFeed(emptyList(), null) }) as T
             }
             val vm = ViewModelProvider(store, factory)[HomeViewModel::class.java]
-            val firstInteraction = coordinator.interactions.value
             vm.setHomeVisible(true)
-            withTimeout(5_000) { coordinator.interactions.first { it > firstInteraction } }
-            ShadowSystemClock.advanceBy(Duration.ofMillis(300))
-            assertNotNull("Native Home must start before optional work: ${vm.refreshErrorMessage.value}",
-                withTimeoutOrNull(5_000) { vm.serverShelves.first { it.isNotEmpty() } })
-            ShadowSystemClock.advanceBy(Duration.ofSeconds(60)); delay(300)
-            assertEquals(0, searches.get()); assertEquals(0, queries.get())
             vm.onHomeFrameDrawn()
-            withTimeout(5_000) { vm.coreTabsReady.first { it } }
-            coordinator.interaction()
-            ShadowSystemClock.advanceBy(Duration.ofMillis(749)); delay(300)
-            assertEquals(0, searches.get()); assertEquals(0, queries.get())
-            ShadowSystemClock.advanceBy(Duration.ofMillis(1)); delay(300)
-            withTimeout(5_000) { vm.recentlyPlayed.first { it.isNotEmpty() } }
-            assertEquals(0, searches.get()); assertEquals(0, queries.get())
-            ShadowSystemClock.advanceBy(Duration.ofMillis(750))
-            withTimeout(5_000) { vm.profileShelf.first { it != null } }
-            assertEquals(1, searches.get()); assertEquals(0, queries.get())
-            @Suppress("UNCHECKED_CAST")
-            val profileSettled = vm.javaClass.getDeclaredField("initialProfileSettledAt").apply { isAccessible = true }.get(vm) as kotlinx.coroutines.flow.StateFlow<Long?>
-            withTimeout(5_000) { profileSettled.first { it != null } }
-            ShadowSystemClock.advanceBy(Duration.ofMillis(749)); delay(300)
-            assertEquals(0, queries.get()); assertFalse(vm.artistPortraitsReady.value)
-            ShadowSystemClock.advanceBy(Duration.ofMillis(1))
-            withTimeout(5_000) { vm.mostListenedArtists.first { it.isNotEmpty() } }
+            withTimeout(5_000) {
+                vm.serverShelves.first { it.isNotEmpty() }
+                vm.recentlyPlayed.first { it.isNotEmpty() }
+                vm.profileShelf.first { it != null }
+                vm.mostListenedArtists.first { it.isNotEmpty() }
+                vm.coreTabsReady.first { it }
+            }
             assertEquals(1, queries.get()); assertFalse(heavyWorkOnMain.get())
             assertEquals("Singer", vm.mostListenedArtists.value.single().name)
             vm.setHomeVisible(false)

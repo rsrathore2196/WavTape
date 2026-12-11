@@ -9,12 +9,11 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.withPermit
 
 /**
- * Single-consumer sequential queue that prevents non-critical background stages
- * (Home enrichment, supplemental browses, tab pre-warming, and maintenance)
- * from competing with each other or saturating CPU/IO pools after startup.
+ * Serial optional queue. Tab caches use a separate bounded lane, since an
+ * enrichment job waiting for quiet must never hold up local tab restoration.
  *
  * Playback and user-triggered commands do not wait in this queue.
  */
@@ -37,6 +36,7 @@ object SequentialBackgroundConductor {
     private val queueLock = Any()
     private val pending = mutableListOf<Task<*>>()
     private val wakeSignal = Channel<Unit>(Channel.CONFLATED)
+    private val tabLane = kotlinx.coroutines.sync.Semaphore(1)
     private val scope = CoroutineScope(SupervisorJob() + AppDispatchers.Io)
 
     init {
@@ -88,6 +88,9 @@ object SequentialBackgroundConductor {
             }
         }
     }
+
+    internal suspend fun <T> prepareTab(label: String, block: suspend () -> T): T =
+        tabLane.withPermit { BackgroundWorkCoordinator.traceWork("Sequential/$label", block) }
 
     suspend fun <T> enqueue(
         priority: Priority = Priority.ENRICHMENT,

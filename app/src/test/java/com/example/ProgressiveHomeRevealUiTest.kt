@@ -65,38 +65,26 @@ class ProgressiveHomeRevealUiTest {
     }
 
     @Test @Config(qualifiers = "w1920dp-h2400dp-land")
-    fun tallLandscapeDoesNotRevealCachedLowerCardsMerelyBecauseTheyWouldFit() {
+    fun tallLandscapeCanDisplayPreparedLowerShelvesImmediately() {
         content()
         compose.onNodeWithText("Native 1").assertIsDisplayed()
         compose.onNodeWithText("Native 3").assertIsDisplayed()
-        compose.onNodeWithText("Native 4").assertDoesNotExist()
-        compose.onNodeWithText("Native 7").assertDoesNotExist()
-        // A real attempted scroll must work even if the initial three shelves fit.
-        compose.onNodeWithTag("home_screen").performTouchInput { swipeUp(durationMillis = 350) }
         compose.onNodeWithText("Native 4").assertExists()
-        compose.onNodeWithText("Native 5").assertDoesNotExist()
     }
 
-    @Test fun programmaticScrollAndRecompositionDoNotRevealButUserGestureDoes() {
+    @Test fun programmaticScrollReachesTheEndOfThePreparedFeed() {
         content()
         scrollToLoadedTail()
-        compose.onNodeWithText("Native 4").assertDoesNotExist()
-        compose.onNodeWithTag("home_screen").performTouchInput { swipeUp(durationMillis = 350) }
-        scrollToLoadedTail()
-        compose.onNodeWithText("Native 4").assertExists()
-        compose.onNodeWithText("Native 5").assertDoesNotExist()
+        compose.onNodeWithText("Native 8").assertExists()
     }
 
-    @Test fun recreatedHomeRetainsRevealedSectionsInsteadOfRevealingTheEntireCache() {
+    @Test fun recreatedHomeStillHasTheCompletePreparedFeed() {
         val restoration = StateRestorationTester(compose)
         content(restoration)
         scrollToLoadedTail()
-        compose.onNodeWithTag("home_screen").performTouchInput { swipeUp(durationMillis = 350) }
-        scrollToLoadedTail()
-        compose.onNodeWithText("Native 4").assertExists()
+        compose.onNodeWithText("Native 8").assertExists()
         restoration.emulateSavedInstanceStateRestore()
         scrollToLoadedTail()
-        compose.onNodeWithText("Native 4").assertExists()
-        compose.onNodeWithText("Native 5").assertDoesNotExist()
+        compose.onNodeWithText("Native 8").assertExists()
     }
 }

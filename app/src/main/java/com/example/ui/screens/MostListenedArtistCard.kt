@@ -1,8 +1,7 @@
 package com.example.ui.screens
 
 import android.graphics.Bitmap
-import android.os.Build
-import android.util.LruCache
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.MarqueeAnimationMode
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
@@ -41,8 +40,6 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
-import androidx.core.graphics.ColorUtils
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -52,99 +49,26 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.cache.ArtistArtwork
+import com.example.data.cache.ArtistBackdropCache
 import com.example.data.repository.ArtistPhotoRepository
 import com.example.data.repository.CatalogArtist
-import com.example.performance.AppDispatchers
-import com.example.performance.BackgroundWorkCoordinator
 import com.example.ui.components.ArtistPortrait
 import com.example.ui.components.LocalVisualEffectsActive
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.onAccentGradient
 import com.example.ui.util.LocalArtworkRequestsActive
-import com.example.ui.util.blurredPopupPixels
 import com.example.ui.util.localizedCatalogText
-import com.example.ui.util.samplePlayerArtwork
 import com.example.ui.viewmodel.MostListenedArtist
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.ensureActive
 import kotlin.math.roundToInt
 
 private val ArtistCardShape = RoundedCornerShape(28.dp)
 private val ArtistActionElevation = 5.dp
-private const val ArtistBackdropEdge = 64
-private const val ArtistArtworkDetail = .03f
 private const val ArtistLightFrost = .10f
 private val ArtistDarkBase = Color(0xFF2B2B30)
 private val ArtistLightBase = Color(0xFFD6D8DE)
-
-private data class ArtistArtwork(val source: String, val bitmap: Bitmap)
-private data class ArtistBackdrop(val image: ImageBitmap, val textRegion: Color)
-
-private object ArtistBackdrops {
-    // A texture occupies at most 16 KiB. The cache never holds the source portrait.
-    private val cache = LruCache<String, ArtistBackdrop>(48)
-    private val preparation = Mutex()
-
-    fun cached(source: String): ArtistBackdrop? = cache.get(source)
-
-    suspend fun get(artwork: ArtistArtwork): ArtistBackdrop? = cached(artwork.source)
-        ?: BackgroundWorkCoordinator.optionalProcessing(awaitFrameQuiet = false) {
-            withContext(AppDispatchers.CpuBounded) {
-                preparation.withLock {
-                    cached(artwork.source) ?: prepare(artwork.bitmap)?.also { cache.put(artwork.source, it) }
-                }
-            }
-        }
-
-    private fun prepare(bitmap: Bitmap): ArtistBackdrop? {
-        if (bitmap.isRecycled || Build.VERSION.SDK_INT >= 26 && bitmap.config == Bitmap.Config.HARDWARE) return null
-        val ratio = ArtistBackdropEdge.toFloat() / maxOf(bitmap.width, bitmap.height)
-        val small = if (ratio >= 1f) bitmap else Bitmap.createScaledBitmap(
-            bitmap,
-            (bitmap.width * ratio).roundToInt().coerceAtLeast(1),
-            (bitmap.height * ratio).roundToInt().coerceAtLeast(1),
-            true
-        )
-        return try {
-            val pixels = IntArray(small.width * small.height)
-            small.getPixels(pixels, 0, small.width, 0, 0, small.width, small.height)
-            if (pixels.none { it ushr 24 != 0 }) return null
-            val sample = samplePlayerArtwork(pixels, small.width, small.height)
-            val texture = sample.blurredPopupPixels(.032f, passes = 2)
-            for (index in texture.indices) {
-                texture[index] = ColorUtils.blendARGB(texture[index], sample.pixels[index], ArtistArtworkDetail)
-            }
-            val image = Bitmap.createBitmap(texture, sample.width, sample.height, Bitmap.Config.ARGB_8888)
-                .apply { prepareToDraw() }
-                .asImageBitmap()
-            // Sample the artwork behind the artist name and track line.
-            val textRegion = sampleArtistTextRegion(texture, sample.width, sample.height)
-            ArtistBackdrop(image, textRegion)
-        } finally {
-            if (small !== bitmap) small.recycle()
-        }
-    }
-
-    private fun sampleArtistTextRegion(pixels: IntArray, width: Int, height: Int): Color {
-        val left = width * 2 / 5
-        val right = (width * 9 / 10).coerceAtLeast(left + 1)
-        val top = height / 5
-        val bottom = (height / 2).coerceAtLeast(top + 1)
-        var red = 0
-        var green = 0
-        var blue = 0
-        for (y in top until bottom) for (x in left until right) {
-            val pixel = pixels[y * width + x]
-            red += android.graphics.Color.red(pixel)
-            green += android.graphics.Color.green(pixel)
-            blue += android.graphics.Color.blue(pixel)
-        }
-        val count = (right - left) * (bottom - top)
-        return Color(red / count, green / count, blue / count)
-    }
-}
 
 @Composable
 internal fun MostListenedArtistCard(
@@ -154,6 +78,7 @@ internal fun MostListenedArtistCard(
     onOpenArtist: (CatalogArtist) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current.applicationContext
     val colors = LocalAppColors.current
     val radioFill = remember(colors) { colors.accentStops.textFill.brush() }
     val sourceTrackId = artist.tracks.firstOrNull()?.id.orEmpty()
@@ -182,24 +107,27 @@ internal fun MostListenedArtistCard(
     val marqueeMode = if (LocalVisualEffectsActive.current) MarqueeAnimationMode.Immediately
         else MarqueeAnimationMode.WhileFocused
 
+    var source by remember(catalogArtist) { mutableStateOf(ArtistPhotoRepository.initialPhoto(catalogArtist)) }
     var artwork by remember(catalogArtist) { mutableStateOf<ArtistArtwork?>(null) }
-    var backdrop by remember(catalogArtist) {
-        mutableStateOf(ArtistPhotoRepository.initialPhoto(catalogArtist)?.let(ArtistBackdrops::cached))
+    var backdrop by remember(artist.browseId.ifBlank { artist.name }) {
+        mutableStateOf(source?.let { ArtistBackdropCache.peek(context, it) })
     }
-    LaunchedEffect(artwork, artworkActive) {
-        val decoded = artwork ?: return@LaunchedEffect
-        if (artworkActive) {
-            backdrop = try { ArtistBackdrops.get(decoded) }
-            catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { null }
-        }
+    LaunchedEffect(artwork, source, artworkActive) {
+        if (!artworkActive) return@LaunchedEffect
+        val prepared = try {
+            val decoded = artwork?.takeIf { it.source == source }
+            if (decoded != null) ArtistBackdropCache.prepare(context, decoded)
+            else source?.let { ArtistBackdropCache.restore(context, it) }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { null }
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+        if (prepared != null) backdrop = prepared
     }
     val onArtwork: (String, Bitmap?) -> Unit = remember(catalogArtist) {
-        { source, bitmap ->
-            if (bitmap == null || artwork?.source != source) {
-                backdrop = bitmap?.let { ArtistBackdrops.cached(source) }
-            }
-            artwork = bitmap?.let { ArtistArtwork(source, it) }
+        { loadedSource, bitmap ->
+            source = loadedSource
+            ArtistBackdropCache.peek(context, loadedSource)?.let { backdrop = it }
+            if (bitmap != null) artwork = ArtistArtwork(loadedSource, bitmap)
         }
     }
     val behindText = backdrop?.textRegion?.let {

@@ -10,7 +10,7 @@ import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Equalizer
@@ -65,8 +65,8 @@ internal fun QuickPicksRow(tracks: List<MusicTrack>, state: LazyListState, playi
             modifier = Modifier.testTag("native_quick_picks_grid"),
             contentPadding = PaddingValues(start = contentInset, end = contentInset + nextPagePeek),
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            items(pages, key = { it.first().id }, contentType = { "quick_picks_page" }) { page ->
-                VisibleItemArtwork(state, page.first().id) {
+            itemsIndexed(pages, key = { _, page -> page.first().id }, contentType = { _, _ -> "quick_picks_page" }) { index, page ->
+                VisibleItemArtwork(state, page.first().id, index) {
                     Column(Modifier.width(pageWidth), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         page.forEach { track ->
                             HomeShelfTrackRow(track, track.id == playing, artworkPlaceholder, foreground, muted,
@@ -88,10 +88,10 @@ internal fun NativeMusicVideoRow(items: List<ServerHomeItem.Song>, queue: List<M
     val pixels = with(LocalDensity.current) { IntSize(224.dp.roundToPx(), 126.dp.roundToPx()) }
     LazyRow(state = state, contentPadding = PaddingValues(horizontal = contentInset),
         horizontalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.testTag("native_music_video_row")) {
-        items(items, key = { it.key }, contentType = { "native_music_video" }) { item ->
+        itemsIndexed(items, key = { _, item -> item.key }, contentType = { _, _ -> "native_music_video" }) { index, item ->
             val selected = item.track.id == playing
             val title = localizedCatalogText(homeTrackTitle(item.track))
-            VisibleItemArtwork(state, item.key) {
+            VisibleItemArtwork(state, item.key, index) {
                 Column(Modifier.width(224.dp).clickable { play(item.track, queue) }) {
                     Box(Modifier.size(224.dp, 126.dp).testTag("native_video_art_${item.track.id}").clip(RoundedCornerShape(14.dp)).background(background)
                         .border(BorderStroke(1.dp, if (selected) accent else border), RoundedCornerShape(14.dp))) {

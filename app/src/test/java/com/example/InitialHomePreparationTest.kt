@@ -61,7 +61,6 @@ class InitialHomePreparationTest {
         profile: suspend (UserProfile, Int) -> YouTubeMusicApiService.ProfileShelfResult = { _, _ -> YouTubeMusicApiService.ProfileShelfResult(null) },
         account: kotlinx.coroutines.flow.StateFlow<String>? = null,
         authenticatedRequests: MutableList<Boolean>? = null,
-        idle: suspend (Long) -> Unit = {},
         extra: suspend (String) -> YouTubeHomeParser.ParsedHomeFeed = { YouTubeHomeParser.ParsedHomeFeed(emptyList(), null) },
         extraPage: suspend (String, String) -> YouTubeHomeParser.ParsedHomeFeed = { _, _ -> error("Unexpected supplemental cursor") },
         connectivity: kotlinx.coroutines.flow.Flow<Boolean> = kotlinx.coroutines.flow.emptyFlow()): HomeViewModel {
@@ -73,44 +72,22 @@ class InitialHomePreparationTest {
                     { selected, rotation, _ -> profile(selected, rotation) },
                     accountIdentity = { account?.value ?: YouTubeMusicApiService.discoveryAccountIdentity() },
                     accountUpdates = account ?: YouTubeAudioStreamService.discoveryAccountChanges,
-                    idleAdmission = idle, elapsedTime = { elapsed }, unlockIdleAdmission = { awaitCancellation() },
+                    elapsedTime = { elapsed },
                     supplementalLoader = { _, browse, _ -> extra(browse) },
-                    supplementContinuationLoader = { _, browse, token, _ -> extraPage(browse, token) }, connectivityUpdates = connectivity) as T
+                    supplementContinuationLoader = { _, browse, token, _ -> extraPage(browse, token) },
+                    connectivityUpdates = connectivity, prepareCoreTabs = {}) as T
         }
         return ViewModelProvider(store, factory)[HomeViewModel::class.java].also { vm ->
-            // This suite tests transport after startup admission, not startup timing.
-            (vm.javaClass.getDeclaredField("corePreparationLease").apply { isAccessible = true }.get(vm) as AutoCloseable).close()
-            vm.javaClass.getDeclaredField("corePreparationLease").apply { isAccessible = true }.set(vm, null)
             (vm.javaClass.getDeclaredField("restored").apply { isAccessible = true }.get(vm) as CompletableDeferred<*>).await()
-            @Suppress("UNCHECKED_CAST")
-            val access = vm.javaClass.getDeclaredField("_additionalShelvesUnlocked").apply { isAccessible = true }.get(vm) as kotlinx.coroutines.flow.MutableStateFlow<Boolean>
-            access.value = true // These tests exercise transport after admission; idle timing has dedicated tests.
-            @Suppress("UNCHECKED_CAST")
-            val qualification = vm.javaClass.getDeclaredField("nativeStageReadyAt").apply { isAccessible = true }.get(vm) as kotlinx.coroutines.flow.MutableStateFlow<Long?>
-            qualification.value = elapsed
-            if (vm.javaClass.getDeclaredField("deferredServerCache").apply { isAccessible = true }.getBoolean(vm))
-                withContext(com.example.performance.AppDispatchers.HomeBookkeeping) { vm.restoreRemainingNativeCache(urgent = true) }
-            @Suppress("UNCHECKED_CAST")
-            val coreReady = vm.javaClass.getDeclaredField("_coreTabsReady").apply { isAccessible = true }.get(vm) as kotlinx.coroutines.flow.MutableStateFlow<Boolean>
-            coreReady.value = true
-            vm.javaClass.getDeclaredField("coreSettledAt").apply { isAccessible = true }.set(vm, elapsed)
-            @Suppress("UNCHECKED_CAST")
-            val initialReady = vm.javaClass.getDeclaredField("initialNativeReadyAt").apply { isAccessible = true }.get(vm) as kotlinx.coroutines.flow.MutableStateFlow<Long?>
-            initialReady.value = elapsed
             vm.onHomeFrameDrawn()
-            vm.viewModelScope.launch { initialReady.collect { if (it != null) vm.onHomeFrameDrawn(it) } }
         }
     }
-    private suspend fun reveal(vm: HomeViewModel) = withContext(com.example.performance.AppDispatchers.HomeBookkeeping) {
+    private suspend fun reveal(vm: HomeViewModel) {
         if (vm.continuationStatus.value != ShelfLoadStatus.LOADING) {
             (vm.javaClass.getDeclaredField("nativePageJob").apply { isAccessible = true }.get(vm) as? Job)?.join()
         }
-        vm.javaClass.getDeclaredField("nativeAdmissionInput").apply { isAccessible = true }
-            .set(vm, com.example.performance.BackgroundWorkCoordinator.interactions.value)
-        vm.revealAdmittedNativeShelf()
-        // Transport fixtures model an already admitted request. Automatic idle
-        // publication and interruption are covered by AdaptiveHomeLoadingTest.
-        vm.javaClass.getDeclaredField("automaticRevealPending").apply { isAccessible = true }.setBoolean(vm, false)
+        vm.setHomeVisible(true)
+        vm.requestUpcomingHomePage(visibleTail = true).join()
     }
     private suspend fun cached() {
         HomeCardCache(app).save(SavedHomeCards(HomeCacheIdentity.home(preferences), refreshedAt = System.currentTimeMillis(),
@@ -134,7 +111,7 @@ class InitialHomePreparationTest {
         }
         assertEquals(1, calls.get())
         assertEquals("Loading/finally publications must reuse the prepared feed", 1, projections() - before)
-        assertEquals(3, vm.revealedShelfCount.value)
+        assertEquals(4, vm.revealedShelfCount.value)
     }
     @Test fun returningUserAndLanguageOnlyColdStartupReuseFreshHome() = runBlocking {
         cached(); val calls = AtomicInteger()
@@ -246,19 +223,15 @@ class InitialHomePreparationTest {
         withTimeout(5_000) { vm.revealedShelfCount.first { it >= 4 } }
         assertEquals((1..6).map { "server-$it" }, vm.serverShelves.value.map { it.title })
     }
-    @Test fun artistAggregationWaitsForItsSectionWithoutBlockingNativeHome() = runBlocking {
+    @Test fun artistAggregationStartsIndependentlyWhenHomeIsVisible() = runBlocking {
         db.musicDao().insertOrUpdateTrack(TrackEntity.fromMusicTrack(track))
         db.listeningEventDao().insertListeningEvent(ListeningEventEntity(trackId = track.id, artistName = track.artist,
             eventType = "ACTUAL_PLAY", playedDurationMs = 30_000))
         db.saveArtistTotal(track)
-        val releaseIdle = CompletableDeferred<Unit>()
-        val vm = viewModel({ _, _ -> page("native") }, idle = { releaseIdle.await() })
+        val vm = viewModel({ _, _ -> page("native") })
         assertTrue(vm.loadServerHome())
         assertEquals(com.example.recommendation.HomeUserMode.LOADING, vm.userMode.value)
         vm.setHomeVisible(true)
-        assertEquals("Historical reads now wait for the first idle stage", com.example.recommendation.HomeUserMode.LOADING, vm.userMode.value)
-        assertTrue("Room artist aggregation is not a startup prerequisite", vm.mostListenedArtists.value.isEmpty())
-        releaseIdle.complete(Unit)
         withTimeout(5_000) { vm.mostListenedArtists.first { it.isNotEmpty() } }
         assertEquals("Singer", vm.mostListenedArtists.value.single().name)
         assertEquals(1, vm.mostListenedArtists.value.single().playCount)
@@ -401,6 +374,8 @@ class InitialHomePreparationTest {
         db.saveArtistTotal(track)
         val vm = viewModel({ _, _ -> page("native") }); vm.setHomeVisible(true); vm.setArtistSectionRelevant(true)
         withTimeout(5_000) { vm.mostListenedArtists.first { it.singleOrNull()?.playCount == 1 } }
+        // Cached history can appear before the first live metadata read finishes.
+        withTimeout(5_000) { vm.userMode.first { it != com.example.recommendation.HomeUserMode.LOADING } }
         val field = vm.javaClass.getDeclaredField("recentMetadata").apply { isAccessible = true }
         val before = field.get(vm)
         dao.insertListeningEvent(ListeningEventEntity(trackId = track.id, artistName = track.artist, timestamp = 200,
@@ -439,6 +414,8 @@ class InitialHomePreparationTest {
         db.saveArtistTotal(track, 180_000, 2)
         val vm = viewModel({ _, _ -> page("native") }); vm.setHomeVisible(true); vm.setArtistSectionRelevant(true)
         withTimeout(5_000) { vm.pillsCardTracks.first { it.size == 2 }; vm.mostListenedArtists.first { it.singleOrNull()?.playCount == 2 } }
+        // Cached history can appear before the first live metadata read finishes.
+        withTimeout(5_000) { vm.userMode.first { it != com.example.recommendation.HomeUserMode.LOADING } }
         val field = vm.javaClass.getDeclaredField("recentMetadata").apply { isAccessible = true }
         val before = field.get(vm)
         dao.insertListeningEvent(ListeningEventEntity(trackId = track.id, artistName = track.artist, timestamp = 200,
@@ -451,9 +428,18 @@ class InitialHomePreparationTest {
 
     @Test fun theFirstResponsePublishesAllSupportedShelfKindsWithoutProfileFanout() = runBlocking {
         val calls = AtomicInteger(); val profileCalls = AtomicInteger()
+        val verifiedSong = NativeFeedFixtures.song(2, "Publication fixture track")
+        val responsive = verifiedSong.getJSONObject("musicResponsiveListItemRenderer")
+        val byline = responsive.getJSONArray("flexColumns").getJSONObject(1)
+            .getJSONObject("musicResponsiveListItemFlexColumnRenderer").getJSONObject("text")
+            .getJSONArray("runs").getJSONObject(0)
+        byline.put("text", "Publication fixture artist").getJSONObject("navigationEndpoint").getJSONObject("browseEndpoint")
+            .put("browseId", "UCpublication-fixture-ID")
+            .put("browseEndpointContextSupportedConfigs", org.json.JSONObject().put("browseEndpointContextMusicConfig",
+                org.json.JSONObject().put("pageType", "MUSIC_PAGE_TYPE_ARTIST")))
         val response = YouTubeHomeParser.parseHomeFeed(org.json.JSONObject(NativeFeedFixtures.home(
             NativeFeedFixtures.collectionShelf("Albums & Singles", NativeFeedFixtures.album(1)),
-            NativeFeedFixtures.shelf("Quick Picks", 2),
+            NativeFeedFixtures.collectionShelf("Quick Picks", verifiedSong),
             NativeFeedFixtures.collectionShelf("Trending Playlists", NativeFeedFixtures.playlist(3)))))
         val vm = viewModel({ _, token -> assertNull(token); calls.incrementAndGet(); response }, { _, _ ->
             profileCalls.incrementAndGet(); error("Optional profile discovery must not block initial Home")
@@ -499,13 +485,10 @@ class InitialHomePreparationTest {
         withTimeout(5_000) { vm.optionalWorkReady.first { it } }
         assertEquals(listOf<String?>(null), tokens)
         reveal(vm)
-        withTimeout(5_000) { vm.serverShelves.first { it.size == 6 } }
+        assertNotNull("First page failed: tokens=$tokens, status=${vm.continuationStatus.value}",
+            withTimeoutOrNull(5_000) { vm.serverShelves.first { it.size == 6 } })
         assertEquals(listOf(null, "more"), tokens)
-        assertEquals(4, vm.revealedShelfCount.value)
-        reveal(vm)
-        withTimeout(5_000) { vm.revealedShelfCount.first { it == 5 } }
-        reveal(vm)
-        withTimeout(5_000) { vm.revealedShelfCount.first { it == 6 } }
+        assertEquals(6, vm.revealedShelfCount.value)
         reveal(vm)
         withTimeout(5_000) { vm.serverShelves.first { it.size == 7 } }
         assertEquals(listOf(null, "more", "last"), tokens)
@@ -643,7 +626,7 @@ class InitialHomePreparationTest {
         delay(100)
         assertEquals(2, browsed.size)
     }
-    @Test fun automaticSupplementsWaitForPrimaryButManualRefreshCanPromoteThemWithoutAccumulatingStaleSections() = runBlocking {
+    @Test fun automaticSupplementsPublishBeforePrimaryAndManualRefreshRetainsOnlyCurrentSections() = runBlocking {
         val entered = CompletableDeferred<Unit>(); val release = CompletableDeferred<Unit>()
         val calls = AtomicInteger()
         val vm = viewModel({ _, _ ->
@@ -652,9 +635,8 @@ class InitialHomePreparationTest {
         }, extra = { browse -> page(browse) })
         vm.setHomeVisible(true)
         withTimeout(5_000) { entered.await() }
-        assertTrue(vm.serverShelves.value.isEmpty())
-        val manual = vm.refreshHome(true)
         withTimeout(5_000) { vm.serverShelves.first { it.size == 2 } }
+        val manual = vm.refreshHome(true)
         assertEquals(setOf("FEmusic_new_releases", "FEmusic_explore"), vm.serverShelves.value.map { it.id }.toSet())
         release.complete(Unit)
         withTimeout(5_000) { manual.join(); vm.serverShelves.first { it.size == 3 } }
@@ -760,20 +742,27 @@ class InitialHomePreparationTest {
         assertEquals(setOf(1), calls.values.map { it.get() }.toSet())
         assertEquals(3, vm.serverShelves.value.size)
     }
-    @Test fun manualPromotionBypassesOptionalAdmissionWithoutStartingNewRequests() = runBlocking {
+    @Test fun manualRefreshCompletesDuringScrollWithoutDuplicateRequests() = runBlocking {
         val scrollingOwner = Any()
         val calls = AtomicInteger()
+        val release = CompletableDeferred<Unit>()
         com.example.performance.BackgroundWorkCoordinator.scrolling(scrollingOwner, true)
         try {
-            val vm = viewModel({ _, _ -> page("primary") }, extra = { browse -> calls.incrementAndGet(); page(browse) })
+            val vm = viewModel({ _, _ -> page("primary") }, extra = { browse ->
+                calls.incrementAndGet()
+                release.await()
+                page(browse)
+            })
             vm.setHomeVisible(true)
-            withTimeout(5_000) { vm.serverShelves.first { it.isNotEmpty() } }
-            assertNull(withTimeoutOrNull(150) { while (calls.get() == 0) delay(10); Unit })
-            withTimeout(5_000) { vm.refreshHome(true).join() }
+            withTimeout(5_000) { vm.serverShelves.first { it.isNotEmpty() }; while (calls.get() != 2) delay(10) }
+            val refresh = vm.refreshHome(true)
+            withTimeout(5_000) { vm.isRefreshing.first { it } }
+            release.complete(Unit)
+            withTimeout(5_000) { refresh.join() }
             assertEquals(2, calls.get())
             assertEquals(3, vm.serverShelves.value.size)
             assertFalse(vm.isRefreshing.value)
-        } finally { com.example.performance.BackgroundWorkCoordinator.scrolling(scrollingOwner, false) }
+        } finally { release.complete(Unit); com.example.performance.BackgroundWorkCoordinator.scrolling(scrollingOwner, false) }
     }
     @Test fun aFourthSupplementAttemptCanRecoverOnALaterHomeVisitAfterBoundedBackoff() = runBlocking<Unit> {
         val calls = AtomicInteger()
@@ -785,7 +774,9 @@ class InitialHomePreparationTest {
         vm.setHomeVisible(true)
         suspend fun settled(attempt: Int) { withTimeout(5_000) {
             while (calls.get() < attempt) delay(10)
-            vm.serverCards.first { it.none { card -> card.status == ShelfLoadStatus.LOADING } }
+            @Suppress("UNCHECKED_CAST")
+            val jobs = vm.javaClass.getDeclaredField("sourceJobs").apply { isAccessible = true }.get(vm) as Map<String, Job>
+            jobs["FEmusic_new_releases"]?.join()
         } }
         settled(1)
         for ((attempt, wait) in listOf(2 to 15_001L, 3 to 30_001L, 4 to 60_001L)) {
@@ -830,11 +821,12 @@ class InitialHomePreparationTest {
         })
         vm.setHomeVisible(true)
         withTimeout(5_000) { vm.refreshHome(true).join() }
-        repeat(4) { index ->
-            reveal(vm)
-            withTimeout(5_000) { vm.paginationRevision.first { it >= index + 1 }; vm.serverShelves.first { it.size == index + 4 } }
+        withTimeout(5_000) { vm.serverShelves.first { it.size == 4 } }
+        for (count in 5..7) {
             withTimeout(5_000) {
                 (vm.javaClass.getDeclaredField("nativePageJob").apply { isAccessible = true }.get(vm) as? Job)?.join()
+                reveal(vm)
+                vm.serverShelves.first { it.size == count }
             }
         }
         assertEquals(listOf("home", "FEmusic_new_releases", "home", "FEmusic_explore"), sequence)

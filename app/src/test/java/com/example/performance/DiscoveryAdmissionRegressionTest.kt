@@ -7,6 +7,9 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -33,6 +36,31 @@ class DiscoveryAdmissionRegressionTest {
         ShadowSystemClock.advanceBy(Duration.ofSeconds(2))
     }
     @After fun stop() { BackgroundWorkCoordinator.foreground(false) }
+
+    @Test fun upcomingHomeRequestWaitsForPlaybackAndPromotionReusesTheWaitingTransport() = kotlinx.coroutines.runBlocking {
+        val priority = MutableStateFlow(false)
+        val resolving = CompletableDeferred<Unit>()
+        val done = CompletableDeferred<Unit>()
+        val playback = async { DiscoveryRequestCoordinator.playback { resolving.complete(Unit); done.await() } }
+        val started = CompletableDeferred<Unit>()
+        withTimeout(2_000) { resolving.await() }
+        val request = async {
+            DiscoveryRequestCoordinator.withPriority(priority, homeContent = true) {
+                DiscoveryRequestCoordinator.network { started.complete(Unit) }
+            }
+        }
+        try {
+            assertNull(withTimeoutOrNull(100) { started.await() })
+            priority.value = true
+            BackgroundWorkCoordinator.admissionChanged()
+            withTimeout(2_000) { started.await(); request.await() }
+            assertTrue(DiscoveryRequestCoordinator.playbackResolving)
+        } finally {
+            done.complete(Unit)
+            playback.cancelAndJoin()
+            request.cancelAndJoin()
+        }
+    }
 
     @Test fun minimalBootstrapCanProgressDuringSlowPlaceholderFramesButStillYieldsToNavigation() = runTest {
         val coordinator = BackgroundWorkCoordinator

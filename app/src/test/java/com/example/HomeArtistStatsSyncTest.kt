@@ -34,7 +34,7 @@ class HomeArtistStatsSyncTest {
     private lateinit var player: PlaybackManager
     private val store = ViewModelStore()
     private var clock: Job? = null
-    private fun song(n: Int) = MusicTrack("yt_${NativeFeedFixtures.id(n)}", "Song $n", "Artist $n", "Album", 180_000, "", "")
+    private fun song(n: Int) = MusicTrack("yt_rank${n.toString().padStart(7, '0')}", "Ranked fixture song $n", "Ranked fixture artist $n", "Album", 180_000, "", "")
     private fun total(track: MusicTrack, millis: Long, plays: Long = 1, origin: String = "local") = ListeningTotal(
         origin, "2026-11", "artist", track.artist, track.id, track.title, track.artist, "", track.coverUrl,
         track.durationMs, "", millis, plays)
@@ -61,7 +61,7 @@ class HomeArtistStatsSyncTest {
                     ServerHomeShelf("native-$it", "Native $it", tracks = listOf(song(it))) }, null) },
                 profileLoader = { _, _, _ -> YouTubeMusicApiService.ProfileShelfResult(ServerHomeShelf("profile", "Music for You", tracks = listOf(song(1)))) },
                 supplementalLoader = { _, _, _ -> YouTubeHomeParser.ParsedHomeFeed(emptyList(), null) },
-                idleAdmission = {}, unlockIdleAdmission = { awaitCancellation() }, connectivityUpdates = emptyFlow()) as T
+                connectivityUpdates = emptyFlow()) as T
         }
         return ViewModelProvider(store, factory)[HomeViewModel::class.java].also {
             it.onHomeFrameDrawn(); it.setHomeVisible(true)
@@ -91,7 +91,8 @@ class HomeArtistStatsSyncTest {
         try {
             stats.record(snapshot(1, 60_000)); stats.record(snapshot(2, 70_000)); stats.flush()
             val vm = model()
-            withTimeout(5_000) { vm.mostListenedArtists.first { it.firstOrNull()?.name == song(2).artist } }
+            assertNotNull("Initial lifetime ranking: ${vm.mostListenedArtists.value.map { it.name }}",
+                withTimeoutOrNull(5_000) { vm.mostListenedArtists.first { it.firstOrNull()?.name == song(2).artist } })
             val revision = db.listeningEventDao().getHomeInputRevision()
             stats.record(snapshot(1, 75_000)); stats.flush()
             assertEquals("The 15s totals checkpoint intentionally leaves the 30s history publication unchanged", revision,
@@ -124,7 +125,7 @@ class HomeArtistStatsSyncTest {
         val stats = ListeningStatsRepository(app, db, File(app.noBackupFilesDir, "collaborators-test.json"))
         val saved = song(1).copy(artist = "Lead, Lyric Writer", writer = "Lyric Writer")
         db.musicDao().insertOrUpdateTrack(TrackEntity.fromMusicTrack(saved))
-        val playing = saved.copy(singers = "Lead, Singer B, Singer C, Singer B")
+        val playing = saved.copy(primaryArtists = listOf("Lead", "Singer B", "Singer C", "Singer B"))
         val day = "2026-11-02"
         try {
             stats.record(ListeningSnapshot("collaboration", playing, mapOf(day to ListeningDay(60_000, 1)), 60_000, false))
@@ -132,7 +133,8 @@ class HomeArtistStatsSyncTest {
             stats.flush()
             val artists = listOf(song(2).artist, "Lead", "Singer B", "Singer C")
             val vm = model()
-            withTimeout(5_000) { vm.mostListenedArtists.first { it.map { artist -> artist.name } == artists } }
+            val ranked = withTimeoutOrNull(5_000) { vm.mostListenedArtists.first { it.map { artist -> artist.name } == artists } }
+            assertNotNull("Expected $artists but got ${vm.mostListenedArtists.value.map { it.name }}", ranked)
             assertTrue(vm.mostListenedArtists.value.all { it.playCount == 1 })
             assertEquals("Lead, Singer B, Singer C", db.listeningEventDao().getActualPlays()
                 .single { it.trackId == saved.id }.artistName)
@@ -154,7 +156,7 @@ class HomeArtistStatsSyncTest {
         val prefs = app.getSharedPreferences("artist_images_v2", Context.MODE_PRIVATE)
         prefs.edit().apply {
             for (n in 1..2) putString("portrait:${CatalogNames.normalize(alias(n).artist)}", org.json.JSONObject()
-                .put("version", 5).put("source", "youtube").put("image", "https://artist.example/portrait.jpg")
+                .put("version", 9).put("verified", true).put("source", "youtube").put("image", "https://artist.example/portrait.jpg")
                 .put("expires", System.currentTimeMillis() + 86_400_000).put("catalogId", "UC1234567890123456789012")
                 .put("canonicalName", "Merged Artist").toString())
         }.commit()

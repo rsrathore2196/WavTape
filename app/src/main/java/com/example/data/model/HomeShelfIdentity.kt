@@ -98,6 +98,7 @@ internal object HomeShelfIdentity {
     /** ViewModel-owned bounded signatures, shared by source and aggregate projections. */
     class Index {
         private val signatures = java.util.IdentityHashMap<ServerHomeShelf, Signature>()
+        @Synchronized
         private fun prepared(shelf: ServerHomeShelf): Signature? {
             signatures[shelf]?.let { return it }
             return validated(shelf)?.also { descriptor ->
@@ -120,7 +121,7 @@ internal object HomeShelfIdentity {
             val slice = com.example.performance.ProcessingSlice()
             val prior = ArrayList<Signature>(previous.size)
             for (shelf in previous) {
-                prior.add(signatures[shelf] ?: signature(shelf)); slice.checkpoint()
+                prior.add(synchronized(this) { signatures[shelf] } ?: signature(shelf)); slice.checkpoint()
             }
             val reused = hashSetOf<String>()
             val fresh = ArrayList<ServerHomeShelf>()
@@ -132,8 +133,10 @@ internal object HomeShelfIdentity {
                     val candidate = if (shelf.id == old.shelf.id) shelf else shelf.copy(id = old.shelf.id)
                     if (candidate == old.shelf) old.shelf else candidate
                 }
-                if (signatures.size >= 512) signatures.clear()
-                signatures[retained] = next.copy(shelf = retained)
+                synchronized(this) {
+                    if (signatures.size >= 512) signatures.clear()
+                    signatures[retained] = next.copy(shelf = retained)
+                }
                 fresh.add(retained); slice.checkpoint()
             }
             return deduplicate(fresh)

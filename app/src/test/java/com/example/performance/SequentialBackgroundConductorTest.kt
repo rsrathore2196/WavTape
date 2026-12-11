@@ -9,6 +9,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -23,6 +24,26 @@ class SequentialBackgroundConductorTest {
     @Before
     fun resetCoordinator() {
         BackgroundWorkCoordinator.resetForTesting()
+    }
+
+    @Test
+    fun tabPreparationDoesNotQueueBehindWaitingMaintenance() = runBlocking {
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val maintenance = async {
+            SequentialBackgroundConductor.enqueue(SequentialBackgroundConductor.Priority.MAINTENANCE,
+                yieldToScroll = false) {
+                entered.complete(Unit)
+                release.await()
+            }
+        }
+        try {
+            withTimeout(2_000) { entered.await() }
+            assertEquals("cached", withTimeout(2_000) {
+                SequentialBackgroundConductor.prepareTab("test cache") { "cached" }
+            })
+            assertFalse(maintenance.isCompleted)
+        } finally { release.complete(Unit); maintenance.await() }
     }
 
     @Test

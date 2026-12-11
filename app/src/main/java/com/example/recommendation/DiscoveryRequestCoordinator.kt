@@ -15,7 +15,8 @@ internal object DiscoveryRequestCoordinator {
     private val scope = CoroutineScope(SupervisorJob() + AppDispatchers.Io)
     private class Flight(val urgent: MutableStateFlow<Boolean>,
         val result: Deferred<List<MusicTrack>>, var readers: Int = 0, var essentialReaders: Int = 0)
-    private class SharedPriority(val urgent: MutableStateFlow<Boolean>, val awaitFrameQuiet: Boolean = true) : AbstractCoroutineContextElement(Key) {
+    private class SharedPriority(val urgent: MutableStateFlow<Boolean>, val awaitFrameQuiet: Boolean = true,
+        val homeContent: Boolean = false) : AbstractCoroutineContextElement(Key) {
         companion object Key : CoroutineContext.Key<SharedPriority>
     }
     private class NetworkAdmission : AbstractCoroutineContextElement(Key) {
@@ -29,6 +30,8 @@ internal object DiscoveryRequestCoordinator {
     val playbackResolving: Boolean get() = resolving.value > 0
     private var running = 0
     private var optionalRunning = 0
+    private var homeRunning = 0
+    private var homePrefetchRunning = 0
     private val spaces = Regex("\\s+")
 
     fun normalize(query: String): String = Normalizer.normalize(query, Normalizer.Form.NFKC)
@@ -40,9 +43,11 @@ internal object DiscoveryRequestCoordinator {
     suspend fun requestUrgency(): StateFlow<Boolean>? = currentCoroutineContext()[SharedPriority]?.urgent
 
     /** A retained Home request can be promoted without starting another transport. */
-    suspend fun <T> withPriority(urgent: MutableStateFlow<Boolean>, awaitFrameQuiet: Boolean = true, block: suspend () -> T): T =
-        withContext(SharedPriority(urgent, awaitFrameQuiet)) {
-            BackgroundWorkCoordinator.optionalProcessing(urgent = { urgent.value }, awaitFrameQuiet = awaitFrameQuiet, block = block)
+    suspend fun <T> withPriority(urgent: MutableStateFlow<Boolean>, awaitFrameQuiet: Boolean = true,
+        homeContent: Boolean = false, block: suspend () -> T): T =
+        withContext(SharedPriority(urgent, awaitFrameQuiet, homeContent)) {
+            if (homeContent) BackgroundWorkCoordinator.homeContent({ urgent.value }, block)
+            else BackgroundWorkCoordinator.optionalProcessing(urgent = { urgent.value }, awaitFrameQuiet = awaitFrameQuiet, block = block)
         }
 
     suspend fun <T> network(essential: Boolean = false, timeoutMillis: Long? = 12_000L, block: suspend () -> T): T {
@@ -50,7 +55,7 @@ internal object DiscoveryRequestCoordinator {
         val priority = currentCoroutineContext()[SharedPriority]
         val urgent = priority?.urgent ?: MutableStateFlow(essential)
         if (essential) { urgent.value = true; BackgroundWorkCoordinator.admissionChanged() }
-        return permit(urgent, awaitFrameQuiet = priority?.awaitFrameQuiet != false) {
+        return permit(urgent, awaitFrameQuiet = priority?.awaitFrameQuiet != false, home = priority?.homeContent == true) {
             // Time only the admitted transport, then release its permit before
             // catalog processing. A null deadline preserves a caller's HTTP policy.
             BackgroundWorkCoordinator.traceWork(if (urgent.value) "Discovery urgent network" else "Discovery optional network") {
@@ -125,13 +130,18 @@ internal object DiscoveryRequestCoordinator {
         }
     }
 
-    private suspend fun <T> permit(urgent: StateFlow<Boolean>, awaitFrameQuiet: Boolean = true, block: suspend () -> T): T {
+    private suspend fun <T> permit(urgent: StateFlow<Boolean>, awaitFrameQuiet: Boolean = true,
+        home: Boolean = false, block: suspend () -> T): T {
         var acquired = false
         var optional = false
         fun release() {
             if (acquired) synchronized(lock) {
                 running--
                 if (optional) optionalRunning--
+                if (home) {
+                    homeRunning--
+                    if (optional) homePrefetchRunning--
+                }
                 acquired = false
                 changed.update { it + 1 }
             }
@@ -140,17 +150,27 @@ internal object DiscoveryRequestCoordinator {
             // Do not admit optional discovery in the same frames as a tab/player transition.
             // No request is cancelled or restarted, and playback's urgent lane stays open.
             while (true) {
-                if (!urgent.value) com.example.performance.BackgroundWorkCoordinator.yieldToInteraction(
-                    awaitFrameQuiet = awaitFrameQuiet, bypass = { urgent.value })
+                if (!urgent.value) {
+                    if (home) BackgroundWorkCoordinator.awaitNavigationIdle(bypass = { urgent.value })
+                    else BackgroundWorkCoordinator.yieldToInteraction(
+                        awaitFrameQuiet = awaitFrameQuiet, bypass = { urgent.value })
+                }
                 combine(changed, urgent, scrolling, resolving) { _, _, _, _ -> Unit }.first {
                     synchronized(lock) {
                         // Optional metadata shares two slots; a third remains reserved
                         // for urgent playback, which also takes priority over discovery.
                         val discoveryAllowed = resolving.value == 0 && optionalRunning < 2 && !scrolling.value
-                        if (running < 3 && (urgent.value || discoveryAllowed)) {
+                        val allowed = if (home) homeRunning < 2 && (urgent.value ||
+                            (resolving.value == 0 && optionalRunning < 2 && homePrefetchRunning == 0))
+                        else urgent.value || discoveryAllowed
+                        if (running < 3 && allowed) {
                             optional = !urgent.value
                             running++
                             if (optional) optionalRunning++
+                            if (home) {
+                                homeRunning++
+                                if (optional) homePrefetchRunning++
+                            }
                             acquired = true
                             true
                         } else false
@@ -160,7 +180,9 @@ internal object DiscoveryRequestCoordinator {
                 // A navigation gesture may begin while queued for a slot. Release
                 // it before waiting again; paused Home work must not reserve IO
                 // capacity needed by other consumers. No request has started yet.
-                if (urgent.value || com.example.performance.BackgroundWorkCoordinator.isInteractionIdle(awaitFrameQuiet = awaitFrameQuiet)) break
+                val canStart = if (home) BackgroundWorkCoordinator.navigationIsIdle()
+                    else BackgroundWorkCoordinator.isInteractionIdle(awaitFrameQuiet = awaitFrameQuiet)
+                if (urgent.value || canStart) break
                 release()
             }
             return withContext(NetworkAdmission()) { block() }

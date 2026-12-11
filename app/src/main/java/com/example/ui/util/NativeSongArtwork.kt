@@ -27,10 +27,14 @@ internal fun rememberNativeSongArtworkRequest(track: MusicTrack, nativeSongCover
 ): ImageRequest {
     val context = LocalContext.current.applicationContext
     val active = LocalArtworkRequestsActive.current
+    val upcoming = LocalHomeArtworkUpcoming.current
     val pixels = with(LocalDensity.current) { IntSize(224.dp.roundToPx().coerceIn(1, 1500), 126.dp.roundToPx().coerceIn(1, 1500)) }
     val identity = remember(track) { playerCoverLookupIdentity(track) }
     val visibility = remember(identity, requestContext) { ArtworkVisibility(active) }
-    SideEffect { visibility.active.value = active }
+    SideEffect {
+        visibility.active.value = active
+        visibility.upcoming.value = upcoming
+    }
     var resolved by remember(identity, requestContext) { mutableStateOf(cached(track)) }
     val requestScope = rememberCoroutineScope()
     var rejected by remember(identity, requestContext) { mutableStateOf(emptySet<String>()) }
@@ -41,10 +45,10 @@ internal fun rememberNativeSongArtworkRequest(track: MusicTrack, nativeSongCover
     val square = (resolved ?: nativeSongCover.takeIf(YouTubePlayerArtworkResolver::validSongImageUrl))
         ?.takeUnless { it in rejected }
     val initial = square ?: fallbacks.getOrNull(fallbackIndex).orEmpty()
-    LaunchedEffect(identity, requestContext, nativeSongCover, active) {
+    LaunchedEffect(identity, requestContext, nativeSongCover, active, upcoming) {
         // The displayed strict-square request already validates a cached cover.
         // Pre-validation is only needed before replacing a visible fallback.
-        if (!active || resolved != null) return@LaunchedEffect
+        if (!active || upcoming || resolved != null) return@LaunchedEffect
         withContext(AppDispatchers.Io) {
             try {
                 val cover = resolved ?: resolve(track, nativeSongCover) ?: return@withContext
@@ -52,7 +56,7 @@ internal fun rememberNativeSongArtworkRequest(track: MusicTrack, nativeSongCover
                 // request; retain its identity cache without loading it twice.
                 if (cover == square) return@withContext
                 val request = buildOptimizedImageRequest(context, cover, ImageConfig.RECOMMENDATION_CARD_SIZE, track,
-                    decodeSize = pixels, requireSquareSongArtwork = true, visibleThumbnail = true)
+                    decodeSize = pixels, requireSquareSongArtwork = true, visibleThumbnail = true, visibility = visibility)
                 val result = context.imageLoader.execute(request) as? SuccessResult
                 ensureActive()
                 val bitmap = (result?.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap

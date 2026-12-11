@@ -64,15 +64,46 @@ class MostListenedArtistsAppearanceTest {
         assertTrue(alpha in .53f.. .55f)
     }
 
+    @OptIn(coil.annotation.ExperimentalCoilApi::class)
+    @Test fun preparedBackdropSurvivesMemoryEvictionAndSharesCoilsCleanup() = runBlocking<Unit> {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val previous = Coil.imageLoader(context)
+        val directory = java.io.File(context.cacheDir, "artist-backdrop-fixture")
+        val disk = coil.disk.DiskCache.Builder().directory(directory).maxSizeBytes(256_000).build()
+        val loader = ImageLoader.Builder(context).diskCache(disk).build()
+        val cache = com.example.data.cache.ArtistBackdropCache
+        val portrait = twoTonePortrait(0xFFBA4228.toInt(), 0xFF6042AD.toInt())
+        val source = "https://portraits.example/restart.jpg"
+        Coil.setImageLoader(loader)
+        try {
+            val prepared = checkNotNull(cache.prepare(context, com.example.data.cache.ArtistArtwork(source, portrait)))
+            cache.clearMemory()
+            val restored = checkNotNull(cache.restore(context, source))
+            assertEquals(prepared.textRegion, restored.textRegion)
+            assertEquals(prepared.image.width, restored.image.width)
+            assertNull(cache.restore(context, "$source?v=2"))
+            cache.clearMemory()
+            disk.clear()
+            assertNull(cache.restore(context, source))
+        } finally {
+            cache.clearMemory()
+            Coil.setImageLoader(previous)
+            loader.shutdown()
+            portrait.recycle()
+        }
+    }
+
     @Test fun glassBlursEachPortraitAndThemeChangesReuseTheLoadedArt() {
         val context = ApplicationProvider.getApplicationContext<Application>()
         val names = listOf("Warm Portrait", "Cool Portrait")
         val sources = names.mapIndexed { index, _ -> "https://portraits.example/aurora/$index.jpg" }
         val prefs = context.getSharedPreferences("artist_images_v2", 0)
         prefs.edit().apply {
-            names.zip(sources).forEach { (name, source) ->
-                putString("portrait:${CatalogNames.normalize(name)}", JSONObject().put("version", 7)
+            names.zip(sources).forEachIndexed { index, (name, source) ->
+                val id = "UC${index.toString().padStart(22, '0')}"
+                putString("portrait:${CatalogNames.normalize(name)}", JSONObject().put("version", 9)
                     .put("source", "youtube").put("image", source).put("canonicalName", name)
+                    .put("catalogId", id).put("verified", true)
                     .put("expires", System.currentTimeMillis() + 86_400_000L).toString())
             }
         }.commit()

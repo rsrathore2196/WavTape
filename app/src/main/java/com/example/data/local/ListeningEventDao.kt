@@ -89,12 +89,16 @@ interface ListeningEventDao {
         (SELECT 'artists:' || epoch || ':' || generation FROM home_input_revision WHERE id = 2) AS artistInputRevision,
         (SELECT epoch || ':' || generation FROM home_input_revision WHERE id = 4) AS trackMetadataRevision,
         (SELECT epoch || ':' || generation FROM home_input_revision WHERE id = 3) AS artistMetadataRevision FROM
-        (SELECT COUNT(*) AS total FROM listening_events WHERE eventType = 'ACTUAL_PLAY' AND trackId NOT LIKE 'local-audio-%' AND trackId NOT LIKE 'local-dsd-%' AND UPPER(source) != 'LOCAL') AS totals
+        (SELECT CASE WHEN :countLifetime THEN (
+            SELECT COUNT(*) FROM listening_events WHERE eventType = 'ACTUAL_PLAY' AND trackId NOT LIKE 'local-audio-%' AND trackId NOT LIKE 'local-dsd-%' AND UPPER(source) != 'LOCAL'
+        ) ELSE EXISTS(
+            SELECT 1 FROM listening_events WHERE eventType = 'ACTUAL_PLAY' AND trackId NOT LIKE 'local-audio-%' AND trackId NOT LIKE 'local-dsd-%' AND UPPER(source) != 'LOCAL'
+        ) END AS total) AS totals
         LEFT JOIN (SELECT * FROM listening_events WHERE eventType = 'ACTUAL_PLAY' AND trackId NOT LIKE 'local-audio-%' AND trackId NOT LIKE 'local-dsd-%' AND UPPER(source) != 'LOCAL'
             ORDER BY timestamp DESC, id DESC LIMIT 300) AS recent ON 1 = 1
         ORDER BY recent.timestamp DESC, recent.id DESC
     """)
-    fun observeActualPlaySnapshot(): Flow<List<ActualPlaySnapshotRow>>
+    fun observeActualPlaySnapshot(countLifetime: Boolean = true): Flow<List<ActualPlaySnapshotRow>>
 
     @Query("SELECT epoch || ':' || generation FROM home_input_revision WHERE id = 1")
     suspend fun getHomeInputRevision(): String?

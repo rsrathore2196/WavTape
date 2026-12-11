@@ -24,10 +24,14 @@ internal object LocalArtistHistory {
         private var identities = -1L
         private var canonicalRevision = -1L
         private var ranked = emptyList<MostListenedArtist>()
-        suspend fun read(totals: List<ListeningTotal>): List<MostListenedArtist> = mutex.withLock {
+        private var representativeRevision: String? = null
+        private var resolved = emptyList<MostListenedArtist>()
+        suspend fun read(totals: List<ListeningTotal>, revision: String?): List<MostListenedArtist> = mutex.withLock {
             val aliases = ArtistPhotoRepository.identities.value
             val canonical = CanonicalArtistIdentity.updates.value
-            val next = if (rows == totals && identities == aliases && canonicalRevision == canonical) ranked else withContext(AppDispatchers.CpuBounded) {
+            val sameRanking = rows == totals && identities == aliases && canonicalRevision == canonical
+            if (sameRanking && revision == representativeRevision) return@withLock resolved
+            val next = if (sameRanking) ranked else withContext(AppDispatchers.CpuBounded) {
                 ListeningSummary.from(emptyList(), totals, artistLimit = 15).artists.map { artist ->
                     val repTrack = artist.track()
                     val canonicalCandidate = CanonicalArtistIdentity.canonicalBrowseId(artist.artistId)
@@ -44,8 +48,9 @@ internal object LocalArtistHistory {
                     )
                 }
             }
-            val resolved = loadRepresentatives(database, next, retainFallback = true)
+            resolved = loadRepresentatives(database, next, retainFallback = true)
             rows = totals; identities = aliases; canonicalRevision = canonical; ranked = next
+            representativeRevision = revision
             resolved
         }
     }

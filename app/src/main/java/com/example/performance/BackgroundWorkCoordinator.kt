@@ -53,6 +53,7 @@ object BackgroundWorkCoordinator {
 
     internal fun stageMayRun(kind: WorkClass): Boolean = when (kind) {
         WorkClass.VISIBLE_CONTENT -> true // The owner retains its interaction/visibility fence.
+        WorkClass.PREFETCH -> !com.example.recommendation.DiscoveryRequestCoordinator.playbackResolving && navigationIsIdle()
         else -> optionalCanRun(false, noUrgency)
     }
 
@@ -278,6 +279,19 @@ object BackgroundWorkCoordinator {
     internal suspend fun <T> localDataPreparation(urgent: () -> Boolean = noUrgency, awaitFrameQuiet: Boolean = true,
         block: suspend () -> T): T = withContext(uiContinuationContext(urgent, awaitFrameQuiet) +
             WorkClassification(WorkClass.VISIBLE_CONTENT)) { block() }
+
+    /** Home owners already carry their lifecycle. A waiting P2 request may become P1
+     * without taking another admission lease or waiting for a scroll to finish. */
+    internal suspend fun <T> homeContent(urgent: () -> Boolean, block: suspend () -> T): T {
+        fun ready() = urgent() || stageMayRun(WorkClass.PREFETCH)
+        val task = NonEssentialWork(currentCoroutineContext()[Job], ::ready, urgent) {
+            while (!ready()) {
+                val observed = admissionRevision.value
+                if (!ready()) awaitAdmissionChange(observed, nextInteractionDeadline(awaitFrameQuiet = false), true)
+            }
+        }
+        return withContext(task + WorkClassification(WorkClass.PREFETCH)) { block() }
+    }
 
     /** WorkManager also participates in dock preemption, without requiring a headless Home. */
     internal suspend fun <T> maintenance(block: suspend () -> T): T =

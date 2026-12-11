@@ -340,6 +340,7 @@ object SmartCacheManager {
         val ctx = appContext ?: return@maintainCache 0L
         val diskCache = ctx.imageLoader.diskCache
         val before = diskCache?.size ?: 0L
+        ArtistBackdropCache.clearMemory()
         diskCache?.clear()
         val freed = (before - (diskCache?.size ?: 0L)).coerceAtLeast(0L)
         refreshStats()
@@ -368,6 +369,7 @@ object SmartCacheManager {
         freed += MusicCache.clearAudioCache(ctx)
         val diskCache = ctx.imageLoader.diskCache
         val imageBytes = diskCache?.size ?: 0L
+        ArtistBackdropCache.clearMemory()
         diskCache?.clear()
         freed += (imageBytes - (diskCache?.size ?: 0L)).coerceAtLeast(0L)
         freed += getFolderSize(File(ctx.cacheDir, "lyrics_cache"))

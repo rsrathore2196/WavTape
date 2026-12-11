@@ -26,6 +26,7 @@ import kotlinx.coroutines.launch
 
 /** Hidden tabs retain cached painters; unfinished requests follow actual visibility. */
 val LocalArtworkRequestsActive = compositionLocalOf { true }
+internal val LocalHomeArtworkUpcoming = compositionLocalOf { false }
 internal val LocalHomeThumbnailLoading = compositionLocalOf { false }
 
 internal const val ARTWORK_VISIBILITY_PARAMETER = "com.example.artwork.visibility"
@@ -287,11 +288,15 @@ fun rememberOptimizedImageRequest(
     val context = LocalContext.current
     val visibleContent = LocalArtworkRequestsActive.current
     val visibleThumbnail = LocalHomeThumbnailLoading.current && targetSize > 0
+    val upcoming = LocalHomeArtworkUpcoming.current
     val visibility = remember(context, url, track?.id, track?.title, track?.artist, track?.album,
         track?.durationMs, track?.coverUrl, targetSize, decodeSize) {
         ArtworkVisibility(visibleContent)
     }
-    SideEffect { visibility.active.value = visibleContent }
+    SideEffect {
+        visibility.active.value = visibleContent
+        visibility.upcoming.value = upcoming
+    }
     // Transport URL/bitrate changes do not change artwork. Metadata edits and a larger
     // destination do create a new request, including when a recycled row keeps its ID.
     return remember(context, url, track?.id, track?.title, track?.artist, track?.album,

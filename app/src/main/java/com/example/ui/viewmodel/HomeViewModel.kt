@@ -17,6 +17,8 @@ import com.example.assistant.AssistantMusicPreferences
 import com.example.data.local.AppLanguage
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.util.Calendar
 import android.os.SystemClock
 
@@ -30,13 +32,11 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
         YouTubeMusicApiService.getProfileShelfResult(HomeCacheIdentity.region(profile), profile.languages, rotation, force) },
     private val accountIdentity: () -> String = YouTubeMusicApiService::discoveryAccountIdentity,
     private val accountUpdates: Flow<*> = com.example.data.remote.YouTubeAudioStreamService.discoveryAccountChanges,
-    private val idleAdmission: suspend (Long) -> Unit = { BackgroundWorkCoordinator.awaitContinuousForegroundIdle(it, 750L) },
     private val elapsedTime: () -> Long = SystemClock::elapsedRealtime,
     private val supplementalLoader: suspend (String, String, Boolean) -> com.example.data.remote.YouTubeHomeParser.ParsedHomeFeed = { region, browseId, authenticated ->
         YouTubeMusicApiService.getHomeRecommendations(region, includeAccount = authenticated, browseId = browseId) },
     private val supplementContinuationLoader: suspend (String, String, String, Boolean) -> com.example.data.remote.YouTubeHomeParser.ParsedHomeFeed = { region, browse, token, authenticated ->
         YouTubeMusicApiService.getHomeRecommendations(region, continuation = token, includeAccount = authenticated, browseId = browse) },
-    private val unlockIdleAdmission: suspend (Long) -> Unit = { BackgroundWorkCoordinator.awaitContinuousForegroundIdle(it, 750L) },
     private val prepareCoreTabs: suspend () -> Unit = { repository.prepareStartupTabs() },
     private val connectivityUpdates: Flow<Boolean> = flow {
         val monitor = withContext(AppDispatchers.Io) { com.example.playback.NetworkQualityMonitor.getInstance(application) }
@@ -47,9 +47,9 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
     }
 ) : AndroidViewModel(application) {
     private val owner = viewModelScope + AppDispatchers.HomeBookkeeping + WorkClassification(WorkClass.VISIBLE_CONTENT)
-    private var corePreparationLease: AutoCloseable? = BackgroundWorkCoordinator.coreTabsPreparation()
     private val cache = HomeCardCache(application)
     private val shelfIndex = HomeShelfIdentity.Index()
+    private val projectionMutex = Mutex()
     private val database by lazy { suppliedDatabase ?: MusicDatabase.getDatabase(application) }
     private val artistHistory by lazy { LocalArtistHistory.StatsReader(database) }
     private val _userProfile = MutableStateFlow(UserProfilePreferences.peekUserProfile()
@@ -91,7 +91,6 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
         ?: _profileShelf.asStateFlow()
     private val _revealedShelfCount = MutableStateFlow(3)
     val revealedShelfCount = _revealedShelfCount.asStateFlow()
-    private val historyAdmitted = MutableStateFlow(false)
     private val _listeningHistoryCard = MutableStateFlow(SectionState(title = "Jump Back In", subtitle = "Based on your recent listening history & frequency"))
     val listeningHistoryCard = _listeningHistoryCard.asStateFlow()
     val recentlyPlayed = _listeningHistoryCard.map { it.tracks }.stateIn(owner, SharingStarted.Eagerly, emptyList())
@@ -127,48 +126,34 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
     private var profileCacheRestore = CompletableDeferred<Unit>().apply { complete(Unit) }
     private var visible = false
     private val homeVisible = MutableStateFlow(false)
+    private val accountReady = CompletableDeferred<Unit>()
+    private val homeActive = combine(homeVisible, BackgroundWorkCoordinator.uiForeground) { visible, foreground ->
+        visible && foreground
+    }.distinctUntilChanged().stateIn(owner, SharingStarted.Eagerly, false)
     private val localRestored = CompletableDeferred<Unit>()
     private val profileRestored = CompletableDeferred<Unit>()
-    private var restoredProfileKey: String? = null
-    private var cachedArtistsRestored = false
     private val homeDrawAt = MutableStateFlow<Long?>(null)
     private val initialNativeReadyAt = MutableStateFlow<Long?>(null)
     val initialHomePreparedAt = initialNativeReadyAt.asStateFlow()
-    private val initialHomeRenderedAt = MutableStateFlow<Long?>(null)
     private val startupRevision = MutableStateFlow(0L)
     private val _coreTabsReady = MutableStateFlow(false)
     val coreTabsReady = _coreTabsReady.asStateFlow()
-    private var coreSettledAt: Long? = null
-    private val initialHistorySettledAt = MutableStateFlow<Long?>(null)
-    private val nativeStageReadyAt = MutableStateFlow<Long?>(null)
     private var deferredServerCache = false
-    private var fullServerCheckpointPending = false
     private val _optionalWorkReady = MutableStateFlow(false)
     val optionalWorkReady = _optionalWorkReady.asStateFlow()
     private val _artistPortraitsReady = MutableStateFlow(false)
     val artistPortraitsReady = _artistPortraitsReady.asStateFlow()
-    private val initialArtistSettledAt = MutableStateFlow<Long?>(null)
-    private val initialProfileSettledAt = MutableStateFlow<Long?>(null)
     private val profileWorkReady = MutableStateFlow(false)
     private val _profileShelfVisible = MutableStateFlow(false)
     val profileShelfVisible = _profileShelfVisible.asStateFlow()
     private val _additionalShelvesUnlocked = MutableStateFlow(false)
     val additionalShelvesUnlocked = _additionalShelvesUnlocked.asStateFlow()
-    private var pendingNativeReveal = false
-    private var automaticRevealPending = false
-    private var nativeAdmissionInput: Long? = null
-    private val nativeRevealAt = MutableStateFlow<Long?>(null)
     private var nativePageJob: Job? = null
-    private var supplementalDemand = false
-    private var nativeEndDemand = false
     private val primarySettled = MutableStateFlow(false)
-    fun onHomeFrameDrawn(preparedAt: Long? = initialNativeReadyAt.value) {
-        if (homeDrawAt.value == null) {
-            homeDrawAt.value = elapsedTime()
+    fun onHomeFrameDrawn() {
+        if (homeDrawAt.compareAndSet(null, elapsedTime())) {
             android.util.Log.d("HomeWork", "first-draw at=${homeDrawAt.value}")
         }
-        if (preparedAt != null && preparedAt == initialNativeReadyAt.value)
-            initialHomeRenderedAt.compareAndSet(null, elapsedTime())
     }
     private val artistSectionRelevant = MutableStateFlow(false)
     fun setArtistSectionRelevant(active: Boolean) {
@@ -226,7 +211,7 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
     init {
         personal?.let { service ->
             owner.launch {
-                val visible = combine(homeVisible, profileWorkReady, BackgroundWorkCoordinator.uiForeground) { a, b, c -> a && b && c }
+                val visible = combine(homeActive, profileWorkReady) { active, admitted -> active && admitted }
                     .distinctUntilChanged()
                 visible.collectLatest { active ->
                     if (!active) return@collectLatest
@@ -247,9 +232,9 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
                             playbackManager.uiState.map { it.currentTrack?.takeUnless(MusicTrack::isLocalAudioFile) }.distinctUntilChanged() else flowOf(null)
                         val liveAndNative = combine(native, liveTracks, ::Pair)
                         combine(liveAndNative, personalRecent, favorites, personalRefresh, _userProfile) { (tracks, live), recent, liked, refresh, profile ->
-                            val preferences = if (aiSelected) AssistantMusicPreferences.from(profile, AppLanguage.catalogTag) else null
-                            fun current() = service.identity() == identity && (preferences == null ||
-                                preferences == AssistantMusicPreferences.from(_userProfile.value, AppLanguage.catalogTag))
+                            val preferences = AssistantMusicPreferences.from(profile, AppLanguage.catalogTag)
+                            fun current() = service.identity() == identity &&
+                                preferences == AssistantMusicPreferences.from(_userProfile.value, AppLanguage.catalogTag)
                             suspend {
                                 if (!current()) Unit
                                 else if (identity != "|" || recent.isNotEmpty() || liked.isNotEmpty()) {
@@ -266,7 +251,7 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
                                     if (current()) personalPicks.value = identity to picks
                                 } else personalPicks.value = null
                             }
-                        }.debounce(1_500L).collectLatest { update ->
+                        }.debounce(1_500L).conflate().collect { update ->
                             try { update() } catch (cancelled: CancellationException) { throw cancelled }
                             catch (_: Exception) { /* Keep the usable Home rows. */ }
                         }
@@ -275,44 +260,31 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
             }
         }
         owner.launch {
-            var previousForeground: Boolean? = null
-            val foreground = BackgroundWorkCoordinator.uiForeground.onEach { active ->
-                if (!active) {
-                    // Cached cards remain usable; live Room preparation needs
-                    // admission when Home returns to the foreground.
-                    historyAdmitted.value = false
-                    initialHistorySettledAt.value = null
-                    initialHomeRenderedAt.value = null
-                } else if (previousForeground == false) initialNativeReadyAt.value?.let { previous ->
-                    // A new presentation identity makes the retained UI report an
-                    // actual draw, including a reopen without Activity recreation.
-                    initialNativeReadyAt.value = maxOf(elapsedTime(), previous + 1L)
+            combine(homeActive, startupRevision) { active, revision -> revision.takeIf { active } }
+                .distinctUntilChanged().collectLatest { revision ->
+                    if (revision != null) {
+                        homeDrawAt.first { it != null }
+                        prepareCoreCaches()
+                    }
                 }
-                previousForeground = active
-            }
-            combine(homeVisible, foreground, startupRevision) { active, foreground, revision ->
-                revision.takeIf { active && foreground }
-            }.distinctUntilChanged().collectLatest { revision -> if (revision != null) runStartupStages(revision) }
         }
+        owner.launch { restoreLocalCache() }
         owner.launch {
-            val foreground = combine(homeVisible, homeDrawAt, BackgroundWorkCoordinator.uiForeground,
-                BackgroundWorkCoordinator.interactions, nativeRevealAt) { active, drawn, visible, _, last ->
-                if (active && visible && drawn != null) maxOf(drawn, last ?: drawn) else null
-            }
-            val available = combine(_serverShelves, _serverCards, _revealedShelfCount, _isRefreshing,
-                _paginationRevision) { _, _, _, refreshing, _ -> !refreshing && hasAutomaticNativeWork() }.distinctUntilChanged()
-            val priority = nativeStageReadyAt
-            combine(foreground, available, priority) { start, work, priorityAt ->
-                if (start != null && work && priorityAt != null) maxOf(start, priorityAt) else null
-            }.collectLatest { start ->
-                nativeAdmissionInput = null
-                if (start != null) {
-                    unlockIdleAdmission(start)
-                    nativeAdmissionInput = BackgroundWorkCoordinator.interactions.value
-                    _additionalShelvesUnlocked.value = true
-                    revealAdmittedNativeShelf()
+            accountReady.await()
+            restoreProfileCache(profileKey, profileGeneration)
+            combine(homeActive, profileRequests) { active, request -> request.takeIf { active } }
+                .collectLatest { request ->
+                    if (request == null) return@collectLatest
+                    try {
+                        val key = profileKey
+                        val generation = profileGeneration
+                        restoreProfileCache(key, generation)
+                        profileWorkReady.value = true
+                        if (loadProfileShelf(profileForcePending)) profileForcePending = false
+                    } finally {
+                        if (!homeActive.value) profileJob?.cancelAndJoin()
+                    }
                 }
-            }
         }
         owner.launch {
             var previous: Boolean? = null
@@ -328,20 +300,15 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
                             sourceFailures[browse] = it.copy(retryAt = now)
                         } }
                         scheduleSupplements(false)
+                        if (_profileStatus.value == ShelfLoadStatus.ERROR) {
+                            profileAttemptAt = null
+                            requestProfileShelf(false)
+                        }
+                        if (serverJob?.isActive != true && _refreshErrorMessage.value != null) {
+                            serverAttemptAt = null
+                            owner.launch { loadServerHome(false) }
+                        }
                     }
-                }
-        }
-        owner.launch {
-            combine(homeVisible, profileRequests) { active, request -> request.takeIf { active } }
-                .collectLatest { request ->
-                    if (request == null) return@collectLatest
-                    try {
-                        profileWorkReady.first { it }
-                        val key = profileKey; val generation = profileGeneration
-                        if (loadProfileShelf(profileForcePending)) profileForcePending = false
-                        if (key == profileKey && generation == profileGeneration)
-                            initialProfileSettledAt.compareAndSet(null, elapsedTime())
-                    } finally { if (!homeVisible.value) profileJob?.cancelAndJoin() }
                 }
         }
         owner.launch {
@@ -352,13 +319,12 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
                 homeKey = currentHomeKey(_userProfile.value)
                 serverCacheKey = homeKey
                 profileKey = currentProfileKey(_userProfile.value)
-                BackgroundWorkCoordinator.localDataPreparation(awaitFrameQuiet = false) {
-                    BackgroundWorkCoordinator.traceWork("Home native cache restore") { restoreCachedHome() }
-                }
+                accountReady.complete(Unit)
+                BackgroundWorkCoordinator.traceWork("Home native cache restore") { restoreCachedHome() }
             }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { /* A missing cache never blocks the native request. */ }
-            finally { restored.complete(Unit) }
+            finally { accountReady.complete(Unit); restored.complete(Unit) }
         }
         owner.launch {
             restored.await()
@@ -372,17 +338,15 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
         }
         owner.launch {
             localRestored.await()
-            combine(historyRetry, homeVisible, historyAdmitted) { retry, active, admitted -> retry.takeIf { active && admitted } }
+            combine(historyRetry, homeActive) { retry, active -> retry.takeIf { active } }
                 .distinctUntilChanged().flatMapLatest { retry -> if (retry == null) emptyFlow() else flow {
-                    emitAll(database.listeningEventDao().observeActualPlaySnapshot()
+                    emitAll(database.listeningEventDao().observeActualPlaySnapshot(countLifetime = false)
                         .distinctUntilChanged(::sameLocalHomeSnapshot).flowOn(AppDispatchers.CpuBounded))
                 }.catch { error ->
                     if (error is CancellationException) throw error
                     android.util.Log.w("HomeFeed", "Listening snapshot unavailable: ${error.javaClass.simpleName}")
                     historyUnavailable = true
                     _userMode.value = HomeUserMode.UNAVAILABLE
-                    _artistStatus.value = ShelfLoadStatus.ERROR
-                    initialHistorySettledAt.compareAndSet(null, elapsedTime())
                 } }.collectLatest { rowsSnapshot -> BackgroundWorkCoordinator.traceWork("Home listening history") {
                     try {
                         val metadataRevision = rowsSnapshot.firstOrNull()?.trackMetadataRevision
@@ -390,7 +354,7 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
                         val representativeRevision = rowsSnapshot.firstOrNull()?.artistMetadataRevision
                         val representativesChanged = representativeRevision == null || representativeRevision != artistMetadataRevision
                         val previousIds = recentTrackIds
-                        val (ids, playedIds, missingIds) = BackgroundWorkCoordinator.localDataPreparation(awaitFrameQuiet = false) { withContext(AppDispatchers.CpuBounded) {
+                        val (ids, playedIds, missingIds) = withContext(AppDispatchers.CpuBounded) {
                             val events = rowsSnapshot.mapNotNull { it.event }
                                 .filterNot { isLocalTrackIdOrSource(it.trackId, it.source) }
                             val ids = events.map { it.trackId }.distinct()
@@ -398,26 +362,26 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
                                 else previousIds.toHashSet().let { known -> ids.filterNot(known::contains) }
                             Triple(ids, events.asSequence().filter(HomeRecommendationPolicy::played)
                                 .map { it.trackId }.distinct().toList(), missing)
-                        } }
+                        }
                         val reuseMetadata = !metadataChanged && missingIds.isEmpty()
                         val tracks = if (reuseMetadata && ids.size == previousIds.size) recentMetadata else {
                             val records = if (missingIds.isEmpty()) emptyList() else withContext(AppDispatchers.Database) {
                                 missingIds.chunked(900).flatMap { database.musicDao().getTracksByIds(it) }
                             }
-                            BackgroundWorkCoordinator.localDataPreparation(awaitFrameQuiet = false) { withContext(AppDispatchers.CpuBounded) {
+                            withContext(AppDispatchers.CpuBounded) {
                                 val existing = if (metadataChanged) emptyList() else ids.toHashSet().let { wanted -> recentMetadata.filter { it.id in wanted } }
                                 existing + records.map { it.toMusicTrack() }
-                            } }
+                            }
                         }
                         // The order/actual-audio predicate can change without track metadata
                         // changing (for example a zero-time occurrence starts playing).
                         val recent = if (reuseMetadata && playedIds == recentPlayedIds) _listeningHistoryCard.value.tracks
-                        else BackgroundWorkCoordinator.localDataPreparation(awaitFrameQuiet = false) { withContext(AppDispatchers.CpuBounded) {
+                        else withContext(AppDispatchers.CpuBounded) {
                             val byId = tracks.associateBy { it.id }; val seen = HomeRecommendationPolicy.Recordings()
                             playedIds.asSequence().mapNotNull { byId[it] }
                                 .filterNot(MusicTrack::isLocalAudioFile)
                                 .filter(seen::add).take(30).toList()
-                        } }
+                        }
                         recentMetadataRevision = metadataRevision; recentTrackIds = ids; recentPlayedIds = playedIds; recentMetadata = tracks
                         if (personal != null) {
                             personalRecent.value = withContext(AppDispatchers.CpuBounded) {
@@ -432,24 +396,18 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
                         val historyChanged = _listeningHistoryCard.value.tracks != recent
                         _listeningHistoryCard.update { it.copy(tracks = recent, isLoaded = recent.isNotEmpty(), isLoading = false) }
                         artistMetadataRevision = representativeRevision
-                        if (historyChanged && _artistPortraitsReady.value) cache.saveLocal(snapshot())
+                        if (historyChanged) cache.saveLocal(snapshot())
                         if (representativesChanged) artistRequests.update { it + 1 }
                     } catch (cancelled: CancellationException) { throw cancelled }
                     catch (_: Exception) {
                         historyUnavailable = true
                         _userMode.value = HomeUserMode.UNAVAILABLE
-                        _artistStatus.value = ShelfLoadStatus.ERROR
                     }
-                    // A superseded emission or hidden Home is not a completed
-                    // historical read; the next stage waits for a real outcome.
-                    initialHistorySettledAt.compareAndSet(null, elapsedTime())
                 } }
         }
         owner.launch {
             localRestored.await()
-            combine(artistRequests, _optionalWorkReady, homeVisible) { request, admitted, active ->
-                request.takeIf { admitted && active }
-            }.distinctUntilChanged().flatMapLatest { request ->
+            combine(artistRequests, homeActive) { request, active -> request.takeIf { active } }.distinctUntilChanged().flatMapLatest { request ->
                 if (request == null) emptyFlow() else database.listeningStatsDao().observeLifetimeArtists()
                     .distinctUntilChanged().flowOn(AppDispatchers.Database).catch { error ->
                         if (error is CancellationException) throw error
@@ -457,13 +415,9 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
                     }
             }.collectLatest { totals ->
                 try {
-                    var artists = BackgroundWorkCoordinator.traceWork("Home artist summaries") {
-                        BackgroundWorkCoordinator.localDataPreparation(awaitFrameQuiet = false) { artistHistory.read(totals) }
+                    val artists = BackgroundWorkCoordinator.traceWork("Home artist summaries") {
+                        artistHistory.read(totals, artistMetadataRevision)
                     }
-                    val identityBeforeRestore = ArtistPhotoRepository.identities.value
-                    ArtistPhotoRepository.restoreSaved(getApplication(), artists.take(4).map { ArtistPhotoRepository.cachedArtist(it.name) })
-                    if (identityBeforeRestore != ArtistPhotoRepository.identities.value)
-                        artists = BackgroundWorkCoordinator.localDataPreparation(awaitFrameQuiet = false) { artistHistory.read(totals) }
                     android.util.Log.d("ArtistPortrait", "shelf-ready count=${artists.size} at=${elapsedTime()}")
                     val changed = artists != _mostListenedArtists.value
                     _hasListenedArtists.value = artists.isNotEmpty()
@@ -471,7 +425,6 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
                     artistFailed = false
                     if (changed) cache.saveLocal(snapshot())
                     _artistStatus.value = if (artists.isEmpty()) ShelfLoadStatus.EMPTY else ShelfLoadStatus.SUCCESS
-                    initialArtistSettledAt.compareAndSet(null, elapsedTime())
                 } catch (cancelled: CancellationException) { throw cancelled }
                 catch (_: Exception) {
                     artistPreparationFailed()
@@ -501,145 +454,63 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
             }
         }
     }
-    /** Cached presentation is independent of discovery and historical aggregation. */
-    private suspend fun restoreCachedPresentation(current: () -> Unit) {
-        if (!localRestored.isCompleted) {
-            try {
-                val saved = BackgroundWorkCoordinator.traceWork("Startup Recently Played cache") {
-                    BackgroundWorkCoordinator.localDataPreparation(awaitFrameQuiet = false) { cache.readRecent(homeKey) }
-                }
-                current()
-                saved?.let {
-                    val filtered = it.history.tracks.filterNot(MusicTrack::isLocalAudioFile)
-                    _listeningHistoryCard.update { card -> card.copy(tracks = filtered, isLoaded = filtered.isNotEmpty()) }
-                }
-            } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { /* Room remains authoritative. */ }
-            localRestored.complete(Unit)
-        }
-        if (!profileRestored.isCompleted || restoredProfileKey != profileKey) {
-            val requestedKey = profileKey
-            try {
-                val saved = BackgroundWorkCoordinator.traceWork("Home profile cache restore") {
-                    BackgroundWorkCoordinator.localDataPreparation(awaitFrameQuiet = false) { cache.readProfile(requestedKey) }
-                }
-                current()
-                if (requestedKey == profileKey) saved?.let {
-                    restoreProfile(it)
-                    _profileShelfVisible.value = it.profileShelf != null
-                }
-            } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { /* A missing cache is not a failed stage. */ }
-            if (requestedKey == profileKey) {
-                restoredProfileKey = requestedKey
-                profileRestored.complete(Unit)
-            }
-        }
-        if (!cachedArtistsRestored) {
-            try {
-                val saved = BackgroundWorkCoordinator.traceWork("Startup artist cache") {
-                    BackgroundWorkCoordinator.localDataPreparation(awaitFrameQuiet = false) { cache.readArtists(homeKey) }
-                }
-                current()
-                saved?.takeIf { it.artistDataVersion == 4 }?.artists
-                    ?.filterNot { artist ->
+    private suspend fun restoreLocalCache() {
+        try {
+            val saved = BackgroundWorkCoordinator.traceWork("Home listening and artist cache") { cache.readLocal(homeKey) }
+            saved?.let {
+                val recent = it.history.tracks.filterNot(MusicTrack::isLocalAudioFile)
+                _listeningHistoryCard.update { card -> card.copy(tracks = recent, isLoaded = recent.isNotEmpty()) }
+                if (it.artistDataVersion == 4) {
+                    val artists = it.artists.filterNot { artist ->
                         (artist.tracks.isNotEmpty() && artist.tracks.all(MusicTrack::isLocalAudioFile)) ||
                             (artist.browseId.isBlank() &&
-                                com.example.data.repository.CanonicalArtistIdentity.isMalformedCombinedArtistName(artist.name))
-                    }
-                    ?.take(15)?.let { artists ->
+                                CanonicalArtistIdentity.isMalformedCombinedArtistName(artist.name))
+                    }.take(15)
                     _mostListenedArtists.value = artists
                     _hasListenedArtists.value = artists.isNotEmpty()
-                    if (artists.isNotEmpty()) _artistPortraitsReady.value = true
-                }
-            } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { /* Preserve any retained rankings. */ }
-            cachedArtistsRestored = true
-        }
-    }
-
-    private suspend fun runStartupStages(revision: Long) {
-        fun current() { if (revision != startupRevision.value) throw CancellationException("Home context changed") }
-        restored.await()
-        homeDrawAt.first { it != null }
-        // Account/country updates may suspend while replacing native caches.
-        // Read presentation only after that context has finished changing.
-        while (true) {
-            val homeRestore = homeCacheRestore
-            val profileRestore = profileCacheRestore
-            homeRestore.await(); profileRestore.await()
-            current()
-            if (homeRestore === homeCacheRestore && profileRestore === profileCacheRestore) break
-        }
-        restoreCachedPresentation(::current)
-        if (!_coreTabsReady.value) {
-            try {
-                BackgroundWorkCoordinator.traceWork("Startup core tabs") {
-                    SequentialBackgroundConductor.enqueue(
-                        priority = SequentialBackgroundConductor.Priority.TAB_WARMUP,
-                        yieldToScroll = false,
-                        label = "Startup core tabs"
-                    ) { prepareCoreTabs() }
                 }
             }
-            catch (cancelled: CancellationException) { throw cancelled }
-            catch (error: Exception) { android.util.Log.w("HomeStartup", "Core caches settled: ${error.javaClass.simpleName}") }
-            current(); coreSettledAt = elapsedTime(); _coreTabsReady.value = true
-            corePreparationLease?.close(); corePreparationLease = null
-        }
-        combine(homeDrawAt, initialNativeReadyAt, initialHomeRenderedAt) { draw, prepared, rendered ->
-            draw != null && prepared != null && (initialHomeShelves(_serverShelves.value).size < 3 || rendered != null)
-        }.first { it }
-        if (!historyAdmitted.value || initialHistorySettledAt.value == null) {
-            val start = maxOf(coreSettledAt ?: 0L, initialNativeReadyAt.value ?: 0L, initialHomeRenderedAt.value ?: 0L)
-            BackgroundWorkCoordinator.traceWork("Startup Recently Played idle") { idleAdmission(start) }
-            current()
-            if (!historyAdmitted.value) initialHistorySettledAt.value = null
-            historyAdmitted.value = true
-            initialHistorySettledAt.first { it != null }
-        }
-        if (initialProfileSettledAt.value == null) {
-            BackgroundWorkCoordinator.traceWork("Home profile admission") { idleAdmission(maxOf(initialHistorySettledAt.value ?: 0L, coreSettledAt ?: 0L)) }
-            current()
-            profileWorkReady.value = true; _profileShelfVisible.value = true
-            loadProfileShelf(profileForcePending)
-            current(); initialProfileSettledAt.compareAndSet(null, elapsedTime())
-        }
-        if (initialArtistSettledAt.value == null) {
-            BackgroundWorkCoordinator.traceWork("Home artist admission") { idleAdmission(initialProfileSettledAt.value ?: elapsedTime()) }
-            current()
-            _optionalWorkReady.value = true; _artistPortraitsReady.value = true
-            initialArtistSettledAt.first { it != null }
-        }
-        if (nativeStageReadyAt.value == null) {
-            BackgroundWorkCoordinator.traceWork("Startup remaining native idle") { unlockIdleAdmission(maxOf(initialArtistSettledAt.value ?: 0L, initialProfileSettledAt.value ?: 0L)) }
-            current(); _additionalShelvesUnlocked.value = true
-            BackgroundWorkCoordinator.traceWork("Startup remaining native cache") { restoreRemainingNativeCache() }
-            current()
-            if (_serverShelves.value.size > _revealedShelfCount.value) _revealedShelfCount.update { it + 1 }
-            nativeRevealAt.value = elapsedTime(); nativeStageReadyAt.value = elapsedTime()
-            if (fullServerCheckpointPending) persistServerCache()
-            supplementalDemand = true
-            loadServerHome(false)
-            scheduleSupplements(false)
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { /* Room remains authoritative. */ }
+        finally {
+            _optionalWorkReady.value = true
+            _artistPortraitsReady.value = true
+            localRestored.complete(Unit)
         }
     }
 
-    private suspend fun persistServerCache() {
-        val key = homeKey; val generation = serverGeneration
-        if (nativeStageReadyAt.value == null && !_additionalShelvesUnlocked.value) {
-            fullServerCheckpointPending = true
-            cache.saveInitialHome(snapshot())
-        } else {
-            cache.saveCanonicalHome(snapshot())
-            if (key == homeKey && generation == serverGeneration) fullServerCheckpointPending = false
+    private suspend fun restoreProfileCache(key: String, generation: Long) {
+        val restoring = profileCacheRestore
+        if (restoring.isCompleted && profileRestored.isCompleted) return
+        try {
+            val saved = BackgroundWorkCoordinator.traceWork("Home profile cache restore") { cache.readProfile(key) }
+            if (generation == profileGeneration && key == profileKey) saved?.let(::restoreProfile)
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { /* Retain the shelf while refreshing. */ }
+        if (generation == profileGeneration && key == profileKey) {
+            _profileShelfVisible.value = true
+            restoring.complete(Unit)
+            profileRestored.complete(Unit)
         }
     }
 
-    internal suspend fun restoreRemainingNativeCache(urgent: Boolean = false) {
-        if (!deferredServerCache) { publishSources(urgent); return }
+    private suspend fun prepareCoreCaches() {
+        if (_coreTabsReady.value) return
+        try {
+            BackgroundWorkCoordinator.coreTabsPreparation().use {
+                BackgroundWorkCoordinator.traceWork("Startup core tabs") { prepareCoreTabs() }
+            }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (error: Exception) { android.util.Log.w("HomeStartup", "Core caches settled: ${error.javaClass.simpleName}") }
+        _coreTabsReady.value = true
+    }
+
+    private suspend fun persistServerCache() = cache.saveCanonicalHome(snapshot())
+
+    private suspend fun restoreRemainingNativeCache() {
+        if (!deferredServerCache) return
         val key = homeKey; val generation = serverGeneration
-        val saved = BackgroundWorkCoordinator.localDataPreparation(urgent = { urgent }, awaitFrameQuiet = false) { cache.readServer(serverCacheKey) }
+        val saved = cache.readServer(serverCacheKey)
         if (key != homeKey || generation != serverGeneration) return
         deferredServerCache = false
         if (saved != null) {
@@ -656,37 +527,36 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
             }
             projectedInputs = null
         }
-        publishSources(urgent)
+        publishSources()
     }
 
     private fun artistPreparationFailed() {
         artistFailed = true // Preserve the last valid saved-duration ranking.
         android.util.Log.w("HomeFeed", "Artist preparation failed; cached artists=${_mostListenedArtists.value.size}")
         _artistStatus.value = ShelfLoadStatus.ERROR
-        initialArtistSettledAt.compareAndSet(null, elapsedTime())
     }
     private suspend fun publishServer(shelves: List<ServerHomeShelf>, status: ShelfLoadStatus = ShelfLoadStatus.SUCCESS,
-        message: String = "", revealed: Int? = null) {
+        message: String = "") {
         val key = homeKey; val generation = serverGeneration
         val unique = if (shelves.isEmpty() || shelves === _serverShelves.value) shelves else withContext(AppDispatchers.CpuBounded) {
             shelfIndex.deduplicate(shelves.mapNotNull(::songRecommendations))
         }
-        val presented = if (nativeStageReadyAt.value == null && !_additionalShelvesUnlocked.value) initialHomeShelves(unique)
-            else initialHomeShelves(unique).let { first -> first + unique.filterNot { shelf -> first.any { it.id == shelf.id } } }
+        val presented = orderedShelves(unique)
         if (key != homeKey || generation != serverGeneration) return
-        if (_serverShelves.value.isEmpty() && unique.isNotEmpty()) nativeRevealAt.value = elapsedTime()
-        // Publish eligibility before rows so a ready shelf cannot appear hidden
-        // for a frame or briefly remove its matching loading slot.
-        if (revealed != null) _revealedShelfCount.value = revealed.coerceAtMost(unique.size)
+        _revealedShelfCount.value = presented.size
         _serverCards.value = presentNativeShelves(_serverCards.value, presented, status, message)
         _serverShelves.value = unique
         markInitialNativeReady()
     }
+    private fun orderedShelves(shelves: List<ServerHomeShelf>): List<ServerHomeShelf> {
+        val initial = initialHomeShelves(shelves)
+        return initial + shelves.filterNot { shelf -> initial.any { it.id == shelf.id } }
+    }
+
     private fun markInitialNativeReady() {
         // Wait for the initial native window, not just the scaffold's first draw.
         // A genuinely short/failed response must still let the local stages progress.
-        if (initialHomeShelves(_serverShelves.value).size == 3 || primarySettled.value &&
-            supplementalBrowseIds.none { sourceJobs[it]?.isActive == true })
+        if (initialHomeShelves(_serverShelves.value).size == 3 || primarySettled.value)
             initialNativeReadyAt.compareAndSet(null, elapsedTime())
     }
     private fun snapshot() = SavedHomeCards(serverCacheKey, serverFetchedAt, _listeningHistoryCard.value,
@@ -726,6 +596,8 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
             requested?.serverFetchSucceeded != true && requested?.serverShelves.isNullOrEmpty()) {
             cache.readInitialServer(HomeCacheIdentity.home(_userProfile.value, "anonymous"))?.let { restoreHome(it) }
         }
+        restoreRemainingNativeCache()
+        _additionalShelvesUnlocked.value = true
     }
     private fun restoreProfile(saved: SavedHomeCards) {
         if (saved.profileShelfKey != profileKey || profileKey != currentProfileKey(_userProfile.value)) return
@@ -744,11 +616,9 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
             restoring.await()
             if (restoring === homeCacheRestore) break
         }
-        val completeInitialCache = initialHomeShelves(_serverShelves.value).size == 3
-        val beforeNativeStage = nativeStageReadyAt.value == null && !_additionalShelvesUnlocked.value
-        if (!force && serverCacheKey == homeKey && (beforeNativeStage && completeInitialCache && keyIsPublic() ||
-            (nativeStageReadyAt.value != null || completeInitialCache) && fresh(serverSuccess, serverFetchedAt, sources.values.none { it.shelves.isNotEmpty() }) &&
-            sourceFailures["FEmusic_home"] == null)) {
+        if (!force && serverCacheKey == homeKey &&
+            fresh(serverSuccess, serverFetchedAt, _serverShelves.value.isEmpty()) &&
+            sourceFailures["FEmusic_home"] == null) {
             primarySettled.value = true
             markInitialNativeReady()
             return@withContext true
@@ -768,7 +638,7 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
             .also { serverUrgent = it }
         val job = owner.async {
             try {
-                val response = com.example.recommendation.DiscoveryRequestCoordinator.withPriority(urgent, awaitFrameQuiet = false) {
+                val response = com.example.recommendation.DiscoveryRequestCoordinator.withPriority(urgent, awaitFrameQuiet = false, homeContent = true) {
                     BackgroundWorkCoordinator.traceWork("Native Home response") {
                         withContext(AppDispatchers.Io) { homeLoader(region, null, key.substringAfter('|') != "anonymous") }
                     }
@@ -792,12 +662,14 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
                     publishSources()
                     return@async false
                 }
+                if (!force && response.shelves.isEmpty() && sources["FEmusic_home"]?.shelves?.isNotEmpty() == true)
+                    return@async false
                 val responseKey = HomeCacheIdentity.home(_userProfile.value, responseAccount)
                 if (sourceGenerations["FEmusic_home"] != sourceGeneration) return@async false
-                if (serverCacheKey != responseKey) sources.clear()
-                val previous = sources["FEmusic_home"]?.shelves.orEmpty()
+                val previous = sources["FEmusic_home"]?.shelves.orEmpty().takeIf { serverCacheKey == responseKey }.orEmpty()
                 val shelves = withContext(AppDispatchers.CpuBounded) { shelfIndex.refresh(previous, response.shelves) }
                 if (generation != serverGeneration || key != homeKey || key != currentHomeKey(_userProfile.value)) return@async false
+                if (serverCacheKey != responseKey) sources.clear()
                 serverCacheKey = responseKey
                 serverFetchedAt = System.currentTimeMillis(); serverSuccess = true
                 homeContinuationToken = response.continuationToken
@@ -821,7 +693,6 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
         } }
         loaded
     }
-    private fun keyIsPublic() = homeKey.substringAfter('|') == "anonymous"
     suspend fun loadProfileShelf(force: Boolean = false): Boolean = withContext(AppDispatchers.HomeBookkeeping) {
         profileRestored.await()
         while (true) {
@@ -838,35 +709,15 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
         val key = profileKey; val generation = profileGeneration; val profile = _userProfile.value; val rotation = profileRotation++
         val job = owner.async {
             try {
-                val result = if (force) {
-                    com.example.recommendation.DiscoveryRequestCoordinator.withPriority(MutableStateFlow(false), awaitFrameQuiet = false) {
-                        BackgroundWorkCoordinator.awaitOptionalBatch()
-                        val response = BackgroundWorkCoordinator.traceWork("Home profile discovery") {
-                            withContext(AppDispatchers.Io) { profileLoader(profile, rotation, force) }
-                        }
-                        BackgroundWorkCoordinator.awaitOptionalBatch()
-                        response
-                    }
-                } else {
-                    SequentialBackgroundConductor.enqueue(
-                        priority = SequentialBackgroundConductor.Priority.ENRICHMENT,
-                        yieldToScroll = false,
-                        label = "Home profile shelf"
-                    ) {
-                        com.example.recommendation.DiscoveryRequestCoordinator.withPriority(MutableStateFlow(false), awaitFrameQuiet = false) {
-                            BackgroundWorkCoordinator.awaitOptionalBatch()
-                            val response = BackgroundWorkCoordinator.traceWork("Home profile discovery") {
-                                withContext(AppDispatchers.Io) { profileLoader(profile, rotation, force) }
-                            }
-                            // Finish transport without restarting it on input; publish after
-                            // the interaction fence, with no network/database permit held.
-                            BackgroundWorkCoordinator.awaitOptionalBatch()
-                            response
-                        }
+                val urgent = MutableStateFlow(force || _profileShelf.value == null)
+                val result = com.example.recommendation.DiscoveryRequestCoordinator.withPriority(urgent, awaitFrameQuiet = false, homeContent = true) {
+                    BackgroundWorkCoordinator.traceWork("Home profile discovery") {
+                        withContext(AppDispatchers.Io) { profileLoader(profile, rotation, force) }
                     }
                 }
                 if (generation != profileGeneration || key != profileKey || key != currentProfileKey(_userProfile.value)) return@async false
                 if (result.isError) { if (_profileShelf.value == null) _profileStatus.value = ShelfLoadStatus.ERROR; return@async false }
+                if (!force && result.shelf == null && _profileShelf.value != null) return@async false
                 _profileShelf.value = result.shelf; _profileStatus.value = if (result.shelf == null) ShelfLoadStatus.EMPTY else ShelfLoadStatus.SUCCESS; profileFetchedAt = System.currentTimeMillis(); profileSuccess = true
                 cache.saveProfile(snapshot()); true
             } catch (cancelled: CancellationException) {
@@ -878,39 +729,28 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
         try { job.await() } finally { if (profileJob === job && job.isCompleted) profileJob = null }
     }
     private data class ContinuationFailure(val token: String, val attempts: Int, val retryAt: Long)
-    private suspend fun publishSources(urgent: Boolean = false) {
+    private suspend fun publishSources(): Unit = projectionMutex.withLock {
         val key = homeKey; val generation = serverGeneration
         val snapshot = sources.toMap()
         val previous = _serverShelves.value
         val inputs = (listOf("FEmusic_home") + supplementalBrowseIds).map { snapshot[it]?.shelves.orEmpty() }
         val lastInputs = projectedInputs
         val reuse = projectedKey == key && projectedGeneration == generation && lastInputs != null && lastInputs.size == inputs.size &&
-            inputs.indices.all { inputs[it] === lastInputs[it] }
-        val allShelves = if (reuse) projectedShelves else BackgroundWorkCoordinator.localDataPreparation(
-            urgent = { urgent || _isRefreshing.value || serverUrgent.value }, awaitFrameQuiet = false) {
-            withContext(AppDispatchers.CpuBounded) { BackgroundWorkCoordinator.traceWork("Home shelf projection") {
+            inputs.indices.all { inputs[it] === lastInputs[it] || inputs[it].isEmpty() && lastInputs[it].isEmpty() }
+        val allShelves = if (reuse) projectedShelves else withContext(AppDispatchers.CpuBounded) {
+            BackgroundWorkCoordinator.traceWork("Home shelf projection") {
                 shelfIndex.refresh(previous, inputs.flatten().mapNotNull(::songRecommendations))
-            } }
+            }
         }
         if (key != homeKey || generation != serverGeneration) return
-        if (snapshot != sources.toMap()) { publishSources(urgent); return }
+        if (snapshot != sources.toMap()) return
         if (!reuse) {
             projectedKey = key; projectedGeneration = generation; projectedInputs = inputs; projectedShelves = allShelves
             android.util.Log.d("NativeHome", "project shelves=${allShelves.size} at=${elapsedTime()}")
         }
-        val shelves = if (nativeStageReadyAt.value == null && !_additionalShelvesUnlocked.value) initialHomeShelves(allShelves) else
-            initialHomeShelves(allShelves).let { first -> first + allShelves.filterNot { shelf -> first.any { it.id == shelf.id } } }
-        if (_serverShelves.value.isEmpty() && shelves.isNotEmpty()) nativeRevealAt.value = elapsedTime()
-        var count = maxOf(3, _revealedShelfCount.value).coerceAtMost(shelves.size)
-        if (!_additionalShelvesUnlocked.value) count = minOf(3, shelves.size)
-        else if (pendingNativeReveal && (!automaticRevealPending || nativePriorityAt() != null && nativeAdmissionInput == BackgroundWorkCoordinator.interactions.value) &&
-            shelves.size > _revealedShelfCount.value && _revealedShelfCount.value > 0) {
-            count = maxOf(3, _revealedShelfCount.value + 1).coerceAtMost(shelves.size); pendingNativeReveal = false
-            nativeRevealAt.value = elapsedTime()
-        } else if (pendingNativeReveal && !automaticRevealPending && shelves.size > 3) { count = 4; pendingNativeReveal = false }
-        if (count > _revealedShelfCount.value && _revealedShelfCount.value < 3) nativeRevealAt.value = elapsedTime()
-        _revealedShelfCount.value = count
-        val pending = loadingSources.isNotEmpty() || _continuationStatus.value == ShelfLoadStatus.LOADING ||
+        val shelves = orderedShelves(allShelves)
+        _revealedShelfCount.value = shelves.size
+        val pending = loadingSources.any { sourceUrgency[it]?.value == true } ||
             !serverSuccess && serverJob?.isActive == true
         _serverCards.value = presentNativeShelves(_serverCards.value, shelves,
             if (pending) ShelfLoadStatus.LOADING else ShelfLoadStatus.SUCCESS)
@@ -932,7 +772,10 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
         val requested = mutableListOf<Job>()
         supplementalBrowseIds.forEach { browse ->
             sourceJobs[browse]?.takeIf { it.isActive }?.let { running ->
-                if (force) sourceUrgency[browse]?.value = true
+                if (force) {
+                    sourceUrgency[browse]?.value = true
+                    BackgroundWorkCoordinator.admissionChanged()
+                }
                 requested.add(running)
                 return@forEach
             }
@@ -942,23 +785,18 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
             val key = homeKey; val generation = serverGeneration
             val sourceGeneration = (sourceGenerations[browse] ?: 0L) + 1
             sourceGenerations[browse] = sourceGeneration
-            val urgent = MutableStateFlow(force || nativeStageReadyAt.value == null && initialHomeShelves(_serverShelves.value).size < 3)
+            val urgent = MutableStateFlow(force)
             sourceUrgency[browse] = urgent
             val job = owner.launch {
                 try {
                     restored.await()
-                    if (!visible || key != homeKey || generation != serverGeneration) return@launch
-                    combine(homeDrawAt, primarySettled, urgent, _isRefreshing) { drawn, primary, requested, manual ->
-                        force || manual || primary && (requested || drawn != null)
-                    }.first { it }
-                    if (!force && !_isRefreshing.value && nativeStageReadyAt.value == null && initialHomeShelves(_serverShelves.value).size == 3) return@launch
-                    if (!urgent.value && !supplementalDemand && nativeStageReadyAt.value == null) return@launch
-                    sources[browse]?.let { if (!urgent.value && sourceFailures[browse]?.token != "initial" && fresh(it.succeeded, it.fetchedAt, it.shelves.isEmpty())) return@launch }
-                    // Existing optional admission is interaction-aware and bounds
-                    // native supplements separately from required Home/playback.
-                    val result = com.example.recommendation.DiscoveryRequestCoordinator.withPriority(urgent, awaitFrameQuiet = false) {
-                        BackgroundWorkCoordinator.awaitOptionalBatch()
-                        withContext(AppDispatchers.HomeBookkeeping) { loadingSources.add(browse); publishSources() }
+                    if ((!visible && !_isRefreshing.value) || key != homeKey || generation != serverGeneration) return@launch
+                    if (!force) combine(homeDrawAt, urgent) { draw, priority -> draw != null || priority }.first { it }
+                    if (key != homeKey || generation != serverGeneration || (!visible && !_isRefreshing.value)) return@launch
+                    val result = com.example.recommendation.DiscoveryRequestCoordinator.withPriority(urgent, awaitFrameQuiet = false, homeContent = true) {
+                        withContext(AppDispatchers.HomeBookkeeping) {
+                            loadingSources.add(browse)
+                        }
                         withContext(AppDispatchers.Io) { supplementalLoader(HomeCacheIdentity.region(_userProfile.value), browse,
                             key.substringAfter('|') != "anonymous") }
                     }
@@ -972,8 +810,9 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
                         } else { sourceFailed(browse, "initial", "account_mismatch"); return@launch }
                     }
                     val previousSource = sources[browse]
+                    if (!urgent.value && result.shelves.isEmpty() && previousSource?.shelves?.isNotEmpty() == true) return@launch
                     val shelves = withContext(AppDispatchers.CpuBounded) { shelfIndex.refresh(previousSource?.shelves.orEmpty(), result.shelves) }
-                    if (key != homeKey || generation != serverGeneration || account != serverCacheKey.substringAfter('|')) return@launch
+                    if (key != homeKey || generation != serverGeneration || sourceGenerations[browse] != sourceGeneration || account != serverCacheKey.substringAfter('|')) return@launch
                     sources[browse] = HomeBrowseSnapshot(browse, account, shelves, result.continuationToken,
                         fetchedAt = System.currentTimeMillis(), succeeded = true)
                     sourceFailures.remove(browse)
@@ -993,46 +832,25 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
         }
         return requested
     }
-    fun revealNextHomeSection() {
-        // A gesture can wake a retryable source, but never bypass idle admission.
-        owner.launch { nativeEndDemand = true; _paginationRevision.update { it + 1 } }
-    }
-    /** HomeBookkeeping-confined advance after the caller has obtained idle admission. */
-    internal suspend fun revealAdmittedNativeShelf() {
+    fun requestUpcomingHomePage(visibleTail: Boolean): Job = owner.launch {
         restored.await()
-        supplementalDemand = true
-        if (_revealedShelfCount.value < _serverShelves.value.size) {
-            nativeEndDemand = false // Cached content satisfies this viewport demand.
-            BackgroundWorkCoordinator.traceWork("Home cached shelf reveal") {
-                _revealedShelfCount.value = (_revealedShelfCount.value + 1).coerceAtMost(_serverShelves.value.size)
-                android.util.Log.d("HomeWork", "cached-reveal count=${_revealedShelfCount.value} at=${elapsedTime()}")
-            }
-            pendingNativeReveal = false
-            nativeRevealAt.value = elapsedTime()
-            _paginationRevision.update { it + 1 }
-        } else {
-            nativeEndDemand = false
-            pendingNativeReveal = true; automaticRevealPending = true
-            if (!requestMoreHome(urgent = false)) scheduleSupplements(false)
-        }
+        if (!visible || !BackgroundWorkCoordinator.uiForeground.value || _isRefreshing.value) return@launch
+        if (!requestMoreHome(urgent = visibleTail) && visibleTail) scheduleSupplements(false)
     }
-    private fun hasAutomaticNativeWork(): Boolean {
-        if (_revealedShelfCount.value < _serverShelves.value.size) return true
-        if (!nativeEndDemand) return false
-        if (_serverShelves.value.isEmpty() && !serverSuccess || serverJob?.isActive == true || nativePageJob?.isActive == true || sourceJobs.values.any { it.isActive }) return false
-        return sources.any { (browse, state) ->
-            state.continuation?.let { state.emptyPages < 2 && it !in state.consumed && retryAllowed(browse, it) } == true
-        } || supplementalBrowseIds.any { browse ->
-            val state = sources[browse]
-            (state == null || !fresh(state.succeeded, state.fetchedAt, state.shelves.isEmpty())) && retryAllowed(browse, "initial")
-        }
-    }
-    /** Only the completed sequential startup admits automatic native expansion. */
-    private fun nativePriorityAt(): Long? = nativeStageReadyAt.value
 
     private fun requestMoreHome(urgent: Boolean = true): Boolean {
-        if (!_additionalShelvesUnlocked.value || !pendingNativeReveal) return false
-        if (nativePageJob?.isActive == true) return true
+        if (!_additionalShelvesUnlocked.value) return false
+        nativePageJob?.takeIf { it.isActive }?.let { running ->
+            if (urgent) {
+                sourceJobs.entries.firstOrNull { it.value === running }?.key?.let { browse ->
+                    if (sourceUrgency[browse]?.compareAndSet(false, true) == true) {
+                        BackgroundWorkCoordinator.admissionChanged()
+                        owner.launch { publishSources() }
+                    }
+                }
+            }
+            return true
+        }
         val selected = (paginationOrder.indices).firstOrNull { offset ->
             val id = paginationOrder[(paginationTurn + offset) % paginationOrder.size]
             val state = sources[id]
@@ -1061,8 +879,8 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
                 if (state.emptyPages >= 2 || !retryAllowed(browse, token)) return
                 _continuationStatus.value = ShelfLoadStatus.LOADING
                 loadingSources.add(browse)
-                publishServer(_serverShelves.value, ShelfLoadStatus.LOADING)
-                val result = com.example.recommendation.DiscoveryRequestCoordinator.withPriority(sourceUrgency[browse] ?: MutableStateFlow(false), awaitFrameQuiet = false) {
+                if (sourceUrgency[browse]?.value == true) publishSources()
+                val result = com.example.recommendation.DiscoveryRequestCoordinator.withPriority(sourceUrgency[browse] ?: MutableStateFlow(false), awaitFrameQuiet = false, homeContent = true) {
                     withContext(AppDispatchers.Io) {
                         val region = HomeCacheIdentity.region(_userProfile.value)
                         if (browse == "FEmusic_home") homeLoader(region, token, state.accountIdentity != "anonymous")
@@ -1086,7 +904,7 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
                 loadingSources.remove(browse)
                 publishSources()
                 val newShelf = _serverShelves.value.size > previousUniqueCount
-                val finished = newShelf || !pendingNativeReveal
+                val finished = newShelf || sources[browse]?.continuation == null
                 if (finished) {
                     _continuationStatus.value = ShelfLoadStatus.SUCCESS
                     sourceJobs.remove(browse); loadingSources.remove(browse)
@@ -1101,7 +919,7 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
         finally {
             if (generation == serverGeneration && sourceGenerations[browse] == sourceGeneration) {
                 sourceJobs.remove(browse); sourceUrgency.remove(browse); loadingSources.remove(browse)
-                if (nativePageJob === requestOwner) { pendingNativeReveal = false; nativePageJob = null }
+                if (nativePageJob === requestOwner) nativePageJob = null
                 if (_continuationStatus.value == ShelfLoadStatus.LOADING) _continuationStatus.value = ShelfLoadStatus.EMPTY
                 withContext(NonCancellable) { publishSources() }
                 _paginationRevision.update { it + 1 }
@@ -1112,38 +930,47 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
         val nextHome = currentHomeKey(profile); val nextProfile = currentProfileKey(profile)
         _userProfile.value = profile
         if (nextHome != homeKey || nextProfile != profileKey) {
-            if (corePreparationLease == null) corePreparationLease = BackgroundWorkCoordinator.coreTabsPreparation()
-            initialProfileSettledAt.value = null
             profileWorkReady.value = false
-            _profileShelfVisible.value = false
-            _coreTabsReady.value = false; coreSettledAt = null
+            if (nextProfile != profileKey) _profileShelfVisible.value = false
+            _coreTabsReady.value = false
             if (nextHome != homeKey) {
-                initialNativeReadyAt.value = null; initialHomeRenderedAt.value = null
-                nativeStageReadyAt.value = null; _additionalShelvesUnlocked.value = false
+                initialNativeReadyAt.value = null; _additionalShelvesUnlocked.value = false
             }
             startupRevision.update { it + 1 }
         }
-        if (nextHome != homeKey) {
+        // Invalidate both owners before either restoration can suspend.
+        val homeChanged = nextHome != homeKey
+        val profileChanged = nextProfile != profileKey
+        if (profileChanged) {
+            personalPicks.value = null
+            profileCacheRestore.complete(Unit)
+            profileCacheRestore = CompletableDeferred()
+            profileGeneration++
+            profileJob?.cancel()
+            profileKey = nextProfile
+            _profileShelf.value = null
+            profileFetchedAt = 0; profileSuccess = false; profileAttemptAt = null
+            if (visible) requestProfileShelf(false)
+            else owner.launch { restoreProfileCache(nextProfile, profileGeneration) }
+        }
+        if (homeChanged) {
             val restoring = CompletableDeferred<Unit>().also { homeCacheRestore = it }
-            try {
-            serverGeneration++; serverJob?.cancel(); sourceJobs.values.toList().forEach { it.cancel() }; sourceJobs.clear(); sourceUrgency.clear(); sourceFailures.clear(); sources.clear(); paginationTurn = 0; lastConnectivityRetryAt = null; pendingNativeReveal = false; nativeEndDemand = false; primarySettled.value = false; homeKey = nextHome
+            serverGeneration++
+            serverJob?.cancel()
+            sourceJobs.values.toList().forEach { it.cancel() }
+            sourceJobs.clear(); sourceUrgency.clear(); sourceFailures.clear(); sources.clear()
+            paginationTurn = 0; lastConnectivityRetryAt = null; primarySettled.value = false
+            homeKey = nextHome
             projectedInputs = null; projectedShelves = emptyList(); projectedKey = null
             serverCacheKey = nextHome
-            fullServerCheckpointPending = false
-            publishServer(emptyList(), ShelfLoadStatus.LOADING); homeContinuationToken = null; loadingSources.clear()
+            homeContinuationToken = null; loadingSources.clear()
             serverFetchedAt = 0; serverSuccess = false; serverAttemptAt = null
             _refreshErrorMessage.value = null
-            restoreCachedHome()
+            try {
+                publishServer(emptyList(), ShelfLoadStatus.LOADING)
+                restoreCachedHome()
             } finally { restoring.complete(Unit) }
             if (visible) { owner.launch { loadServerHome(false) }; scheduleSupplements(false) }
-        }
-        if (nextProfile != profileKey) {
-            val restoring = CompletableDeferred<Unit>().also { profileCacheRestore = it }
-            try {
-            profileGeneration++; profileJob?.cancel();  profileKey = nextProfile
-            _profileShelf.value = null; profileFetchedAt = 0; profileSuccess = false; profileAttemptAt = null
-            } finally { restoring.complete(Unit) }
-            if (visible) requestProfileShelf(false)
         }
         // Music preference changes keep the native feed; an app locale change gets its own cache key.
         markInitialNativeReady()
@@ -1171,6 +998,10 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
                 }
             }
             else {
+                if (!serverUrgent.value && !_isRefreshing.value && serverJob?.isActive == true) {
+                    serverAttemptAt = null
+                    serverJob?.cancel()
+                }
                 serverUrgent.value = false
                 sourceJobs.values.toList().forEach { it.cancel() }; sourceJobs.clear(); sourceUrgency.clear(); loadingSources.clear()
                 artistSectionRelevant.value = false
@@ -1186,7 +1017,7 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
     fun refreshHome(isExplicitPull: Boolean = true): Job = owner.launch {
         restored.await()
         if (isExplicitPull) personalRefresh.update { it + 1 }
-        if (isExplicitPull) { restoreRemainingNativeCache(urgent = true); _additionalShelvesUnlocked.value = true; supplementalDemand = true; pendingNativeReveal = true; automaticRevealPending = false }
+        if (isExplicitPull) restoreRemainingNativeCache()
         while (true) {
             val running = refreshJob?.takeIf { it.isActive } ?: break
             if (!isExplicitPull || refreshIsExplicit) { running.join(); return@launch }
@@ -1206,10 +1037,10 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
                     supplements.joinAll()
                     if (primaryLoaded) requestMoreHome()
                 } else {
-                    loadServerHome(false)
                     scheduleSupplements(false)
+                    loadServerHome(false)
                 }
-            } finally { if (isExplicitPull) nativeRevealAt.value = elapsedTime(); _isRefreshing.value = false }
+            } finally { _isRefreshing.value = false }
         }
         refreshJob?.join()
     }
@@ -1231,8 +1062,7 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
         in 5..11 -> "Good morning"; in 12..16 -> "Good afternoon"; in 17..22 -> "Good evening"; else -> "Late Night Sessions"
     }
     override fun onCleared() {
-        corePreparationLease?.close(); corePreparationLease = null
-        restored.cancel(); localRestored.cancel(); profileRestored.cancel()
+        restored.cancel(); accountReady.cancel(); localRestored.cancel(); profileRestored.cancel()
         homeCacheRestore.cancel(); profileCacheRestore.cancel()
         setHomeScrolling(false); cache.close(); super.onCleared()
     }

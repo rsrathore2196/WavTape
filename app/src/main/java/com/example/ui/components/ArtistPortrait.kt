@@ -75,6 +75,13 @@ fun ArtistPortrait(artist: CatalogArtist, modifier: Modifier = Modifier,
     val request = rememberOptimizedImageRequest(url = displayed.orEmpty(), targetSize = targetSize,
         crossfadeEnabled = false, preferStableArtwork = deferEnrichment)
     val readPixels = onArtwork != null
+    val artworkCallback by rememberUpdatedState(onArtwork)
+    LaunchedEffect(displayed, active, readPixels) {
+        if (active && readPixels && displayed != null) artworkCallback?.invoke(displayed, null)
+    }
+    var retainedPainter by remember(artist.id, artist.name) {
+        mutableStateOf<androidx.compose.ui.graphics.painter.Painter?>(null)
+    }
     val portraitRequest = remember(request, readPixels) {
         // The shelf blurs the same decoded portrait. A software decode avoids a GPU readback.
         if (readPixels) request.newBuilder().allowHardware(false).bitmapConfig(Bitmap.Config.ARGB_8888).build()
@@ -88,8 +95,10 @@ fun ArtistPortrait(artist: CatalogArtist, modifier: Modifier = Modifier,
         }
         AsyncImage(model = portraitRequest,
             contentDescription = artist.name, contentScale = ContentScale.Crop,
+            placeholder = retainedPainter, error = retainedPainter,
             onSuccess = { state ->
                 if (placeholderGradient != null) photoReady = true
+                if (readPixels) retainedPainter = state.painter
                 onArtwork?.let { receive ->
                     val source = state.result.request.parameters.value<ArtworkRequestMetadata>(ARTWORK_METADATA_PARAMETER)?.providerUrl
                     if (source != null && source == displayed) receive(source, (state.result.drawable as? BitmapDrawable)?.bitmap)

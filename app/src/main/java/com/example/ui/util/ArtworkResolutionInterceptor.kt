@@ -19,6 +19,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.combine
@@ -37,6 +38,7 @@ const val ARTWORK_METADATA_PARAMETER = "com.example.artwork.metadata"
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class ArtworkVisibility internal constructor(active: Boolean) {
     internal val active = MutableStateFlow(active)
+    internal val upcoming = MutableStateFlow(false)
     internal val permitted = this.active
 
 }
@@ -225,10 +227,32 @@ internal class ArtworkResolutionInterceptor(
     }
 
     /** Only a network miss waits for gestures or a download slot. */
-    private suspend fun <T> fetchArtwork(url: String, priority: Boolean = false, block: suspend () -> T): T {
+    private suspend fun <T> fetchArtwork(url: String, priority: Boolean = false,
+        homeVisibility: ArtworkVisibility? = null, block: suspend () -> T): T {
         val coordinator = BackgroundWorkCoordinator
         return withArtworkFlight(url) { flight ->
             if (priority) return@withArtworkFlight flight.fetching.withLock { block() }
+            if (homeVisibility != null) {
+                return@withArtworkFlight coordinator.homeContent({ !homeVisibility.upcoming.value }) {
+                    coordinator.awaitOptionalBatch()
+                    var speculative = false
+                    try {
+                        combine(homePrefetchRevision, homeVisibility.upcoming) { _, upcoming -> upcoming }.first { upcoming ->
+                            if (!upcoming) true
+                            else homeArtworkPrefetch.tryAcquire().also { speculative = it }
+                        }
+                        // A waiting URL never ties up a slot that another visible image needs.
+                        flight.fetching.withLock {
+                            coldArtworkRequests.withPermit { coordinator.finishBoundedBatch(block) }
+                        }
+                    } finally {
+                        if (speculative) {
+                            homeArtworkPrefetch.release()
+                            homePrefetchRevision.update { it + 1 }
+                        }
+                    }
+                }
+            }
             while (true) {
                 if (!coordinator.isInteractionIdle(awaitFrameQuiet = false)) {
                     coordinator.yieldToInteraction(awaitFrameQuiet = false)
@@ -328,7 +352,7 @@ internal class ArtworkResolutionInterceptor(
             val result = when {
                 memoryOnly -> chain.proceed(candidate)
                 cacheOnly -> cachedArtwork(url) { chain.proceed(candidate) }
-                else -> fetchArtwork(url, priorityArtwork) {
+                else -> fetchArtwork(url, priorityArtwork, metadata.visibility.takeIf { metadata.visibleThumbnail }) {
                     // Recheck after resource waits so duplicate cards share Coil's file.
                     val hit = chain.proceed(candidate.newBuilder().networkCachePolicy(CachePolicy.DISABLED).build())
                     val budgetMs = networkBudgetMs
@@ -453,6 +477,8 @@ internal class ArtworkResolutionInterceptor(
             var users = 0
         }
         val coldArtworkRequests = Semaphore(2)
+        val homeArtworkPrefetch = Semaphore(1)
+        val homePrefetchRevision = MutableStateFlow(0L)
         val cachedArtworkRequests = Semaphore(2)
         val artworkFlights = mutableMapOf<String, ArtworkFlight>()
     }

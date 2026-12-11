@@ -10,13 +10,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import coil.imageLoader
 import com.example.XtremeMusicApp
 import com.example.assistant.AssistantMusicPreferences
 import com.example.assistant.MOOD_STARTER_RETRY_MS
@@ -30,17 +28,17 @@ import com.example.recommendation.MoodRadio
 import com.example.recommendation.MoodRadioRequest
 import com.example.ui.viewmodel.HomeViewModel
 import com.example.ui.viewmodel.MostListenedArtist
-import com.example.ui.util.buildOptimizedImageRequest
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.transformLatest
 
 @Composable
 private fun retainedHomeFeed(prepareCoreTabs: suspend () -> Unit): HomeViewModel {
@@ -54,6 +52,7 @@ private fun retainedHomeFeed(prepareCoreTabs: suspend () -> Unit): HomeViewModel
  * dependency on feed loading, cache restoration, or recommendation publication.
  * The Activity's ViewModelStore retains prepared feed data when this page leaves composition.
  */
+@OptIn(kotlinx.coroutines.FlowPreview::class, kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 @Composable
 internal fun HomeFeedRoute(
     player: PlayerUiState,
@@ -90,43 +89,33 @@ internal fun HomeFeedRoute(
     val preferences = remember(profile, language) { AssistantMusicPreferences.from(profile, language) }
     var moodArtwork by remember(revision, preferences) { mutableStateOf(emptyMap<MoodRadio, List<String>>()) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val density = LocalDensity.current
+    val demand = remember(revision, preferences) { kotlinx.coroutines.flow.MutableStateFlow<List<MoodRadio>>(emptyList()) }
     val mayFetchMoods by rememberUpdatedState(!player.isLoading && moodRequest.loading == null)
-    LaunchedEffect(lifecycle, revision, preferences, isVisible, onWarmMoodRadio, density) {
+    val warmMoods by rememberUpdatedState(onWarmMoodRadio)
+    LaunchedEffect(lifecycle, revision, preferences, isVisible) {
         if (!isVisible || !showMoodRadio) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            val imagePermits = Semaphore(3)
-            val submitted = mutableSetOf<Pair<String, Int>>()
             fun publish(warmed: Map<MoodRadio, List<String>>) {
                 val changed = warmed.filter { (mood, covers) -> covers.isNotEmpty() && moodArtwork[mood] != covers }
                 if (changed.isNotEmpty()) moodArtwork = moodArtwork + changed
-                for (covers in warmed.values) covers.forEachIndexed { index, url ->
-                    val decodeSize = moodCoverDecodeSize(density, index == 0)
-                    if (submitted.add(url to decodeSize.width)) launch(AppDispatchers.Io) {
-                        imagePermits.withPermit {
-                            context.imageLoader.execute(buildOptimizedImageRequest(context, url, 192, track = null,
-                                preferStableArtwork = false, decodeSize = decodeSize, visibleThumbnail = true,
-                                requireSquareSongArtwork = true))
-                        }
+            }
+            publish(warmMoods(MoodRadio.entries, false) {})
+            demand.map { it.isNotEmpty() }.distinctUntilChanged().collectLatest { nearby ->
+                if (!nearby) return@collectLatest
+                demand.debounce(150L).transformLatest { moods ->
+                    if (moods.isNotEmpty()) {
+                        emit(moods)
+                        // One retry while those cards remain near the viewport.
+                        delay(MOOD_STARTER_RETRY_MS)
+                        emit(moods)
+                    }
+                }.conflate().collect {
+                    snapshotFlow { mayFetchMoods || demand.value.isEmpty() }.first { it }
+                    val needed = demand.value.filter { moodArtwork[it].orEmpty().size < 3 }
+                    if (needed.isNotEmpty()) {
+                        publish(warmMoods(needed, true) { progress -> withContext(AppDispatchers.Main) { publish(progress) } })
                     }
                 }
-            }
-            fun incompleteMoods() = MoodRadio.entries.filter { moodArtwork[it].orEmpty().size < 3 }
-            suspend fun warmMissing() {
-                if (incompleteMoods().isEmpty()) return
-                // Wait before starting optional work. During verification the shared
-                // discovery gate handles playback priority without discarding partial results.
-                snapshotFlow { mayFetchMoods }.first { it }
-                val warmed = onWarmMoodRadio(incompleteMoods(), true) { progress ->
-                    withContext(AppDispatchers.Main) { publish(progress) }
-                }
-                publish(warmed)
-            }
-            publish(onWarmMoodRadio(MoodRadio.entries, false) {})
-            warmMissing()
-            if (incompleteMoods().isNotEmpty()) {
-                delay(MOOD_STARTER_RETRY_MS)
-                warmMissing()
             }
         }
     }
@@ -157,6 +146,7 @@ internal fun HomeFeedRoute(
         startingMood = moodRequest.loading,
         moodRadioFailed = moodRequest.failed,
         moodArtwork = moodArtwork,
+        onMoodArtworkDemand = { demand.value = it },
         isStartingRadio = isStartingRadio
     )
 }

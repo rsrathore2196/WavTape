@@ -15,7 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -73,7 +73,26 @@ import com.example.ui.util.rememberOptimizedImageRequest
 @Composable
 internal fun MoodRadioShelf(listState: LazyListState, inset: Dp, startingMood: MoodRadio?, failed: Boolean,
     titleColor: Color, secondaryColor: Color, onPlay: (MoodRadio) -> Unit,
-    artwork: Map<MoodRadio, List<String>> = emptyMap()) {
+    artwork: Map<MoodRadio, List<String>> = emptyMap(),
+    onDemand: (List<MoodRadio>) -> Unit = {}) {
+    val active = com.example.ui.util.LocalArtworkRequestsActive.current
+    val upcoming = com.example.ui.util.LocalHomeArtworkUpcoming.current
+    val currentDemand = androidx.compose.runtime.rememberUpdatedState(onDemand)
+    androidx.compose.runtime.LaunchedEffect(listState, active, upcoming) {
+        if (!active) return@LaunchedEffect
+        try {
+            androidx.compose.runtime.snapshotFlow {
+                if (upcoming) listOf(MoodRadio.entries.first())
+                else {
+                    val visible = listState.layoutInfo.visibleItemsInfo
+                    if (visible.isEmpty()) emptyList() else {
+                        val next = upcomingHomeIndex(visible.first().index, visible.last().index, listState.lastScrolledBackward)
+                        (visible.map { it.index } + next).mapNotNull(MoodRadio.entries::getOrNull)
+                    }
+                }
+            }.collect { currentDemand.value(it) }
+        } finally { currentDemand.value(emptyList()) }
+    }
     Column(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 10.dp).testTag("home_mood_radio")) {
         Column(Modifier.padding(start = inset, end = inset, bottom = 10.dp)) {
             Text(stringResource(R.string.mood_radio_title), style = MaterialTheme.typography.titleMedium,
@@ -83,8 +102,10 @@ internal fun MoodRadioShelf(listState: LazyListState, inset: Dp, startingMood: M
         }
         LazyRow(state = listState, contentPadding = PaddingValues(horizontal = inset),
             horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.testTag("mood_radio_row")) {
-            items(MoodRadio.entries, key = { it.name }) { mood ->
-                MoodRadioCard(mood, artwork[mood].orEmpty(), startingMood == mood) { onPlay(mood) }
+            itemsIndexed(MoodRadio.entries, key = { _, mood -> mood.name }) { index, mood ->
+                VisibleItemArtwork(listState, mood.name, index) {
+                    MoodRadioCard(mood, artwork[mood].orEmpty(), startingMood == mood) { onPlay(mood) }
+                }
             }
         }
         if (failed) {

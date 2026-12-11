@@ -27,7 +27,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowSystemClock
 
-/** Cached presentation is immediate; authoritative startup work uses short, serial quiet gates. */
+/** Cached presentation is immediate; independent startup work publishes as data becomes available. */
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
@@ -50,7 +50,7 @@ class AdaptiveHomeLoadingTest {
         db = Room.inMemoryDatabaseBuilder(app, MusicDatabase::class.java).addCallback(object : androidx.room.RoomDatabase.Callback() {
             override fun onOpen(db: androidx.sqlite.db.SupportSQLiteDatabase) { HomeInputRevisionTriggers.install(db) }
         }).setQueryCallback({ sql, _ ->
-            if (sql.contains("COUNT(*) AS total") && sql.contains("FROM listening_events")) historyReads.incrementAndGet()
+            if (sql.contains("END AS total") && sql.contains("FROM listening_events")) historyReads.incrementAndGet()
             if (sql.contains("FROM listening_totals") && sql.contains("GROUP BY identity")) artistReads.incrementAndGet()
         }, Executor { it.run() }).build()
         player = PlaybackManager(app, MusicRepository(db.musicDao(), app))
@@ -96,183 +96,143 @@ class AdaptiveHomeLoadingTest {
         vm.setHomeVisible(true)
         if (awaitNative) withTimeout(5_000) { vm.initialHomePreparedAt.first { it != null } }
         if (draw) {
-            vm.onHomeFrameDrawn(vm.initialHomePreparedAt.value)
+            vm.onHomeFrameDrawn()
             withTimeout(5_000) { while (cores.get() == 0) delay(10) }
             if (core == null) withTimeout(5_000) { vm.coreTabsReady.first { it } }
         }
         return vm
     }
-    private suspend fun stopClock() { clockPump?.cancelAndJoin(); BackgroundWorkCoordinator.interaction(); delay(100) }
-    private suspend fun idle(ms: Long = 750) { ShadowSystemClock.advanceBy(Duration.ofMillis(ms)); delay(300) }
-    @Suppress("UNCHECKED_CAST")
-    private suspend fun settled(vm: HomeViewModel, name: String) {
-        val state = vm.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(vm) as StateFlow<Long?>
-        withTimeout(5_000) { state.first { it != null } }
-    }
-    private suspend fun recent(vm: HomeViewModel) { withTimeout(5_000) { vm.userMode.first { it != com.example.recommendation.HomeUserMode.LOADING } }; settled(vm, "initialHistorySettledAt") }
-    private suspend fun profile(vm: HomeViewModel) { withTimeout(5_000) { vm.profileShelf.first { it != null } }; settled(vm, "initialProfileSettledAt") }
-    private suspend fun artists(vm: HomeViewModel) { withTimeout(5_000) { vm.optionalWorkReady.first { it }; while(artistReads.get() == 0) delay(10) }; settled(vm, "initialArtistSettledAt") }
-    private suspend fun throughArtists(vm: HomeViewModel) { idle(); recent(vm); idle(); profile(vm); idle(); artists(vm) }
-    private fun titles(vm: HomeViewModel) = vm.serverCards.value.mapNotNull { it.shelf?.title }
-    private suspend fun revealed(vm: HomeViewModel, count: Int) {
-        val result = withTimeoutOrNull(5_000) { vm.revealedShelfCount.first { it == count } }
-        assertNotNull("Expected $count visible shelves, actual=${vm.revealedShelfCount.value}, cached=${vm.serverShelves.value.size}, nativeStage=${vm.additionalShelvesUnlocked.value}", result)
+    private suspend fun recent(vm: HomeViewModel) {
+        withTimeout(5_000) { vm.recentlyPlayed.first { it.isNotEmpty() } }
     }
 
-    @Test fun cacheFirstOpeningProjectsOnlyTheThreeRequiredShelvesInOrder() = runBlocking<Unit> {
-        cache(); val vm = model(); stopClock()
-        assertEquals(listOf("Quick Picks", "Albums & Singles", "Trending Community Playlists"), titles(vm))
-        assertEquals(3, vm.serverShelves.value.size); assertEquals(0, primary.get()); assertEquals(0, supplements.get())
-        assertEquals(0, historyReads.get()); assertEquals(0, artistReads.get()); assertEquals(0, profiles.get())
+    @Test fun fullCacheIsAvailableWithoutWaitingForFirstDrawOrNetwork() = runBlocking<Unit> {
+        history(); cache()
+        val vm = model(draw = false)
+        withTimeout(5_000) { vm.serverCards.first { cards -> cards.count { it.shelf != null } == 7 } }
+        assertEquals(listOf("Quick Picks", "Albums & Singles", "Trending Community Playlists"),
+            vm.serverCards.value.take(3).map { it.shelf?.title })
+        assertEquals(0, primary.get())
+        assertEquals(0, cores.get())
     }
-    @Test fun cachedPresentationAndCoreTabsDoNotWaitForNativeHomeTransportOrHistoricalQueries() = runBlocking<Unit> {
-        cache(profile = true, artists = true, includeNative = false)
+
+    @Test fun cachedProfileAndLocalHistoryAreIndependentOfAStalledNativeRequest() = runBlocking<Unit> {
+        history(); cache(profile = true, artists = true, includeNative = false)
         val release = CompletableDeferred<Unit>()
-        val vm = model(nativeGate = release, awaitNative = false)
         try {
-            stopClock()
-            assertNull(vm.initialHomePreparedAt.value)
+            val vm = model(nativeGate = release, awaitNative = false)
+            recent(vm)
+            withTimeout(5_000) {
+                vm.profileShelf.first { it?.title == "Music for You" }
+                vm.mostListenedArtists.first { it.singleOrNull()?.name == "Artist 1" }
+            }
+            assertTrue(vm.serverShelves.value.isEmpty())
             assertTrue(vm.coreTabsReady.value)
-            assertTrue(vm.recentlyPlayed.value.isNotEmpty())
-            assertEquals(listOf(song(1)), vm.listeningHistoryCard.value.tracks)
-            assertFalse(vm.hasRecentlyPlayedShelf.value)
-            assertTrue(vm.profileShelfVisible.value)
-            assertEquals("Music for You", vm.profileShelf.value?.title)
-            assertEquals("Artist 1", vm.mostListenedArtists.value.single().name)
-            assertTrue(vm.artistPortraitsReady.value)
-            assertEquals(0, historyReads.get()); assertEquals(0, artistReads.get()); assertEquals(0, profiles.get())
-            assertFalse(vm.optionalWorkReady.value)
+            assertEquals(0, profiles.get())
         } finally { release.complete(Unit) }
     }
-    @Test fun coreTabsMustSettleBeforeAnyHistoricalReadOrOptionalProfileRequest() = runBlocking<Unit> {
-        history(); val release = CompletableDeferred<Unit>(); val vm = model(core = release); stopClock(); idle(60_000)
-        assertFalse(vm.coreTabsReady.value); assertEquals(0, historyReads.get()); assertEquals(0, profiles.get())
-        release.complete(Unit); withTimeout(5_000) { vm.coreTabsReady.first { it } }
-        idle(749); assertEquals(0, historyReads.get()); idle(1); recent(vm); assertTrue(historyReads.get() > 0)
+
+    @Test fun blockedCoreAndProfileDoNotDelayLocalRankingOrNativeShelves() = runBlocking<Unit> {
+        history()
+        val core = CompletableDeferred<Unit>()
+        val profile = CompletableDeferred<Unit>()
+        try {
+            val vm = model(core = core, profile = profile)
+            recent(vm)
+            withTimeout(5_000) {
+                vm.mostListenedArtists.first { it.isNotEmpty() }
+                vm.revealedShelfCount.first { it == 7 }
+            }
+            assertFalse(vm.coreTabsReady.value)
+            assertNull(vm.profileShelf.value)
+            core.complete(Unit); profile.complete(Unit)
+            withTimeout(5_000) {
+                vm.coreTabsReady.first { it }
+                vm.profileShelf.first { it != null }
+            }
+        } finally { core.complete(Unit); profile.complete(Unit) }
     }
-    @Test fun firstHomeDrawIsRequiredEvenAfterCachedPriorityDataIsReady() = runBlocking<Unit> {
-        cache(); val vm = model(draw = false); stopClock(); idle(60_000)
-        assertEquals(0, cores.get()); assertEquals(0, historyReads.get())
-        vm.onHomeFrameDrawn(); withTimeout(5_000) { vm.coreTabsReady.first { it } }
+
+    @Test fun interruptedCorePreparationReleasesItsAdmissionLease() = runBlocking<Unit> {
+        val release = CompletableDeferred<Unit>()
+        try {
+            val vm = model(core = release)
+            assertTrue(BackgroundWorkCoordinator.isCoreTabsPreparing())
+            vm.setHomeVisible(false)
+            withTimeout(5_000) { while (BackgroundWorkCoordinator.isCoreTabsPreparing()) delay(10) }
+            assertFalse(vm.coreTabsReady.value)
+            release.complete(Unit)
+            vm.setHomeVisible(true)
+            withTimeout(5_000) { vm.coreTabsReady.first { it } }
+        } finally { release.complete(Unit) }
     }
-    @Test fun shortQuietGatesUseCompletionOfEachPreviousStage() = runBlocking<Unit> {
-        history(); val vm = model(); stopClock()
-        idle(749); assertEquals(0, historyReads.get()); idle(1); recent(vm)
-        assertTrue(vm.recentlyPlayed.value.isNotEmpty()); assertEquals(0, profiles.get()); assertEquals(0, artistReads.get())
-        idle(749); assertEquals(0, profiles.get()); idle(1); profile(vm); assertEquals(0, artistReads.get())
-        idle(749); assertEquals(0, artistReads.get()); idle(1); artists(vm)
-        idle(749); assertEquals(3, vm.revealedShelfCount.value); idle(1)
-        withTimeout(5_000) { vm.revealedShelfCount.first { it == 4 } }
+
+    @Test fun offlineNativeAndProfileErrorsDoNotEraseUsableLocalHistory() = runBlocking<Unit> {
+        history()
+        val vm = model(failHome = true, failProfile = true)
+        recent(vm)
+        withTimeout(5_000) {
+            vm.profileStatus.first { it == com.example.ui.viewmodel.ShelfLoadStatus.ERROR }
+            vm.mostListenedArtists.first { it.isNotEmpty() }
+        }
+        assertTrue(vm.serverShelves.value.isEmpty())
+        assertTrue(vm.coreTabsReady.value)
     }
-    @Test fun touchingRestartsOnlyPendingIdleAndNeverRevokesCompletedStages() = runBlocking<Unit> {
-        history(); val vm = model(); stopClock(); idle(500); BackgroundWorkCoordinator.touch(true); idle(10_000)
-        assertEquals(0, historyReads.get()); BackgroundWorkCoordinator.touch(false)
-        idle(749); assertEquals(0, historyReads.get()); idle(1); recent(vm)
-        idle(); profile(vm); idle(); artists(vm)
-        repeat(3) { BackgroundWorkCoordinator.touch(true); delay(50); BackgroundWorkCoordinator.touch(false); delay(50) }
-        assertTrue(vm.optionalWorkReady.value); assertTrue(vm.coreTabsReady.value); assertEquals(1, profiles.get()); assertEquals(1, cores.get())
+
+    @Test fun emptyHistoryDoesNotInventListeningContentOrBlockTheFullFeed() = runBlocking<Unit> {
+        val vm = model()
+        withTimeout(5_000) {
+            vm.userMode.first { it == com.example.recommendation.HomeUserMode.NEW_USER }
+            vm.revealedShelfCount.first { it == 7 }
+        }
+        assertTrue(vm.recentlyPlayed.value.isEmpty())
+        assertFalse(vm.hasListenedArtists.value)
     }
-    @Test fun pendingProfileTransportBlocksLaterStagesUntilItsResultSettles() = runBlocking<Unit> {
-        history(); val release = CompletableDeferred<Unit>(); val vm = model(profile = release); stopClock()
-        idle(); recent(vm); idle(); withTimeout(5_000) { while (profiles.get() == 0) delay(10) }
-        idle(60_000); assertEquals(0, artistReads.get()); assertEquals(3, vm.revealedShelfCount.value)
-        release.complete(Unit); profile(vm); idle(749); assertEquals(0, artistReads.get()); idle(1); artists(vm)
-    }
-    @Test fun failedProfileStillSettlesBeforeArtistAndNativeAdmissions() = runBlocking<Unit> {
-        history(); val vm = model(failProfile = true); stopClock(); idle(); recent(vm); idle()
-        withTimeout(5_000) { vm.profileStatus.first { it == com.example.ui.viewmodel.ShelfLoadStatus.ERROR } }
-        settled(vm, "initialProfileSettledAt")
-        idle(); artists(vm); idle(750); withTimeout(5_000) { vm.revealedShelfCount.first { it > 3 } }
-        assertEquals(1, profiles.get())
-    }
-    @Test fun offlineTerminalHomeDoesNotDeadlockCoreOrDeferredLocalData() = runBlocking<Unit> {
-        history(); val vm = model(failHome = true); stopClock(); assertTrue(vm.coreTabsReady.value)
-        assertTrue(titles(vm).isEmpty()); idle(); recent(vm); assertTrue(vm.recentlyPlayed.value.isNotEmpty())
-        assertTrue(primary.get() <= 1); assertTrue(supplements.get() <= 2)
-    }
-    @Test fun newUsersSettleEmptyLocalCardsAndContinueWithoutInventingListeningData() = runBlocking<Unit> {
-        val vm = model(); stopClock(); throughArtists(vm)
-        assertFalse(vm.recentlyPlayed.value.isNotEmpty()); assertFalse(vm.hasListenedArtists.value); assertNotNull(vm.profileShelf.value)
-        idle(750); withTimeout(5_000) { vm.revealedShelfCount.first { it == 4 } }
-    }
-    @Test fun completedStagesSurviveTabSwitchesWithoutAnotherCorePreparation() = runBlocking<Unit> {
-        history(); val vm = model(); stopClock(); throughArtists(vm)
-        vm.setHomeVisible(false); delay(100); idle(30_000); vm.setHomeVisible(true); delay(300)
-        assertTrue(vm.coreTabsReady.value); assertTrue(vm.optionalWorkReady.value); assertEquals(1, cores.get()); assertEquals(1, profiles.get())
-    }
-    @Test fun backgroundTimeDoesNotCountTowardThePendingIdleWindow() = runBlocking<Unit> {
-        val vm = model(); stopClock(); idle(500); BackgroundWorkCoordinator.foreground(false); idle(60_000)
-        assertEquals(0, historyReads.get()); BackgroundWorkCoordinator.foreground(true); delay(100)
-        vm.onHomeFrameDrawn()
-        idle(749); assertEquals(0, historyReads.get()); idle(1); recent(vm)
-    }
-    @Test fun warmOpeningKeepsCachedRecentCardsWhileRoomWaitsForTheActualDraw() = runBlocking<Unit> {
-        history(); cache(); val vm = model(); stopClock(); idle(); recent(vm)
+
+    @Test fun tabReturnRetainsFreshShelvesAndOnlyRenewsLocalObservers() = runBlocking<Unit> {
+        history(); cache(profile = true)
+        val vm = model()
+        recent(vm)
+        withTimeout(5_000) { vm.serverShelves.first { it.size == 7 }; while (historyReads.get() == 0) delay(10) }
+        val before = historyReads.get()
+        vm.setHomeVisible(false); delay(150)
+        assertEquals(7, vm.serverShelves.value.size)
         assertTrue(vm.recentlyPlayed.value.isNotEmpty())
-        val previousFrame = vm.initialHomePreparedAt.value
-        BackgroundWorkCoordinator.foreground(false); vm.setHomeVisible(false)
-        assertTrue(vm.recentlyPlayed.value.isNotEmpty())
-        delay(100)
-        val readsBefore = historyReads.get()
-        idle(60_000)
-        BackgroundWorkCoordinator.foreground(true); vm.setHomeVisible(true)
-        withTimeout(5_000) { vm.initialHomePreparedAt.first { it != previousFrame } }
-        // Time before the retained Home actually draws cannot earn idle credit.
-        idle(60_000)
-        assertTrue(vm.recentlyPlayed.value.isNotEmpty()); assertEquals(readsBefore, historyReads.get())
-        assertTrue("Cached data remains usable before live Room admission", vm.listeningHistoryCard.value.tracks.isNotEmpty())
-        vm.onHomeFrameDrawn()
-        idle(749); assertTrue(vm.recentlyPlayed.value.isNotEmpty()); assertEquals(readsBefore, historyReads.get())
-        idle(1); recent(vm)
-        withTimeout(5_000) { vm.recentlyPlayed.first { it.isNotEmpty() } }
-        assertTrue(historyReads.get() > readsBefore); assertEquals(1, cores.get())
-        assertEquals(0, profiles.get()); assertEquals(0, artistReads.get())
+        vm.setHomeVisible(true)
+        withTimeout(5_000) { while (historyReads.get() <= before) delay(10) }
+        assertEquals(0, primary.get()); assertEquals(0, profiles.get()); assertEquals(1, cores.get())
     }
-    @Test fun manualNativeRefreshDoesNotWaitForTheDeferredHomeStages() = runBlocking<Unit> {
-        cache(); val vm = model(); stopClock(); withTimeout(5_000) { vm.refreshHome(true).join() }
-        assertTrue(primary.get() > 0); assertTrue(supplements.get() >= 2); assertEquals(0, historyReads.get())
-        assertEquals(0, profiles.get()); assertTrue(vm.serverCards.value.count { it.shelf != null } >= 3)
-    }
-    @Test fun cachedArtistsAreNotOverwrittenByTheEarlierRecentHistoryStage() = runBlocking<Unit> {
-        history(); cache(artists = true); val vm = model(); stopClock(); idle(); recent(vm)
-        assertEquals("Artist 1", HomeCardCache(app).readArtists("US|anonymous")!!.artists.single().name)
-        assertTrue(vm.artistPortraitsReady.value); assertEquals("Artist 1", vm.mostListenedArtists.value.single().name)
-        assertEquals("Restoring a cached portrait must not aggregate listening history", 0, artistReads.get())
-    }
-    @Test fun cachedHiddenNativeShelvesWaitForAllThreeLocalStagesThenRevealOneAtATime() = runBlocking<Unit> {
-        cache(); val vm = model(); stopClock(); throughArtists(vm)
-        assertEquals(3, vm.serverShelves.value.size); idle(750)
-        revealed(vm, 4)
-        settled(vm, "nativeStageReadyAt")
-        assertTrue(vm.serverShelves.value.size >= 7); idle(750)
-        revealed(vm, 5)
-    }
-    @Test fun returningToFreshHomeReusesThePriorityCacheWithoutNetwork() = runBlocking<Unit> {
-        cache(); val vm = model(); stopClock(); vm.setHomeVisible(false); delay(100); vm.setHomeVisible(true); delay(300)
-        assertEquals(0, primary.get()); assertEquals(0, supplements.get()); assertEquals(1, cores.get())
-    }
-    @Test fun completeStalePriorityCacheWaitsForTheRemainingNativeStageBeforeRefreshing() = runBlocking<Unit> {
+
+    @Test fun aSlowRefreshKeepsTheCompleteStaleCacheVisible() = runBlocking<Unit> {
         HomeCardCache(app).saveHome(SavedHomeCards("US|anonymous", System.currentTimeMillis() - 20 * 60_000L,
             serverShelves = native, serverFetchSucceeded = true))
-        val vm = model(); stopClock(); assertEquals(0, primary.get())
-        throughArtists(vm); assertEquals(0, primary.get()); idle(750)
-        withTimeout(5_000) { while (primary.get() == 0) delay(10) }
-        withTimeout(5_000) { while ((HomeCardCache(app).readServer("US|anonymous")?.serverShelves?.size ?: 0) < 7) delay(10) }
+        val release = CompletableDeferred<Unit>()
+        try {
+            val vm = model(nativeGate = release)
+            withTimeout(5_000) {
+                vm.serverShelves.first { it.size == 7 }
+                while (primary.get() == 0) delay(10)
+            }
+            assertEquals(7, vm.serverCards.value.count { it.shelf != null })
+        } finally { release.complete(Unit) }
     }
-    @Test fun noAdditionalContinuationRunsDuringInitialOrLocalPreparation() = runBlocking<Unit> {
-        val vm = model(); stopClock(); throughArtists(vm)
-        assertEquals(1, primary.get()); assertEquals(0, supplements.get()); assertEquals(3, vm.revealedShelfCount.value)
+
+    @Test fun nativeContinuationStartsOnlyOnDemandAndAnActiveRequestIsPromoted() = runBlocking<Unit> {
+        val vm = model()
+        withTimeout(5_000) { vm.serverShelves.first { it.size == 7 }; vm.refreshHome(false).join() }
+        assertEquals(1, primary.get())
+        vm.requestUpcomingHomePage(false).join()
+        vm.requestUpcomingHomePage(true).join()
+        withTimeout(5_000) { vm.serverShelves.first { it.size == 8 } }
+        assertEquals(2, primary.get())
     }
-    @Test fun clearingHomeCancelsUnadmittedProfileWaitersAndReleasesCoreOwnership() = runBlocking<Unit> {
-        cache(); val vm = model(draw = false)
-        val pending = async { vm.loadProfileShelf() }
-        yield(); stores.last().clear()
-        withTimeout(5_000) { pending.join() }
-        assertTrue(pending.isCancelled); assertEquals(0, profiles.get())
-    }
-    @Test fun mostListenedArtistsRemainsADeferredFifteenArtistLifetimeProjection() = runBlocking<Unit> {
-        for(n in 1..18) { db.musicDao().insertOrUpdateTrack(TrackEntity.fromMusicTrack(song(n))); db.saveArtistTotal(song(n)) }
-        val vm = model(); stopClock(); assertEquals(0, artistReads.get()); throughArtists(vm)
+
+    @Test fun artistShelfRemainsALimitedFifteenArtistLifetimeProjection() = runBlocking<Unit> {
+        for (n in 1..18) {
+            db.musicDao().insertOrUpdateTrack(TrackEntity.fromMusicTrack(song(n)))
+            db.saveArtistTotal(song(n))
+        }
+        val vm = model()
         withTimeout(5_000) { vm.mostListenedArtists.first { it.size == 15 } }
         assertEquals(15, vm.mostListenedArtists.value.size)
     }

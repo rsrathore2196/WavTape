@@ -369,11 +369,7 @@ class PlayerViewModel(
               corePreparation?.second?.cancel()
               viewModelScope.async<Unit>(AppDispatchers.Io + com.example.performance.WorkClassification(
                   com.example.performance.WorkClass.VISIBLE_CONTENT)) {
-                com.example.performance.SequentialBackgroundConductor.enqueue(
-                    priority = com.example.performance.SequentialBackgroundConductor.Priority.TAB_WARMUP,
-                    yieldToScroll = false,
-                    label = "Startup Search cache"
-                ) {
+                com.example.performance.SequentialBackgroundConductor.prepareTab("Startup Search cache") {
                     com.example.performance.BackgroundWorkCoordinator.traceWork("Startup Search cache") {
                         try {
                             val categories = withTimeoutOrNull(3_000L) { repository.cachedExploreCategories(profile) }.orEmpty()
@@ -388,11 +384,7 @@ class PlayerViewModel(
                         catch (_: Exception) { /* Search can retry restoring its local history on first access. */ }
                     }
                 }
-                com.example.performance.SequentialBackgroundConductor.enqueue(
-                    priority = com.example.performance.SequentialBackgroundConductor.Priority.TAB_WARMUP,
-                    yieldToScroll = false,
-                    label = "Startup Library playlists"
-                ) {
+                com.example.performance.SequentialBackgroundConductor.prepareTab("Startup Library playlists") {
                     com.example.performance.BackgroundWorkCoordinator.traceWork("Startup Library playlists") {
                         try {
                             withTimeoutOrNull(3_000L) { repository.getAllPlaylists().first() }?.let { _preparedPlaylists.value = it }
