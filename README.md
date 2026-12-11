@@ -135,12 +135,9 @@
 | **High-Precision FLAC & ALAC Decoding** | A software decoder can preserve 16-, 24-, or 32-bit integer PCM when a supported recording needs an alternative to the platform decoder. |
 | **Dolby Atmos & Spatial Audio** | Experience immersive Dolby Atmos and Spatial Audio with enhanced output precision on compatible devices. |
 | **Audio DSP & Equalizer** | Tune playback with a 15-band PCM equalizer, save custom presets, and choose from presets including Flat, Bass Boost, Studio Master, Vocal Enhance, Electronic, Rock, and Acoustic. Crystal Clarity and bass enhancement processing are also available. |
-| **Audiophile Audio Pipeline** | Inspect detailed playback source, audio quality, and output precision insights directly inside the player. |
 | **Gapless, Smooth Playback** | Gapless transitions, 16-bit PCM hardware output, predictive pre-buffering, and a local LRU cache help reduce stutter and lag on weaker connections. |
 | **Seamless Crossfade** | Smoothly blend transitions between consecutive tracks for a natural, uninterrupted listening flow. |
 | **Reimagined Synced Lyrics** | Follow smoothly animated, multilingual lyrics with **Lyrics Translation & Romanization**, **Custom Lyrics Offset Adjustment**, **Adjustable Lyrics Text Size**, and **Custom `.LRC` Lyrics Import**. |
-| **Background & Controls** | Persistent lock screen and notification playback controls keep music playing in the background with AndroidX Media3 support. |
-| **Smart Recommendations** | Discover more relevant tracks, regional chart hits, personalized mixes, and artist-based suggestions without repetitive country tags. |
 | **Fresh Genre Discovery** | Shuffle through curated genre sessions with better track rotation and new recommendations every time you open a section. |
 
 ### 🤖 WavTape AI
@@ -165,10 +162,7 @@ Connect your own Google AI Studio API key under **Accounts & Connections → Con
 | **Full-Screen Album Art & Immersive Player** | Adaptive player backgrounds with full-screen album art support for a richer, more immersive Now Playing experience. |
 | **Fluid Motion & Smooth Transitions** | Refined screen transitions and responsive animations crafted for natural, effortless navigation across Android devices. |
 | **Custom Themes & Colors** | Choose from 10 curated presets and fine-tune accent, canvas, card, and gradient colors with live visual changes. |
-| **Player UX & Visuals** | Ambient album glow, dynamic blur/liquid glass effects, high-contrast typography, full-screen player polish, and tactile haptic feedback. |
 | **Album Art Accent** | Let the current cover art tint app accents and add a matching glow to the player’s wavy progress bar. |
-| **Text & Layout Controls** | Adjust text size, UI density, theme mode, and mini-player actions like the favorite heart and next-track control. |
-| **Adaptive Personalization** | Save your preferred playback and visual settings for a consistent, tailored listening experience. |
 
 ### 🔍 Search, Library & Discovery
 
@@ -195,7 +189,6 @@ Connect your own Google AI Studio API key under **Accounts & Connections → Con
 | **Smart Storage & Cache** | Clear cache, smart auto-trim, configure cache quotas, and run one-tap optimization to keep storage under control. |
 | **Backup & Restore** | Create backups of playlists, library entries, and preferences, restore them from phone storage, and automate backups to a chosen folder. |
 | **Privacy & Proxy Controls** | Use proxy settings and privacy-conscious preferences without invasive tracking or unnecessary permissions. |
-| **Accessibility & Comfort** | Scale text and app density to fit your screen and preference, with extra UI personalization and haptic feedback. |
 
 ### 🔓 100% Free & Open Source
 
