@@ -394,7 +394,7 @@ internal fun MainNavigationScaffold(
                       tabState.SaveableStateProvider(tabIndex) {
                         when (tabIndex) {
                             0 -> HomeFeedRoute(
-                                player = navigationPlayer.value,
+                                player = navigationPlayer,
                                 isVisible = homeIsVisible,
                                 listState = homeListState,
                                 onOpenArtist = onHomeOpenArtist,

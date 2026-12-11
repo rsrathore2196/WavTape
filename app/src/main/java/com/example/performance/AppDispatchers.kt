@@ -20,20 +20,17 @@ object AppDispatchers {
     val Main: CoroutineDispatcher get() = Dispatchers.Main.immediate
     // Only tiny immutable player-state joins. Parsing/list transforms stay on CpuBounded.
     val Presentation: CoroutineDispatcher = Dispatchers.Default
-    val CpuBounded: CoroutineDispatcher = BackgroundDispatcher(
-        Dispatchers.Default.limitedParallelism(backgroundCpuParallelism(Runtime.getRuntime().availableProcessors())),
-        preemptible = true
+    private val cpuPool = Dispatchers.Default.limitedParallelism(
+        backgroundCpuParallelism(Runtime.getRuntime().availableProcessors())
     )
+    val CpuBounded: CoroutineDispatcher = BackgroundDispatcher(cpuPool, preemptible = true)
     val Io: CoroutineDispatcher = BackgroundDispatcher(Dispatchers.IO)
     val Database: CoroutineDispatcher = BackgroundDispatcher(Dispatchers.IO.limitedParallelism(4))
     val HomeBookkeeping: CoroutineDispatcher = BackgroundDispatcher(Dispatchers.IO.limitedParallelism(1))
     val Imports: CoroutineDispatcher = BackgroundDispatcher(Dispatchers.IO.limitedParallelism(2))
-    // Dedicated bounded lane for Coil image decoding/transformations without global CPU ticket contention
-    // or interaction-gate stalling during smooth list flings.
-    internal val Artwork: CoroutineDispatcher = BackgroundDispatcher(
-        Dispatchers.Default.limitedParallelism(maxOf(2, backgroundCpuParallelism(Runtime.getRuntime().availableProcessors()))),
-        preemptible = false
-    )
+    // Visible decoding uses the shared CPU budget without inheriting enrichment's idle fence.
+    internal val Artwork: CoroutineDispatcher = BackgroundDispatcher(cpuPool, preemptible = true, artwork = true)
+
 }
 
 /** Cooperative UI/optional CPU work carries this element. Critical playback does not. */
@@ -49,13 +46,18 @@ internal class NonEssentialWork(
 /** Decorates the existing shared pools, without allocating another executor or CPU budget. */
 internal class BackgroundDispatcher(
     private val delegate: CoroutineDispatcher,
-    private val preemptible: Boolean = false
+    private val preemptible: Boolean = false,
+    private val artwork: Boolean = false
 ) : CoroutineDispatcher() {
     override fun dispatch(context: CoroutineContext, block: Runnable) {
-        val ticket = if (preemptible) WorkStages.cpuTicket(context) else null
+        if (preemptible && context[CriticalWork] != null) {
+            Dispatchers.Default.dispatch(context, block)
+            return
+        }
+        val ticket = if (preemptible) WorkStages.cpuTicket(context, artwork) else null
         fun schedule() {
             delegate.dispatch(context) {
-                val optional = if (context[CriticalWork] != null) null else context[NonEssentialWork]
+                val optional = if (artwork) null else context[NonEssentialWork]
                 val active = context[Job]?.isActive != false && optional?.owner?.isActive != false
                 if (preemptible && active && (optional != null && !optional.canRun() || ticket != null && !ticket.tryEnter())) {
                     // Park a continuation on the shared gate scope, not a pool thread or fresh scope object.

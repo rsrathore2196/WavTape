@@ -39,6 +39,7 @@ const val ARTWORK_METADATA_PARAMETER = "com.example.artwork.metadata"
 class ArtworkVisibility internal constructor(active: Boolean) {
     internal val active = MutableStateFlow(active)
     internal val upcoming = MutableStateFlow(false)
+    internal var homePrefetch = false
     internal val permitted = this.active
 
 }
@@ -231,28 +232,47 @@ internal class ArtworkResolutionInterceptor(
         homeVisibility: ArtworkVisibility? = null, block: suspend () -> T): T {
         val coordinator = BackgroundWorkCoordinator
         return withArtworkFlight(url) { flight ->
-            if (priority) return@withArtworkFlight flight.fetching.withLock { block() }
             if (homeVisibility != null) {
-                return@withArtworkFlight coordinator.homeContent({ !homeVisibility.upcoming.value }) {
-                    coordinator.awaitOptionalBatch()
-                    var speculative = false
-                    try {
-                        combine(homePrefetchRevision, homeVisibility.upcoming) { _, upcoming -> upcoming }.first { upcoming ->
-                            if (!upcoming) true
-                            else homeArtworkPrefetch.tryAcquire().also { speculative = it }
+                val visibleReader = !homeVisibility.upcoming.value
+                if (visibleReader) {
+                    flight.foreground.update { it + 1 }
+                    coordinator.admissionChanged()
+                }
+                return@withArtworkFlight try {
+                    if (priority) return@withArtworkFlight flight.fetching.withLock { block() }
+                    coordinator.homeContent({ !homeVisibility.upcoming.value || flight.foreground.value > 0 }) {
+                        coordinator.awaitOptionalBatch()
+                        var speculative = false
+                        try {
+                            combine(homePrefetchRevision, homeVisibility.upcoming, flight.foreground) { _, upcoming, visible ->
+                                upcoming && visible == 0
+                            }.first { upcoming ->
+                                if (!upcoming) true
+                                else homeArtworkPrefetch.tryAcquire().also { speculative = it }
+                            }
+                            // No URL lock is held while waiting for prefetch admission.
+                            flight.fetching.withLock {
+                                coldArtworkRequests.withPermit {
+                                    withContext(com.example.performance.ArtworkWork {
+                                        !homeVisibility.upcoming.value || flight.foreground.value > 0
+                                    }) { coordinator.finishBoundedBatch(block) }
+                                }
+                            }
+                        } finally {
+                            if (speculative) {
+                                homeArtworkPrefetch.release()
+                                homePrefetchRevision.update { it + 1 }
+                            }
                         }
-                        // A waiting URL never ties up a slot that another visible image needs.
-                        flight.fetching.withLock {
-                            coldArtworkRequests.withPermit { coordinator.finishBoundedBatch(block) }
-                        }
-                    } finally {
-                        if (speculative) {
-                            homeArtworkPrefetch.release()
-                            homePrefetchRevision.update { it + 1 }
-                        }
+                    }
+                } finally {
+                    if (visibleReader) {
+                        flight.foreground.update { (it - 1).coerceAtLeast(0) }
+                        coordinator.admissionChanged()
                     }
                 }
             }
+            if (priority) return@withArtworkFlight flight.fetching.withLock { block() }
             while (true) {
                 if (!coordinator.isInteractionIdle(awaitFrameQuiet = false)) {
                     coordinator.yieldToInteraction(awaitFrameQuiet = false)
@@ -352,7 +372,8 @@ internal class ArtworkResolutionInterceptor(
             val result = when {
                 memoryOnly -> chain.proceed(candidate)
                 cacheOnly -> cachedArtwork(url) { chain.proceed(candidate) }
-                else -> fetchArtwork(url, priorityArtwork, metadata.visibility.takeIf { metadata.visibleThumbnail }) {
+                else -> fetchArtwork(url, priorityArtwork && metadata.visibility?.homePrefetch != true,
+                    metadata.visibility.takeIf { metadata.visibleThumbnail || metadata.landscapeArtwork || it?.homePrefetch == true }) {
                     // Recheck after resource waits so duplicate cards share Coil's file.
                     val hit = chain.proceed(candidate.newBuilder().networkCachePolicy(CachePolicy.DISABLED).build())
                     val budgetMs = networkBudgetMs
@@ -420,10 +441,10 @@ internal class ArtworkResolutionInterceptor(
         val renditionKey = renditionCache?.let { ArtworkRenditionCache.key(metadata, width, height) }
         suspend fun remember(result: SuccessResult): SuccessResult {
             if (sufficient(result) && renditionKey != null)
-                renditionCache?.remember(renditionKey, result.request.data.toString())
+                renditionCache.remember(renditionKey, result.request.data.toString())
             return result
         }
-        val known = renditionKey?.let { renditionCache?.peek(it) }?.takeIf { it in cacheUrls }
+        val known = renditionKey?.let { renditionCache.peek(it) }?.takeIf { it in cacheUrls }
         val memory = best(listOfNotNull(known) + cacheUrls, memoryOnly = true)
         if (memory != null && sufficient(memory)) return remember(memory)
         present(memory)
@@ -434,7 +455,7 @@ internal class ArtworkResolutionInterceptor(
             isLocalArtwork(url) || request.diskCachePolicy.readEnabled &&
                 mayHaveCachedArtwork(savedImages, if (metadata.landscapeArtwork) url else request.diskCacheKey ?: url)
         }
-        val preferred = if (diskUrls.size > 1) renditionKey?.let { renditionCache?.get(it) }?.takeIf { it in diskUrls } else null
+        val preferred = if (diskUrls.size > 1) renditionKey?.let { renditionCache.get(it) }?.takeIf { it in diskUrls } else null
         val persisted = better(memory, best(listOfNotNull(preferred) + diskUrls, cacheOnly = true))
         if (persisted != null && sufficient(persisted)) return remember(persisted)
         if (persisted !== memory) present(persisted)
@@ -473,6 +494,7 @@ internal class ArtworkResolutionInterceptor(
         class ArtworkFlight {
             val cached = Mutex()
             val waiting = Mutex()
+            val foreground = MutableStateFlow(0)
             val fetching = Mutex()
             var users = 0
         }

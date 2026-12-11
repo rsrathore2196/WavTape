@@ -39,6 +39,7 @@ import com.example.ui.theme.LocalAppColors
 import com.example.ui.util.LocalArtworkRequestsActive
 import com.example.ui.viewmodel.MostListenedArtist
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Rule
@@ -65,7 +66,7 @@ class MostListenedArtistsAppearanceTest {
     }
 
     @OptIn(coil.annotation.ExperimentalCoilApi::class)
-    @Test fun preparedBackdropSurvivesMemoryEvictionAndSharesCoilsCleanup() = runBlocking<Unit> {
+    @Test fun backdropPublishesWhilePersistenceIsBlockedAndSurvivesMemoryEviction() = runBlocking<Unit> {
         val context = ApplicationProvider.getApplicationContext<Application>()
         val previous = Coil.imageLoader(context)
         val directory = java.io.File(context.cacheDir, "artist-backdrop-fixture")
@@ -75,17 +76,34 @@ class MostListenedArtistsAppearanceTest {
         val portrait = twoTonePortrait(0xFFBA4228.toInt(), 0xFF6042AD.toInt())
         val source = "https://portraits.example/restart.jpg"
         Coil.setImageLoader(loader)
+        BackgroundWorkCoordinator.resetForTesting()
+        val blocked = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val release = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val gate = launch {
+            com.example.performance.WorkStages.disk(com.example.performance.WorkClass.VISIBLE_CONTENT) {
+                blocked.complete(Unit)
+                release.await()
+            }
+        }
         try {
-            val prepared = checkNotNull(cache.prepare(context, com.example.data.cache.ArtistArtwork(source, portrait)))
+            kotlinx.coroutines.withTimeout(2_000) { blocked.await() }
+            val prepared = checkNotNull(kotlinx.coroutines.withTimeout(2_000) {
+                cache.prepare(context, com.example.data.cache.ArtistArtwork(source, portrait))
+            })
+            assertSame(prepared, cache.peek(context, source))
+            assertEquals(0L, disk.size)
+            release.complete(Unit)
+            kotlinx.coroutines.withTimeout(2_000) { while (disk.size == 0L) kotlinx.coroutines.delay(10) }
             cache.clearMemory()
             val restored = checkNotNull(cache.restore(context, source))
             assertEquals(prepared.textRegion, restored.textRegion)
             assertEquals(prepared.image.width, restored.image.width)
             assertNull(cache.restore(context, "$source?v=2"))
-            cache.clearMemory()
-            disk.clear()
+            cache.clearImageDiskCache(context)
             assertNull(cache.restore(context, source))
         } finally {
+            release.complete(Unit)
+            gate.join()
             cache.clearMemory()
             Coil.setImageLoader(previous)
             loader.shutdown()

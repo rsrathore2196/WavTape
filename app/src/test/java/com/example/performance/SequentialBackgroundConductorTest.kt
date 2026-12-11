@@ -171,7 +171,7 @@ class SequentialBackgroundConductorTest {
     }
 
     @Test
-    fun artworkDispatcherRunsIndependentlyWhenCpuBoundedTicketIsHeld() = runBlocking {
+    fun aSuspendedShelfDoesNotRetainSharedArtworkCpuCapacity() = runBlocking {
         val cpuEntered = CompletableDeferred<Unit>()
         val releaseCpu = CompletableDeferred<Unit>()
         val cpuHolder = async(AppDispatchers.Io) {

@@ -70,6 +70,26 @@ private const val ArtistLightFrost = .10f
 private val ArtistDarkBase = Color(0xFF2B2B30)
 private val ArtistLightBase = Color(0xFFD6D8DE)
 
+internal fun homeCatalogArtist(artist: MostListenedArtist): CatalogArtist {
+    val sourceTrackId = artist.tracks.firstOrNull()?.id.orEmpty()
+    val verifiedId = artist.browseId.takeIf { com.example.data.repository.CanonicalArtistIdentity.isVerifiedBrowseId(it) }.orEmpty()
+    val base = com.example.data.repository.CanonicalArtistIdentity.canonicalize(
+        CatalogArtist(
+            id = verifiedId,
+            name = artist.name,
+            provider = com.example.data.repository.CatalogProvider.YOUTUBE_MUSIC,
+            verified = verifiedId.isNotBlank(),
+            sourceTrackId = sourceTrackId
+        )
+    )
+    val cached = ArtistPhotoRepository.cachedArtist(base.name)
+    return when {
+        base.verified -> base.copy(image = base.image.ifBlank { if (cached.id == base.id) cached.image else "" })
+        cached.verified -> cached.copy(sourceTrackId = sourceTrackId)
+        else -> base
+    }
+}
+
 @Composable
 internal fun MostListenedArtistCard(
     artist: MostListenedArtist,
@@ -81,25 +101,7 @@ internal fun MostListenedArtistCard(
     val context = LocalContext.current.applicationContext
     val colors = LocalAppColors.current
     val radioFill = remember(colors) { colors.accentStops.textFill.brush() }
-    val sourceTrackId = artist.tracks.firstOrNull()?.id.orEmpty()
-    val catalogArtist = remember(artist.browseId, artist.name, sourceTrackId) {
-        val verifiedId = artist.browseId.takeIf { com.example.data.repository.CanonicalArtistIdentity.isVerifiedBrowseId(it) }.orEmpty()
-        val base = com.example.data.repository.CanonicalArtistIdentity.canonicalize(
-            CatalogArtist(
-                id = verifiedId,
-                name = artist.name,
-                provider = com.example.data.repository.CatalogProvider.YOUTUBE_MUSIC,
-                verified = verifiedId.isNotBlank(),
-                sourceTrackId = sourceTrackId
-            )
-        )
-        val cached = ArtistPhotoRepository.cachedArtist(base.name)
-        when {
-            base.verified -> base.copy(image = base.image.ifBlank { if (cached.id == base.id) cached.image else "" })
-            cached.verified -> cached.copy(sourceTrackId = sourceTrackId)
-            else -> base
-        }
-    }
+    val catalogArtist = remember(artist.browseId, artist.name, artist.tracks.firstOrNull()?.id) { homeCatalogArtist(artist) }
     val portraitSize = 88.dp
     val artworkSize = with(LocalDensity.current) { (portraitSize * 2).roundToPx() }
     val viewArtist = stringResource(R.string.view_artist)
@@ -112,16 +114,26 @@ internal fun MostListenedArtistCard(
     var backdrop by remember(artist.browseId.ifBlank { artist.name }) {
         mutableStateOf(source?.let { ArtistBackdropCache.peek(context, it) })
     }
+    val beforeArtwork: suspend (String) -> Unit = remember(catalogArtist, context) {
+        { requested ->
+            val prepared = try { ArtistBackdropCache.restore(context, requested) }
+                catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { null }
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            source = requested
+            if (prepared != null) backdrop = prepared
+        }
+    }
     LaunchedEffect(artwork, source, artworkActive) {
         if (!artworkActive) return@LaunchedEffect
+        val requested = source
         val prepared = try {
-            val decoded = artwork?.takeIf { it.source == source }
-            if (decoded != null) ArtistBackdropCache.prepare(context, decoded)
-            else source?.let { ArtistBackdropCache.restore(context, it) }
+            val decoded = artwork?.takeIf { it.source == requested }
+            decoded?.let { ArtistBackdropCache.prepare(context, it) }
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { null }
         kotlinx.coroutines.currentCoroutineContext().ensureActive()
-        if (prepared != null) backdrop = prepared
+        if (prepared != null && source == requested) backdrop = prepared
     }
     val onArtwork: (String, Bitmap?) -> Unit = remember(catalogArtist) {
         { loadedSource, bitmap ->
@@ -147,7 +159,8 @@ internal fun MostListenedArtistCard(
             Row(verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 ArtistPortrait(artist = catalogArtist, deferEnrichment = true, enrichmentAllowed = portraitsReady,
-                    targetSize = artworkSize, modifier = Modifier.size(portraitSize).clip(CircleShape), onArtwork = onArtwork)
+                    targetSize = artworkSize, modifier = Modifier.size(portraitSize).clip(CircleShape),
+                    beforeArtwork = beforeArtwork, onArtwork = onArtwork)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(localizedCatalogText(artist.name),
                         modifier = Modifier.fillMaxWidth().basicMarquee(iterations = Int.MAX_VALUE, animationMode = marqueeMode),

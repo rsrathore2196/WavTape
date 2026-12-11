@@ -107,6 +107,30 @@ class WorkStagesTest {
         }
     }
 
+    @Test fun artworkAndShelfCpuShareTheBudgetWhileCriticalWorkBypassesIt() = runBlocking<Unit> {
+        val capacity = backgroundCpuParallelism(Runtime.getRuntime().availableProcessors())
+        val blocked = CountDownLatch(capacity)
+        val release = CountDownLatch(1)
+        val work = List(capacity) { async(AppDispatchers.CpuBounded + WorkClassification(WorkClass.VISIBLE_CONTENT)) {
+            blocked.countDown()
+            check(release.await(5, TimeUnit.SECONDS))
+        } }
+        val imageEntered = CompletableDeferred<Unit>()
+        val image = async(AppDispatchers.Artwork, start = CoroutineStart.LAZY) { imageEntered.complete(Unit) }
+        try {
+            assertTrue(blocked.await(2, TimeUnit.SECONDS))
+            image.start()
+            assertNull(withTimeoutOrNull(100) { imageEntered.await() })
+            withTimeout(2_000) {
+                withContext(AppDispatchers.CpuBounded + CriticalWork()) { assertFalse(imageEntered.isCompleted) }
+            }
+        } finally {
+            release.countDown()
+            image.cancelAndJoin()
+            work.forEach { it.join() }
+        }
+    }
+
     @Test fun cancellingAQueuedStageCannotStrandItsSuccessor() = runBlocking {
         val entered = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()

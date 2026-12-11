@@ -2,7 +2,9 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberUpdatedState
@@ -26,6 +28,7 @@ import com.example.performance.AppDispatchers
 import com.example.playback.PlayerUiState
 import com.example.recommendation.MoodRadio
 import com.example.recommendation.MoodRadioRequest
+import com.example.ui.util.LocalArtworkRequestsActive
 import com.example.ui.viewmodel.HomeViewModel
 import com.example.ui.viewmodel.MostListenedArtist
 import kotlinx.coroutines.awaitCancellation
@@ -55,7 +58,7 @@ private fun retainedHomeFeed(prepareCoreTabs: suspend () -> Unit): HomeViewModel
 @OptIn(kotlinx.coroutines.FlowPreview::class, kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 @Composable
 internal fun HomeFeedRoute(
-    player: PlayerUiState,
+    player: androidx.compose.runtime.State<PlayerUiState>,
     listState: LazyListState,
     isVisible: Boolean,
     onOpenArtist: (CatalogArtist) -> Unit,
@@ -89,8 +92,10 @@ internal fun HomeFeedRoute(
     val preferences = remember(profile, language) { AssistantMusicPreferences.from(profile, language) }
     var moodArtwork by remember(revision, preferences) { mutableStateOf(emptyMap<MoodRadio, List<String>>()) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val lifecycleState by lifecycle.currentStateFlow.collectAsState()
+    val artworkActive = LocalArtworkRequestsActive.current && isVisible && lifecycleState.isAtLeast(Lifecycle.State.RESUMED)
     val demand = remember(revision, preferences) { kotlinx.coroutines.flow.MutableStateFlow<List<MoodRadio>>(emptyList()) }
-    val mayFetchMoods by rememberUpdatedState(!player.isLoading && moodRequest.loading == null)
+    val loadingMood by rememberUpdatedState(moodRequest.loading != null)
     val warmMoods by rememberUpdatedState(onWarmMoodRadio)
     LaunchedEffect(lifecycle, revision, preferences, isVisible) {
         if (!isVisible || !showMoodRadio) return@LaunchedEffect
@@ -110,7 +115,7 @@ internal fun HomeFeedRoute(
                         emit(moods)
                     }
                 }.conflate().collect {
-                    snapshotFlow { mayFetchMoods || demand.value.isEmpty() }.first { it }
+                    snapshotFlow { (!player.value.isLoading && !loadingMood) || demand.value.isEmpty() }.first { it }
                     val needed = demand.value.filter { moodArtwork[it].orEmpty().size < 3 }
                     if (needed.isNotEmpty()) {
                         publish(warmMoods(needed, true) { progress -> withContext(AppDispatchers.Main) { publish(progress) } })
@@ -125,28 +130,26 @@ internal fun HomeFeedRoute(
             try { awaitCancellation() } finally { feed.setHomeVisible(false) }
         }
     }
-    HomeScreen(
-        homeViewModel = feed,
-        playerUiState = player,
-        listState = listState,
-        onOpenArtist = onOpenArtist,
-        onOpenCatalog = onOpenCatalog,
-        currentPlayingTrackId = player.currentTrack?.id,
-        isPlaying = player.isPlaying,
-        isAutoplayEnabled = player.isAutoplayEnabled,
-        currentTrack = player.currentTrack,
-        onTrackClick = onTrackClick,
-        onShuffleQuickPicks = onShuffleQuickPicks,
-        onToggleFavorite = onToggleFavorite,
-        onOpenSettings = onOpenSettings,
-        onPlayInfiniteRadio = onPlayInfiniteRadio,
-        onAddToQueue = onAddToQueue,
-        onPlayArtistRadio = onPlayArtistRadio,
-        onPlayMoodRadio = onPlayMoodRadio.takeIf { showMoodRadio },
-        startingMood = moodRequest.loading,
-        moodRadioFailed = moodRequest.failed,
-        moodArtwork = moodArtwork,
-        onMoodArtworkDemand = { demand.value = it },
-        isStartingRadio = isStartingRadio
-    )
+    CompositionLocalProvider(LocalArtworkRequestsActive provides artworkActive) {
+        HomeScreen(
+            homeViewModel = feed,
+            homePlayer = player,
+            listState = listState,
+            onOpenArtist = onOpenArtist,
+            onOpenCatalog = onOpenCatalog,
+            onTrackClick = onTrackClick,
+            onShuffleQuickPicks = onShuffleQuickPicks,
+            onToggleFavorite = onToggleFavorite,
+            onOpenSettings = onOpenSettings,
+            onPlayInfiniteRadio = onPlayInfiniteRadio,
+            onAddToQueue = onAddToQueue,
+            onPlayArtistRadio = onPlayArtistRadio,
+            onPlayMoodRadio = onPlayMoodRadio.takeIf { showMoodRadio },
+            startingMood = moodRequest.loading,
+            moodRadioFailed = moodRequest.failed,
+            moodArtwork = moodArtwork,
+            onMoodArtworkDemand = { demand.value = it },
+            isStartingRadio = isStartingRadio
+        )
+    }
 }

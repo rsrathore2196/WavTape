@@ -196,7 +196,7 @@ class InitialHomePreparationTest {
         reveal(vm); delay(100)
         assertEquals("Repeated gestures respect failed-token backoff", 1, requests.get())
         elapsed += 15_001
-        reveal(vm)
+        withTimeout(5_000) { vm.retryVisibleHomePage() }
         withTimeout(5_000) { vm.serverShelves.first { it.size == 2 } }
         assertEquals(2, requests.get()); assertEquals(listOf("first", "next"), vm.serverShelves.value.map { it.title })
         withTimeout(5_000) { while (HomeCardCache(app).read(HomeCacheIdentity.home(preferences))?.serverShelves?.size != 2) delay(10) }

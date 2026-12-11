@@ -15,6 +15,11 @@ internal class WorkClassification(val kind: WorkClass) : AbstractCoroutineContex
     companion object Key : CoroutineContext.Key<WorkClassification>
 }
 
+/** A speculative image shares the same budget and is promoted by its visible reader. */
+internal class ArtworkWork(val foreground: () -> Boolean) : AbstractCoroutineContextElement(Key) {
+    companion object Key : CoroutineContext.Key<ArtworkWork>
+}
+
 /** Explicit playback preparation keeps the engine's existing execution path. */
 internal class CriticalWork : AbstractCoroutineContextElement(Key) {
     companion object Key : CoroutineContext.Key<CriticalWork>
@@ -77,12 +82,15 @@ internal object WorkStages {
         }
     }
 
-    fun cpuTicket(context: CoroutineContext): Ticket? {
+    fun cpuTicket(context: CoroutineContext, artwork: Boolean = false): Ticket? {
         if (context[CriticalWork] != null) return null
-        val kind = context[WorkClassification]?.kind ?: return null
-        return ticket(kind, true, context[NonEssentialWork]?.urgent ?: { false }) {
+        val optional = context[NonEssentialWork].takeUnless { artwork }
+        val kind = if (artwork) context[ArtworkWork]?.let { WorkClass.PREFETCH } ?: WorkClass.VISIBLE_CONTENT
+            else context[WorkClassification]?.kind ?: return null
+        val urgent = context[ArtworkWork]?.foreground?.takeIf { artwork } ?: optional?.urgent ?: { false }
+        return ticket(kind, true, urgent) {
             context[kotlinx.coroutines.Job]?.isActive != false &&
-                (context[NonEssentialWork]?.canRun?.invoke() ?: BackgroundWorkCoordinator.stageMayRun(kind))
+                (artwork || (optional?.canRun?.invoke() ?: BackgroundWorkCoordinator.stageMayRun(kind)))
         }
     }
     private fun ticket(kind: WorkClass, cpuStage: Boolean, urgent: () -> Boolean = { false }, eligible: () -> Boolean): Ticket =

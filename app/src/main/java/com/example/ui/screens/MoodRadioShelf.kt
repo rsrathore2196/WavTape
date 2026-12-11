@@ -76,18 +76,20 @@ internal fun MoodRadioShelf(listState: LazyListState, inset: Dp, startingMood: M
     artwork: Map<MoodRadio, List<String>> = emptyMap(),
     onDemand: (List<MoodRadio>) -> Unit = {}) {
     val active = com.example.ui.util.LocalArtworkRequestsActive.current
-    val upcoming = com.example.ui.util.LocalHomeArtworkUpcoming.current
     val currentDemand = androidx.compose.runtime.rememberUpdatedState(onDemand)
-    androidx.compose.runtime.LaunchedEffect(listState, active, upcoming) {
+    PrefetchHomeArtwork(listState, MoodRadio.entries.size) { index ->
+        moodHomeArt(artwork[MoodRadio.entries[index]].orEmpty())
+    }
+    androidx.compose.runtime.LaunchedEffect(listState, active) {
         if (!active) return@LaunchedEffect
         try {
             androidx.compose.runtime.snapshotFlow {
-                if (upcoming) listOf(MoodRadio.entries.first())
-                else {
+                run {
                     val visible = listState.layoutInfo.visibleItemsInfo
                     if (visible.isEmpty()) emptyList() else {
-                        val next = upcomingHomeIndex(visible.first().index, visible.last().index, listState.lastScrolledBackward)
-                        (visible.map { it.index } + next).mapNotNull(MoodRadio.entries::getOrNull)
+                        val next = upcomingHomeArtworkIndex(visible.first().index, visible.last().index,
+                            listState.lastScrolledBackward, MoodRadio.entries.size)
+                        (visible.map { it.index } + listOfNotNull(next)).mapNotNull(MoodRadio.entries::getOrNull)
                     }
                 }
             }.collect { currentDemand.value(it) }
@@ -102,8 +104,8 @@ internal fun MoodRadioShelf(listState: LazyListState, inset: Dp, startingMood: M
         }
         LazyRow(state = listState, contentPadding = PaddingValues(horizontal = inset),
             horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.testTag("mood_radio_row")) {
-            itemsIndexed(MoodRadio.entries, key = { _, mood -> mood.name }) { index, mood ->
-                VisibleItemArtwork(listState, mood.name, index) {
+            itemsIndexed(MoodRadio.entries, key = { _, mood -> mood.name }) { _, mood ->
+                VisibleItemArtwork(listState, mood.name) {
                     MoodRadioCard(mood, artwork[mood].orEmpty(), startingMood == mood) { onPlay(mood) }
                 }
             }

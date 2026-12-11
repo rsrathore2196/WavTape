@@ -29,6 +29,8 @@ internal object DiscoveryRequestCoordinator {
     private val resolving = MutableStateFlow(0)
     val playbackResolving: Boolean get() = resolving.value > 0
     private var running = 0
+    private var nonCriticalRunning = 0
+    private var criticalWaiting = 0
     private var optionalRunning = 0
     private var homeRunning = 0
     private var homePrefetchRunning = 0
@@ -132,11 +134,15 @@ internal object DiscoveryRequestCoordinator {
 
     private suspend fun <T> permit(urgent: StateFlow<Boolean>, awaitFrameQuiet: Boolean = true,
         home: Boolean = false, block: suspend () -> T): T {
+        val critical = currentCoroutineContext()[com.example.performance.CriticalWork] != null
+        var waiting = critical
+        if (waiting) synchronized(lock) { criticalWaiting++; changed.update { it + 1 } }
         var acquired = false
         var optional = false
         fun release() {
             if (acquired) synchronized(lock) {
                 running--
+                if (!critical) nonCriticalRunning--
                 if (optional) optionalRunning--
                 if (home) {
                     homeRunning--
@@ -150,7 +156,7 @@ internal object DiscoveryRequestCoordinator {
             // Do not admit optional discovery in the same frames as a tab/player transition.
             // No request is cancelled or restarted, and playback's urgent lane stays open.
             while (true) {
-                if (!urgent.value) {
+                if (!critical && !urgent.value) {
                     if (home) BackgroundWorkCoordinator.awaitNavigationIdle(bypass = { urgent.value })
                     else BackgroundWorkCoordinator.yieldToInteraction(
                         awaitFrameQuiet = awaitFrameQuiet, bypass = { urgent.value })
@@ -163,8 +169,11 @@ internal object DiscoveryRequestCoordinator {
                         val allowed = if (home) homeRunning < 2 && (urgent.value ||
                             (resolving.value == 0 && optionalRunning < 2 && homePrefetchRunning == 0))
                         else urgent.value || discoveryAllowed
-                        if (running < 3 && allowed) {
-                            optional = !urgent.value
+                        // Nothing outside the actual playback context can take the third slot.
+                        // After a critical waiter arrives, grant it the next available slot first.
+                        if (running < 3 && (critical || criticalWaiting == 0 && nonCriticalRunning < 2 && allowed)) {
+                            optional = !critical && !urgent.value
+                            if (critical) { criticalWaiting--; waiting = false } else nonCriticalRunning++
                             running++
                             if (optional) optionalRunning++
                             if (home) {
@@ -172,6 +181,9 @@ internal object DiscoveryRequestCoordinator {
                                 if (optional) homePrefetchRunning++
                             }
                             acquired = true
+                            // A granted playback waiter no longer blocks general slots.
+                            // Wake work that observed it queued before the grant.
+                            if (critical) changed.update { it + 1 }
                             true
                         } else false
                     }
@@ -182,11 +194,12 @@ internal object DiscoveryRequestCoordinator {
                 // capacity needed by other consumers. No request has started yet.
                 val canStart = if (home) BackgroundWorkCoordinator.navigationIsIdle()
                     else BackgroundWorkCoordinator.isInteractionIdle(awaitFrameQuiet = awaitFrameQuiet)
-                if (urgent.value || canStart) break
+                if (critical || urgent.value || canStart) break
                 release()
             }
             return withContext(NetworkAdmission()) { block() }
         } finally {
+            if (waiting) synchronized(lock) { criticalWaiting--; changed.update { it + 1 } }
             release()
         }
     }

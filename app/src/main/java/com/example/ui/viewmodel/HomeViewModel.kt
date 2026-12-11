@@ -199,6 +199,7 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
     private var refreshJob: Job? = null
     private var refreshIsExplicit = false
     private val artistRequests = MutableStateFlow(0L)
+    private val artistRetries = MutableStateFlow(0L)
     private var historyUnavailable = false
     private var artistFailed = false
     private val historyRetry = MutableStateFlow(0L)
@@ -407,12 +408,17 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
         }
         owner.launch {
             localRestored.await()
-            combine(artistRequests, homeActive) { request, active -> request.takeIf { active } }.distinctUntilChanged().flatMapLatest { request ->
-                if (request == null) emptyFlow() else database.listeningStatsDao().observeLifetimeArtists()
-                    .distinctUntilChanged().flowOn(AppDispatchers.Database).catch { error ->
+            combine(artistRetries, homeActive) { retry, active -> retry.takeIf { active } }.distinctUntilChanged().flatMapLatest { retry ->
+                if (retry == null) emptyFlow()
+                else {
+                    val totals = database.listeningStatsDao().observeLifetimeArtists()
+                        .distinctUntilChanged().flowOn(AppDispatchers.Database)
+                    // New credits or artwork identities can re-rank totals already in memory.
+                    combine(totals, artistRequests) { rows, _ -> rows }.catch { error ->
                         if (error is CancellationException) throw error
                         artistPreparationFailed()
                     }
+                }
             }.collectLatest { totals ->
                 try {
                     val artists = BackgroundWorkCoordinator.traceWork("Home artist summaries") {
@@ -731,19 +737,34 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
     private data class ContinuationFailure(val token: String, val attempts: Int, val retryAt: Long)
     private suspend fun publishSources(): Unit = projectionMutex.withLock {
         val key = homeKey; val generation = serverGeneration
-        val snapshot = sources.toMap()
-        val previous = _serverShelves.value
-        val inputs = (listOf("FEmusic_home") + supplementalBrowseIds).map { snapshot[it]?.shelves.orEmpty() }
-        val lastInputs = projectedInputs
-        val reuse = projectedKey == key && projectedGeneration == generation && lastInputs != null && lastInputs.size == inputs.size &&
-            inputs.indices.all { inputs[it] === lastInputs[it] || inputs[it].isEmpty() && lastInputs[it].isEmpty() }
-        val allShelves = if (reuse) projectedShelves else withContext(AppDispatchers.CpuBounded) {
-            BackgroundWorkCoordinator.traceWork("Home shelf projection") {
-                shelfIndex.refresh(previous, inputs.flatten().mapNotNull(::songRecommendations))
+        val browseIds = listOf("FEmusic_home") + supplementalBrowseIds
+        fun currentInputs() = browseIds.map { sources[it]?.shelves.orEmpty() }
+        fun sameShelves(first: List<List<ServerHomeShelf>>, second: List<List<ServerHomeShelf>>) =
+            first.size == second.size && first.indices.all { index ->
+                first[index] === second[index] || first[index].isEmpty() && second[index].isEmpty()
             }
+        var inputs = currentInputs()
+        val lastInputs = projectedInputs
+        var allShelves = projectedShelves
+        var reuse = projectedKey == key && projectedGeneration == generation && lastInputs != null && sameShelves(inputs, lastInputs)
+        while (!reuse) {
+            val observed = inputs
+            val previous = _serverShelves.value
+            allShelves = withContext(AppDispatchers.CpuBounded) {
+                BackgroundWorkCoordinator.traceWork("Home shelf projection") {
+                    shelfIndex.refresh(previous, observed.flatten().mapNotNull(::songRecommendations))
+                }
+            }
+            if (key != homeKey || generation != serverGeneration) return
+            val latest = currentInputs()
+            // An empty/status-only sibling response can update source bookkeeping
+            // during projection. It cannot invalidate the prepared shelf data.
+            if (sameShelves(inputs, latest)) break
+            inputs = latest
+            reuse = projectedKey == key && projectedGeneration == generation && lastInputs != null && sameShelves(inputs, lastInputs)
+            if (reuse) allShelves = projectedShelves
         }
         if (key != homeKey || generation != serverGeneration) return
-        if (snapshot != sources.toMap()) return
         if (!reuse) {
             projectedKey = key; projectedGeneration = generation; projectedInputs = inputs; projectedShelves = allShelves
             android.util.Log.d("NativeHome", "project shelves=${allShelves.size} at=${elapsedTime()}")
@@ -832,10 +853,36 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
         }
         return requested
     }
-    fun requestUpcomingHomePage(visibleTail: Boolean): Job = owner.launch {
+    fun requestUpcomingHomePage(visibleTail: Boolean, afterAppend: Boolean = false): Job = owner.launch {
         restored.await()
-        if (!visible || !BackgroundWorkCoordinator.uiForeground.value || _isRefreshing.value) return@launch
+        val generation = serverGeneration
+        if (afterAppend) nativePageJob?.join()
+        if (generation != serverGeneration || !canPageHome()) return@launch
         if (!requestMoreHome(urgent = visibleTail) && visibleTail) scheduleSupplements(false)
+    }
+
+    private fun canPageHome() = visible && BackgroundWorkCoordinator.uiForeground.value && !_isRefreshing.value
+
+    /** The viewport owns this one retry. Changing tab or leaving the tail cancels
+     * the timer. The failed token remains unconsumed until a successful append. */
+    internal suspend fun retryVisibleHomePage(): Unit = withContext(AppDispatchers.HomeBookkeeping) {
+        val generation = serverGeneration
+        nativePageJob?.join()
+        if (generation != serverGeneration || !canPageHome()) return@withContext
+        val next = sourceFailures.entries.filter { (browse, failure) ->
+            sources[browse]?.let { it.continuation == failure.token && it.emptyPages < 2 } == true
+        }.minByOrNull { it.value.retryAt }
+        if (next == null) {
+            // A cancelled page can leave its cursor intact without a failure entry.
+            if (_continuationStatus.value == ShelfLoadStatus.EMPTY) requestMoreHome()
+            return@withContext
+        }
+        val browse = next.key
+        val failure = next.value
+        delay((failure.retryAt - elapsedTime()).coerceAtLeast(0))
+        if (generation == serverGeneration && canPageHome() && sourceFailures[browse] == failure &&
+            sources[browse]?.continuation == failure.token && nativePageJob?.isActive != true &&
+            retryAllowed(browse, failure.token)) requestMoreHome()
     }
 
     private fun requestMoreHome(urgent: Boolean = true): Boolean {
@@ -1030,7 +1077,7 @@ class HomeViewModel(private val repository: MusicRepository, private val playbac
             _isRefreshing.value = isExplicitPull
             try {
                 if (historyUnavailable) historyRetry.update { it + 1 }
-                if (artistFailed) artistRequests.update { it + 1 }
+                if (artistFailed) artistRetries.update { it + 1 }
                 if (isExplicitPull) {
                     val supplements = scheduleSupplements(true)
                     val primaryLoaded = loadServerHome(true)

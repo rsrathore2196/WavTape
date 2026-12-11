@@ -12,15 +12,17 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.core.graphics.ColorUtils
 import coil.imageLoader
 import com.example.performance.AppDispatchers
-import com.example.performance.backgroundCpuParallelism
+import com.example.performance.WorkStages
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
 import com.example.ui.util.blurredPopupPixels
 import com.example.ui.util.samplePlayerArtwork
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
@@ -40,15 +42,45 @@ internal object ArtistBackdropCache {
     // remain in RAM, and a source being processed never locks unrelated sources.
     private val cache = LruCache<String, Entry>(48)
     private val flights = mutableMapOf<String, Flight>()
-    private val preparation = Semaphore(backgroundCpuParallelism(
-        Runtime.getRuntime().availableProcessors()).coerceAtMost(2))
+    private val diskMisses = LruCache<String, Long>(48)
+    private data class Write(val context: Context, val key: String, val entry: Entry, val generation: Long)
+    private val pending = LinkedHashMap<String, Write>()
+    private val writes = Channel<Unit>(Channel.CONFLATED)
+    private val diskWrites = Any()
     private var generation = 0L
+
+    init {
+        CoroutineScope(SupervisorJob() + AppDispatchers.Io).launch {
+            for (signal in writes) {
+                while (synchronized(flights) { pending.isNotEmpty() }) {
+                    WorkStages.disk {
+                        val next = synchronized(flights) {
+                            pending.entries.firstOrNull()?.let { (id, value) -> pending.remove(id); value }
+                        } ?: return@disk
+                        // Coil's editor owns the atomic commit. A clear supersedes queued writes.
+                        runCatching { write(next.context, next.key, next.entry, next.generation) }
+                    }
+                }
+            }
+        }
+    }
 
     private fun key(context: Context, source: String) =
         "${System.identityHashCode(context.applicationContext)}:$VERSION:$source"
     private fun fresh(time: Long) = System.currentTimeMillis() - time in 0 until MAX_AGE
     private fun cached(key: String) = cache.get(key)?.takeIf { fresh(it.createdAt) }?.value
-    internal fun clearMemory() = synchronized(flights) { generation++; cache.evictAll() }
+    internal fun clearMemory() = synchronized(flights) {
+        generation++
+        pending.clear()
+        diskMisses.evictAll()
+        cache.evictAll()
+    }
+
+    /** Explicit cache clearing and the writer serialize on IO, independently of display. */
+    fun clearImageDiskCache(context: Context) = synchronized(diskWrites) {
+        clearMemory()
+        context.imageLoader.diskCache?.clear()
+    }
 
     private suspend fun get(context: Context, source: String, bitmap: Bitmap?): ArtistBackdrop? {
         val key = key(context, source)
@@ -57,23 +89,27 @@ internal object ArtistBackdropCache {
         try {
             return flight.mutex.withLock {
                 cached(key)?.let { return@withLock it }
-                preparation.withPermit {
-                    val version = synchronized(flights) { generation }
-                    val diskKey = "$VERSION:$source"
-                    val stored = withContext(AppDispatchers.Io) { read(context, diskKey) }
-                    val entry = stored ?: bitmap?.let {
-                        withContext(AppDispatchers.Artwork) { prepare(it) }?.let { prepared ->
-                            Entry(prepared, System.currentTimeMillis())
-                        }
-                    } ?: return@withPermit null
-                    if (stored == null) withContext(AppDispatchers.Io) {
-                        write(context, diskKey, entry, version)
+                val version = synchronized(flights) { generation }
+                val diskKey = "$VERSION:$source"
+                val stored = if (diskMisses.get(key) == version) null
+                    else withContext(AppDispatchers.Io) { read(context, diskKey) }
+                if (stored == null && bitmap == null) diskMisses.put(key, version)
+                val entry = stored ?: bitmap?.let {
+                    withContext(AppDispatchers.Artwork) { prepare(it) }?.let { prepared ->
+                        Entry(prepared, System.currentTimeMillis())
                     }
-                    synchronized(flights) {
-                        if (version == generation) cache.put(key, entry)
+                } ?: return@withLock null
+                synchronized(flights) {
+                    if (version != generation) return@withLock null
+                    cache.put(key, entry)
+                    diskMisses.remove(key)
+                    if (stored == null) {
+                        pending[key] = Write(context.applicationContext, diskKey, entry, version)
+                        if (pending.size > 16) pending.remove(pending.keys.first())
+                        writes.trySend(Unit)
                     }
-                    entry.value
                 }
+                entry.value
             }
         } finally {
             synchronized(flights) { if (--flight.users == 0) flights.remove(key) }
@@ -97,11 +133,9 @@ internal object ArtistBackdropCache {
         }
     } catch (_: java.io.IOException) { null } catch (_: IllegalStateException) { null }
 
-    private fun write(context: Context, key: String, entry: Entry, version: Long) {
-        val disk = context.imageLoader.diskCache ?: return
-        val editor = synchronized(flights) {
-            if (generation == version) disk.openEditor(key) else null
-        } ?: return
+    private fun write(context: Context, key: String, entry: Entry, version: Long) = synchronized(diskWrites) {
+        if (synchronized(flights) { generation != version }) return@synchronized
+        val editor = context.imageLoader.diskCache?.openEditor(key) ?: return@synchronized
         var committed = false
         try {
             val image = entry.value.image.asAndroidBitmap()

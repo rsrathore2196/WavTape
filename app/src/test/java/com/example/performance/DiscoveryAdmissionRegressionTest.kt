@@ -37,6 +37,34 @@ class DiscoveryAdmissionRegressionTest {
     }
     @After fun stop() { BackgroundWorkCoordinator.foreground(false) }
 
+    @Test fun urgentHomeCannotTakeTheReservedPlaybackSlot() = kotlinx.coroutines.runBlocking<Unit> {
+        val occupied = kotlinx.coroutines.channels.Channel<Unit>(2)
+        val release = CompletableDeferred<Unit>()
+        val holders = List(2) { async {
+            DiscoveryRequestCoordinator.withPriority(MutableStateFlow(true), homeContent = true) {
+                DiscoveryRequestCoordinator.network { occupied.send(Unit); release.await() }
+            }
+        } }
+        val queued = CompletableDeferred<Unit>()
+        var waiting: kotlinx.coroutines.Deferred<Boolean>? = null
+        try {
+            withTimeout(2_000) { repeat(2) { occupied.receive() } }
+            waiting = async {
+                DiscoveryRequestCoordinator.network(essential = true) { queued.complete(Unit) }
+            }
+            assertNull(withTimeoutOrNull(100) { queued.await() })
+            val playback = withTimeout(2_000) {
+                DiscoveryRequestCoordinator.playback { DiscoveryRequestCoordinator.network { "resolved" } }
+            }
+            assertEquals("resolved", playback)
+            assertFalse(queued.isCompleted)
+        } finally {
+            release.complete(Unit)
+            holders.forEach { it.cancelAndJoin() }
+            waiting?.cancelAndJoin()
+        }
+    }
+
     @Test fun upcomingHomeRequestWaitsForPlaybackAndPromotionReusesTheWaitingTransport() = kotlinx.coroutines.runBlocking {
         val priority = MutableStateFlow(false)
         val resolving = CompletableDeferred<Unit>()
@@ -100,15 +128,19 @@ class DiscoveryAdmissionRegressionTest {
     }
 
     @Test fun aQueuedHomeRequestDoesNotHoldANetworkSlotWhileYieldingToNavigation() = runTest {
-        val releases = List(3) { CompletableDeferred<Unit>() }
+        val releases = List(2) { CompletableDeferred<Unit>() }
         var running = 0
         val blockers = releases.map { release -> async {
             DiscoveryRequestCoordinator.network(essential = true) { running++; release.await() }
         } }
         runCurrent()
-        assertEquals(3, running)
+        assertEquals(2, running)
         var optionalStarted = false
-        val optional = async { DiscoveryRequestCoordinator.network { optionalStarted = true } }
+        val optional = async {
+            DiscoveryRequestCoordinator.withPriority(MutableStateFlow(false), homeContent = true) {
+                DiscoveryRequestCoordinator.network { optionalStarted = true }
+            }
+        }
         runCurrent()
         val navigation = BackgroundWorkCoordinator.navigationBusy()
         var urgentStarted = false

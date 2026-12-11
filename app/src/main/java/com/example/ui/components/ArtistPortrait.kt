@@ -27,6 +27,7 @@ import com.example.ui.util.rememberOptimizedImageRequest
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 
@@ -35,6 +36,7 @@ fun ArtistPortrait(artist: CatalogArtist, modifier: Modifier = Modifier,
     deferEnrichment: Boolean = false, targetSize: Int = 400,
     backgroundColor: Color = Color(0xFF163255), enrichmentAllowed: Boolean = true,
     placeholderGradient: PresetAccentGradient? = null,
+    beforeArtwork: (suspend (String) -> Unit)? = null,
     onArtwork: ((source: String, bitmap: Bitmap?) -> Unit)? = null) {
     val context = LocalContext.current.applicationContext
     val active = LocalArtworkRequestsActive.current
@@ -71,13 +73,19 @@ fun ArtistPortrait(artist: CatalogArtist, modifier: Modifier = Modifier,
         }
     }
     val displayed = photo?.takeUnless { it in failedUrls }
+    val currentSource by rememberUpdatedState(displayed)
     var photoReady by remember(displayed) { mutableStateOf(false) }
     val request = rememberOptimizedImageRequest(url = displayed.orEmpty(), targetSize = targetSize,
         crossfadeEnabled = false, preferStableArtwork = deferEnrichment)
     val readPixels = onArtwork != null
-    val artworkCallback by rememberUpdatedState(onArtwork)
-    LaunchedEffect(displayed, active, readPixels) {
-        if (active && readPixels && displayed != null) artworkCallback?.invoke(displayed, null)
+    val prepare by rememberUpdatedState(beforeArtwork)
+    var preparedSource by remember(artist.id, artist.name) { mutableStateOf<String?>(null) }
+    LaunchedEffect(displayed, active) {
+        if (active && displayed != null && preparedSource != displayed) {
+            prepare?.invoke(displayed)
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            preparedSource = displayed
+        }
     }
     var retainedPainter by remember(artist.id, artist.name) {
         mutableStateOf<androidx.compose.ui.graphics.painter.Painter?>(null)
@@ -93,20 +101,26 @@ fun ArtistPortrait(artist: CatalogArtist, modifier: Modifier = Modifier,
                 tint = if (placeholderGradient == null) XtremeLightBlue else Color.White,
                 modifier = Modifier.fillMaxSize(0.55f).brandGradientMask(placeholderGradient))
         }
-        AsyncImage(model = portraitRequest,
+        if (beforeArtwork != null && displayed != preparedSource) {
+            retainedPainter?.let { painter ->
+                androidx.compose.foundation.Image(painter, artist.name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            }
+        } else AsyncImage(model = portraitRequest,
             contentDescription = artist.name, contentScale = ContentScale.Crop,
             placeholder = retainedPainter, error = retainedPainter,
             onSuccess = { state ->
-                if (placeholderGradient != null) photoReady = true
-                if (readPixels) retainedPainter = state.painter
-                onArtwork?.let { receive ->
-                    val source = state.result.request.parameters.value<ArtworkRequestMetadata>(ARTWORK_METADATA_PARAMETER)?.providerUrl
-                    if (source != null && source == displayed) receive(source, (state.result.drawable as? BitmapDrawable)?.bitmap)
+                val source = state.result.request.parameters.value<ArtworkRequestMetadata>(ARTWORK_METADATA_PARAMETER)?.providerUrl
+                if (displayed == currentSource && (!readPixels || source == currentSource)) {
+                    if (placeholderGradient != null) photoReady = true
+                    if (readPixels && source != null) {
+                        retainedPainter = state.painter
+                        onArtwork.invoke(source, (state.result.drawable as? BitmapDrawable)?.bitmap)
+                    }
                 }
                 android.util.Log.d("ArtistPortrait", "coil-ready key=${artist.name.hashCode()} elapsedMs=${android.os.SystemClock.elapsedRealtime() - started}")
             },
             onError = { state ->
-                if (displayed != null) {
+                if (displayed != null && displayed == currentSource) {
                     onArtwork?.let { receive ->
                         val source = state.result.request.parameters.value<ArtworkRequestMetadata>(ARTWORK_METADATA_PARAMETER)?.providerUrl
                         if (source == displayed) receive(displayed, null)

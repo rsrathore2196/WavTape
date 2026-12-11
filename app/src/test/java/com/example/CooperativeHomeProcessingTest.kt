@@ -69,10 +69,13 @@ class CooperativeHomeProcessingTest {
     @Test fun nestedTransportAdmissionDoesNotAcquireAnotherNetworkSlot() = runBlocking {
         val ready = List(3) { CompletableDeferred<Unit>() }
         val release = CompletableDeferred<Unit>()
-        val calls = ready.map { entered -> async {
-            DiscoveryRequestCoordinator.network(essential = true) {
-                DiscoveryRequestCoordinator.network(essential = true) { entered.complete(Unit); release.await() }
+        val calls = ready.mapIndexed { index, entered -> async {
+            suspend fun nested() {
+                DiscoveryRequestCoordinator.network(essential = true) {
+                    DiscoveryRequestCoordinator.network(essential = true) { entered.complete(Unit); release.await() }
+                }
             }
+            if (index == ready.lastIndex) DiscoveryRequestCoordinator.playback { nested() } else nested()
         } }
         try { withTimeout(3_000) { ready.forEach { it.await() } } }
         finally { release.complete(Unit); calls.forEach { it.cancelAndJoin() } }

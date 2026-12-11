@@ -1,27 +1,32 @@
 package com.example.ui.viewmodel
 
-/** One speculative page per gesture. The same flight can be promoted at the visible tail. */
+/** Progress through newly appended rows can request another page in the same gesture. */
 internal class HomePageDemand {
     enum class Priority { PREFETCH, VISIBLE }
+    data class Request(val priority: Priority, val afterAppend: Boolean)
 
     private var requestedCount: Int? = null
+    private var anchor = -1L
     private var promoted = false
 
-    fun update(movingForward: Boolean, itemCount: Int, remaining: Int?): Priority? {
+    fun update(movingForward: Boolean, itemCount: Int, remaining: Int?, position: Long): Request? {
         if (!movingForward) {
             requestedCount = null
             promoted = false
             return null
         }
         if (remaining == null || remaining !in 0..2) return null
-        if (requestedCount == null) {
+        val previous = requestedCount
+        val append = previous != null && itemCount > previous && position > anchor
+        if (previous == null || append) {
             requestedCount = itemCount
+            anchor = position
             promoted = remaining == 0
-            return if (promoted) Priority.VISIBLE else Priority.PREFETCH
+            return Request(if (promoted) Priority.VISIBLE else Priority.PREFETCH, append)
         }
-        if (requestedCount == itemCount && remaining == 0 && !promoted) {
+        if (previous == itemCount && remaining == 0 && !promoted) {
             promoted = true
-            return Priority.VISIBLE
+            return Request(Priority.VISIBLE, afterAppend = false)
         }
         return null
     }

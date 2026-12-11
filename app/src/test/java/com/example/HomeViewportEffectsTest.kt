@@ -1,6 +1,8 @@
 package com.example
 
 import android.app.Application
+import android.graphics.Bitmap
+import android.graphics.drawable.BitmapDrawable
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Column
@@ -17,6 +19,7 @@ import androidx.compose.foundation.lazy.layout.NestedPrefetchScope
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -29,10 +32,22 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
+import coil.Coil
+import coil.ImageLoader
+import coil.decode.DataSource
+import coil.intercept.Interceptor
+import coil.request.SuccessResult
+import com.example.data.model.MusicTrack
+import com.example.playback.PlayerUiState
 import com.example.ui.components.LocalVisualEffectsActive
 import com.example.ui.components.rememberVisibleInfiniteFloat
 import com.example.ui.screens.VisibleItemArtwork
+import com.example.ui.screens.HomeArtwork
+import com.example.ui.screens.PrefetchHomeArtwork
+import com.example.ui.screens.isHomeTrackSelected
 import com.example.ui.util.LocalArtworkRequestsActive
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.collect
@@ -63,6 +78,101 @@ class HomeViewportEffectsTest {
     private val compositions = IntArray(2)
     private val phaseUpdates = IntArray(2)
     private val phases = arrayOfNulls<State<Float>>(2)
+
+    @Test fun adjacentArtworkIsRequestedWithoutPrecomposingItsCard() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val previous = Coil.imageLoader(context)
+        val requests = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val cancelled = java.util.concurrent.atomic.AtomicBoolean(false)
+        var homeActive by mutableStateOf(true)
+        val composed = mutableSetOf<Int>()
+        val loader = ImageLoader.Builder(context).components {
+            add(Interceptor { chain ->
+                requests += chain.request.data.toString()
+                if (requests.size == 1) {
+                    try { kotlinx.coroutines.awaitCancellation() } finally { cancelled.set(true) }
+                }
+                val bitmap = Bitmap.createBitmap(92, 80, Bitmap.Config.ARGB_8888)
+                SuccessResult(BitmapDrawable(context.resources, bitmap), chain.request, DataSource.MEMORY_CACHE)
+            })
+        }.build()
+        Coil.setImageLoader(loader)
+        try {
+            compose.setContent {
+                val noPrecomposition = remember {
+                    object : LazyListPrefetchStrategy {
+                        override fun LazyListPrefetchScope.onScroll(delta: Float, layoutInfo: LazyListLayoutInfo) {}
+                        override fun LazyListPrefetchScope.onVisibleItemsUpdated(layoutInfo: LazyListLayoutInfo) {}
+                        override fun NestedPrefetchScope.onNestedPrefetch(firstVisibleItemIndex: Int) {}
+                    }
+                }
+                val row = rememberLazyListState(prefetchStrategy = noPrecomposition)
+                PrefetchHomeArtwork(row, 4, active = homeActive) { index ->
+                    listOf(HomeArtwork.Cover("https://example.com/$index.jpg", IntSize(92, 80), 100))
+                }
+                LazyRow(state = row, modifier = Modifier.width(92.dp).height(80.dp)) {
+                    items(4) { index ->
+                        SideEffect { composed += index }
+                        Text("Card $index", Modifier.width(92.dp).height(80.dp))
+                    }
+                }
+            }
+            compose.waitUntil(5_000) { requests.isNotEmpty() }
+            compose.runOnIdle {
+                assertEquals(setOf(0), composed)
+                assertEquals(listOf("https://example.com/1.jpg"), requests)
+                homeActive = false
+            }
+            compose.waitForIdle()
+            compose.waitUntil(5_000) { cancelled.get() }
+            compose.runOnIdle { homeActive = true }
+            compose.waitForIdle()
+            compose.waitUntil(5_000) { requests.size == 2 }
+            compose.runOnIdle {
+                assertEquals(setOf(0), composed)
+                assertEquals(List(2) { "https://example.com/1.jpg" }, requests)
+            }
+        } finally {
+            Coil.setImageLoader(previous)
+            loader.shutdown()
+        }
+    }
+
+    @Test fun playbackProgressAndSelectionLeaveUnrelatedCardsUnchanged() {
+        val first = MusicTrack("first", "First", "Artist", "Album", 120_000, "", "")
+        val player = mutableStateOf(PlayerUiState(currentTrack = first))
+        val updates = IntArray(3)
+        val selected = BooleanArray(3)
+        compose.setContent {
+            val playingId = remember { { player.value.currentTrack?.id } }
+            Column {
+                for ((index, id) in listOf("first", "second", "other").withIndex()) {
+                    TrackSelectionProbe(id, playingId, index, updates, selected)
+                }
+            }
+        }
+        compose.runOnIdle {
+            assertArrayEquals(intArrayOf(1, 1, 1), updates)
+            player.value = player.value.copy(currentPositionMs = 25_000, bufferedPositionMs = 30_000)
+        }
+        compose.runOnIdle {
+            assertArrayEquals(intArrayOf(1, 1, 1), updates)
+            assertArrayEquals(booleanArrayOf(true, false, false), selected)
+            player.value = player.value.copy(currentTrack = first.copy(id = "second"))
+        }
+        compose.runOnIdle {
+            assertArrayEquals(intArrayOf(2, 2, 1), updates)
+            assertArrayEquals(booleanArrayOf(false, true, false), selected)
+        }
+    }
+
+    @Composable
+    private fun TrackSelectionProbe(id: String, playingId: () -> String?, index: Int,
+        updates: IntArray, selected: BooleanArray) {
+        val isPlaying = isHomeTrackSelected(id, null, playingId)
+        SideEffect { updates[index]++; selected[index] = isPlaying }
+        Text(if (isPlaying) "Playing $id" else id)
+    }
 
     private fun show(horizontal: Boolean = false, animate: Boolean = false) = compose.setContent {
         MaterialTheme {

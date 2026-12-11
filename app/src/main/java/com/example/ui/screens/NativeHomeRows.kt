@@ -47,14 +47,14 @@ internal fun homeTrackTitle(track: MusicTrack): String = remember(track.title, t
 }
 
 internal const val QUICK_PICKS_TRACK_LIMIT = 20
-private const val QUICK_PICKS_ROWS = 4
+internal const val QUICK_PICKS_ROWS = 4
 internal val HomeShelfTrackHeight = 62.4.dp
 
 /** Four stacked songs per swipe, in server order. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun QuickPicksRow(tracks: List<MusicTrack>, state: LazyListState, playing: String?, artworkPlaceholder: Color,
-    foreground: Color, muted: Color, contentInset: Dp, play: (MusicTrack, List<MusicTrack>) -> Unit) {
+    foreground: Color, muted: Color, contentInset: Dp, play: (MusicTrack, List<MusicTrack>) -> Unit, playingId: (() -> String?)? = null) {
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val pages = remember(tracks) { tracks.take(QUICK_PICKS_TRACK_LIMIT).chunked(QUICK_PICKS_ROWS) }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -65,11 +65,11 @@ internal fun QuickPicksRow(tracks: List<MusicTrack>, state: LazyListState, playi
             modifier = Modifier.testTag("native_quick_picks_grid"),
             contentPadding = PaddingValues(start = contentInset, end = contentInset + nextPagePeek),
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            itemsIndexed(pages, key = { _, page -> page.first().id }, contentType = { _, _ -> "quick_picks_page" }) { index, page ->
-                VisibleItemArtwork(state, page.first().id, index) {
+            itemsIndexed(pages, key = { _, page -> page.first().id }, contentType = { _, _ -> "quick_picks_page" }) { _, page ->
+                VisibleItemArtwork(state, page.first().id) {
                     Column(Modifier.width(pageWidth), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         page.forEach { track ->
-                            HomeShelfTrackRow(track, track.id == playing, artworkPlaceholder, foreground, muted,
+                            HomeShelfTrackRow(track, isHomeTrackSelected(track.id, playing, playingId), artworkPlaceholder, foreground, muted,
                                 modifier = Modifier.fillMaxWidth(), quickPick = true) { play(track, tracks) }
                         }
                         repeat(QUICK_PICKS_ROWS - page.size) { Spacer(Modifier.height(HomeShelfTrackHeight)) }
@@ -83,15 +83,15 @@ internal fun QuickPicksRow(tracks: List<MusicTrack>, state: LazyListState, playi
 @Composable
 internal fun NativeMusicVideoRow(items: List<ServerHomeItem.Song>, queue: List<MusicTrack>, state: LazyListState, playing: String?,
     background: Color, border: Color, foreground: Color, muted: Color, contentInset: Dp,
-    play: (MusicTrack, List<MusicTrack>) -> Unit) {
+    play: (MusicTrack, List<MusicTrack>) -> Unit, playingId: (() -> String?)? = null) {
     val accent = LocalAppColors.current.primaryAccent
     val pixels = with(LocalDensity.current) { IntSize(224.dp.roundToPx(), 126.dp.roundToPx()) }
     LazyRow(state = state, contentPadding = PaddingValues(horizontal = contentInset),
         horizontalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.testTag("native_music_video_row")) {
-        itemsIndexed(items, key = { _, item -> item.key }, contentType = { _, _ -> "native_music_video" }) { index, item ->
-            val selected = item.track.id == playing
+        itemsIndexed(items, key = { _, item -> item.key }, contentType = { _, _ -> "native_music_video" }) { _, item ->
+            val selected = isHomeTrackSelected(item.track.id, playing, playingId)
             val title = localizedCatalogText(homeTrackTitle(item.track))
-            VisibleItemArtwork(state, item.key, index) {
+            VisibleItemArtwork(state, item.key) {
                 Column(Modifier.width(224.dp).clickable { play(item.track, queue) }) {
                     Box(Modifier.size(224.dp, 126.dp).testTag("native_video_art_${item.track.id}").clip(RoundedCornerShape(14.dp)).background(background)
                         .border(BorderStroke(1.dp, if (selected) accent else border), RoundedCornerShape(14.dp))) {
