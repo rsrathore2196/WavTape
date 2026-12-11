@@ -13,7 +13,7 @@
 
   <!-- Short Overview -->
   <p>
-    <b>WavTape</b> (formerly known as Xtreme Player) is a lightweight, modern, open-source online streaming YouTube Music Client for Android. Built with a clean Material You (Material 3) interface, it delivers an ad-free, high-fidelity listening experience with studio-grade lossless audio support and extensive customization.
+    <b>WavTape</b> (formerly known as Xtreme Player) is a lightweight, modern, <b>open-source online streaming YouTube Music Client for Android</b>. Built with a clean Material You (Material 3) interface, it delivers an <b>ad-free, high-fidelity listening experience</b> with studio-grade lossless audio support and extensive customization.
   </p>
   <p>
     Stream millions of online tracks in studio-grade <b>Lossless and FLAC high-res audio</b>, manage custom libraries, and enjoy seamless playback without interruptions.
@@ -125,81 +125,100 @@
 ## ✨ Key Features
 
 ### 🎧 Premium Streaming & Audio Engine
-- **Hi-Res Lossless & HQ Listening:** Enjoy FLAC, WAV, AAC, and bitrate tiers up to 24-bit/192 kHz studio master quality, with adjustable audio quality settings for mobile or high-fidelity listening.
-- **Custom Add-ons for Hi-Res Lossless:** Extend studio-quality and Hi-Res Lossless playback with Custom Add-ons support.
-- **Bit-Perfect DAC Support.** Bypass app DSP with Bit-Perfect Mode. Compatible USB DACs can use native UAC1/UAC2 PCM output, and supported wired routes can use exclusive AAudio. The Audio Pipeline shows the active route and its verification status.
-- **Native DSD & DoP.** Play DSF and DFF, including supported DST-compressed DFF. Native DSD and DSD over PCM require Bit-Perfect Mode and a compatible USB DAC. Automatic routing and PCM conversion are also available.
-- **High-Precision FLAC & ALAC Decoding.** A software decoder can preserve 16-, 24-, or 32-bit integer PCM when a supported recording needs an alternative to the platform decoder.
-- **Dolby Atmos & Spatial Audio:** Experience immersive Dolby Atmos and Spatial Audio with enhanced output precision on compatible devices.
-- **Audio DSP & Equalizer.** Tune playback with a 15-band PCM equalizer, save custom presets, and choose from presets including Flat, Bass Boost, Studio Master, Vocal Enhance, Electronic, Rock, and Acoustic. Crystal Clarity and bass enhancement processing are also available.
-- **Audiophile Audio Pipeline:** Inspect detailed playback source, audio quality, and output precision insights directly inside the player.
-- **Gapless, Smooth Playback:** Gapless transitions, 16-bit PCM hardware output, predictive pre-buffering, and a local LRU cache help reduce stutter and lag on weaker connections.
-- **Seamless Crossfade:** Smoothly blend transitions between consecutive tracks for a natural, uninterrupted listening flow.
-- **Reimagined Synced Lyrics:** Follow smoothly animated, multilingual lyrics with **Lyrics Translation & Romanization**, **Custom Lyrics Offset Adjustment**, **Adjustable Lyrics Text Size**, and **Custom `.LRC` Lyrics Import**.
-- **Background & Controls:** Persistent lock screen and notification playback controls keep music playing in the background with AndroidX Media3 support.
-- **Smart Recommendations:** Discover more relevant tracks, regional chart hits, personalized mixes, and artist-based suggestions without repetitive country tags.
-- **Fresh Genre Discovery:** Shuffle through curated genre sessions with better track rotation and new recommendations every time you open a section.
+
+| Feature | Experience |
+| --- | --- |
+| **Hi-Res Lossless & HQ Listening** | Enjoy FLAC, WAV, AAC, and bitrate tiers up to 24-bit/192 kHz studio master quality, with adjustable audio quality settings for mobile or high-fidelity listening. |
+| **Custom Add-ons for Hi-Res Lossless** | Extend studio-quality and Hi-Res Lossless playback with Custom Add-ons support. |
+| **Bit-Perfect DAC Support** | Bypass app DSP with Bit-Perfect Mode. Compatible USB DACs can use native UAC1/UAC2 PCM output, and supported wired routes can use exclusive AAudio. The Audio Pipeline shows the active route and its verification status. |
+| **Native DSD & DoP** | Play DSF and DFF, including supported DST-compressed DFF. Native DSD and DSD over PCM require Bit-Perfect Mode and a compatible USB DAC. Automatic routing and PCM conversion are also available. |
+| **High-Precision FLAC & ALAC Decoding** | A software decoder can preserve 16-, 24-, or 32-bit integer PCM when a supported recording needs an alternative to the platform decoder. |
+| **Dolby Atmos & Spatial Audio** | Experience immersive Dolby Atmos and Spatial Audio with enhanced output precision on compatible devices. |
+| **Audio DSP & Equalizer** | Tune playback with a 15-band PCM equalizer, save custom presets, and choose from presets including Flat, Bass Boost, Studio Master, Vocal Enhance, Electronic, Rock, and Acoustic. Crystal Clarity and bass enhancement processing are also available. |
+| **Audiophile Audio Pipeline** | Inspect detailed playback source, audio quality, and output precision insights directly inside the player. |
+| **Gapless, Smooth Playback** | Gapless transitions, 16-bit PCM hardware output, predictive pre-buffering, and a local LRU cache help reduce stutter and lag on weaker connections. |
+| **Seamless Crossfade** | Smoothly blend transitions between consecutive tracks for a natural, uninterrupted listening flow. |
+| **Reimagined Synced Lyrics** | Follow smoothly animated, multilingual lyrics with **Lyrics Translation & Romanization**, **Custom Lyrics Offset Adjustment**, **Adjustable Lyrics Text Size**, and **Custom `.LRC` Lyrics Import**. |
+| **Background & Controls** | Persistent lock screen and notification playback controls keep music playing in the background with AndroidX Media3 support. |
+| **Smart Recommendations** | Discover more relevant tracks, regional chart hits, personalized mixes, and artist-based suggestions without repetitive country tags. |
+| **Fresh Genre Discovery** | Shuffle through curated genre sessions with better track rotation and new recommendations every time you open a section. |
 
 ### 🤖 WavTape AI
 
 Connect your own Google AI Studio API key under **Accounts & Connections → Configure WavTape Ai** to enable Gemini 4 Hydrogen with Gemini 3.8 Flash and Gemini 3.5 Flash-Lite as fallbacks. [WavTape AI guide](docs/wavtape-ai.md)
 
-- **AI Recommendations.** Choose WavTape AI as your recommendation provider to personalize Home shelves, radio, and autoplay. Suggestions are checked against the music catalogue.
-- **Mood Radio.** Pick a mood on Home to start a station that keeps queuing tracks for that mood. This shelf appears when WavTape AI is your selected recommendation provider.
-- **AI Pulse.** Explore listening highlights, Sonic DNA, and changes in your taste from Listening Stats. Discover verified tracks you can play, shuffle, or save to a playlist.
-- **Monthly Pulse Replay.** Revisit the current month’s top tracks, artists, albums, and peak listening times in an interactive story with a shareable recap.
-- **Gemini Lyrics Translation.** Translate synced lyrics into your chosen language while preserving line timing.
-- **WavTape Adaptive Sound.** Use the Equalizer’s live audio analysis and Gemini tuning to adapt EQ, bass boost, and stereo widening during playback. The Equalizer shows the applied curve, and Bit-Perfect Mode pauses adaptive processing.
+| Feature | Experience |
+| --- | --- |
+| **AI Recommendations** | Choose WavTape AI as your recommendation provider to personalize Home shelves, radio, and autoplay. Suggestions are checked against the music catalogue. |
+| **Mood Radio** | Pick a mood on Home to start a station that keeps queuing tracks for that mood. This shelf appears when WavTape AI is your selected recommendation provider. |
+| **AI Pulse** | Explore listening highlights, Sonic DNA, and changes in your taste from Listening Stats. Discover verified tracks you can play, shuffle, or save to a playlist. |
+| **Monthly Pulse Replay** | Revisit the current month’s top tracks, artists, albums, and peak listening times in an interactive story with a shareable recap. |
+| **Gemini Lyrics Translation** | Translate synced lyrics into your chosen language while preserving line timing. |
+| **WavTape Adaptive Sound** | Use the Equalizer’s live audio analysis and Gemini tuning to adapt EQ, bass boost, and stereo widening during playback. The Equalizer shows the applied curve, and Bit-Perfect Mode pauses adaptive processing. |
 
 ### 🎨 Material You Interface & Customization
-- **Modern Material 3 UI:** Clean, glass-inspired layouts with dynamic AMOLED dark mode, light mode, or system theme matching.
-- **Liquid Glass Design & Adaptive Themes:** Translucent, adaptive Liquid Glass surfaces and refined visual depth harmonized with improved adaptive Material Design theming across the entire app.
-- **Full-Screen Album Art & Immersive Player:** Adaptive player backgrounds with full-screen album art support for a richer, more immersive Now Playing experience.
-- **Fluid Motion & Smooth Transitions:** Refined screen transitions and responsive animations crafted for natural, effortless navigation across Android devices.
-- **Custom Themes & Colors:** Choose from 10 curated presets and fine-tune accent, canvas, card, and gradient colors with live visual changes.
-- **Player UX & Visuals:** Ambient album glow, dynamic blur/liquid glass effects, high-contrast typography, full-screen player polish, and tactile haptic feedback.
-- **Album Art Accent.** Let the current cover art tint app accents and add a matching glow to the player’s wavy progress bar.
-- **Text & Layout Controls:** Adjust text size, UI density, theme mode, and mini-player actions like the favorite heart and next-track control.
-- **Adaptive Personalization:** Save your preferred playback and visual settings for a consistent, tailored listening experience.
+
+| Feature | Experience |
+| --- | --- |
+| **Modern Material 3 UI** | Clean, glass-inspired layouts with dynamic AMOLED dark mode, light mode, or system theme matching. |
+| **Liquid Glass Design & Adaptive Themes** | Translucent, adaptive Liquid Glass surfaces and refined visual depth harmonized with improved adaptive Material Design theming across the entire app. |
+| **Full-Screen Album Art & Immersive Player** | Adaptive player backgrounds with full-screen album art support for a richer, more immersive Now Playing experience. |
+| **Fluid Motion & Smooth Transitions** | Refined screen transitions and responsive animations crafted for natural, effortless navigation across Android devices. |
+| **Custom Themes & Colors** | Choose from 10 curated presets and fine-tune accent, canvas, card, and gradient colors with live visual changes. |
+| **Player UX & Visuals** | Ambient album glow, dynamic blur/liquid glass effects, high-contrast typography, full-screen player polish, and tactile haptic feedback. |
+| **Album Art Accent** | Let the current cover art tint app accents and add a matching glow to the player’s wavy progress bar. |
+| **Text & Layout Controls** | Adjust text size, UI density, theme mode, and mini-player actions like the favorite heart and next-track control. |
+| **Adaptive Personalization** | Save your preferred playback and visual settings for a consistent, tailored listening experience. |
 
 ### 🔍 Search, Library & Discovery
-- **Instant Online Search:** Search tracks, artists, albums, and top hits with a fast, debounced engine.
-- **Offline Downloads:** Download your favorite tracks for uninterrupted offline listening anytime, without depending on an active internet connection.
-- **Connected Music Accounts (YouTube, Spotify & Last.fm):** Link your **YouTube**, **Spotify**, and **Last.fm** accounts for **Two-Way Playlist Sync**, **Two-Way Liked Songs Sync**, and **Music Scrobbling**.
-- **Recommendation Provider.** Choose YouTube Music, connected Spotify, or WavTape AI to personalise Home, radio, and autoplay independently of your playback source.
-- **Local Files Library.** Browse on-device music by track, album, artist, or folder. Add storage folders or open individual audio files, then search, filter, sort, play all, or shuffle from Library.
-- **Genre Shuffle.** Start a shuffled queue directly from a genre’s music page.
-- **Listening Stats & Shareable Highlights:** Visualize your listening journey with **Weekly**, **Monthly**, and **Lifetime** insights, plus shareable Listening Stats highlights.
-- **Enhanced Artist Profiles:** Explore dedicated artist pages synced directly with YouTube Music artist accounts and profiles.
-- **Personalized Library:** Save favorites, track listening history, revisit recently played music, and follow most-listened artists and curated recommendations.
-- **Playlists & Queue:** Create and manage playlists, reorder tracks, shuffle, loop, and resume playback without interruption.
-- **Import from Other Services:** Import playlists from Spotify, Apple Music, Amazon Music, and custom local music sources.
-- **Home & Discovery Cards:** Explore trending tracks, personalized mixes, country/language recommendations, and inspired song sections from the Home screen.
+
+| Feature | Experience |
+| --- | --- |
+| **Instant Online Search** | Search tracks, artists, albums, and top hits with a fast, debounced engine. |
+| **Offline Downloads** | Download your favorite tracks for uninterrupted offline listening anytime, without depending on an active internet connection. |
+| **Connected Music Accounts (YouTube, Spotify & Last.fm)** | Link your **YouTube**, **Spotify**, and **Last.fm** accounts for **Two-Way Playlist Sync**, **Two-Way Liked Songs Sync**, and **Music Scrobbling**. |
+| **Recommendation Provider** | Choose YouTube Music, connected Spotify, or WavTape AI to personalise Home, radio, and autoplay independently of your playback source. |
+| **Local Files Library** | Browse on-device music by track, album, artist, or folder. Add storage folders or open individual audio files, then search, filter, sort, play all, or shuffle from Library. |
+| **Genre Shuffle** | Start a shuffled queue directly from a genre’s music page. |
+| **Listening Stats & Shareable Highlights** | Visualize your listening journey with **Weekly**, **Monthly**, and **Lifetime** insights, plus shareable Listening Stats highlights. |
+| **Enhanced Artist Profiles** | Explore dedicated artist pages synced directly with YouTube Music artist accounts and profiles. |
+| **Personalized Library** | Save favorites, track listening history, revisit recently played music, and follow most-listened artists and curated recommendations. |
+| **Playlists & Queue** | Create and manage playlists, reorder tracks, shuffle, loop, and resume playback without interruption. |
+| **Import from Other Services** | Import playlists from Spotify, Apple Music, Amazon Music, and custom local music sources. |
+| **Home & Discovery Cards** | Explore trending tracks, personalized mixes, country/language recommendations, and inspired song sections from the Home screen. |
 
 ### 🧰 Smart Settings, Backup & Privacy
-- **Performance Profiles & 120 Hz Support:** Choose dedicated performance profiles with adaptive refresh-rate support up to **120 Hz** on compatible devices and broad Android compatibility including Android 17.
-- **Smart Storage & Cache:** Clear cache, smart auto-trim, configure cache quotas, and run one-tap optimization to keep storage under control.
-- **Backup & Restore:** Create backups of playlists, library entries, and preferences, restore them from phone storage, and automate backups to a chosen folder.
-- **Privacy & Proxy Controls:** Use proxy settings and privacy-conscious preferences without invasive tracking or unnecessary permissions.
-- **Accessibility & Comfort:** Scale text and app density to fit your screen and preference, with extra UI personalization and haptic feedback.
+
+| Feature | Experience |
+| --- | --- |
+| **Performance Profiles & 120 Hz Support** | Choose dedicated performance profiles with adaptive refresh-rate support up to **120 Hz** on compatible devices and broad Android compatibility including Android 17. |
+| **Smart Storage & Cache** | Clear cache, smart auto-trim, configure cache quotas, and run one-tap optimization to keep storage under control. |
+| **Backup & Restore** | Create backups of playlists, library entries, and preferences, restore them from phone storage, and automate backups to a chosen folder. |
+| **Privacy & Proxy Controls** | Use proxy settings and privacy-conscious preferences without invasive tracking or unnecessary permissions. |
+| **Accessibility & Comfort** | Scale text and app density to fit your screen and preference, with extra UI personalization and haptic feedback. |
 
 ### 🔓 100% Free & Open Source
-- **No Ads, No Paywalls:** Pure music streaming without sponsored interruptions.
-- **No Subscription Lock-in:** Full access to the app without monthly fees or premium gates.
-- **Privacy-First Design:** No invasive tracking, profiling, or unnecessary permissions.
-- **Community-Driven:** Fully open-source codebase open for contributions and audits.
+
+| Feature | Experience |
+| --- | --- |
+| **No Ads, No Paywalls** | Pure music streaming without sponsored interruptions. |
+| **No Subscription Lock-in** | Full access to the app without monthly fees or premium gates. |
+| **Privacy-First Design** | No invasive tracking, profiling, or unnecessary permissions. |
+| **Community-Driven** | Fully open-source codebase open for contributions and audits. |
 
 ---
 
 ## 🛠 Built With
 
-- **Language:** Kotlin
-- **UI Toolkit:** Jetpack Compose & Material Design 3
-- **Audio Engine:** AndroidX Media3 (ExoPlayer + MediaSessionService)
-- **Architecture:** Clean Architecture + MVI / MVVM
-- **Database:** Room (Local playlists and metadata caching)
-- **Image Loading:** Coil Compose
-- **Networking:** Retrofit2 & OkHttp3
+| Component | Technology |
+| --- | --- |
+| **Language** | Kotlin |
+| **UI Toolkit** | Jetpack Compose & Material Design 3 |
+| **Audio Engine** | AndroidX Media3 (ExoPlayer + MediaSessionService) |
+| **Architecture** | Clean Architecture + MVI / MVVM |
+| **Database** | Room (Local playlists and metadata caching) |
+| **Image Loading** | Coil Compose |
+| **Networking** | Retrofit2 & OkHttp3 |
 
 ---
 
