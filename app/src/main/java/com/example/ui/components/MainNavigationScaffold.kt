@@ -219,6 +219,8 @@ internal fun MainNavigationScaffold(
     val equalizerTransition = updateTransition(isEqualizerOpen, label = "equalizer_navigation")
     var createPlaylistFromPlayer by rememberSaveable { mutableStateOf<Boolean?>(null) }
     var trackToAddToPlaylist by remember { mutableStateOf<MusicTrack?>(null) }
+    var catalogPlaylistTrack by remember { mutableStateOf<MusicTrack?>(null) }
+    var newPlaylistTrack by remember { mutableStateOf<MusicTrack?>(null) }
     val searchVisible = selectedTabIndex == 1 && !isPlayerExpanded && catalogDetail == null && selectedPlaylistWithTracks == null
     LaunchedEffect(viewModel, messageLifecycle, searchVisible) {
         viewModel.catalogBrowser.setSearchActive(false)
@@ -347,6 +349,12 @@ internal fun MainNavigationScaffold(
     val collectionPlaybackActions = remember(viewModel, pendingCollectionPlayback) {
         CollectionPlaybackActions(pendingCollectionPlayback, viewModel::playCollectionFromCard)
     }
+    val collectionMenuActions = remember(viewModel) {
+        CollectionMenuActions(viewModel::shuffleCollectionFromSearch, viewModel::downloadCollectionFromSearch)
+    }
+    val trackMenuActions = remember(viewModel) {
+        TrackMenuActions(viewModel::addToQueue, { catalogPlaylistTrack = it })
+    }
     val appColors = remember(baseAppColors, isDynamicGlassEnabled) {
         baseAppColors.copy(dynamicGlassEnabled = isDynamicGlassEnabled)
     }
@@ -359,6 +367,8 @@ internal fun MainNavigationScaffold(
     val platformOverscroll = LocalOverscrollConfiguration.current
     CompositionLocalProvider(
         LocalCollectionPlayback provides collectionPlaybackActions,
+        LocalCollectionMenuActions provides collectionMenuActions,
+        LocalTrackMenuActions provides trackMenuActions,
         LocalOpenTrackInfo provides { track, playlistTitle -> viewModel.openTrackInfo(track, playlistTitle) },
         LocalDynamicGlassEnabled provides isDynamicGlassEnabled,
         LocalLiquidGlassProfile provides effectiveGlassProfile,
@@ -835,14 +845,38 @@ internal fun MainNavigationScaffold(
             )
         }
 
+        catalogPlaylistTrack?.let { track ->
+            val playlists by viewModel.playlists.collectAsStateWithLifecycle()
+            AddToPlaylistDialog(
+                track = track,
+                playlists = playlists,
+                onPlaylistSelected = { playlistId ->
+                    viewModel.addTrackToPlaylist(playlistId, track)
+                    catalogPlaylistTrack = null
+                },
+                onCreateNewPlaylist = {
+                    catalogPlaylistTrack = null
+                    newPlaylistTrack = track
+                    createPlaylistFromPlayer = false
+                },
+                onDismiss = { catalogPlaylistTrack = null }
+            )
+        }
+
         // CREATE PLAYLIST DIALOG
         createPlaylistFromPlayer?.let { fromPlayer ->
             CreatePlaylistDialog(
                 isDarkMode = isDarkMode,
-                onDismiss = { createPlaylistFromPlayer = null },
-                onConfirm = { title, description ->
-                    viewModel.createPlaylist(title, description)
+                onDismiss = {
                     createPlaylistFromPlayer = null
+                    newPlaylistTrack = null
+                },
+                onConfirm = { title, description ->
+                    val track = newPlaylistTrack
+                    if (track == null) viewModel.createPlaylist(title, description)
+                    else viewModel.createPlaylistForTrack(title, description, track)
+                    createPlaylistFromPlayer = null
+                    newPlaylistTrack = null
                 },
                 fromPlayer = fromPlayer
             )

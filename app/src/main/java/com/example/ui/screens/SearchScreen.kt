@@ -83,7 +83,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import com.example.ui.components.TrackListItem
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -136,7 +135,10 @@ import com.example.ui.util.ImageConfig
 import com.example.ui.util.rememberOptimizedImageRequest
 import com.example.data.model.MusicTrack
 import com.example.data.model.CollectionPlaybackTarget
+import com.example.ui.components.CollectionOverflowMenuButton
 import com.example.ui.components.CollectionTargetPlayButton
+import com.example.ui.components.TrackOverflowMenuButton
+import com.example.ui.components.TrackRowMenuMode
 import com.example.data.remote.MusicDataSource
 import com.example.data.repository.ExploreCategory
 import com.example.playback.PlayerUiState
@@ -1440,6 +1442,7 @@ fun SearchScreen(
                                             )
                                         }
                                     }
+                                    TrackOverflowMenuButton(top, TrackRowMenuMode.STANDARD, { onToggleFavorite(top) })
                                 }
                             }
                         }
@@ -1479,7 +1482,7 @@ fun SearchScreen(
 
                 items(displayDirectList, key = { "direct_${it.id}" }, contentType = { "track" }) { song ->
                     val isTrackLoading = (song.id == pendingLoadingTrackId) || (song.id == currentPlayingId && isCurrentlyLoading)
-                    TrackListItem(
+                    SearchResultTrack(
                         track = song,
                         isPlaying = song.id == currentPlayingId && isCurrentlyPlaying,
                         isLoading = isTrackLoading,
@@ -1530,7 +1533,7 @@ fun SearchScreen(
 
                 items(results.recommendedTracks.take(6), key = { "rec_${it.id}" }, contentType = { "track" }) { song ->
                     val isTrackLoading = (song.id == pendingLoadingTrackId) || (song.id == currentPlayingId && isCurrentlyLoading)
-                    TrackListItem(
+                    SearchResultTrack(
                         track = song,
                         isPlaying = song.id == currentPlayingId && isCurrentlyPlaying,
                         isLoading = isTrackLoading,
@@ -1586,7 +1589,7 @@ fun SearchScreen(
 
                 items(results.artistSongs, key = { "artist_${it.id}" }, contentType = { "track" }) { song ->
                     val isTrackLoading = (song.id == pendingLoadingTrackId) || (song.id == currentPlayingId && isCurrentlyLoading)
-                    TrackListItem(
+                    SearchResultTrack(
                         track = song,
                         isPlaying = song.id == currentPlayingId && isCurrentlyPlaying,
                         isLoading = isTrackLoading,
@@ -1642,7 +1645,7 @@ fun SearchScreen(
 
                 items(results.similarTypeSongs, key = { "sim_${it.id}" }, contentType = { "track" }) { song ->
                     val isTrackLoading = (song.id == pendingLoadingTrackId) || (song.id == currentPlayingId && isCurrentlyLoading)
-                    TrackListItem(
+                    SearchResultTrack(
                         track = song,
                         isPlaying = song.id == currentPlayingId && isCurrentlyPlaying,
                         isLoading = isTrackLoading,
@@ -1727,6 +1730,7 @@ fun SearchScreen(
                         if (hasAlbumsToShow) {
                             if (results.catalogAlbums.isNotEmpty()) {
                                 results.catalogAlbums.forEach { album ->
+                                    val target = CollectionPlaybackTarget.Catalog(com.example.data.repository.CatalogDestination.Album(album))
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -1766,8 +1770,7 @@ fun SearchScreen(
                                                     )
                                                 }
                                             }
-                                            CollectionTargetPlayButton(album.title,
-                                                CollectionPlaybackTarget.Catalog(com.example.data.repository.CatalogDestination.Album(album)),
+                                            CollectionTargetPlayButton(album.title, target,
                                                 Modifier.align(Alignment.BottomEnd), small = true)
                                         }
                                         Spacer(modifier = Modifier.width(12.dp))
@@ -1789,10 +1792,12 @@ fun SearchScreen(
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                         }
+                                        CollectionOverflowMenuButton(album.title, target)
                                     }
                                 }
                             } else {
                                 results.albums.forEach { albumName ->
+                                    val target = CollectionPlaybackTarget.AlbumName(albumName)
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -1818,7 +1823,7 @@ fun SearchScreen(
                                                 tint = XtremeLightBlue,
                                                 modifier = Modifier.size(24.dp)
                                             )
-                                            CollectionTargetPlayButton(albumName, CollectionPlaybackTarget.AlbumName(albumName),
+                                            CollectionTargetPlayButton(albumName, target,
                                                 Modifier.align(Alignment.BottomEnd), small = true)
                                         }
                                         Spacer(modifier = Modifier.width(12.dp))
@@ -1826,6 +1831,7 @@ fun SearchScreen(
                                             Text(text = albumName, color = TextPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             Text(text = "Album • Tap to view songs", color = TextMuted, fontSize = 12.sp)
                                         }
+                                        CollectionOverflowMenuButton(albumName, target)
                                     }
                                 }
                             }

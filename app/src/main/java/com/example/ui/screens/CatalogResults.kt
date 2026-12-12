@@ -32,8 +32,11 @@ import com.example.data.repository.*
 import com.example.search.searchKey
 import com.example.search.SearchCategories
 import com.example.ui.components.ArtistPortrait
+import com.example.ui.components.CollectionOverflowMenuButton
 import com.example.ui.components.CollectionTargetPlayButton
 import com.example.ui.components.TrackListItem
+import com.example.ui.components.TrackOverflowMenuButton
+import com.example.ui.components.TrackRowMenuMode
 import com.example.ui.components.VisibleCircularProgressIndicator
 import com.example.ui.theme.accentContentMask
 import com.example.ui.theme.LocalAppColors
@@ -101,7 +104,27 @@ internal fun CatalogEntityRow(
                 overflow = TextOverflow.Ellipsis
             )
         }
+        if (playTarget != null) CollectionOverflowMenuButton(title, playTarget)
     }
+}
+
+@Composable
+internal fun SearchResultTrack(
+    track: MusicTrack,
+    isPlaying: Boolean,
+    isLoading: Boolean,
+    onClick: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    TrackListItem(
+        track = track,
+        isPlaying = isPlaying,
+        isLoading = isLoading,
+        onClick = onClick,
+        modifier = modifier,
+        trailingContent = { TrackOverflowMenuButton(track, TrackRowMenuMode.STANDARD, onToggleFavorite) }
+    )
 }
 
 @Composable
@@ -159,7 +182,7 @@ internal fun LazyListScope.catalogSearchResults(
 
     fun song(key: String, track: MusicTrack) {
         item(key, contentType = "track") {
-            TrackListItem(
+            SearchResultTrack(
                 track = track,
                 isPlaying = track.id == playingId && isPlaying,
                 isLoading = track.id == playingId && isLoading,

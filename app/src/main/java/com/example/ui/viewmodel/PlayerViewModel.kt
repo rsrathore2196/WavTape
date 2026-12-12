@@ -1015,22 +1015,44 @@ class PlayerViewModel(
     val pendingCollectionPlayback = _pendingCollectionPlayback.asStateFlow()
     private val collectionPlaybackGeneration = AtomicLong()
 
-    fun playCollectionFromCard(target: CollectionPlaybackTarget) {
+    fun playCollectionFromCard(target: CollectionPlaybackTarget) = launchCollectionPlayback(target, shuffle = false)
+
+    internal fun shuffleCollectionFromSearch(target: CollectionPlaybackTarget) = launchCollectionPlayback(target, shuffle = true)
+
+    private suspend fun collectionDestination(target: CollectionPlaybackTarget): com.example.data.repository.CatalogDestination? =
+        when (target) {
+            is CollectionPlaybackTarget.Catalog -> target.destination
+            is CollectionPlaybackTarget.AlbumName -> {
+                val result = repository.catalogBrowser.search(target.name, "Albums", 1).albums
+                val album = result.firstOrNull { com.example.data.repository.CatalogNames.same(it.title, target.name) }
+                    ?: throw java.io.IOException("Album could not be found")
+                com.example.data.repository.CatalogDestination.Album(album)
+            }
+            is CollectionPlaybackTarget.SavedPlaylist -> null
+        }
+
+    private val pendingCollectionDownloads = mutableSetOf<String>()
+
+    internal fun downloadCollectionFromSearch(target: CollectionPlaybackTarget, title: String) {
+        libraryCommand("download this collection") {
+            if (!pendingCollectionDownloads.add(target.key)) return@libraryCommand
+            try {
+                val destination = collectionDestination(target) ?: return@libraryCommand
+                val tracks = com.example.downloads.loadCollectionTracks(repository.catalogBrowser, destination)
+                com.example.downloads.OfflineDownloads.get(application).enqueue(tracks, title, destination.key)
+            } finally {
+                pendingCollectionDownloads.remove(target.key)
+            }
+        }
+    }
+
+    private fun launchCollectionPlayback(target: CollectionPlaybackTarget, shuffle: Boolean) {
         val generation = collectionPlaybackGeneration.incrementAndGet()
         activePlaybackLaunchJob?.cancel()
         activePlaybackLaunchJob = viewModelScope.launch(Dispatchers.Main.immediate) {
             _pendingCollectionPlayback.value = target.key
             try {
-                val state = when (target) {
-                    is CollectionPlaybackTarget.Catalog -> catalogBrowser.prepareCollectionPlayback(target.destination)
-                    is CollectionPlaybackTarget.AlbumName -> {
-                        val result = repository.catalogBrowser.search(target.name, "Albums", 1).albums
-                        val album = result.firstOrNull { com.example.data.repository.CatalogNames.same(it.title, target.name) }
-                            ?: throw java.io.IOException("Album could not be found")
-                        catalogBrowser.prepareCollectionPlayback(com.example.data.repository.CatalogDestination.Album(album))
-                    }
-                    is CollectionPlaybackTarget.SavedPlaylist -> null
-                }
+                val state = collectionDestination(target)?.let { catalogBrowser.prepareCollectionPlayback(it) }
                 val songs = if (target is CollectionPlaybackTarget.SavedPlaylist) {
                     withContext(AppDispatchers.Io) { repository.getPlaylistWithTracks(target.id).first()?.musicTracks.orEmpty() }
                 } else state?.tracks.orEmpty()
@@ -1040,9 +1062,9 @@ class PlayerViewModel(
                     _libraryMessages.emit("This collection has no playable tracks.")
                     return@launch
                 }
-                val queue = state?.preparePlaybackQueue(first) ?: songs
+                val queue = state?.preparePlaybackQueue(first, shuffle) ?: if (shuffle) songs.shuffled() else songs
                 ensureActive()
-                playbackManager.playTrack(first, queue, isExplicitPlaylist = true,
+                playbackManager.playTrack(queue.first(), queue, isExplicitPlaylist = true,
                     collectionLoader = state?.let(catalogBrowser::playlistPlaybackContinuation))
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { _libraryMessages.emit("Couldn't play this collection. Please try again.") }
@@ -1644,6 +1666,12 @@ class PlayerViewModel(
         libraryCommand("create playlist") {
             val id = withContext(AppDispatchers.Io) { repository.createPlaylist(title, description) }
             onCreated?.invoke(id)
+        }
+    }
+
+    internal fun createPlaylistForTrack(title: String, description: String, track: MusicTrack) {
+        libraryCommand("create playlist") {
+            repository.createPlaylistWithTracks(title, description, track.coverUrl, listOf(track))
         }
     }
 

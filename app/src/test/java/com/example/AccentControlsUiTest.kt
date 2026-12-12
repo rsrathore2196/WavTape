@@ -13,6 +13,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
 import com.example.ui.components.AccentPageHeader
+import com.example.ui.components.HomePullRefreshOverscrollLayout
 import com.example.ui.theme.*
 import com.github.takahirom.roborazzi.*
 import org.junit.Assert.*
@@ -31,6 +32,35 @@ import javax.imageio.ImageIO
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class AccentControlsUiTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun homeRefreshSpinnerRepaintsWhenTheActiveAccentChanges() {
+        var palette by mutableStateOf(DarkAppColors.copy(primaryAccent = Color(0xFFFA6020), secondaryAccent = Color(0xFFE91E63)))
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            MaterialTheme(colorScheme = androidx.compose.material3.darkColorScheme(surface = Color(0xFF101010))) {
+                CompositionLocalProvider(LocalAppColors provides palette) {
+                    HomePullRefreshOverscrollLayout(isRefreshing = true, onRefresh = {}, indicatorTopInset = 0.dp) {}
+                }
+            }
+        }
+        fun channelDifference(name: String): Int {
+            val file = File("build/reports/accent-adaptation/$name.png").apply { parentFile?.mkdirs() }
+            compose.onNodeWithTag("home_refresh_indicator").captureRoboImage(file.absolutePath,
+                roborazziOptions = RoborazziOptions(taskType = RoborazziTaskType.Record))
+            val bitmap = ImageIO.read(file)
+            return (0 until bitmap.height).sumOf { y ->
+                (0 until bitmap.width).sumOf { x ->
+                    val rgb = bitmap.getRGB(x, y)
+                    ((rgb ushr 16) and 255) - (rgb and 255)
+                }
+            }
+        }
+        compose.mainClock.advanceTimeBy(300)
+        assertTrue("Initial spinner uses the warm accent", channelDifference("refresh-warm") > 100)
+        compose.runOnIdle { palette = palette.copy(primaryAccent = Color(0xFF167BFD), secondaryAccent = Color(0xFF08B1D2)) }
+        compose.mainClock.advanceTimeBy(32)
+        assertTrue("The same spinner uses the new cool accent", channelDifference("refresh-cool") < -100)
+    }
 
     @Test fun secondaryAccentChangesRepaintControlsWhileHeadersStayNeutral() {
         var palette by mutableStateOf(DarkAppColors.copy(primaryAccent = Color(0xFF25C5FF), secondaryAccent = Color(0xFFBA75FF)))

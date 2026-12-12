@@ -8,12 +8,15 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.ui.theme.accentContentMask
 
 /** A deliberate distance threshold triggers refresh only on release, never on a fling. */
 @Composable
@@ -59,7 +62,10 @@ fun HomePullRefreshOverscrollLayout(
                 shadowElevation = 4.dp
             ) {
                 CircularProgressIndicator(
-                    modifier = Modifier.padding(12.dp).size(20.dp),
+                    modifier = Modifier.padding(12.dp).size(20.dp)
+                        .accentContentMask(MaterialTheme.colorScheme.surface)
+                        .testTag("home_refresh_indicator"),
+                    color = Color.White,
                     strokeWidth = 2.dp
                 )
             }

@@ -84,10 +84,14 @@ class CollectionCardPlaybackUiTest {
 
     @Test fun searchEntityRowsPlayFromTheCoverAndLeaveArtistRowsAndNavigationIntact() {
         val played = mutableListOf<CollectionPlaybackTarget>()
+        val shuffled = mutableListOf<CollectionPlaybackTarget>()
+        val downloads = mutableListOf<Pair<CollectionPlaybackTarget, String>>()
         var opened = 0
         compose.setContent { MaterialTheme {
             CompositionLocalProvider(LocalAppColors provides DarkAppColors, LocalArtworkRequestsActive provides false,
-                LocalCollectionPlayback provides CollectionPlaybackActions(play = { played += it })) {
+                LocalCollectionPlayback provides CollectionPlaybackActions(play = { played += it }),
+                LocalCollectionMenuActions provides CollectionMenuActions(
+                    shuffle = { shuffled += it }, download = { target, title -> downloads += target to title })) {
                 Column {
                     CatalogEntityRow(album.title, "Album", "", playTarget = albumTarget) { opened++ }
                     CatalogEntityRow(playlist.title, "Playlist", "", playTarget = playlistTarget) { opened++ }
@@ -102,6 +106,20 @@ class CollectionCardPlaybackUiTest {
             assertEquals(circle.width, circle.height, .5f)
         }
         assertEquals(listOf(albumTarget, playlistTarget), played)
+        for ((target, title) in listOf(albumTarget to album.title, playlistTarget to playlist.title)) {
+            val button = compose.onNodeWithTag("collection_menu_${target.key}")
+            button.performClick()
+            compose.onNodeWithTag("collection_menu_popup_${target.key}").assertExists()
+            compose.onNodeWithTag("collection_menu_play").performClick()
+            button.performClick()
+            compose.onNodeWithTag("collection_menu_shuffle").performClick()
+            button.performClick()
+            compose.onNodeWithTag("collection_menu_download").performClick()
+            assertEquals(target to title, downloads.last())
+        }
+        assertEquals(listOf(albumTarget, playlistTarget, albumTarget, playlistTarget), played)
+        assertEquals(listOf(albumTarget, playlistTarget), shuffled)
+        compose.onNodeWithContentDescription("Collection options for Artist").assertDoesNotExist()
         assertEquals(0, opened)
         compose.onNodeWithText("Artist", substring = false).performClick()
         assertEquals(1, opened)

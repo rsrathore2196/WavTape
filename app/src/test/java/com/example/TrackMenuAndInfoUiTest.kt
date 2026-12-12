@@ -31,6 +31,7 @@ import com.example.data.model.MusicTrack
 import com.example.data.repository.CatalogAlbum
 import com.example.data.repository.CatalogArtist
 import com.example.data.repository.CatalogDestination
+import com.example.data.repository.CatalogPage
 import com.example.data.repository.CatalogPlaylist
 import com.example.data.repository.TrackMetadataResolver
 import com.example.downloads.DownloadRecord
@@ -42,16 +43,22 @@ import com.example.playback.PlayerUiState
 import com.example.ui.components.ExpandedPlayerScreen
 import com.example.ui.components.LocalDynamicGlassEnabled
 import com.example.ui.components.LocalOpenTrackInfo
+import com.example.ui.components.LocalTrackMenuActions
 import com.example.ui.components.LocalVisualEffectsActive
+import com.example.ui.components.TrackMenuActions
 import com.example.ui.screens.CatalogDetailScreen
 import com.example.ui.screens.LibraryDownloadsScreen
 import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.PlaylistDetailScreen
+import com.example.ui.screens.SearchScreen
 import com.example.ui.screens.TrackInfoScreen
 import com.example.ui.theme.DarkAppColors
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.util.LocalArtworkRequestsActive
 import com.example.ui.viewmodel.CatalogDetailState
+import com.example.ui.viewmodel.CatalogSearchDisplay
+import com.example.ui.viewmodel.CatalogSearchState
+import com.example.ui.viewmodel.SearchUiState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -102,6 +109,56 @@ class TrackMenuAndInfoUiTest {
     }
 
     @Test
+    fun searchResultUsesTheTrackMenuAndDispatchesActionsWithoutPlayingTheRow() {
+        val track = MusicTrack("search-song", "Echo", "Artist", "Album", 180_000, "", "", isLiked = true)
+        var played = false
+        var liked: MusicTrack? = null
+        var next: MusicTrack? = null
+        var added: MusicTrack? = null
+        var info: MusicTrack? = null
+        compose.setContent {
+            MaterialTheme {
+                CompositionLocalProvider(
+                    LocalAppColors provides DarkAppColors.copy(dynamicGlassEnabled = false),
+                    LocalArtworkRequestsActive provides false,
+                    LocalVisualEffectsActive provides false,
+                    LocalOpenTrackInfo provides { song, _ -> info = song },
+                    LocalTrackMenuActions provides TrackMenuActions({ next = it }, { added = it })
+                ) {
+                    SearchScreen(
+                        searchState = SearchUiState(query = "Echo"),
+                        catalogState = CatalogSearchState(query = "Echo", page = CatalogPage(tracks = listOf(track)),
+                            display = CatalogSearchDisplay(songs = listOf(track))),
+                        onQueryChange = {},
+                        onSelectGenre = {},
+                        onTrackClick = { _, _ -> played = true },
+                        onToggleFavorite = { liked = it }
+                    )
+                }
+            }
+        }
+        compose.onNodeWithContentDescription("Remove from favorites").assertDoesNotExist()
+        val button = compose.onNodeWithTag("track_menu_${track.id}").performScrollTo()
+        button.performClick()
+        compose.onNodeWithText("Unlike").assertIsDisplayed()
+        compose.onNodeWithTag("track_menu_download").assertExists()
+        compose.onNodeWithTag("track_menu_like").performClick()
+        button.performClick()
+        compose.onNodeWithTag("track_menu_play_next").performClick()
+        button.performClick()
+        compose.onNodeWithTag("track_menu_add_to_playlist").performClick()
+        button.performClick()
+        compose.onNodeWithTag("track_menu_info").performClick()
+        compose.runOnIdle {
+            assertEquals(track, liked)
+            assertEquals(track, next)
+            assertEquals(track, added)
+            assertEquals(track, info)
+            assertFalse(played)
+        }
+    }
+
+    @Test
     fun albumPageTrackHasOverflowMenuWithoutHeartAndSwitchesToRemoveDownloadWhenSaved() {
         val track = MusicTrack("alb-1", "Midnight Echo", "Aria", "Starlight", 210_000, "", "https://example.test/alb-1")
         val album = CatalogAlbum("album-1", "Starlight", listOf(CatalogArtist("a1", "Aria")), "", "2024")
@@ -116,7 +173,8 @@ class TrackMenuAndInfoUiTest {
                     LocalDynamicGlassEnabled provides false,
                     LocalVisualEffectsActive provides false,
                     LocalArtworkRequestsActive provides false,
-                    LocalOpenTrackInfo provides { t, pl -> openedInfo = t to pl }
+                    LocalOpenTrackInfo provides { t, pl -> openedInfo = t to pl },
+                    LocalTrackMenuActions provides TrackMenuActions({}, {})
                 ) {
                     CatalogDetailScreen(
                         state = CatalogDetailState(
@@ -142,6 +200,8 @@ class TrackMenuAndInfoUiTest {
         compose.waitForIdle()
 
         compose.onNodeWithTag("track_menu_like").assertIsDisplayed()
+        compose.onNodeWithTag("track_menu_play_next").assertIsDisplayed()
+        compose.onNodeWithTag("track_menu_add_to_playlist").assertIsDisplayed()
         compose.onNodeWithText("Like").assertIsDisplayed()
         compose.onNodeWithTag("track_menu_download").assertIsDisplayed()
         // Wait for OfflineDownloads state and verify auto-switched label
@@ -254,6 +314,8 @@ class TrackMenuAndInfoUiTest {
     fun downloadsPageReplacesHeartAndDeleteWithOverflowMenuWithoutSeparateDownloadOption() {
         val track = MusicTrack("dl-1", "Offline Melody", "Liam", "Acoustic Tape", 185_000, "", "https://example.test/dl-1")
         saveOfflineTrack(track)
+        var added: MusicTrack? = null
+        var queued: MusicTrack? = null
 
         compose.setContent {
             MaterialTheme {
@@ -261,7 +323,8 @@ class TrackMenuAndInfoUiTest {
                     LocalAppColors provides DarkAppColors.copy(dynamicGlassEnabled = false),
                     LocalDynamicGlassEnabled provides false,
                     LocalVisualEffectsActive provides false,
-                    LocalArtworkRequestsActive provides false
+                    LocalArtworkRequestsActive provides false,
+                    LocalTrackMenuActions provides TrackMenuActions({ queued = it }, { added = it })
                 ) {
                     LibraryDownloadsScreen(
                         onBackClick = {},
@@ -284,6 +347,11 @@ class TrackMenuAndInfoUiTest {
         compose.onNodeWithTag("track_menu_download").assertDoesNotExist()
         compose.onNodeWithTag("track_menu_remove").assertIsDisplayed()
         compose.onNodeWithTag("track_menu_info").assertIsDisplayed()
+        compose.onNodeWithTag("track_menu_play_next").performClick()
+        assertTrue(queued?.audioUrl?.startsWith("${OfflineDownloads.SCHEME}:") == true)
+        compose.onNodeWithTag("track_menu_${track.id}").performClick()
+        compose.onNodeWithTag("track_menu_add_to_playlist").performClick()
+        assertEquals(track, added)
     }
 
     @Test
