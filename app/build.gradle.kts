@@ -1,3 +1,4 @@
+import com.android.build.api.variant.FilterConfiguration
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
 import java.io.StringReader
 import java.util.Properties
@@ -10,6 +11,14 @@ plugins {
   alias(libs.plugins.roborazzi)
   alias(libs.plugins.secrets)
   alias(libs.plugins.google.services)
+}
+
+val releaseArmAbis = setOf("arm64-v8a", "armeabi-v7a")
+val universalAbis = releaseArmAbis + setOf("x86", "x86_64")
+val wavtapeReleaseAbi = providers.gradleProperty("wavtapeReleaseAbi").orNull?.trim().orEmpty()
+val wavtapeAbiSplits = providers.gradleProperty("wavtapeAbiSplits").map { it == "true" }.getOrElse(false)
+require(wavtapeReleaseAbi.isEmpty() || wavtapeReleaseAbi in releaseArmAbis) {
+  "wavtapeReleaseAbi must be arm64-v8a or armeabi-v7a."
 }
 
 // The release workflow signs on a separate runner that never executes Gradle.
@@ -95,8 +104,6 @@ android {
     }
   }
 
-  val wavtapeReleaseAbi = providers.gradleProperty("wavtapeReleaseAbi").orNull?.trim().orEmpty()
-  val wavtapeAbiSplits = providers.gradleProperty("wavtapeAbiSplits").map { it == "true" }.getOrElse(false)
   if (wavtapeReleaseAbi.isNotEmpty()) {
     splits {
       abi {
@@ -111,14 +118,8 @@ android {
       abi {
         isEnable = true
         reset()
-        include("arm64-v8a", "armeabi-v7a")
+        include(*universalAbis.toTypedArray())
         isUniversalApk = true
-      }
-    }
-    packaging {
-      jniLibs {
-        // Keep ARM universal (arm64-v8a + armeabi-v7a) under workspace sync limits; debug/AAB builds retain x86/x86_64.
-        excludes += listOf("lib/x86/**", "lib/x86_64/**")
       }
     }
   }
@@ -141,8 +142,8 @@ android {
     release {
       isDebuggable = false
       isCrunchPngs = false
-      isMinifyEnabled = false
-      isShrinkResources = false
+      isMinifyEnabled = true
+      isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
     }
     create("benchmark") {
@@ -185,6 +186,18 @@ android {
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true
+  }
+}
+
+androidComponents {
+  if (wavtapeAbiSplits && wavtapeReleaseAbi.isEmpty()) {
+    onVariants(selector().withBuildType("release")) { variant ->
+      // All included ABIs contribute to Universal. Disable only the standalone x86 outputs.
+      variant.outputs.forEach { output ->
+        val abi = output.filters.singleOrNull { it.filterType == FilterConfiguration.FilterType.ABI }
+        if (abi != null && abi.identifier !in releaseArmAbis) output.enabled.set(false)
+      }
+    }
   }
 }
 
@@ -234,7 +247,6 @@ dependencies {
   implementation(libs.androidx.compose.material3)
   implementation(libs.androidx.compose.ui)
   implementation(libs.androidx.compose.ui.graphics)
-  implementation(libs.androidx.compose.ui.tooling.preview)
   implementation(libs.androidx.core.ktx)
   implementation(libs.androidx.work.runtime)
   implementation("androidx.tracing:tracing:1.2.0")
@@ -267,7 +279,6 @@ dependencies {
   implementation(libs.ktor.client.content.negotiation)
   implementation(libs.ktor.serialization.kotlinx.json)
   // implementation(libs.converter.moshi)
-  implementation(libs.firebase.ai)
   // Uncomment to use Firestore:
   // implementation(libs.firebase.firestore)
 

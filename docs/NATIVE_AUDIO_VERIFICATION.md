@@ -13,6 +13,20 @@ libusb as a replaceable shared library and bundles its license with Oboe's
 license. Check all native libraries for every packaged ABI with
 `llvm-readelf -lW`. Each LOAD segment must have at least 16 KiB alignment.
 
+## Release APK set
+
+```sh
+bash gradlew :app:assembleRelease -PwavtapeAbiSplits=true -PwavtapeUnsignedRelease=true
+python3 scripts/verify_release_apks.py app/build/outputs/apk/release
+```
+
+This produces the unsigned Universal, ARM64-v8a and ARMv7 APKs for the existing
+signing process. Universal includes both ARM and both x86 ABIs. The verifier
+checks the APKs' native files, matching binaries, compression and 16 KiB ELF
+alignment. It also prints the complete APK size and the compressed sizes of
+native libraries, DEX files, and resources and assets. Pass `--before` with an
+older ARM-only Universal build directory to include a size comparison.
+
 ## Controlled hardware tests
 
 Use a test DAC with a safely attenuated output and independent digital capture.
