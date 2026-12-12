@@ -1,0 +1,14 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.aistudio.xtremeplayer.vkmz",
+      "sha256_cert_fingerprints": [
+        "D8:EE:C4:F3:CE:77:73:10:30:0D:25:F7:09:D4:90:62:91:B2:F6:E7:8E:63:B4:A1:22:A4:96:36:9C:6A:88:86"
+      ]
+    }
+  }
+]

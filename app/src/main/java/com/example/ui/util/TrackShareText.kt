@@ -31,9 +31,19 @@ internal sealed interface PublicTrackLink {
         private val saavnToken = Regex("[a-zA-Z0-9_-]{6,64}")
         private val saavnHosts = setOf("www.jiosaavn.com", "jiosaavn.com")
 
-        fun parse(address: String): PublicTrackLink? {
+        fun parse(address: String, ownedHost: String = com.example.BuildConfig.WAVTAPE_APP_LINK_HOST): PublicTrackLink? {
             val url = address.takeIf { it.length <= 2_048 }?.toHttpUrlOrNull() ?: return null
             if (!url.isHttps || url.port != 443 || url.username.isNotEmpty() || url.password.isNotEmpty()) return null
+            if (ownedHost.isNotBlank() && url.host == ownedHost) {
+                if (url.query != null || url.fragment != null || url.pathSegments.size != 3 ||
+                    url.pathSegments.first() != "track") return null
+                val id = url.pathSegments[2]
+                return when (url.pathSegments[1]) {
+                    "youtube" -> id.takeIf(YouTubeAudioStreamService::isVideoId)?.let(::YouTube)
+                    "jiosaavn" -> id.takeIf(saavnToken::matches)?.let(::Saavn)
+                    else -> null
+                }
+            }
             if (url.host == "music.youtube.com" && url.encodedPath == "/watch") {
                 return url.queryParameterValues("v").singleOrNull()
                     ?.takeIf(YouTubeAudioStreamService::isVideoId)?.let(::YouTube)
@@ -45,6 +55,17 @@ internal sealed interface PublicTrackLink {
         fun forTrack(track: MusicTrack): String? = track.takeUnless(MusicTrack::isLocalAudioFile)?.id
             ?.takeIf { it.startsWith("yt_") }?.removePrefix("yt_")?.takeIf(YouTubeAudioStreamService::isVideoId)
             ?.let { "https://music.youtube.com/watch?v=$it" }
+
+        fun shareAddress(providerUrl: String, ownedHost: String = com.example.BuildConfig.WAVTAPE_APP_LINK_HOST): String {
+            if (ownedHost.isBlank()) return providerUrl
+            val (provider, id) = when (val link = parse(providerUrl)) {
+                is YouTube -> "youtube" to link.videoId
+                is Saavn -> "jiosaavn" to link.token
+                null -> return providerUrl
+            }
+            return HttpUrl.Builder().scheme("https").host(ownedHost).addPathSegment("track")
+                .addPathSegment(provider).addPathSegment(id).build().toString()
+        }
 
         fun canonicalSaavn(address: String): String? {
             if (parse(address) !is Saavn) return null
@@ -72,7 +93,7 @@ internal fun buildTrackShareText(track: MusicTrack, publicUrl: String? = PublicT
     val url = PublicTrackLink.forTrack(track) ?: publicUrl?.let(PublicTrackLink::canonicalSaavn)
         ?.takeUnless { track.isLocalAudioFile() }
     val identity = listOf(line(track.fullTitle), line(track.artist)).joinToString("\n").trimEnd()
-    return listOfNotNull(identity, url, "Download WavTape:\n$WAVTAPE_DOWNLOAD").joinToString("\n\n")
+    return listOfNotNull(identity, url?.let { PublicTrackLink.shareAddress(it) }, "Download WavTape:\n$WAVTAPE_DOWNLOAD").joinToString("\n\n")
 }
 
 internal fun shareTrack(context: Context, track: MusicTrack) {

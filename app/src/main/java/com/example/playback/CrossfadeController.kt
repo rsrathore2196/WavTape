@@ -34,7 +34,8 @@ internal class CrossfadeController(
     private val canMix: () -> Boolean = { true },
     private val now: () -> Long = SystemClock::elapsedRealtime,
     private val sourcePolicy: () -> String = { "" },
-    private val analyze: (suspend (MediaItem, MediaItem, Long) -> MixDecision)? = null
+    private val analyze: (suspend (MediaItem, MediaItem, Long) -> MixDecision)? = null,
+    private val onAnalysisTick: () -> Unit = {}
 ) : AutoCloseable {
     companion object {
         internal const val FADE_MS = 3_000L
@@ -79,6 +80,7 @@ internal class CrossfadeController(
     private var cancelling = false
     private var overlap = false
     private var smart = false
+    val intelligentEnabled: Boolean get() = enabled && smart
     private var plan = MixDecision.Overlap(FADE_MS)
     private var analysis: kotlinx.coroutines.Deferred<MixDecision>? = null
     private var analysisKey: String? = null
@@ -161,9 +163,13 @@ internal class CrossfadeController(
         val request = ++generation
         watch = scope.launch {
             try {
+                var missed = 0
+                var retryAt = 0L
+                var examined: String? = null
                 while (isActive && enabled && player.playWhenReady) {
                     if (tail != null && warmedPolicy != sourcePolicy()) { skipCurrentTransition(); continue }
                     if (overlap) { tickOverlap(); delay(40L); continue }
+                    if (smart && canMix()) onAnalysisTick()
                     val duration = player.duration
                     val remaining = duration - player.currentPosition
                     val current = key(player.currentMediaItem)
@@ -180,6 +186,12 @@ internal class CrossfadeController(
                     val nextKey = key(nextItem)
                     if (smart && analyze != null) {
                         val requestKey = "$current>$nextKey:${sourcePolicy()}"
+                        if (examined != requestKey) {
+                            examined = requestKey
+                            missed = 0
+                            retryAt = 0
+                        }
+                        if (now() < retryAt) { delay(200L); continue }
                         if (analysisKey != requestKey) {
                             clearAnalysis()
                             analysisKey = requestKey
@@ -189,6 +201,12 @@ internal class CrossfadeController(
                         val result = analysis
                         if (result == null || !result.isCompleted) { delay(100L); continue }
                         val selected = result.await()
+                        if (selected == MixDecision.AwaitingAudio && remaining > 6_000L && missed < 3) {
+                            missed++
+                            retryAt = now() + 3_200L
+                            clearAnalysis()
+                            continue
+                        }
                         if (selected !is MixDecision.Overlap || (tail == null && remaining < selected.lengthMs + 350L)) {
                             failedKey = current
                             releaseTail()

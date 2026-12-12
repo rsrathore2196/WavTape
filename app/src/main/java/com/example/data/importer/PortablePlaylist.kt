@@ -44,6 +44,20 @@ internal data class PortableTrack(val id: String, val title: String, val artist:
     fun metadata() = MusicTrack(id, title, artist, album, duration, artwork, "", isrc = isrc)
 }
 
+internal const val PENDING_PLAYLIST_SOURCE = "PLAYLIST_IMPORT_PENDING"
+
+internal fun MusicTrack.pendingPortableTrack(): PortableTrack? {
+    if (source != PENDING_PLAYLIST_SOURCE || !id.startsWith("pending-playlist-")) return null
+    val identifier = id.substringAfter(':', "")
+    if (identifier.isNotEmpty() && !identifier.matches(catalogueId) &&
+        ArchiveFileKey.fromId(identifier)?.playableContainer != true) return null
+    return PortableTrack(identifier, clean(title, 240).ifBlank { "Track" }, clean(artist, 240), clean(album, 240),
+        durationMs.coerceIn(0, 86_400_000), RecordingIdentity.isrc(isrc).orEmpty(), portableCover(coverUrl))
+}
+
+internal fun PortableTrack.pendingTrack(): MusicTrack =
+    metadata().copy(id = "pending-playlist-${java.util.UUID.randomUUID()}:$id", source = PENDING_PLAYLIST_SOURCE)
+
 internal data class PortablePlaylist(val title: String, val description: String, val artwork: String,
     val tracks: List<PortableTrack>, val rules: SmartRules?) {
     init {
@@ -72,22 +86,30 @@ internal data class PortablePlaylist(val title: String, val description: String,
         append(WAVTAPE_DOWNLOAD)
     }
 
-    suspend fun resolve(context: Context, onProgress: (Int) -> Unit): List<MusicTrack> = withContext(AppDispatchers.Imports) {
-        val resolved = HashMap<PortableTrack, MusicTrack?>()
-        val distinct = tracks.distinct()
-        var complete = 0
-        for (group in distinct.chunked(3)) {
-            ensureActive()
-            coroutineScope {
-                group.map { track ->
-                    async { track to withTimeoutOrNull(12_000) { resolveTrack(context, track) } }
-                }.awaitAll().forEach { (track, result) -> resolved[track] = result }
+    suspend fun resolve(context: Context, onProgress: (Int) -> Unit): List<MusicTrack?> =
+        resolveOccurrences(tracks, onProgress) { resolveTrack(context, it) }
+
+    companion object {
+        internal suspend fun resolveOccurrences(tracks: List<PortableTrack>, onProgress: (Int) -> Unit,
+            resolve: suspend (PortableTrack) -> MusicTrack?): List<MusicTrack?> = withContext(AppDispatchers.Imports) {
+            val resolved = HashMap<PortableTrack, MusicTrack?>()
+            val occurrences = tracks.groupingBy { it }.eachCount()
+            val distinct = occurrences.keys.toList()
+            var complete = 0
+            withTimeoutOrNull(60_000L) {
+                for (group in distinct.chunked(3)) {
+                    ensureActive()
+                    coroutineScope {
+                        group.map { track ->
+                            async { track to withTimeoutOrNull(12_000) { resolve(track) } }
+                        }.awaitAll().forEach { (track, result) -> resolved[track] = result }
+                    }
+                    complete += group.sumOf(occurrences::getValue)
+                    onProgress(complete)
+                }
             }
-            complete += group.size
-            onProgress(complete)
+            tracks.map { resolved[it] }
         }
-        tracks.mapNotNull { resolved[it] }
-    }
 
     private suspend fun resolveTrack(context: Context, track: PortableTrack): MusicTrack? {
         return try {
@@ -126,11 +148,11 @@ internal data class PortablePlaylist(val title: String, val description: String,
         catch (_: Exception) { null }
     }
 
-    companion object {
         fun from(playlist: PlaylistWithTracks, rules: SmartRules?, includeSnapshot: Boolean): PortablePlaylist {
-            val original = playlist.musicTracks
+            val original = playlist.displayTracks
             require(!includeSnapshot || original.size <= MAX_TRACKS) { "Playlist files support up to 1,000 tracks" }
             val tracks = if (!includeSnapshot) emptyList() else original.map { track ->
+                track.pendingPortableTrack()?.let { return@map it }
                 val local = track.isLocalAudioFile()
                 val identifier = track.id.takeIf { id -> !local && (id.matches(catalogueId) || publicArchiveKey(track) != null) }.orEmpty()
                 PortableTrack(identifier,
@@ -252,4 +274,14 @@ private fun InputStream.readNBytesCompat(limit: Int): ByteArray {
 internal suspend fun readPortablePlaylist(context: Context, uri: Uri): PortablePlaylist = runInterruptible(AppDispatchers.Io) {
     require(uri.scheme == "content")
     requireNotNull(context.contentResolver.openInputStream(uri)).use(PortablePlaylist::read)
+}
+
+
+internal fun hasPortablePlaylistName(resolver: android.content.ContentResolver, uri: Uri): Boolean {
+    fun isPlaylist(name: String?) = name?.endsWith(".wavtape", ignoreCase = true) == true
+    if (isPlaylist(uri.lastPathSegment)) return true
+    return runCatching {
+        resolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { it.moveToFirst() && isPlaylist(it.getString(0)) } ?: false
+    }.getOrDefault(false)
 }

@@ -143,7 +143,7 @@ data class PlaylistWithTracks(
     @get:Ignore
     @delegate:Ignore
     @delegate:Transient
-    val musicTracks: List<MusicTrack> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+    val displayTracks: List<MusicTrack> by lazy(LazyThreadSafetyMode.PUBLICATION) {
         val byId = tracks.associateBy { it.id }
         if (entries.isEmpty()) tracks.map { it.toMusicTrack() }
         else {
@@ -155,4 +155,11 @@ data class PlaylistWithTracks(
                 } }
         }
     }
+    @get:Ignore
+    @delegate:Ignore
+    @delegate:Transient
+    val musicTracks: List<MusicTrack> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        displayTracks.filterNot { it.source == com.example.data.importer.PENDING_PLAYLIST_SOURCE }
+    }
+
 }

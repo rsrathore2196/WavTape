@@ -63,4 +63,15 @@ class ThemeAndShareContentTest {
         assertTrue(options.first { it.tag == "pa" }.matches("ਪੰਜਾਬੀ"))
         assertEquals("", options.first().tag)
     }
+    @Test fun brandedTrackLinksAcceptOnlyExactProviderIdentifiers() {
+        val host = "links.example.test"
+        val parser = com.example.ui.util.PublicTrackLink
+        val hosted = parser.shareAddress("https://music.youtube.com/watch?v=dQw4w9WgXcQ", host)
+        assertEquals("https://links.example.test/track/youtube/dQw4w9WgXcQ", hosted)
+        assertEquals(com.example.ui.util.PublicTrackLink.YouTube("dQw4w9WgXcQ"), parser.parse(hosted, host))
+        assertNull(parser.parse("$hosted?token=private", host))
+        assertNull(parser.parse("https://$host/track/youtube/%2e%2e", host))
+        assertNull(parser.parse("https://$host/track/jiosaavn/a%2fb", host))
+        assertNull(parser.parse(hosted, ""))
+    }
 }

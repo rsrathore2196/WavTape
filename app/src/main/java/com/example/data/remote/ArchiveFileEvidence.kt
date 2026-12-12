@@ -81,12 +81,17 @@ internal object ArchiveFileEvidence {
     private const val FRESH_MS = 5 * 60_000L
     private data class Proof(val verifiedAt: Long, val track: MusicTrack)
     private val proofs = LruCache<ArchiveFileKey, Proof>(128)
+    private val revision = java.util.concurrent.atomic.AtomicLong()
+    val changes = kotlinx.coroutines.flow.MutableStateFlow(0L)
 
     fun remember(key: ArchiveFileKey, track: MusicTrack) {
-        proofs.put(key, Proof(SystemClock.elapsedRealtime(), track))
+        val previous = proofs.put(key, Proof(SystemClock.elapsedRealtime(), track))
+        if (previous?.track != track) changes.value = revision.incrementAndGet()
     }
 
-    fun forget(key: ArchiveFileKey) { proofs.remove(key) }
+    fun forget(key: ArchiveFileKey) {
+        if (proofs.remove(key) != null) changes.value = revision.incrementAndGet()
+    }
 
     fun fresh(key: ArchiveFileKey): MusicTrack? = proofs.get(key)?.takeIf {
         SystemClock.elapsedRealtime() - it.verifiedAt in 0 until FRESH_MS

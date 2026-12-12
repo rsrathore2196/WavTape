@@ -46,7 +46,8 @@ object StreamingAddons {
     private data class Transport(val headers: Map<String, String>, val mime: String?, val bitrate: Int,
         val expires: Long, val headerScope: String?, val sourceId: String, val baseUrl: String, val provider: String,
         val atmos: Boolean = false, val codec: String = "",
-        val drm: androidx.media3.common.MediaItem.DrmConfiguration? = null)
+        val drm: androidx.media3.common.MediaItem.DrmConfiguration? = null,
+        val receiverMime: String? = null)
     private val transports = ConcurrentHashMap<String, Transport>()
     private data class Cached(val track: MusicTrack?, val expires: Long)
     private val resolutions = ConcurrentHashMap<String, Cached>()
@@ -680,7 +681,30 @@ object StreamingAddons {
             .find(inlineXml)?.groupValues?.get(1)?.trim()?.replace("&amp;", "&")?.toHttpUrlOrNull()?.takeIf(AddonHttps::isAllowed)?.toString()
         val provider = policy.configuredSources.firstOrNull { it.id == sourceId && it.kind == PlaybackSourceKind.ADDON }?.name
             ?.let { "Streaming Addon: $it" } ?: candidate.source
-        transports[stream] = Transport(headers, mime, bitrate, minOf(expires - 5_000L, now + 180_000L), scope, sourceId, base, provider, atmos, codec, drm)
+        val receiverMime = if (playback?.opt("allowGoogleCast") == true && declaredExpiry == null &&
+            headers.isEmpty() && drm == null && !atmos) {
+            val public = stream.toHttpUrlOrNull()?.takeIf { address ->
+                address.isHttps && address.username.isEmpty() && address.password.isEmpty() &&
+                    address.query == null && address.fragment == null && address.port == 443 &&
+                    address.host.substringAfterLast('.', "").matches(Regex("[a-z]{2,63}")) &&
+                    !address.host.endsWith(".local") && !address.host.endsWith(".internal")
+            }
+            public?.let { address ->
+                when (mime) {
+                    MimeTypes.APPLICATION_MPD, MimeTypes.APPLICATION_M3U8 -> mime
+                    else -> com.example.playback.castMediaMime(declaredMime) ?: when (address.encodedPath.substringAfterLast('.').lowercase(Locale.ROOT)) {
+                        "m4a", "mp4" -> "audio/mp4"
+                        "flac" -> "audio/flac"
+                        "aac" -> "audio/aac"
+                        "wav" -> "audio/wav"
+                        "mp3" -> "audio/mpeg"
+                        else -> null
+                    }
+                }
+            }
+        } else null
+        transports[stream] = Transport(headers, mime, bitrate, minOf(expires - 5_000L, now + 180_000L),
+            scope, sourceId, base, provider, atmos, codec, drm, receiverMime)
         return requested.copy(audioUrl = stream, source = provider, bitrateKbps = bitrate,
             isLossless = !atmos && codec in setOf("flac", "alac", "pcm", "wav"), qualityBadge = "Custom stream")
     }
@@ -695,6 +719,13 @@ object StreamingAddons {
         policy.maximum && (!transport.atmos || policy.allowsDolbyAtmos) && policy.playbackSources.any { it.kind == PlaybackSourceKind.ADDON &&
             it.id == transport.sourceId && it.baseUrl == transport.baseUrl }
     } == true
+    internal fun publicReceiverFormat(url: String, policy: PlaybackSourcePolicy): Pair<String, String>? {
+        val entry = transports[url] ?: return null
+        val format = entry.receiverMime ?: return null
+        if (!policy.online || !policy.ready || !allowsRegisteredTransport(url, policy)) return null
+        return format to entry.provider
+    }
+
     private fun transportFor(url: String): Transport? {
         transports[url]?.let { return it }
         val target = url.toHttpUrlOrNull()?.takeIf(AddonHttps::isAllowed) ?: return null

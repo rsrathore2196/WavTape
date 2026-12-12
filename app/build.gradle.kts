@@ -15,6 +15,11 @@ plugins {
 
 val releaseArmAbis = setOf("arm64-v8a", "armeabi-v7a")
 val universalAbis = releaseArmAbis + setOf("x86", "x86_64")
+val wavtapeAppLinkHost = providers.gradleProperty("wavtapeAppLinkHost").orNull?.trim().orEmpty()
+require(wavtapeAppLinkHost.isEmpty() || wavtapeAppLinkHost.matches(
+  Regex("(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}"))) {
+  "wavtapeAppLinkHost must be the lowercase HTTPS host authorized for WavTape App Links."
+}
 val wavtapeReleaseAbi = providers.gradleProperty("wavtapeReleaseAbi").orNull?.trim().orEmpty()
 val wavtapeAbiSplits = providers.gradleProperty("wavtapeAbiSplits").map { it == "true" }.getOrElse(false)
 require(wavtapeReleaseAbi.isEmpty() || wavtapeReleaseAbi in releaseArmAbis) {
@@ -51,6 +56,9 @@ android {
     targetSdk = 36
     versionCode = 13
     versionName = "2.3"
+    manifestPlaceholders["wavtapeAppLinkEnabled"] = wavtapeAppLinkHost.isNotEmpty().toString()
+    manifestPlaceholders["wavtapeAppLinkHost"] = wavtapeAppLinkHost.ifEmpty { "disabled.invalid" }
+    buildConfigField("String", "WAVTAPE_APP_LINK_HOST", "\"$wavtapeAppLinkHost\"")
 
     externalNativeBuild {
       cmake { arguments += "-DANDROID_STL=c++_static" }

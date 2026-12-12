@@ -66,6 +66,16 @@ class PortablePlaylistTest {
         assertEquals(empty, PortablePlaylist.read(empty.encode().byteInputStream()))
     }
 
+    @Test fun unavailableOccurrencesKeepTheirSlotsAndProgressCountsDuplicates() = kotlinx.coroutines.runBlocking<Unit> {
+        val rows = PortablePlaylist.from(playlist, null, true).tracks
+        val checked = mutableListOf<Int>()
+        val result = PortablePlaylist.resolveOccurrences(rows, checked::add) {
+            if (it.id == public.id) it.metadata() else null
+        }
+        assertEquals(listOf(public.id, null, public.id), result.map { it?.id })
+        assertEquals(listOf(3), checked)
+    }
+
     @Test fun m3u8HasOnlyCompatiblePublicFiles() {
         val archive = public.toMusicTrack().copy(id = "ia_collection:song.flac",
             audioUrl = "https://archive.org/download/collection/song.flac")

@@ -182,6 +182,19 @@ object InternetArchiveApiService {
     /** Revalidate one item/file key. A cached sibling is never proof of the requested file. */
     private val directPolicies = LruCache<ArchiveFileKey, String>(128)
 
+    internal fun verifiedSmartAudio(track: MusicTrack): com.example.data.local.SmartAudioEvidence? {
+        val key = ArchiveFileKey.explicitSelection(track) ?: return null
+        val verified = ArchiveFileEvidence.fresh(key) ?: return null
+        if (!ArchiveFileEvidence.matchesSelection(track, verified)) return null
+        return when (key.extension) {
+            "flac" -> flacHeaders.get(key)?.let {
+                com.example.data.local.SmartAudioEvidence.observed("audio/flac", it.second.sampleRate, it.second.bitDepth)
+            } ?: com.example.data.local.SmartAudioEvidence(true, false)
+            "wav", "m4a" -> com.example.data.local.SmartAudioEvidence(true, false)
+            else -> null
+        }
+    }
+
     internal suspend fun verifyDirectRecording(track: MusicTrack, policyKey: String? = null, forceRefresh: Boolean = false,
         allowed: () -> Boolean): MusicTrack? =
         withContext(AppDispatchers.Io) {

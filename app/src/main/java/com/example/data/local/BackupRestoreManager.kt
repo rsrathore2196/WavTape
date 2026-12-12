@@ -959,7 +959,8 @@ object BackupRestoreManager {
                             val candidates = reliableIsrc(track.isrc)?.let { byIsrc[it] }.orEmpty() +
                                 byMetadata[normalizeText(track.title) to normalizeText(track.artist)].orEmpty()
                             val match = sameId ?: candidates.asSequence().distinct().mapNotNull(tracksById::get)
-                                .firstOrNull { sameRecording(it, track) }
+                                .firstOrNull { track.source != com.example.data.importer.PENDING_PLAYLIST_SOURCE &&
+                                    it.source != com.example.data.importer.PENDING_PLAYLIST_SOURCE && sameRecording(it, track) }
                             if (match == null) {
                                 trackIdMap[track.id] = track.id
                                 tracksById[track.id] = track

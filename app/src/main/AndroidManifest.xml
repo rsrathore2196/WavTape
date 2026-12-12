@@ -101,6 +101,25 @@
                 <data android:scheme="content" android:mimeType="application/vnd.wavtape.playlist+json" />
             </intent-filter>
             <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:mimeType="application/octet-stream" />
+                <data android:mimeType="application/json" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" android:host="*" android:pathPattern=".*\\.wavtape" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/vnd.wavtape.playlist+json" />
+                <data android:mimeType="application/octet-stream" />
+                <data android:mimeType="application/json" />
+            </intent-filter>
+            <intent-filter>
                 <action android:name="android.media.action.MEDIA_PLAY_FROM_SEARCH" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
@@ -118,6 +137,16 @@
                 <data android:mimeType="audio/x-dst" />
             </intent-filter>
         </activity>
+        <activity-alias android:name=".VerifiedTrackLink" android:targetActivity=".MainActivity"
+            android:exported="true" android:enabled="${wavtapeAppLinkEnabled}">
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="${wavtapeAppLinkHost}" android:pathPrefix="/track/" />
+            </intent-filter>
+        </activity-alias>
+
 
         <!-- A single theme alias supplies the app drawer icon; MainActivity remains the target. -->
         <activity-alias

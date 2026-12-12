@@ -1863,21 +1863,31 @@ class PlayerViewModel(
                     _portableImport.value = preview.copy(progress = progress)
                 }
                 ensureActive()
-                if (!dynamic && playlist.tracks.isNotEmpty() && matched.isEmpty()) {
-                    _portableImport.value = preview.copy(error = "No recordings could be verified. Try again when online.")
-                    return@launch
-                }
                 val id = repository.savePortablePlaylist(playlist, matched, dynamic)
                 _portableImport.value = null
                 openPlaylist(id)
-                val missing = playlist.tracks.size - matched.size
+                val available = matched.count { it != null }
+                val missing = playlist.tracks.size - available
                 _libraryMessages.emit(if (dynamic) "Smart playlist imported."
-                    else if (missing == 0) "Imported ${matched.size} tracks."
-                    else "Imported ${matched.size} tracks. $missing unavailable.")
+                    else if (missing == 0) "Imported $available tracks."
+                    else "Imported $available tracks. $missing pending.")
             } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
             catch (_: Exception) { _portableImport.value = preview.copy(error = "The playlist could not be saved.") }
         }
     }
+
+    internal fun retryPortableEntries(playlistId: Long, tracks: List<MusicTrack>) {
+        if (portableRetry?.isActive == true) return
+        portableRetry = viewModelScope.launch {
+            try {
+                val recovered = repository.retryPortableEntries(playlistId, tracks)
+                _libraryMessages.emit(if (recovered == 0) "These recordings are still unavailable."
+                    else "$recovered pending tracks recovered.")
+            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (_: Exception) { _libraryMessages.emit("Pending tracks could not be checked.") }
+        }
+    }
+    private var portableRetry: Job? = null
 
     val isImportDialogOpen = importState.map { it.isDialogOpen }.distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), false)

@@ -1,6 +1,8 @@
 package com.example.data.repository
 
 import androidx.room.withTransaction
+import com.example.data.importer.pendingTrack
+import com.example.data.importer.pendingPortableTrack
 import com.example.performance.AppDispatchers
 
 import android.content.Context
@@ -483,9 +485,13 @@ class MusicRepository private constructor(
     }
 
     internal suspend fun savePortablePlaylist(playlist: com.example.data.importer.PortablePlaylist,
-        tracks: List<MusicTrack>, dynamic: Boolean): Long {
+        tracks: List<MusicTrack?>, dynamic: Boolean): Long {
         val db = MusicDatabase.getDatabase(requireNotNull(context))
-        val rows = withContext(AppDispatchers.CpuBounded) { tracks.map(TrackEntity::fromMusicTrack) }
+        val rows = withContext(AppDispatchers.CpuBounded) {
+            if (dynamic) emptyList() else playlist.tracks.mapIndexed { index, entry ->
+                TrackEntity.fromMusicTrack(tracks[index] ?: entry.pendingTrack())
+            }
+        }
         val id = db.withTransaction {
             val saved = musicDao.createPlaylistWithEntries(PlaylistEntity(title = playlist.title,
                 description = playlist.description, coverUrl = playlist.artwork), rows)
@@ -495,6 +501,26 @@ class MusicRepository private constructor(
         }
         if (dynamic) smartPlaylists?.requestRefresh()
         return id
+    }
+
+    internal suspend fun retryPortableEntries(playlistId: Long, requested: List<MusicTrack>): Int {
+        val app = requireNotNull(context)
+        val db = MusicDatabase.getDatabase(app)
+        val pending = requested.mapNotNull { track -> track.pendingPortableTrack()?.let { track to it } }
+        val items = com.example.data.importer.PortablePlaylist("Pending tracks", "", "", pending.map { it.second }, null)
+        val resolved = items.resolve(app) { }
+        return db.withTransaction {
+            if (!musicDao.playlistExists(playlistId) || musicDao.isSmartPlaylist(playlistId)) return@withTransaction 0
+            val replacements = resolved.mapIndexedNotNull { index, match -> match?.let { pending[index].first to it } }
+            val present = musicDao.playlistEntries(playlistId).associateBy { it.entryId }
+            val valid = replacements.filter { (old, _) -> present[old.playlistEntryId]?.trackId == old.id }
+            musicDao.mergeTracksMetadata(valid.map { (_, match) -> TrackEntity.fromMusicTrack(match) })
+            val changed = valid.sumOf { (old, match) ->
+                musicDao.replacePendingPlaylistEntry(playlistId, old.playlistEntryId, old.id, match.id)
+            }
+            musicDao.prunePendingPlaylistTracks()
+            changed
+        }
     }
 
     suspend fun createPlaylistWithTracks(title: String, description: String, coverUrl: String = "", tracks: List<MusicTrack>): Long {
@@ -518,7 +544,14 @@ class MusicRepository private constructor(
     suspend fun addTrackToPlaylist(playlistId: Long, track: MusicTrack) =
         musicDao.appendPlaylistTrack(playlistId, TrackEntity.fromMusicTrack(track))
 
-    suspend fun removePlaylistEntry(playlistId: Long, entryId: Long) = musicDao.removePlaylistEntry(playlistId, entryId)
+    suspend fun removePlaylistEntry(playlistId: Long, entryId: Long) {
+        val db = context?.let(MusicDatabase::getDatabase)
+        if (db == null) musicDao.removePlaylistEntry(playlistId, entryId)
+        else db.withTransaction {
+            musicDao.removePlaylistEntry(playlistId, entryId)
+            musicDao.prunePendingPlaylistTracks()
+        }
+    }
 
     suspend fun removeTrackFromPlaylist(playlistId: Long, trackId: String) =
         musicDao.removeTrackFromPlaylist(playlistId, trackId)

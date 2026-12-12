@@ -25,10 +25,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
@@ -107,7 +109,7 @@ internal interface SmartPlaylistDao {
     @Query("SELECT rules FROM smart_playlists WHERE playlistId = :id") suspend fun rule(id: Long): String?
     @Query("SELECT rules FROM smart_playlists WHERE playlistId = :id") fun observeRule(id: Long): kotlinx.coroutines.flow.Flow<String?>
     @Upsert suspend fun save(row: SmartPlaylistEntity)
-    @Query("SELECT * FROM tracks WHERE (:likedOnly = 0 OR isLiked = 1) AND id > :after ORDER BY id LIMIT :size")
+    @Query("SELECT * FROM tracks WHERE (:likedOnly = 0 OR isLiked = 1) AND source != 'PLAYLIST_IMPORT_PENDING' AND id > :after ORDER BY id LIMIT :size")
     suspend fun catalogPage(after: String, size: Int, likedOnly: Boolean): List<TrackEntity>
     @Query("SELECT trackId, SUM(plays) AS plays FROM listening_totals WHERE kind = 'song' AND length(bucket) = 7 GROUP BY trackId")
     suspend fun counts(): List<SmartPlayCount>
@@ -220,8 +222,9 @@ internal class SmartPlaylistStore(private val context: Context, private val db: 
     private val scope = CoroutineScope(SupervisorJob() + AppDispatchers.Io)
     private val refresh = MutableStateFlow(0L)
     private val downloads = OfflineDownloads.get(context)
-    private val audioInspector = SmartAudioInspector(downloads)
+    private val audioInspector = SmartAudioInspector(context, downloads)
     private val local by lazy { LocalMusicCatalog.get(context) }
+    private val updates = kotlinx.coroutines.sync.Mutex()
 
     init {
         scope.launch {
@@ -234,6 +237,14 @@ internal class SmartPlaylistStore(private val context: Context, private val db: 
                 try { update(saved) }
                 catch (cancelled: CancellationException) { throw cancelled }
                 catch (error: Exception) { android.util.Log.w("SmartPlaylists", "Could not refresh playlists", error) }
+            }
+        }
+        scope.launch {
+            com.example.data.remote.ArchiveFileEvidence.changes.drop(1).collectLatest {
+                delay(500)
+                try { update(downloads.records.value.filterValues { row -> row.status == DownloadStatus.COMPLETE }, qualityOnly = true) }
+                catch (cancelled: CancellationException) { throw cancelled }
+                catch (error: Exception) { android.util.Log.w("SmartPlaylists", "Could not refresh audio evidence", error) }
             }
         }
         scope.launch {
@@ -260,8 +271,12 @@ internal class SmartPlaylistStore(private val context: Context, private val db: 
 
     fun requestRefresh() { refresh.update { it + 1 } }
 
-    private suspend fun update(saved: Map<String, DownloadRecord>) {
+    private suspend fun update(saved: Map<String, DownloadRecord>, qualityOnly: Boolean = false) =
+        updates.withLock { refreshEntries(saved, qualityOnly) }
+
+    private suspend fun refreshEntries(saved: Map<String, DownloadRecord>, qualityOnly: Boolean) {
         val rules = dao.rules().mapNotNull { row -> SmartRules.decode(row.rules)?.let { row to it } }
+            .filter { (_, rule) -> !qualityOnly || rule.conditions.any { it.field == SmartField.LOSSLESS || it.field == SmartField.HI_RES } }
         if (rules.isEmpty()) return
         val needsAudio = rules.any { (_, rule) ->
             rule.conditions.any { it.field == SmartField.LOSSLESS || it.field == SmartField.HI_RES }
@@ -291,7 +306,7 @@ internal class SmartPlaylistStore(private val context: Context, private val db: 
             val candidates = page.filterNot { isLocalTrackIdOrSource(it.id, it.source) }
             val evidence = if (needsAudio) candidates.associate { row ->
                 currentCoroutineContext().ensureActive()
-                row.id to (saved[row.id]?.let(audioInspector::downloaded) ?: audioInspector.buffered(row, policy))
+                row.id to (saved[row.id]?.let { audioInspector.downloaded(it) } ?: audioInspector.buffered(row, policy))
             } else emptyMap()
             withContext(AppDispatchers.CpuBounded) {
                 candidates.forEach { add(it, evidence[it.id] ?: SmartAudioEvidence.None) }

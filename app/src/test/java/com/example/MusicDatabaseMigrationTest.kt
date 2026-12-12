@@ -11,6 +11,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.ListeningEventEntity
 import com.example.data.local.MusicDatabase
 import com.example.data.local.PlaylistEntity
+import com.example.data.importer.pendingTrack
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.After
@@ -330,6 +331,26 @@ class MusicDatabaseMigrationTest {
             assertNotEquals(101L, imported.id)
             assertEquals(original, music.playlistEntries(101))
             assertEquals(rules, database.smartPlaylistDao().rule(101))
+        }
+    }
+
+    @Test
+    fun resolvingAPendingEntryRetainsItsPlaylistPositionAndOccurrenceIdentity() = runBlocking<Unit> {
+        openCurrentDatabase().withClose { database ->
+            val music = database.musicDao()
+            val portable = com.example.data.importer.PortableTrack("yt_dQw4w9WgXcQ", "Recording", "Singer", "", 1_000, "", "")
+            val pending = com.example.data.local.TrackEntity.fromMusicTrack(portable.pendingTrack())
+            val track = com.example.data.local.TrackEntity.fromMusicTrack(portable.metadata())
+            val id = music.createPlaylistWithEntries(PlaylistEntity(title = "Imported"), listOf(track, pending, track))
+            val original = music.playlistEntries(id)
+            assertEquals(0, music.replacePendingPlaylistEntry(id, original[1].entryId, "unrelated", track.id))
+            assertEquals(1, music.replacePendingPlaylistEntry(id, original[1].entryId, pending.id, track.id))
+            music.prunePendingPlaylistTracks()
+            val rows = music.playlistEntries(id)
+            assertEquals(original.map { it.entryId }, rows.map { it.entryId })
+            assertEquals(original.map { it.orderIndex }, rows.map { it.orderIndex })
+            assertEquals(List(3) { track.id }, rows.map { it.trackId })
+            assertNull(music.getTrackById(pending.id))
         }
     }
 

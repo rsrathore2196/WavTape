@@ -153,6 +153,8 @@ class XtremeMusicApp : Application(), ImageLoaderFactory, androidx.work.Configur
         com.example.network.AppNetworkProxy.install(this)
         com.example.data.local.AppLanguage.refresh(this)
         _instance = this
+        com.example.assistant.GeminiPolicySource.configure(this)
+        startupScope.launch { com.example.assistant.GeminiPolicySource.prime() }
         startupScope.launch {
             // Clean up device-only state from the retired v23 playlist integration.
             val legacy = getSharedPreferences("collaboration_secure", MODE_PRIVATE)

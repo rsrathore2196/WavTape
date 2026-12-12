@@ -8,7 +8,7 @@ import java.security.MessageDigest
 
 /** Feature vectors only. No PCM, paths, or URLs are retained. */
 internal class MixAnalysisCache(cache: File) {
-    private val root = File(cache, "mix-analysis-v2")
+    private val root = File(cache, "mix-analysis-v3")
 
     private fun file(key: String) = File(root, MessageDigest.getInstance("SHA-256")
         .digest(key.toByteArray()).joinToString("") { "%02x".format(it) } + ".json")
@@ -22,7 +22,7 @@ internal class MixAnalysisCache(cache: File) {
             json.getLong("phase"), json.getLong("audible"), json.optInt("key", -1).takeIf { it in 0..11 }, json.getLong("start"),
             json.optLong("downbeat", -1L).takeIf { it >= 0 }, json.getJSONArray("phrases").let { array ->
                 List(array.length()) { array.getLong(it) }
-            })
+            }, if (json.has("minor")) json.getBoolean("minor") else null, json.getDouble("tempoConfidence"))
     }.getOrNull()
 
     @Synchronized
@@ -34,6 +34,7 @@ internal class MixAnalysisCache(cache: File) {
                 .put("phase", features.beatPhaseMs).put("audible", features.firstAudibleMs)
                 .putOpt("key", features.key).put("start", features.windowStartMs)
                 .putOpt("downbeat", features.downbeatMs).put("phrases", JSONArray(features.phraseStartsMs))
+                .putOpt("minor", features.minor).put("tempoConfidence", features.tempoConfidence)
             val output = target.startWrite()
             try { output.write(json.toString().toByteArray()); target.finishWrite(output) }
             catch (failure: Exception) { target.failWrite(output); throw failure }

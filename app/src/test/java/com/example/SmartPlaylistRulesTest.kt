@@ -55,4 +55,17 @@ class SmartPlaylistRulesTest {
         assertEquals(SmartAudioEvidence(true, false), SmartAudioEvidence.observed("audio/flac", 96_000, 0))
         assertEquals(SmartAudioEvidence(true, true), SmartAudioEvidence.observed("audio/flac", 96_000, 24))
     }
+    @get:org.junit.Rule val temporary = org.junit.rules.TemporaryFolder()
+
+    @Test fun persistentEvidenceRequiresTheSameRepresentationAndExpires() {
+        val directory = temporary.newFolder()
+        var now = 1_000_000L
+        val facts = VerifiedSmartFormat("audio/flac", 96_000, 24, now)
+        SmartEvidenceCache(directory) { now }.put("track:representation-v1", facts)
+        val restored = SmartEvidenceCache(directory) { now }
+        assertEquals(SmartAudioEvidence(true, true), restored.get("track:representation-v1"))
+        assertNull(restored.get("track:representation-v2"))
+        now += 7 * 86_400_000L
+        assertNull(restored.get("track:representation-v1"))
+    }
 }

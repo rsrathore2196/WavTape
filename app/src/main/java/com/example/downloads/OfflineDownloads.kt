@@ -415,7 +415,13 @@ class OfflineDownloads internal constructor(
             bitrateKbps = saved.track.bitrateKbps, qualityBadge = saved.track.qualityBadge,
             isLossless = saved.track.isLossless, isCached = true)
     /** Read a completed progressive download for bounded, opt-in transition analysis. */
-    internal fun openProgressiveAnalysis(id: String): android.media.MediaDataSource? {
+    internal fun openProgressiveAnalysis(id: String): android.media.MediaDataSource? =
+        openProgressive(id, 24L * 1024 * 1024)
+
+    internal fun openProgressiveRead(id: String): android.media.MediaDataSource? =
+        openProgressive(id, Long.MAX_VALUE)
+
+    private fun openProgressive(id: String, byteBudget: Long): android.media.MediaDataSource? {
         val record = records.value[id]?.takeIf { it.status == DownloadStatus.COMPLETE && it.plan?.progressive == true }
             ?: return null
         if (!retainCache(id, record)) return null
@@ -427,7 +433,7 @@ class OfflineDownloads internal constructor(
         }
         val factory = dataSource(id, progressive = true)
         val address = Uri.parse("$SCHEME://audio/" + downloadKey(id))
-        return com.example.service.CacheAnalysisReader(address, factory, length) { releaseOwner(id) }
+        return com.example.service.CacheAnalysisReader(address, factory, length, byteBudget) { releaseOwner(id) }
     }
 
     /** Restored queues can reference a download before the ledger has been loaded. */

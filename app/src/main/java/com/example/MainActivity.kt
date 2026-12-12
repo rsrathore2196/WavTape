@@ -333,10 +333,20 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handlePortablePlaylist(incoming: Intent?) {
-        if (incoming?.action != Intent.ACTION_VIEW ||
-            incoming.type != com.example.data.importer.WAVTAPE_PLAYLIST_MIME) return
-        val uri = incoming.data?.takeIf { it.scheme == "content" } ?: return
+        if (incoming == null || incoming.action !in setOf(Intent.ACTION_VIEW, Intent.ACTION_SEND)) return
+        val mime = incoming.type
+        val portableMime = com.example.data.importer.WAVTAPE_PLAYLIST_MIME
+        if (mime !in setOf(null, portableMime, "application/octet-stream", "application/json", "*/*")) return
+        @Suppress("DEPRECATION")
+        val uri = (if (incoming.action == Intent.ACTION_VIEW) incoming.data
+            else runCatching { incoming.getParcelableExtra<android.net.Uri>(Intent.EXTRA_STREAM) }.getOrNull()
+                ?: incoming.clipData?.takeIf { it.itemCount == 1 }?.getItemAt(0)?.uri)
+            ?.takeIf { it.scheme == "content" && it.authority?.isNotBlank() == true } ?: return
         lifecycleScope.launch {
+            val eligible = mime == portableMime || withContext(AppDispatchers.Io) {
+                com.example.data.importer.hasPortablePlaylistName(contentResolver, uri)
+            }
+            if (!eligible) return@launch
             val app = application as XtremeMusicApp
             app.launchSettings.first { it != null }
             playerViewModel.settingsReady.first { it }

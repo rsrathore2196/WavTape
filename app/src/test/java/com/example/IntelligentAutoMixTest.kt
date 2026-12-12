@@ -27,4 +27,14 @@ class IntelligentAutoMixTest {
         assertFalse((chooseIntelligentMix(old, incoming.copy(key = 1), 130_000) as MixDecision.Overlap).beatAligned)
         assertEquals(MixDecision.Gapless, chooseIntelligentMix(old, null, 130_000))
     }
+    @Test fun estimatesModeFromAChromagramAndAcceptsCompatibleHalfTime() {
+        val cMajor = doubleArrayOf(1.0, .02, .2, .02, .78, .26, .04, .81, .02, .2, .04, .11)
+        val aMinor = doubleArrayOf(.75, .02, .16, .03, .69, .28, .03, .20, .01, 1.0, .01, .18)
+        assertEquals(com.example.playback.MixKey(0, false), com.example.playback.estimateMixKey(cMajor))
+        assertEquals(com.example.playback.MixKey(9, true), com.example.playback.estimateMixKey(aMinor))
+        assertNull(com.example.playback.estimateMixKey(DoubleArray(12) { 1.0 }))
+        val old = MixFeatures(.16, .75, 60.0, 0, 0, 0, 118_000, minor = false)
+        val incoming = MixFeatures(.18, .86, 120.0, 0, 0, 9, 0, minor = true)
+        assertTrue((chooseIntelligentMix(old, incoming, 130_000) as MixDecision.Overlap).beatAligned)
+    }
 }

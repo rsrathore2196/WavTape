@@ -127,7 +127,7 @@ internal fun ImportPortablePlaylistDialog(
                     Checkbox(dynamic, { dynamic = it }, enabled = progress == null)
                     Text("Import as a smart playlist")
                 }
-                if (progress != null) Text("Checked $progress of ${playlist.tracks.distinct().size} unique tracks")
+                if (progress != null) Text("Checked $progress of ${playlist.tracks.size} tracks")
                 else playlist.tracks.take(10).forEach { track ->
                     Text(listOf(track.title, track.artist).filter(String::isNotEmpty).joinToString(" — "))
                 }

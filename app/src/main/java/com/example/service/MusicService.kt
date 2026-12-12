@@ -920,6 +920,7 @@ class MusicService : MediaLibraryService() {
         serviceScope.launch(AppDispatchers.Io) { com.example.playback.nativeaudio.UsbVolumeMemory.preload(this@MusicService) }
 
         com.example.playback.AudioSignalPath.update { it.copy(bitPerfectRequested = audioSettings.bitPerfect) }
+        val intelligentMix = com.example.playback.IntelligentAutoMix(this, serviceScope)
         // 3. Audio-only Renderers Factory: suppresses video codecs and uses software-prioritized selector
         fun audioRenderersFactory(reportSignalPath: Boolean) = object : DefaultRenderersFactory(this) {
             override fun buildAudioSink(context: android.content.Context, enableFloatOutput: Boolean,
@@ -941,7 +942,8 @@ class MusicService : MediaLibraryService() {
                 audioSink: androidx.media3.exoplayer.audio.AudioSink, eventHandler: android.os.Handler,
                 eventListener: androidx.media3.exoplayer.audio.AudioRendererEventListener, out: java.util.ArrayList<Renderer>) {
                 out.add(com.example.playback.WavTapeLosslessRenderer(context, codecAdapterFactory, mediaCodecSelector,
-                    enableDecoderFallback, eventHandler, eventListener, audioSink, reportSignalPath, bitPerfect::get))
+                    enableDecoderFallback, eventHandler, eventListener, audioSink, reportSignalPath, bitPerfect::get,
+                    if (reportSignalPath) intelligentMix::observeDecoded else null))
             }
 
             override fun buildVideoRenderers(
@@ -1036,10 +1038,25 @@ class MusicService : MediaLibraryService() {
         exoPlayer = player
         nextAudioPrefetcher = NextAudioPrefetcher(this, player, serviceScope, networkQuality,
             resolve = ::resolveQueuedSource)
+        fun selectMixWindow(format: Format? = null) {
+            val item = player.currentMediaItem
+            val period = player.currentPeriodIndex
+            val timeline = player.currentTimeline
+            val uid = if (period in 0 until timeline.periodCount) timeline.getUidOfPeriod(period) else null
+            val actualFormat = format ?: verifiedSignalFormat?.takeIf {
+                verifiedSignalId == item?.mediaId && verifiedSignalUri == item?.localConfiguration?.uri
+            }
+            intelligentMix.selectDecoded(item, uid, actualFormat, player.duration, networkQuality.sourcePolicy.value.key,
+                crossfade?.intelligentEnabled == true && !bitPerfect.get() && castTransfer?.active != true &&
+                    !com.example.playback.AudioSignalPath.state.value.directApproved, player.currentPosition)
+        }
         crossfade = com.example.playback.CrossfadeController(player, serviceScope,
             canMix = { !com.example.playback.AudioSignalPath.state.value.directApproved },
             sourcePolicy = { networkQuality.sourcePolicy.value.key },
-            analyze = com.example.playback.IntelligentAutoMix(this)::plan,
+            onAnalysisTick = { selectMixWindow() },
+            analyze = { outgoing, next, duration ->
+                intelligentMix.plan(outgoing, next, duration, networkQuality.sourcePolicy.value.key)
+            },
             createTail = {
                 // The muted tail preloads the next period through the shared
                 // source/cache path, without a second MediaSession or focus owner.
@@ -1119,6 +1136,7 @@ class MusicService : MediaLibraryService() {
 
         // 4. Audio Effects & Equalizer real-time pipeline (attached on active playback session)
         fun selectAdaptiveInput(discontinuity: Boolean = false) {
+            if (discontinuity) intelligentMix.cancelDecoded()
             val period = player.currentPeriodIndex
             val timeline = player.currentTimeline
             val uid = if (period in 0 until timeline.periodCount) timeline.getUidOfPeriod(period) else null
@@ -1143,6 +1161,7 @@ class MusicService : MediaLibraryService() {
                 val item = currentAudioEventItem(player, eventTime) ?: return
                 markAudioStartup(item, StartupStage.FORMAT_READY)
                 selectAdaptiveInput()
+                selectMixWindow(format)
                 com.example.playback.SmartEqMetadata.accept(item.mediaId, format.metadata, format.channelCount, format.sampleRate,
                     format.sampleMimeType)
                 com.example.playback.PsychoacousticAudioProcessor.spatialEnabled = spatialRequested &&
@@ -1587,7 +1606,7 @@ class MusicService : MediaLibraryService() {
             com.example.playback.WavTapeConnect.sdk.collect { sdk ->
                 if (sdk != null && castTransfer == null) {
                     castTransfer = com.example.playback.CastPlaybackTransfer(this@MusicService, sdk, library, player, serviceScope,
-                        policy = { networkQuality.sourcePolicy.value }) {
+                        policy = { networkQuality.sourcePolicy.value }, resolve = ::resolveQueuedSource) {
                         crossfade?.cancelTransition()
                     }
                 }
@@ -2035,10 +2054,8 @@ class MusicService : MediaLibraryService() {
                 return Futures.immediateFailedFuture(SecurityException("Controller cannot replace the playback queue"))
             }
             if (castTransfer?.active == true) {
-                val castItems = mediaItems.map { item ->
-                    com.example.playback.publicCastItem(item, networkQuality.sourcePolicy.value) ?: return Futures.immediateFailedFuture(
-                        IllegalArgumentException("This track isn't available on the Cast receiver"))
-                }
+                val castItems = castTransfer?.addedItems(mediaItems) ?: return Futures.immediateFailedFuture(
+                    IllegalArgumentException("This track isn't available on the Cast receiver"))
                 return Futures.immediateFuture(castItems.toMutableList())
             }
             val policy = networkQuality.sourcePolicy.value

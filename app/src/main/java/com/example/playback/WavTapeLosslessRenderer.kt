@@ -29,7 +29,8 @@ internal class WavTapeLosslessRenderer(
     eventListener: AudioRendererEventListener,
     private val audioSink: AudioSink,
     private val reportSignalPath: Boolean,
-    private val bitPerfect: () -> Boolean
+    private val bitPerfect: () -> Boolean,
+    private val observeMix: ((Any?, Format, java.nio.ByteBuffer, Long, Int) -> Unit)? = null
 ) : MediaCodecAudioRenderer(context, LosslessSoftwareCodec.factory(platform),
     selector, enableDecoderFallback, eventHandler, eventListener, audioSink) {
     private val dsdSink = audioSink as? DsdAudioSink
@@ -122,6 +123,18 @@ internal class WavTapeLosslessRenderer(
             pcmSink?.setAdaptivePeriod(period)
             dsdSink?.setOutputPeriod(period)
         }
+    }
+
+    override fun processOutputBuffer(positionUs: Long, elapsedRealtimeUs: Long, codec: MediaCodecAdapter?,
+        buffer: java.nio.ByteBuffer?, bufferIndex: Int, bufferFlags: Int, sampleCount: Int,
+        bufferPresentationTimeUs: Long, isDecodeOnlyBuffer: Boolean, isLastBuffer: Boolean, format: Format): Boolean {
+        if (observeMix != null && buffer != null && !isDecodeOnlyBuffer && !bitPerfect() &&
+            decodedPcm == C.ENCODING_PCM_16BIT && buffer.hasRemaining()) {
+            observeMix.invoke(precisionPeriod, format, buffer,
+                bufferPresentationTimeUs - getOutputStreamOffsetUs(), decodedPcm)
+        }
+        return super.processOutputBuffer(positionUs, elapsedRealtimeUs, codec, buffer, bufferIndex,
+            bufferFlags, sampleCount, bufferPresentationTimeUs, isDecodeOnlyBuffer, isLastBuffer, format)
     }
 
     override fun onDisabled() {

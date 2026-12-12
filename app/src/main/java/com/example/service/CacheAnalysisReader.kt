@@ -10,6 +10,7 @@ internal data class CachedAnalysisMedia(val version: String, val source: MediaDa
 /** Bounded, cache-only random access for audio inspection. */
 internal class CacheAnalysisReader(
     private val uri: Uri, private val factory: DataSource.Factory, private val length: Long,
+    private val byteBudget: Long = 24L * 1024 * 1024,
     private val onClose: () -> Unit = {}
 ) : MediaDataSource() {
     private var reader: DataSource? = null
@@ -29,7 +30,7 @@ internal class CacheAnalysisReader(
             catch (error: Exception) { reader = null; source.close(); throw error }
             offset = position
         }
-        val budget = 24L * 1024 * 1024 - analyzedBytes
+        val budget = byteBudget - analyzedBytes
         if (budget <= 0) throw java.io.IOException("Analysis read budget reached")
         val read = checkNotNull(reader).read(bytes, start, minOf(size.toLong(), length - offset, budget).toInt())
         if (read > 0) {

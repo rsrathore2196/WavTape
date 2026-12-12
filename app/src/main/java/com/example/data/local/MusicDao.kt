@@ -142,6 +142,7 @@ interface MusicDao {
     suspend fun deletePlaylist(playlistId: Long) {
         deletePlaylistTrackRefs(playlistId)
         deletePlaylistRow(playlistId)
+        prunePendingPlaylistTracks()
     }
 
     @Query("DELETE FROM playlist_track_cross_ref WHERE playlistId = :playlistId")
@@ -167,6 +168,12 @@ interface MusicDao {
 
     @Query("SELECT * FROM tracks WHERE id IN (SELECT trackId FROM playlist_track_cross_ref WHERE playlistId = :playlistId)")
     suspend fun playlistTracks(playlistId: Long): List<TrackEntity>
+
+    @Query("UPDATE playlist_track_cross_ref SET trackId = :replacement WHERE playlistId = :playlistId AND entryId = :entryId AND trackId = :expected")
+    suspend fun replacePendingPlaylistEntry(playlistId: Long, entryId: Long, expected: String, replacement: String): Int
+
+    @Query("DELETE FROM tracks WHERE source = 'PLAYLIST_IMPORT_PENDING' AND NOT EXISTS (SELECT 1 FROM playlist_track_cross_ref WHERE trackId = tracks.id)")
+    suspend fun prunePendingPlaylistTracks()
 
     @Query("SELECT EXISTS(SELECT 1 FROM smart_playlists WHERE playlistId = :playlistId)")
     suspend fun isSmartPlaylist(playlistId: Long): Boolean

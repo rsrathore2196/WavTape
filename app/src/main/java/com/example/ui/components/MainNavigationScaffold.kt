@@ -569,6 +569,7 @@ internal fun MainNavigationScaffold(
                             menuMode = if (smart == null) TrackRowMenuMode.CUSTOM_PLAYLIST else TrackRowMenuMode.STANDARD,
                             collectionLabel = if (smart == null) "PLAYLIST" else "SMART PLAYLIST",
                             onSharePlaylist = { sharePlaylist = playlist to smart },
+                            onRetryPending = { viewModel.retryPortableEntries(playlistId, it) },
                             emptyDescription = smart?.let { "No tracks match this playlist’s rules." },
                             onEditSmartRules = smart?.let { rules -> { editSmartPlaylist = playlist.playlist to rules } },
                             onRefreshSmart = smart?.let { { viewModel.refreshSmartPlaylists() } },

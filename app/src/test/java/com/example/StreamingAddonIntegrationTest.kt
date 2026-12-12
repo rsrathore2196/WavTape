@@ -27,6 +27,29 @@ import java.util.concurrent.CopyOnWriteArrayList
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33], application = Application::class)
 class StreamingAddonIntegrationTest {
+    @Test fun castRequiresExplicitPublicReceiverAuthorizationAndNoPrivateTransport() {
+        val addon = com.example.playback.PlaybackSource(com.example.playback.PlaybackSource.addonId(base),
+            com.example.playback.PlaybackSourceKind.ADDON, "Test add-on", baseUrl = base)
+        val policy = maximum.copy(sources = listOf(addon) + maximum.sources)
+        val candidate = song.copy(id = StreamingAddons.catalogTrackId(base, "cast-01"))
+        fun parse(uri: String, allowed: Boolean, privateHeader: Boolean = false): String {
+            val media = JSONObject().put("version", 1).put("type", "dash")
+                .put("uri", uri).put("mimeType", MimeTypes.APPLICATION_MPD).put("allowGoogleCast", allowed)
+            if (privateHeader) media.put("headers", JSONObject().put("Authorization", "Bearer private"))
+            return requireNotNull(StreamingAddons.parseStream(JSONObject().put("codec", "flac")
+                .put("playback", media).toString(), base, song, candidate, policy)).audioUrl
+        }
+        val public = parse("https://cdn.example.org/authorized/recording.mpd", true)
+        val track = androidx.media3.common.MediaItem.Builder().setMediaId(song.id).setUri(public).build()
+        val prepared = requireNotNull(com.example.playback.publicCastItem(track, policy))
+        assertEquals(MimeTypes.APPLICATION_MPD, prepared.localConfiguration?.mimeType)
+        assertEquals(public, prepared.localConfiguration?.uri.toString())
+        assertNull(StreamingAddons.publicReceiverFormat(public, policy.copy(online = false)))
+        assertNull(StreamingAddons.publicReceiverFormat(parse("https://cdn.example.org/other.mpd", false), policy))
+        assertNull(StreamingAddons.publicReceiverFormat(parse("https://cdn.example.org/credential.mpd", true, true), policy))
+        assertNull(StreamingAddons.publicReceiverFormat(parse("https://cdn.example.org/signed.mpd?token=secret", true), policy))
+    }
+
     @Test fun versionedFlacRelayUsesExplicitMimeAndNoDrm() {
         val candidate = song.copy(id = StreamingAddons.catalogTrackId(base, "deezer-654"))
         val body = JSONObject().put("codec", "flac").put("cipher", "NONE").put("format", "flac")

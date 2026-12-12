@@ -33,6 +33,24 @@ internal fun ConnectOutputSection() {
     val sdk by WavTapeConnect.sdk.collectAsState()
     val state by WavTapeConnect.state.collectAsState()
     var open by remember { mutableStateOf(false) }
+    var authorize by remember { mutableStateOf<MediaRouter.RouteInfo?>(null) }
+    authorize?.let { route ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { authorize = null },
+            title = { Text("Send local audio to ${route.name}?") },
+            text = { Text("This Cast receiver can receive local files and offline downloads over unencrypted Wi-Fi or Ethernet for this session. Choose a receiver you trust on a private network.") },
+            confirmButton = { TextButton(onClick = {
+                WavTapeConnect.allowLocalMedia(com.google.android.gms.cast.CastDevice.getFromBundle(route.extras)?.deviceId)
+                authorize = null
+                route.select()
+            }) { Text("Allow local audio") } },
+            dismissButton = { TextButton(onClick = {
+                WavTapeConnect.allowLocalMedia(null)
+                authorize = null
+                route.select()
+            }) { Text("Public audio only") } }
+        )
+    }
     var routes by remember { mutableStateOf<List<MediaRouter.RouteInfo>>(emptyList()) }
     DisposableEffect(sdk, open) {
         val selector = sdk?.mergedSelector
@@ -76,7 +94,10 @@ internal fun ConnectOutputSection() {
                         MediaRouter.RouteInfo.DEVICE_TYPE_TV -> "TV"
                         else -> "Cast device"
                     }
-                    TextButton(onClick = { route.select() }) { Text("${route.name} • $type", color = Color.White) }
+                    TextButton(onClick = {
+                        if (com.google.android.gms.cast.CastDevice.getFromBundle(route.extras) != null) authorize = route
+                        else route.select()
+                    }) { Text("${route.name} • $type", color = Color.White) }
                 }
             }
         }

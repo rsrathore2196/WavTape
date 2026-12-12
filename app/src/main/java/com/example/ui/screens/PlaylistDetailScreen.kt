@@ -140,10 +140,36 @@ fun PlaylistDetailScreen(
     blendTopArtworkEdge: Boolean = true,
     onEditSmartRules: (() -> Unit)? = null,
     onRefreshSmart: (() -> Unit)? = null,
-    onSharePlaylist: (() -> Unit)? = null
+    onSharePlaylist: (() -> Unit)? = null,
+    onRetryPending: ((List<MusicTrack>) -> Unit)? = null
 ) {
     val playlist = playlistWithTracks.playlist
     val tracks = playlistWithTracks.musicTracks
+    val visibleTracks = playlistWithTracks.displayTracks
+    val pending = remember(playlistWithTracks) {
+        visibleTracks.filter { it.source == com.example.data.importer.PENDING_PLAYLIST_SOURCE }
+    }
+    val pendingRow: @Composable (MusicTrack) -> Unit = { track ->
+        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(track.fullTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(listOf(track.artist, "Pending").filter(String::isNotBlank).joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall)
+            }
+            onRetryPending?.let { retry -> TextButton({ retry(listOf(track)) }) { Text("Retry") } }
+            if (!readOnly) IconButton({ onRemoveEntry?.invoke(track) ?: onRemoveTrack(track.id) }) {
+                Icon(Icons.Default.DeleteOutline, "Remove pending track")
+            }
+        }
+    }
+    val pendingAction: @Composable () -> Unit = {
+        if (pending.isNotEmpty()) onRetryPending?.let { retry ->
+            TextButton({ retry(pending) }, Modifier.padding(horizontal = 16.dp)) {
+                Text("Retry ${pending.size} pending tracks")
+            }
+        }
+    }
     val playbackScope = androidx.compose.runtime.rememberCoroutineScope()
     val latestPlay by androidx.compose.runtime.rememberUpdatedState(onPlayTrack)
     val playback = remember(playbackScope) {
@@ -469,7 +495,7 @@ fun PlaylistDetailScreen(
                                 .bouncyOverscroll(),
                             contentPadding = PaddingValues(top = 8.dp, bottom = 140.dp)
                         ) {
-                            if (tracks.isEmpty()) {
+                            if (visibleTracks.isEmpty()) {
                                 item {
                                     Column(
                                         modifier = Modifier
@@ -519,10 +545,15 @@ fun PlaylistDetailScreen(
                                         )
                                     }
                                 }
+                                if (pending.isNotEmpty()) item { pendingAction() }
                                 itemsIndexed(
-                                    tracks,
+                                    visibleTracks,
                                     key = { index, track -> if (track.playlistEntryId > 0L) "pl_entry_${track.playlistEntryId}" else "pl_track_${track.id}_$index" }
                                 ) { _, track ->
+                                    if (track.source == com.example.data.importer.PENDING_PLAYLIST_SOURCE) {
+                                        pendingRow(track)
+                                        return@itemsIndexed
+                                    }
                                     TrackListItem(
                                         track = track,
                                         gradientPlayingAccent = true,
@@ -606,7 +637,7 @@ fun PlaylistDetailScreen(
                                     trailingAction = trailingPlaybackAction
                                 )
                             }
-                            if (tracks.isEmpty()) {
+                            if (visibleTracks.isEmpty()) {
                                 item {
                                     Column(
                                         modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 20.dp),
@@ -620,10 +651,15 @@ fun PlaylistDetailScreen(
                                     }
                                 }
                             } else {
+                                if (pending.isNotEmpty()) item { pendingAction() }
                                 itemsIndexed(
-                                    tracks,
+                                    visibleTracks,
                                     key = { index, track -> if (track.playlistEntryId > 0L) "pl_entry_${track.playlistEntryId}" else "pl_track_${track.id}_$index" }
                                 ) { _, track ->
+                                    if (track.source == com.example.data.importer.PENDING_PLAYLIST_SOURCE) {
+                                        pendingRow(track)
+                                        return@itemsIndexed
+                                    }
                                     TrackListItem(
                                         track = track,
                                         gradientPlayingAccent = true,
@@ -730,7 +766,7 @@ fun PlaylistDetailScreen(
                     trailingAction = trailingPlaybackAction)
             }
 
-            if (tracks.isEmpty()) {
+            if (visibleTracks.isEmpty()) {
                 item {
                     Column(
                         modifier = Modifier
@@ -753,7 +789,12 @@ fun PlaylistDetailScreen(
                     }
                 }
             } else {
-                itemsIndexed(tracks, key = { index, track -> if (track.playlistEntryId > 0L) "pl_entry_${track.playlistEntryId}" else "pl_track_${track.id}_$index" }) { _, track ->
+                if (pending.isNotEmpty()) item { pendingAction() }
+                itemsIndexed(visibleTracks, key = { index, track -> if (track.playlistEntryId > 0L) "pl_entry_${track.playlistEntryId}" else "pl_track_${track.id}_$index" }) { _, track ->
+                    if (track.source == com.example.data.importer.PENDING_PLAYLIST_SOURCE) {
+                        pendingRow(track)
+                        return@itemsIndexed
+                    }
                     TrackListItem(
                         track = track,
                         gradientPlayingAccent = true,
