@@ -74,7 +74,8 @@ data class PlayerExperienceSettings(
     val adaptAlbumArtAccent: Boolean = false,
     val dsdOutputMode: DsdOutputMode = DsdOutputMode.AUTOMATIC,
     val dacCompatibilityConversion: Boolean = true,
-    val allowFixedVolumeUsbDacs: Boolean = false
+    val allowFixedVolumeUsbDacs: Boolean = false,
+    val intelligentAutoMix: Boolean = false
 )
 
 enum class PlayerEffect(val storageKey: String, val label: String) {
@@ -165,6 +166,7 @@ object OtherSettingsPreferences {
     private const val KEY_PLAYER_EFFECT = "player_backdrop_effect"
     private const val KEY_HIGH_CONTRAST = "player_high_contrast_typography"
     private const val KEY_FULL_SCREEN_ALBUM_ART = "player_full_screen_album_art"
+    private const val KEY_INTELLIGENT_AUTO_MIX = "playback_intelligent_auto_mix"
     private const val KEY_CROSSFADE = "playback_crossfade_enabled"
     private const val KEY_SPATIAL_AUDIO = "playback_spatial_audio"
     private const val KEY_DOLBY_ATMOS = "playback_dolby_atmos"
@@ -325,7 +327,8 @@ object OtherSettingsPreferences {
         return PlayerExperienceSettings(
             dynamicAlbumGlow = prefs.getBoolean(KEY_ALBUM_GLOW, true),
             highContrastTypography = prefs.getBoolean(KEY_HIGH_CONTRAST, false),
-            crossfade = prefs.getBoolean(KEY_CROSSFADE, false),
+            crossfade = prefs.getBoolean(KEY_CROSSFADE, false) && !prefs.getBoolean(KEY_INTELLIGENT_AUTO_MIX, false),
+            intelligentAutoMix = prefs.getBoolean(KEY_INTELLIGENT_AUTO_MIX, false),
             spatialAudio = prefs.getBoolean(KEY_SPATIAL_AUDIO, false),
             skipSilence = prefs.getBoolean(KEY_SKIP_SILENCE, false),
             outputPrecision = OutputPrecision.fromStored(prefs.getString(KEY_OUTPUT_PRECISION, null)),
@@ -348,6 +351,7 @@ object OtherSettingsPreferences {
             KEY_PLAYER_EFFECT,
             KEY_HIGH_CONTRAST,
             KEY_CROSSFADE,
+            KEY_INTELLIGENT_AUTO_MIX,
             KEY_SPATIAL_AUDIO,
             KEY_DOLBY_ATMOS,
             KEY_SKIP_SILENCE,
@@ -413,7 +417,15 @@ object OtherSettingsPreferences {
     }
 
     fun setCrossfade(context: Context, enabled: Boolean) {
-        getPrefs(context).edit().putBoolean(KEY_CROSSFADE, enabled).apply()
+        getPrefs(context).edit().putBoolean(KEY_CROSSFADE, enabled).apply {
+            if (enabled) putBoolean(KEY_INTELLIGENT_AUTO_MIX, false)
+        }.apply()
+    }
+
+    fun setIntelligentAutoMix(context: Context, enabled: Boolean) {
+        getPrefs(context).edit().putBoolean(KEY_INTELLIGENT_AUTO_MIX, enabled).apply {
+            if (enabled) putBoolean(KEY_CROSSFADE, false)
+        }.apply()
     }
 
     fun setSpatialAudio(context: Context, enabled: Boolean) {

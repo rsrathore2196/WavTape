@@ -41,15 +41,15 @@ class ThemeAndShareContentTest {
         assertEquals("#000000", amoled.cardColorHex)
         assertFalse(ThemePresets.forMode(amoled, false).isAmoled)
     }
-    @Test fun shareTextKeepsTrackIdentityExactBulletCopyAndTheUnversionedLatestReleaseLink() {
-        val text = buildTrackShareText(MusicTrack("id", "My Song", "My Artist", "", 0, "", ""))
-        assertTrue(text.startsWith("Listening to \"My Song\" by My Artist on WavTape!"))
-        assertEquals(listOf("• Hi Res Lossless Audio Support",
-            "• Personalized Home and Recommendations according to your Mood",
-            "• Beautiful Liquid Glass Interface with Custom themes",
-            "• Synced Lyrics Support in your own language", "• Open Source, No Ads and Free to use"),
-            text.lines().filter { it.startsWith("•") })
-        assertTrue(text.endsWith("https://github.com/rsrathore2196/Xtreme-Player/releases/latest"))
+    @Test fun shareTextContainsOnlyIdentityAndPublicCatalogueLink() {
+        val track = MusicTrack("yt_dQw4w9WgXcQ", "My Song", "My Artist", "", 0,
+            "file:///private/album.png", "https://private.example/stream?token=SECRET")
+        assertEquals("My Song\nMy Artist\nhttps://music.youtube.com/watch?v=dQw4w9WgXcQ", buildTrackShareText(track))
+        assertEquals("My Song\nMy Artist", buildTrackShareText(track.copy(id = "local-audio-x", source = "LOCAL")))
+        assertNull(com.example.ui.util.PublicTrackLink.parse("https://music.youtube.com.evil.test/watch?v=dQw4w9WgXcQ"))
+        assertNull(com.example.ui.util.PublicTrackLink.parse("https://music.youtube.com/watch?v=dQw4w9WgXcQ&v=abcdefghijkl"))
+        assertEquals("https://www.jiosaavn.com/song/track/Abc_d123",
+            com.example.ui.util.PublicTrackLink.canonicalSaavn("https://jiosaavn.com/song/track/Abc_d123?secret=x"))
     }
     @Test fun translationChoicesNormalizeTagsAndSearchEnglishAndNativeNames() {
         assertEquals("pa", LyricsTranslationLanguages.normalize("pa-IN"))

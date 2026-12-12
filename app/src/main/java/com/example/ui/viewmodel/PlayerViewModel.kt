@@ -962,6 +962,20 @@ class PlayerViewModel(
     }
     private var lastMediaSearchRequestId: String? = null
 
+    internal fun playSharedTrack(link: com.example.ui.util.PublicTrackLink) {
+        activePlaybackLaunchJob?.cancel()
+        activePlaybackLaunchJob = viewModelScope.launch {
+            val revision = playbackManager.currentSelectionRevision
+            val track = try { kotlinx.coroutines.withTimeoutOrNull(8_000L) { link.resolve(application) } }
+            catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (_: Exception) { null }
+            ensureActive()
+            if (revision != playbackManager.currentSelectionRevision) return@launch
+            if (track != null) playbackManager.playFromSearch(track, listOf(track))
+            else playbackManager.reportPlaybackLookupFailure("This shared recording is unavailable.")
+        }
+    }
+
     /** Explicit voice requests share cancellation and source policy with ordinary playback. */
     internal fun playMediaSearch(query: String, requestId: String) {
         if (lastMediaSearchRequestId == requestId) return
@@ -1674,6 +1688,27 @@ class PlayerViewModel(
             repository.createPlaylistWithTracks(title, description, track.coverUrl, listOf(track))
         }
     }
+
+    internal suspend fun smartRules(id: Long) = withContext(AppDispatchers.Database) { repository.smartRules(id) }
+
+    internal fun saveSmartPlaylist(id: Long?, title: String, rules: com.example.data.local.SmartRules) {
+        libraryCommand("save smart playlist") { repository.smartPlaylists?.save(id, title, rules) }
+    }
+
+    internal val collaborations get() = repository.collaborativePlaylists
+
+    internal fun moveSharedTrack(playlist: com.example.data.local.PlaylistWithTracks, track: MusicTrack, direction: Int) {
+        val queue = playlist.musicTracks
+        val index = queue.indexOfFirst { it.id == track.id }
+        if (index < 0 || index + direction !in queue.indices) return
+        val before = queue.getOrNull(if (direction < 0) index - 1 else index + 2)?.id
+        libraryCommand("move shared track") {
+            collaborations?.edit(playlist.playlist.playlistId, org.json.JSONObject().put("kind", "move")
+                .put("trackId", track.id).put("before", before ?: org.json.JSONObject.NULL))
+        }
+    }
+
+    internal fun refreshSmartPlaylists() { repository.smartPlaylists?.requestRefresh() }
 
     fun deletePlaylist(playlistId: Long) {
         libraryCommand("delete playlist") {

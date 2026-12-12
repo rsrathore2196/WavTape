@@ -3,6 +3,8 @@
     <cloud-backup>
         <exclude domain="sharedpref" path="account_connections_secure.xml" />
         <exclude domain="sharedpref" path="account_connections_secure.xml.bak" />
+        <exclude domain="sharedpref" path="collaboration_secure.xml" />
+        <exclude domain="sharedpref" path="collaboration_secure.xml.bak" />
         <exclude domain="sharedpref" path="adaptive_sound.xml" />
         <exclude domain="sharedpref" path="adaptive_sound.xml.bak" />
         <exclude domain="sharedpref" path="xtreme_playback_sources_prefs.xml" />
@@ -27,6 +29,8 @@
     <device-transfer>
         <exclude domain="sharedpref" path="account_connections_secure.xml" />
         <exclude domain="sharedpref" path="account_connections_secure.xml.bak" />
+        <exclude domain="sharedpref" path="collaboration_secure.xml" />
+        <exclude domain="sharedpref" path="collaboration_secure.xml.bak" />
         <exclude domain="sharedpref" path="adaptive_sound.xml" />
         <exclude domain="sharedpref" path="adaptive_sound.xml.bak" />
         <exclude domain="sharedpref" path="xtreme_playback_sources_prefs.xml" />

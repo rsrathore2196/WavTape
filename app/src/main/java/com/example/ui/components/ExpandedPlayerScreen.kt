@@ -3159,13 +3159,7 @@ private fun PlayerOptionsMenu(
             val onShareClick: () -> Unit = {
                 AppHaptics.performTap(context)
                 onDismissRequest()
-                val sendIntent = android.content.Intent().apply {
-                    action = android.content.Intent.ACTION_SEND
-                    putExtra(android.content.Intent.EXTRA_TEXT,
-                        com.example.ui.util.buildTrackShareText(track))
-                    type = "text/plain"
-                }
-                context.startActivity(android.content.Intent.createChooser(sendIntent, "Share Track"))
+                com.example.ui.util.shareTrack(context, track)
             }
 
             if (isLandscapeGrid) {

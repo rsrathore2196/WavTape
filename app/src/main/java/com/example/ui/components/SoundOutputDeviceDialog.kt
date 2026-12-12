@@ -141,12 +141,32 @@ fun SoundOutputDeviceDialog(
             audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).coerceIn(0, maximum) to maximum
         }
     }
-    val (initial, maxVolume) = initialVolume ?: return
+    val (initial, localMaxVolume) = initialVolume ?: return
+    val castState by com.example.playback.WavTapeConnect.state.collectAsState()
+    val castSdk by com.example.playback.WavTapeConnect.sdk.collectAsState()
+    val maxVolume = if (castState.active) 100 else localMaxVolume
+    var remoteVolume by remember { mutableStateOf<Float?>(null) }
+    LaunchedEffect(castState.active, castSdk) {
+        remoteVolume = null
+        while (castState.active) {
+            val receiver = castSdk?.sessionManager?.currentCastSession ?: break
+            remoteVolume = runCatching { if (receiver.isMute) 0f else receiver.volume.toFloat() }.getOrNull()
+            kotlinx.coroutines.delay(550)
+        }
+    }
     var currentVolume by remember { mutableIntStateOf(initial) }
     val volumeScope = rememberCoroutineScope()
     val dacVolume by UsbVolumeIntent.hardwareVolume.collectAsState()
-    val displayedVolume = dacVolume ?: currentVolume.toFloat() / maxVolume
+    val displayedVolume = if (castState.active) remoteVolume ?: 0f else dacVolume ?: currentVolume.toFloat() / maxVolume
     fun applyVolume(level: Int) {
+        if (castState.active) {
+            val receiver = castSdk?.sessionManager?.currentCastSession ?: return
+            runCatching {
+                receiver.volume = level / 100.0
+                if (receiver.isMute && level > 0) receiver.isMute = false
+            }
+            return
+        }
         if (dacVolume != null && UsbVolumeIntent.setHardware(level.toFloat() / maxVolume)) return
         audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, level, 0)
         currentVolume = level
@@ -161,11 +181,11 @@ fun SoundOutputDeviceDialog(
                     val stream = intent?.getIntExtra("android.media.EXTRA_VOLUME_STREAM_TYPE", -1) ?: -1
                     if (stream != -1 && stream != AudioManager.STREAM_MUSIC) return
                     val volume = intent?.getIntExtra("android.media.EXTRA_VOLUME_STREAM_VALUE", -1) ?: -1
-                    if (volume >= 0) currentVolume = volume.coerceIn(0, maxVolume)
+                    if (volume >= 0) currentVolume = volume.coerceIn(0, localMaxVolume)
                     else volumeScope.launch {
                         val observed = currentVolume
                         val actual = withContext(AppDispatchers.Io) { audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) }
-                        if (currentVolume == observed) currentVolume = actual.coerceIn(0, maxVolume)
+                        if (currentVolume == observed) currentVolume = actual.coerceIn(0, localMaxVolume)
                     }
                 } catch (_: Exception) {}
             }
@@ -315,7 +335,11 @@ fun SoundOutputDeviceDialog(
                             IconButton(onClick = {
                                 val newVolume = if (displayedVolume > 0f) 0 else (maxVolume * 0.4f).roundToInt()
                                 // Unmute requests can only restore the current attenuated gain.
-                                if (dacVolume == null || newVolume == 0) applyVolume(newVolume)
+                                if (castState.active) {
+                                    if (remoteVolume != null) castSdk?.sessionManager?.currentCastSession?.let { receiver ->
+                                        runCatching { receiver.isMute = !receiver.isMute }
+                                    }
+                                } else if (dacVolume == null || newVolume == 0) applyVolume(newVolume)
                                 else UsbVolumeIntent.unmuteHardware()
                             }, modifier = Modifier.size(40.dp)) {
                                 Icon(
@@ -338,7 +362,11 @@ fun SoundOutputDeviceDialog(
                                 partTagPrefix = "device_output_volume",
                                 modifier = Modifier.weight(1f).height(barHeight)
                                     .playerPopupControlContrast(translucent = true).testTag("device_output_volume_slider")
-                                    .semantics { contentDescription = if (dacVolume != null) "USB DAC volume" else "Output volume" }
+                                    .semantics { contentDescription = when {
+                                        castState.active -> "Cast volume"
+                                        dacVolume != null -> "USB DAC volume"
+                                        else -> "Output volume"
+                                    } }
                             )
                             if (!compactLandscape) {
                                 Spacer(Modifier.width(8.dp))
@@ -435,6 +463,7 @@ fun SoundOutputDeviceDialog(
                             Spacer(Modifier.height(12.dp))
                         }
 
+                        ConnectOutputSection()
                         if (useTwoPane) {
                             val volumePercent = (displayedVolume * 100).roundToInt()
                             Row(

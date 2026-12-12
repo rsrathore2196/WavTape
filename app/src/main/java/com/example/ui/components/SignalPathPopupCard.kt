@@ -147,8 +147,10 @@ fun SignalPathPopupCard(state: SignalPathState, modifier: Modifier = Modifier, o
     val ratesKnown = state.inputRateHz > 0 && state.outputRateHz > 0
     val sameRate = ratesKnown && state.inputRateHz == state.outputRateHz && !state.appResampling
     val directRoute = outputKnown && state.outputRouteVerified && state.directApproved
+    val remote = state.mode == "Remote" && state.outputType == "Google Cast"
     val verification = state.pcmVerification
     val bitPerfectStatus = when {
+        remote && state.bitPerfectRequested -> "Mode on • Unavailable on Cast"
         verification == PcmVerification.DSD_CONVERTED -> "Mode ${if (state.bitPerfectRequested) "on" else "off"} • DSD Converted to PCM"
         !state.bitPerfectRequested && state.bitPerfect -> "Mode off • Bit-Exact Verified"
         !state.bitPerfectRequested -> "Mode off"
@@ -247,7 +249,7 @@ fun SignalPathPopupCard(state: SignalPathState, modifier: Modifier = Modifier, o
             else -> "${encoding(state.decoderEncoding)} → ${encoding(state.outputEncoding)}"
         }
     )
-    val outputApi = when (state.nativeKind) {
+    val outputApi = if (remote) "Google Cast" else when (state.nativeKind) {
         NativePcmKind.USB -> "Native USB"
         NativePcmKind.AAUDIO -> "AAudio"
         else -> "AudioTrack"
@@ -258,7 +260,7 @@ fun SignalPathPopupCard(state: SignalPathState, modifier: Modifier = Modifier, o
         state.nativeKind == NativePcmKind.USB -> "USB PCM"
         else -> outputApi
     }
-    val outputTransport = when (state.nativeKind) {
+    val outputTransport = if (remote) "Google Cast" else when (state.nativeKind) {
         NativePcmKind.USB -> "Independent USB Audio"
         NativePcmKind.AAUDIO -> "AAudio Exclusive"
         else -> "AudioTrack ${state.mode}"
@@ -293,13 +295,13 @@ fun SignalPathPopupCard(state: SignalPathState, modifier: Modifier = Modifier, o
         },
         "Tempo" to if (dspKnown) String.format(Locale.ROOT, "%.2f× • pitch %.2f×", state.playbackSpeed, state.pitch) else "—",
         "Buffers" to buffer,
-        "Output API" to if (outputKnown) outputApi else "—",
+        "Output API" to if (outputKnown || remote) outputApi else "—",
         "Bit-Perfect" to (bitPerfectStatus + continuity)
     )
     val outputRows = listOf(
         "Device Name" to if (state.outputRouteVerified) state.outputDevice.ifBlank { "—" } else "—",
         "Route" to if (state.outputRouteVerified) state.outputType else "—",
-        "Transport" to if (outputKnown) outputTransport else "—",
+        "Transport" to if (outputKnown || remote) outputTransport else "—",
         "Direct" to when {
             !outputKnown -> "—"
             state.nativeKind == NativePcmKind.USB && state.nativeTransportHealthy -> "Active (USB transport)"
@@ -308,7 +310,9 @@ fun SignalPathPopupCard(state: SignalPathState, modifier: Modifier = Modifier, o
             !state.outputRouteVerified -> "Not yet verified"
             else -> "Not active (${state.mode.lowercase(Locale.ROOT)} path)"
         },
-        pcmRowLabel to if (dsdDirect) {
+        pcmRowLabel to if (remote) {
+            quality.codec.takeIf(String::isNotBlank)?.let { "$it • Receiver input" } ?: "Format not reported"
+        } else if (dsdDirect) {
             val layout = SignalPathState.channelLabel(state.outputChannels)
             val packing = if (dsdPath == DsdPlaybackPath.DOP)
                 "${encoding(state.outputEncoding)} carrier ${rate(state.outputRateHz)}" else

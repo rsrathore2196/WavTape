@@ -7,6 +7,8 @@ import android.os.Bundle
 import android.util.AtomicFile
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Player
+import androidx.media3.common.C
 import androidx.media3.common.Timeline
 import com.example.data.remote.YouTubeAudioStreamService
 import com.example.playback.ARTIST_RADIO_EXTRA
@@ -20,6 +22,8 @@ import com.example.playback.putPlaybackMode
 import com.example.recommendation.MoodRadio
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
@@ -29,15 +33,40 @@ import java.lang.ref.WeakReference
 
 /** One bounded writer for the real session; no Room schema changes or demo fallback. */
 internal object PlaybackSessionStore {
-    data class Snapshot(val items: List<MediaItem>, val index: Int, val positionMs: Long)
+    data class Snapshot(
+        val items: List<MediaItem>, val index: Int, val positionMs: Long,
+        val shuffleEnabled: Boolean = false, val repeatMode: Int = Player.REPEAT_MODE_OFF,
+        val shuffleOrder: List<Int> = emptyList()
+    ) {
+        fun queueForRestore(): List<MediaItem> {
+            if (index !in items.indices) return emptyList()
+            val token = java.util.UUID.randomUUID().toString()
+            return items.mapIndexed { position, item ->
+                val extras = Bundle(item.mediaMetadata.extras ?: Bundle()).apply {
+                    putBoolean("restored_queue_item", true)
+                    if (position == index) {
+                        putString("session_restore_token", token)
+                        putBoolean("session_shuffle", shuffleEnabled)
+                        putInt("session_repeat", repeatMode)
+                        putIntArray("session_order", shuffleOrder.toIntArray())
+                    } else remove("session_restore_token")
+                }
+                item.buildUpon().setMediaMetadata(item.mediaMetadata.buildUpon().setExtras(extras).build()).build()
+            }
+        }
+    }
+
+    private data class Checkpoint(val snapshot: Snapshot, val generation: Long)
+    private val cleared = Snapshot(emptyList(), C.INDEX_UNSET, 0L)
     private val scope = CoroutineScope(SupervisorJob() + AppDispatchers.Io)
-    private val pending = Channel<Snapshot>(Channel.CONFLATED)
+    private val pending = Channel<Checkpoint>(Channel.CONFLATED)
     private val fileMutex = Mutex()
+    private val durableGeneration = MutableStateFlow(-1L)
     @Volatile private var file: AtomicFile? = null
     @Volatile private var latest: Snapshot? = null
     private val publicationLock = Any()
     private var latestGeneration = -1L
-    private data class TimelineItems(val timeline: WeakReference<Timeline>, val items: List<MediaItem>, val valid: Boolean)
+    private data class TimelineItems(val timeline: WeakReference<Timeline>, val items: List<MediaItem>, val valid: Boolean, val order: List<Int>)
     private val timelineMutex = Mutex()
     private var retainedTimeline: TimelineItems? = null
 
@@ -49,7 +78,8 @@ internal object PlaybackSessionStore {
                 ensureActive()
                 timeline.getWindow(index, window).mediaItem
             }
-            TimelineItems(WeakReference(timeline), items, items.all(::isReal))
+            TimelineItems(WeakReference(timeline), items, items.all { isReal(it) || inlineCatalogueReference(it) != null },
+                captureShuffleOrder(timeline))
         }.also { retainedTimeline = it }
     }
 
@@ -57,13 +87,15 @@ internal object PlaybackSessionStore {
         prepareTimeline(timeline).takeIf { it.valid }?.items
 
     /** Main captures only timeline/index/position, including the final service checkpoint. */
-    fun checkpoint(context: Context, timeline: Timeline, index: Int, positionMs: Long) {
+    fun checkpoint(context: Context, timeline: Timeline, index: Int, positionMs: Long,
+        shuffleEnabled: Boolean = false, repeatMode: Int = Player.REPEAT_MODE_OFF) {
         if (timeline.isEmpty || index !in 0 until timeline.windowCount) return
         val generation = checkpointGeneration.incrementAndGet()
         scope.launch {
             if (generation != checkpointGeneration.get()) return@launch
             val prepared = prepareTimeline(timeline)
-            if (prepared.valid) publish(context, Snapshot(prepared.items, index, positionMs), generation)
+            if (prepared.valid) publish(context, Snapshot(prepared.items, index, positionMs,
+                shuffleEnabled, repeatMode, prepared.order), generation)
         }
     }
 
@@ -72,16 +104,21 @@ internal object PlaybackSessionStore {
         if (file != null) return
         file = AtomicFile(File(context.applicationContext.filesDir, "real_playback_session.json"))
         scope.launch {
-            for (snapshot in pending) fileMutex.withLock {
+            for ((snapshot, generation) in pending) fileMutex.withLock {
+                if (synchronized(publicationLock) { generation != latestGeneration }) return@withLock
                 try {
                     val queueBytes = withContext(AppDispatchers.CpuBounded) { encodedQueue(snapshot.items) }
-                    val header = JSONObject().put("version", 1).put("index", snapshot.index)
-                        .put("position", snapshot.positionMs).toString().dropLast(1).toByteArray(Charsets.UTF_8)
+                    val header = JSONObject().put("version", 2).put("index", snapshot.index)
+                        .put("position", snapshot.positionMs).put("shuffle", snapshot.shuffleEnabled)
+                        .put("repeat", snapshot.repeatMode).put("order", JSONArray(snapshot.shuffleOrder)).toString().dropLast(1).toByteArray(Charsets.UTF_8)
                     val output = requireNotNull(file).startWrite()
                     try {
                         output.write(header); output.write(",\"queue\":".toByteArray(Charsets.UTF_8))
                         output.write(queueBytes); output.write('}'.code)
-                        requireNotNull(file).finishWrite(output)
+                        if (synchronized(publicationLock) { generation == latestGeneration }) {
+                            requireNotNull(file).finishWrite(output)
+                            durableGeneration.value = generation
+                        } else requireNotNull(file).failWrite(output)
                     }
                     catch (error: Exception) { requireNotNull(file).failWrite(output); throw error }
                 } catch (e: CancellationException) { throw e }
@@ -104,7 +141,10 @@ internal object PlaybackSessionStore {
             val meta = item.mediaMetadata
             val extras = meta.extras
             queue.put(JSONObject().put("id", item.mediaId)
-                .put("uri", item.localConfiguration?.uri?.toString().orEmpty())
+                .put("uri", inlineCatalogueReference(item)?.toString() ?: if (com.example.data.model.isLocalRecording(item.mediaId) &&
+                    extras?.getString("media_source") == "LOCAL" &&
+                    item.mediaId.startsWith("local-audio-")) localRecordingReference(item.mediaId).toString()
+                    else item.localConfiguration?.uri?.toString().orEmpty())
                 .put("title", meta.title?.toString().orEmpty()).put("artist", meta.artist?.toString().orEmpty())
                 .put("album", meta.albumTitle?.toString().orEmpty()).put("artwork", meta.artworkUri?.toString().orEmpty())
                 .put("genre", meta.genre?.toString() ?: extras?.getString("genre").orEmpty())
@@ -143,22 +183,63 @@ internal object PlaybackSessionStore {
         }
     }
 
+    private val stableCatalogueId = Regex("(?:yt_[a-zA-Z0-9_-]{11}|online_[a-zA-Z0-9_-]{1,64})")
+
+    private fun inlineCatalogueReference(item: MediaItem): Uri? {
+        val address = item.localConfiguration?.uri?.toString() ?: return null
+        if (!address.startsWith("data:application/dash+xml;base64,") || !item.mediaId.matches(stableCatalogueId)) return null
+        if (!com.example.data.remote.StreamingAddons.hasRegisteredTransport(address)) return null
+        return catalogRecordingReference(item.mediaId)
+    }
+
     fun isReal(item: MediaItem): Boolean {
         val uri = item.localConfiguration?.uri ?: return false
         if (com.example.data.model.isLocalRecording(item.mediaId))
             return uri == localRecordingReference(item.mediaId) || uri.scheme in setOf("file", "content")
+        if (uri.scheme == "wavtape-catalog") return item.mediaId.matches(stableCatalogueId) && uri == catalogRecordingReference(item.mediaId)
         val host = uri.host.orEmpty().lowercase(java.util.Locale.ROOT)
         return item.mediaId.isNotBlank() && uri.toString().isNotBlank() &&
             host != "soundhelix.com" && !host.endsWith(".soundhelix.com") &&
             uri.scheme in setOf("https", "http", "file", "content", "xtreme-offline", "xtreme-youtube", "xtreme-sabr", MusicCache.OFFLINE_SCHEME)
     }
 
+    internal fun captureShuffleOrder(timeline: Timeline): List<Int> {
+        val result = ArrayList<Int>(timeline.windowCount)
+        var index = timeline.getFirstWindowIndex(true)
+        while (index != C.INDEX_UNSET && result.size < timeline.windowCount) {
+            result.add(index)
+            index = timeline.getNextWindowIndex(index, Player.REPEAT_MODE_OFF, true)
+        }
+        return result.takeIf { index == C.INDEX_UNSET && isQueueOrder(it, timeline.windowCount) }.orEmpty()
+    }
+
+    internal fun isQueueOrder(order: List<Int>, size: Int): Boolean {
+        if (order.size != size) return false
+        val seen = BooleanArray(size)
+        for (index in order) {
+            if (index !in seen.indices || seen[index]) return false
+            seen[index] = true
+        }
+        return true
+    }
+
     private val checkpointGeneration = java.util.concurrent.atomic.AtomicLong()
+
+    fun clear(context: Context) = publish(context, cleared, checkpointGeneration.incrementAndGet())
+
+    /** Allow task-removal to wait for the queued atomic write without blocking the player looper. */
+    suspend fun awaitCheckpoint() {
+        val target = checkpointGeneration.get()
+        if (target == 0L) return
+        withTimeoutOrNull(1_400L) { durableGeneration.first { it >= target } }
+    }
     fun checkpoint(context: Context, snapshot: Snapshot) {
         if (snapshot.items.isEmpty() || snapshot.index !in snapshot.items.indices) return
         val generation = checkpointGeneration.incrementAndGet()
         scope.launch {
-            val valid = withContext(AppDispatchers.CpuBounded) { snapshot.items.all(::isReal) }
+            val valid = withContext(AppDispatchers.CpuBounded) {
+                snapshot.items.all { isReal(it) || inlineCatalogueReference(it) != null }
+            }
             if (!valid || checkpointGeneration.get() != generation) return@launch
             publish(context, snapshot, generation)
         }
@@ -171,7 +252,7 @@ internal object PlaybackSessionStore {
             if (generation == checkpointGeneration.get() && generation >= latestGeneration) {
                 latestGeneration = generation
                 latest = snapshot
-                pending.trySend(snapshot)
+                pending.trySend(Checkpoint(snapshot, generation))
             }
         }
     }
@@ -179,7 +260,8 @@ internal object PlaybackSessionStore {
     suspend fun restore(context: Context, userRequested: Boolean = false): Snapshot? = withContext(AppDispatchers.Io +
         (if (userRequested) com.example.performance.CriticalWork() else kotlin.coroutines.EmptyCoroutineContext)) {
         initialize(context)
-        latest?.let { return@withContext it }
+        latest?.let { return@withContext it.takeUnless { it.items.isEmpty() } }
+        val startedAt = checkpointGeneration.get()
         try {
             // Keep the coherent file read atomic, then release its lock before any
             // CPU admission or gesture wait. A concurrent newer checkpoint wins.
@@ -189,7 +271,7 @@ internal object PlaybackSessionStore {
                 val root = withContext(AppDispatchers.CpuBounded) {
                     com.example.performance.BackgroundWorkCoordinator.traceWork("Queue JSON decoding") { JSONObject(text) }
                 }
-                if (root.optInt("version") != 1) return@localDataPreparation null
+                if (root.optInt("version") !in 1..2) return@localDataPreparation null
                 val queue = root.getJSONArray("queue")
                 if (queue.length() == 0) return@localDataPreparation null
                 val ids = withContext(AppDispatchers.CpuBounded) {
@@ -255,7 +337,18 @@ internal object PlaybackSessionStore {
                 val index = root.getInt("index")
                 val position = root.getLong("position")
                 if (index !in items.indices || position < 0L || !items.all(::isReal)) return@localDataPreparation null
-                synchronized(publicationLock) { latest ?: Snapshot(items, index, position).also { latest = it } }
+                val order = root.optJSONArray("order")?.let { values ->
+                    if (values.length() != items.size) emptyList()
+                    else List(values.length()) { values.optInt(it, C.INDEX_UNSET) }
+                        .takeIf { isQueueOrder(it, items.size) }.orEmpty()
+                }.orEmpty()
+                val repeat = root.optInt("repeat", Player.REPEAT_MODE_OFF)
+                    .takeIf { it in Player.REPEAT_MODE_OFF..Player.REPEAT_MODE_ALL } ?: Player.REPEAT_MODE_OFF
+                synchronized(publicationLock) {
+                    latest?.takeUnless { it.items.isEmpty() } ?: if (checkpointGeneration.get() == startedAt && latest == null) {
+                        Snapshot(items, index, position, root.optBoolean("shuffle"), repeat, order).also { latest = it }
+                    } else null
+                }
             }
         } catch (e: CancellationException) { throw e }
         catch (_: java.io.FileNotFoundException) { null }

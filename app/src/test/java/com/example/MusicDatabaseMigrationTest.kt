@@ -188,12 +188,12 @@ class MusicDatabaseMigrationTest {
 
     @Test
     fun everySupportedVersionPreservesAllExistingRecordsAndOrder() = runBlocking {
-        for (version in 1..21) {
+        for (version in 1..22) {
             context.deleteDatabase(testDbName)
             val before = createOldDatabase(version)
             openCurrentDatabase().withClose { db ->
                 val sqlite = db.openHelper.writableDatabase // Force the real Room migration and validation.
-                assertEquals(22, sqlite.version)
+                assertEquals(23, sqlite.version)
                 sqlite.query("SELECT COUNT(*) FROM sqlite_master WHERE name = 'artwork_cache'").use {
                     assertTrue(it.moveToFirst()); assertEquals(0, it.getInt(0))
                 }
@@ -267,7 +267,7 @@ class MusicDatabaseMigrationTest {
         val before = createOldDatabase(21)
         openCurrentDatabase().withClose { db ->
             val sqlite = db.openHelper.writableDatabase
-            assertEquals(22, sqlite.version)
+            assertEquals(23, sqlite.version)
             assertPreserved(before, snapshot(sqlite))
             val existing = requireNotNull(db.musicDao().getTrackById("old_favorite"))
             assertEquals("[]", existing.artistCredits)
@@ -295,18 +295,20 @@ class MusicDatabaseMigrationTest {
 
     @Test
     fun unsupportedFutureDowngradeFailsWithoutDeletingAnyRecords() {
-        val before = createOldDatabase(version = 23, schemaVersion = 12)
+        val before = createOldDatabase(version = 24, schemaVersion = 12)
         val room = openCurrentDatabase()
         try {
             room.openHelper.writableDatabase
             fail("A future-version database must never be silently downgraded or recreated")
         } catch (expected: IllegalStateException) {
             assertTrue(expected.message.orEmpty().contains("migration", ignoreCase = true))
+        } catch (expected: android.database.sqlite.SQLiteException) {
+            assertTrue(expected.message.orEmpty().contains("downgrade", ignoreCase = true))
         } finally {
             room.close()
         }
-        helper(23).use { original ->
-            assertEquals(23, original.writableDatabase.version)
+        helper(24).use { original ->
+            assertEquals(24, original.writableDatabase.version)
             assertPreserved(before, snapshot(original.writableDatabase))
         }
     }

@@ -221,7 +221,7 @@ class GeminiClientTest {
         val transport = OkHttpClient()
         val attempts = mutableListOf<Call>()
         val client = GeminiClient(Call.Factory { request ->
-            val call = transport.newCall(request).also(attempts::add)
+            val call = transport.newCall(request).also { if (request.method == "POST") attempts.add(it) }
             object : Call by call {
                 override fun enqueue(responseCallback: Callback) = Unit
             }
@@ -231,12 +231,31 @@ class GeminiClientTest {
         assertTrue(attempts.single().isCanceled())
     }
 
-    private inner class Fixture(now: () -> Long = { 0L }, reply: (String) -> Reply) {
+    @Test fun discoveryUsesOnlyCompatibleFreeTierModelsAndIsCachedPerCredential() = runBlocking {
+        val fixture = Fixture(advertised = listOf("gemini-4-carbon", "gemini-3.6-flash")) { answer("""{"value":"ok"}""") }
+        assertEquals("gemini-3.6-flash", fixture.generate().model)
+        fixture.generate()
+        assertEquals(1, fixture.listRequests.size)
+        assertEquals(listOf("gemini-3.6-flash", "gemini-3.6-flash"), fixture.models())
+        fixture.generate(connection.copy(key = "different-test-key"))
+        assertEquals(2, fixture.listRequests.size)
+    }
+
+    private inner class Fixture(now: () -> Long = { 0L }, advertised: List<String> = GEMINI_MODELS, reply: (String) -> Reply) {
         val requests = CopyOnWriteArrayList<Request>()
+        val listRequests = CopyOnWriteArrayList<Request>()
         val client = GeminiClient(OkHttpClient.Builder().retryOnConnectionFailure(false).addInterceptor { chain ->
             val request = chain.request()
-            requests.add(request)
-            val result = reply(request.model())
+            val result = if (request.method == "GET") {
+                listRequests.add(request)
+                Reply(200, JSONObject().put("models", JSONArray(advertised.map {
+                    JSONObject().put("name", "models/$it")
+                        .put("supportedGenerationMethods", JSONArray(listOf("generateContent")))
+                })).toString())
+            } else {
+                requests.add(request)
+                reply(request.model())
+            }
             Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(result.status).message("fixture")
                 .body(result.body.toResponseBody("application/json".toMediaType()))
                 .apply { result.retryAfter?.let { header("Retry-After", it) } }.build()

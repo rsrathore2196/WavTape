@@ -62,6 +62,9 @@ interface MusicDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertOrUpdateTracks(tracks: List<TrackEntity>)
 
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertMissingTracks(tracks: List<TrackEntity>)
+
     @Query("SELECT * FROM tracks WHERE isLiked = 1 ORDER BY addedAt DESC")
     fun getFavoriteTracks(): Flow<List<TrackEntity>>
 

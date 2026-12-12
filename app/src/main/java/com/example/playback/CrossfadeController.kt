@@ -12,6 +12,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.async
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -32,7 +33,8 @@ internal class CrossfadeController(
     private val createTail: () -> Player,
     private val canMix: () -> Boolean = { true },
     private val now: () -> Long = SystemClock::elapsedRealtime,
-    private val sourcePolicy: () -> String = { "" }
+    private val sourcePolicy: () -> String = { "" },
+    private val analyze: (suspend (MediaItem, MediaItem, Long) -> MixDecision)? = null
 ) : AutoCloseable {
     companion object {
         internal const val FADE_MS = 3_000L
@@ -76,6 +78,10 @@ internal class CrossfadeController(
     private var changingItem = false
     private var cancelling = false
     private var overlap = false
+    private var smart = false
+    private var plan = MixDecision.Overlap(FADE_MS)
+    private var analysis: kotlinx.coroutines.Deferred<MixDecision>? = null
+    private var analysisKey: String? = null
     private var fadeStarted = 0L
     private var fadeDuration = FADE_MS
 
@@ -105,7 +111,11 @@ internal class CrossfadeController(
     }
     init { player.addListener(listener) }
 
-    fun setEnabled(value: Boolean) {
+    fun setEnabled(value: Boolean, intelligent: Boolean = false) {
+        if (smart != intelligent) {
+            cancelTransition()
+            smart = intelligent
+        }
         if (enabled == value) {
             // Audio-setting changes cancel the old tail before reapplying the
             // preference. Restart admission even when crossfade remains enabled.
@@ -125,6 +135,7 @@ internal class CrossfadeController(
             ++generation
             watch?.cancel(); watch = null
             releaseTail()
+            clearAnalysis()
             setVolume(baseVolume)
         } finally { cancelling = false }
     }
@@ -164,9 +175,28 @@ internal class CrossfadeController(
                         baseVolume <= 0f) {
                         releaseTail(); delay(500L); continue
                     }
-                    if (remaining !in 250L..WARM_MS) { releaseTail(); delay(1_000L); continue }
+                    if (remaining !in 250L..WARM_MS) { releaseTail(); clearAnalysis(); delay(1_000L); continue }
                     val nextItem = player.getMediaItemAt(next)
                     val nextKey = key(nextItem)
+                    if (smart && analyze != null) {
+                        val requestKey = "$current>$nextKey:${sourcePolicy()}"
+                        if (analysisKey != requestKey) {
+                            clearAnalysis()
+                            analysisKey = requestKey
+                            val item = requireNotNull(player.currentMediaItem)
+                            analysis = async { analyze(item, nextItem, duration) }
+                        }
+                        val result = analysis
+                        if (result == null || !result.isCompleted) { delay(100L); continue }
+                        val selected = result.await()
+                        if (selected !is MixDecision.Overlap || (tail == null && remaining < selected.lengthMs + 350L)) {
+                            failedKey = current
+                            releaseTail()
+                            clearAnalysis()
+                            continue
+                        }
+                        plan = selected
+                    } else plan = MixDecision.Overlap(FADE_MS)
                     if (tail == null) warmTail(current, next)
                     if (expectedNext != null && expectedNext != nextKey) { releaseTail(); continue }
                     expectedNext = nextKey
@@ -184,7 +214,7 @@ internal class CrossfadeController(
             catch (error: Exception) {
                 android.util.Log.w("Crossfade", "Keeping normal queue playback after transition failure", error)
                 failedKey = outgoingKey
-            } finally { if (request == generation) { releaseTail(); setVolume(baseVolume) } }
+            } finally { if (request == generation) { releaseTail(); clearAnalysis(); setVolume(baseVolume) } }
         }
     }
 
@@ -201,7 +231,7 @@ internal class CrossfadeController(
             // paused. Chasing a moving playhead with repeated seeks (or speed
             // changes) adds output latency and can miss the entire fade window.
             // Preparing the next period also warms the shared source/cache path.
-            val handoff = maxOf(player.duration - FADE_MS, player.currentPosition)
+            val handoff = maxOf(player.duration - plan.lengthMs, player.currentPosition)
             it.pause()
             it.setMediaItems(listOf(item, player.getMediaItemAt(next)), 0, handoff)
             it.prepare()
@@ -215,7 +245,7 @@ internal class CrossfadeController(
         // The lazy source may replace a catalog URI with its verified transport.
         // Its slot/recording identity remains stable; queue edits are checked separately.
         val outgoingRemaining = (outgoing.duration - outgoing.currentPosition).coerceAtLeast(0L)
-        return outgoing.totalBufferedDuration - outgoingRemaining >= FADE_MS
+        return outgoing.totalBufferedDuration - outgoingRemaining >= if (smart) plan.lengthMs + plan.seekInMs else FADE_MS
     }
 
     private suspend fun beginOverlap(outgoing: Player, next: Int) {
@@ -243,10 +273,11 @@ internal class CrossfadeController(
         currentCoroutineContext().ensureActive()
         if (!targetStillValid() || !incomingPrepared(outgoing, nextItem)) { skipCurrentTransition(); return }
         expectedNext = nextKey
+        if (smart && plan.outgoingSpeed != 1f) outgoing.playbackParameters = PlaybackParameters(plan.outgoingSpeed, 1f)
         overlap = true
         fadeStarted = 0L
         changingItem = true
-        try { player.seekTo(next, 0L) }
+        try { player.seekTo(next, plan.seekInMs) }
         finally { changingItem = false }
         // If no state event is sent for a retained READY decoder, the next tick starts the fade.
     }
@@ -264,10 +295,13 @@ internal class CrossfadeController(
         if (!player.isPlaying) return // Let the outgoing tail cover a short incoming buffer.
         if (fadeStarted == 0L) {
             fadeStarted = now()
-            fadeDuration = minOf(FADE_MS, (outgoing.duration - outgoing.currentPosition).coerceAtLeast(1L))
+            fadeDuration = minOf(plan.lengthMs, ((outgoing.duration - outgoing.currentPosition) / plan.outgoingSpeed).toLong().coerceAtLeast(1L))
         }
         val progress = ((now() - fadeStarted).toFloat() / fadeDuration).coerceIn(0f, 1f)
-        val (oldGain, newGain) = gains(progress)
+        val (oldGain, newGain) = if (smart) {
+            val level = 1f - (1f - plan.headroom) * 4f * progress * (1f - progress)
+            (1f - progress) * level to progress * level
+        } else gains(progress)
         outgoing.volume = baseVolume * oldGain
         setVolume(baseVolume * newGain)
         if (progress >= 1f) { releaseTail(); setVolume(baseVolume) }
@@ -277,6 +311,12 @@ internal class CrossfadeController(
         commandedVolume = value.coerceIn(0f, 1f)
         if (abs(player.volume - commandedVolume) > 0.00001f) player.volume = commandedVolume
     }
+    private fun clearAnalysis() {
+        analysis?.cancel()
+        analysis = null
+        analysisKey = null
+    }
+
     private fun releaseTail() {
         val old = tail
         tail = null; outgoingKey = null; warmedPolicy = null; expectedNext = null; overlap = false; fadeStarted = 0L

@@ -87,9 +87,7 @@ internal class UpdateDownloadRequest {
 
 object AppUpdateManager {
     private const val LATEST = "https://api.github.com/repos/rsrathore2196/WavTape/releases/latest"
-    private const val LEGACY_LATEST = "https://api.github.com/repos/rsrathore2196/Xtreme-Player/releases/latest"
     private const val WEB_LATEST = "https://github.com/rsrathore2196/WavTape/releases/latest"
-    private const val LEGACY_WEB_LATEST = "https://github.com/rsrathore2196/Xtreme-Player/releases/latest"
     private val assetPaths = listOf(
         "/rsrathore2196/WavTape/releases/download/",
         "/rsrathore2196/Xtreme-Player/releases/download/"
@@ -478,7 +476,6 @@ object AppUpdateManager {
     private fun latestRelease(): UpdateStatus {
         val raw = try {
             get(LATEST, allowNotFound = true)
-                ?: get(LEGACY_LATEST, allowNotFound = true)
         } catch (rateLimited: RateLimitedException) {
             return latestReleaseFromWebFallback() ?: throw rateLimited
         } ?: return UpdateStatus.UpToDate(BuildConfig.VERSION_NAME)
@@ -498,7 +495,6 @@ object AppUpdateManager {
         supportedAbis: Array<String> = Build.SUPPORTED_ABIS
     ): UpdateStatus? {
         val resolvedTagUrl = resolveLatestReleaseTagUrl(WEB_LATEST)
-            ?: resolveLatestReleaseTagUrl(LEGACY_WEB_LATEST)
             ?: return null
         val uri = Uri.parse(resolvedTagUrl)
         val path = uri.path.orEmpty()

@@ -16,6 +16,7 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -71,6 +72,34 @@ internal class GeminiClient(
     private val cooldowns: GeminiCooldowns = GeminiCooldowns()
 ) {
     private val slots = Semaphore(2)
+    private val discovery = GeminiModelDiscovery()
+
+    private suspend fun discover(key: String, credential: String): List<String> =
+        withTimeoutOrNull(5_000L) {
+            try {
+                discovery.models(credential) { page ->
+                    val url = "https://generativelanguage.googleapis.com/v1beta/models".toHttpUrl().newBuilder()
+                        .addQueryParameter("pageSize", "1000")
+                        .apply { page?.let { addQueryParameter("pageToken", it) } }.build()
+                    execute(Request.Builder().url(url).header("x-goog-api-key", key).get().build(), "", 3_000L)
+                }
+            } catch (failure: AssistantApiException) {
+                when (failure.reason) {
+                    AiFailure.KEY, AiFailure.REGION -> throw failure
+                    AiFailure.QUOTA -> {
+                        cooldowns.defer(credential, null, failure, 60)
+                        throw failure
+                    }
+                    else -> {
+                        if (failure.retryAfterSeconds != null) {
+                            cooldowns.defer(credential, null, failure, 15)
+                            throw failure
+                        }
+                        null
+                    }
+                }
+            }
+        } ?: GEMINI_MODELS
 
     suspend fun validate(key: String): String {
         if (key.length !in 8..512 || key.any { it <= ' ' || it > '~' }) throw AssistantApiException(AiFailure.KEY)
@@ -91,14 +120,17 @@ internal class GeminiClient(
 
     fun isQuotaLimited(key: String): Boolean {
         val credential = ConnectionStore.digest(key)
+        val models = discovery.cached(credential) ?: GEMINI_MODELS
         return cooldowns.failure(credential)?.reason == AiFailure.QUOTA ||
-            GEMINI_MODELS.all { cooldowns.failure(credential, it)?.reason == AiFailure.QUOTA }
+            models.isNotEmpty() && models.all { cooldowns.failure(credential, it)?.reason == AiFailure.QUOTA }
     }
 
     private suspend fun generate(key: String, payload: JSONObject, task: GeminiTask, usable: (JSONObject) -> Boolean): GeminiResult =
         withTimeoutOrNull(task.deadlineMs) {
             slots.withPermit {
                 val credential = ConnectionStore.digest(key)
+                cooldowns.failure(credential)?.let { throw it }
+                val models = discover(key, credential)
                 payload.getJSONObject("generationConfig").put("thinkingConfig",
                     JSONObject().put("thinkingLevel", task.thinking.name).put("includeThoughts", false))
                 val encoded = payload.toString().toRequestBody("application/json".toMediaType())
@@ -110,7 +142,7 @@ internal class GeminiClient(
                     override fun isOneShot() = true
                 }
                 var lastFailure: AssistantApiException? = null
-                for ((index, model) in GEMINI_MODELS.withIndex()) {
+                for ((index, model) in models.withIndex()) {
                     currentCoroutineContext().ensureActive()
                     cooldowns.failure(credential)?.let { throw it }
                     val coolingDown = cooldowns.failure(credential, model)
@@ -140,12 +172,13 @@ internal class GeminiClient(
                                     throw failure
                                 }
                                 cooldowns.defer(credential, model, failure, 15)
-                                if (index < GEMINI_MODELS.lastIndex) delay(250L * (1 shl index))
+                                if (index < models.lastIndex) delay(250L * (1 shl index))
                             }
                             else -> throw failure
                         }
                     }
                 }
+                if (lastFailure?.modelUnavailable == true) discovery.invalidate(credential)
                 throw lastFailure ?: AssistantApiException(AiFailure.MODEL)
             }
         } ?: throw AssistantApiException(AiFailure.NETWORK)

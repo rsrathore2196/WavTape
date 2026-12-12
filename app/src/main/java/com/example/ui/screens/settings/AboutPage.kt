@@ -867,7 +867,7 @@ fun AboutSocialCommunityButtonsRow(
                         .weight(1f)
                         .then(pillStyle)
                         .bouncyClickable {
-                            openUrl("https://github.com/rsrathore2196/Xtreme-Player", "GitHub")
+                            openUrl("https://github.com/rsrathore2196/WavTape", "GitHub")
                         }
                         .testTag("about_github_button"),
                     contentAlignment = Alignment.Center

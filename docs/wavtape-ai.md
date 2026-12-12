@@ -8,6 +8,8 @@ Recommendations, Mood Radio, lyrics translation, and Adaptive Sound use LOW thin
 
 When WavTape Ai is active and selected, tap a card in **Mood Radio** on Home to start a station. WavTape Ai chooses the first song and keeps adding tracks for the selected mood as the queue runs low.
 
+WavTape discovers the models available to your key through Gemini’s official `models.list` endpoint. It prioritizes the preferred sequence and filters alternatives to model IDs whose structured generation and free-tier input/output are documented. Model discovery cannot check billing status. Use a Free tier project without billing enabled. [Gemini pricing](https://ai.google.dev/gemini-api/docs/pricing)
+
 WavTape checks suggested recordings against the music catalogue and uses its standard recommendations when AI suggestions are unavailable. The app keeps your key in encrypted storage outside backups. Gemini receives public catalogue information and limited music preferences, such as genre summaries and preferred music languages. Individual listening history stays on your device. [User Agreement](user-agreement.md) · [Privacy Policy](privacy-policy.md)
 
 With WavTape Ai connected and enabled, these tools also work when a different recommendation provider is selected:

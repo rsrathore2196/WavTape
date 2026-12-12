@@ -14,6 +14,8 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -104,7 +106,9 @@ fun TrackOverflowMenuButton(
     onRemove: (() -> Unit)? = null,
     onTrackInfo: ((MusicTrack) -> Unit)? = null,
     sourcePlaylistTitle: String? = null,
-    downloadStore: OfflineDownloads = OfflineDownloads.get(LocalContext.current)
+    downloadStore: OfflineDownloads = OfflineDownloads.get(LocalContext.current),
+    onMoveUp: (() -> Unit)? = null,
+    onMoveDown: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -172,6 +176,18 @@ fun TrackOverflowMenuButton(
             CompactTrackMenuItem("Remove", Icons.Default.DeleteOutline, iconPalette, "track_menu_remove") {
                 dismiss()
                 onRemove()
+            }
+        }
+        onMoveUp?.let { move ->
+            CompactTrackMenuItem("Move Up", Icons.Default.KeyboardArrowUp, iconPalette, "track_menu_move_up") {
+                dismiss()
+                move()
+            }
+        }
+        onMoveDown?.let { move ->
+            CompactTrackMenuItem("Move Down", Icons.Default.KeyboardArrowDown, iconPalette, "track_menu_move_down") {
+                dismiss()
+                move()
             }
         }
         CompactTrackMenuItem("Track Info", Icons.Default.Info, iconPalette, "track_menu_info") {

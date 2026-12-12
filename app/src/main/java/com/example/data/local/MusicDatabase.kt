@@ -10,8 +10,8 @@ import com.example.performance.AppDispatchers
 import kotlinx.coroutines.asExecutor
 
 @Database(
-    entities = [TrackEntity::class, PlaylistEntity::class, PlaylistTrackCrossRef::class, ListeningEventEntity::class, ListeningTotal::class, ListeningCheckpoint::class, ListeningIdentityMigration::class, HomeInputRevision::class, ConnectedCollectionEntity::class, LocalAudioEntry::class, LocalAudioSource::class, LocalAudioCheckpoint::class, LocalAudioLocation::class],
-    version = 22,
+    entities = [TrackEntity::class, PlaylistEntity::class, PlaylistTrackCrossRef::class, ListeningEventEntity::class, ListeningTotal::class, ListeningCheckpoint::class, ListeningIdentityMigration::class, HomeInputRevision::class, ConnectedCollectionEntity::class, LocalAudioEntry::class, LocalAudioSource::class, LocalAudioCheckpoint::class, LocalAudioLocation::class, SmartPlaylistEntity::class, CollaborativePlaylist::class],
+    version = 23,
     exportSchema = true
 )
 abstract class MusicDatabase : RoomDatabase() {
@@ -19,6 +19,8 @@ abstract class MusicDatabase : RoomDatabase() {
     abstract fun musicDao(): MusicDao
     abstract fun listeningEventDao(): ListeningEventDao
     internal abstract fun localAudioDao(): LocalAudioDao
+    internal abstract fun smartPlaylistDao(): SmartPlaylistDao
+    internal abstract fun collaborativePlaylistDao(): CollaborativePlaylistDao
 
     companion object {
         @Volatile
@@ -328,6 +330,14 @@ abstract class MusicDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_22_23 = object : Migration(22, 23) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS collaborative_playlists (playlistId INTEGER NOT NULL PRIMARY KEY, remoteId TEXT NOT NULL, role TEXT NOT NULL, snapshot TEXT NOT NULL, pending TEXT NOT NULL, nextSequence INTEGER NOT NULL, problem TEXT NOT NULL, FOREIGN KEY(playlistId) REFERENCES playlists(playlistId) ON UPDATE NO ACTION ON DELETE CASCADE)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_collaborative_playlists_remoteId ON collaborative_playlists (remoteId)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS smart_playlists (playlistId INTEGER NOT NULL PRIMARY KEY, rules TEXT NOT NULL, FOREIGN KEY(playlistId) REFERENCES playlists(playlistId) ON UPDATE NO ACTION ON DELETE CASCADE)")
+            }
+        }
+
         val ALL_MIGRATIONS = arrayOf(
             MIGRATION_1_2,
             MIGRATION_2_3,
@@ -340,7 +350,7 @@ abstract class MusicDatabase : RoomDatabase() {
             MIGRATION_8_9,
             MIGRATION_9_10,
             MIGRATION_10_11,
-            MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22
+            MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23
         )
 
         fun getDatabase(context: Context): MusicDatabase {

@@ -145,7 +145,12 @@ data class SignalPathState(
         else -> false
     }
 
-    val status: String get() = when { bitPerfect -> "Bit-Perfect"; dspActive -> "Enhanced"; else -> "High Quality" }
+    val status: String get() = when {
+        mode == "Remote" -> "Remote playback"
+        bitPerfect -> "Bit-Perfect"
+        dspActive -> "Enhanced"
+        else -> "High Quality"
+    }
     val outputFormat: String get() {
         val encoding = pcmEncodingLabel(outputEncoding)
         val channels = channelLabel(outputChannels).takeUnless { it == "—" }.orEmpty()

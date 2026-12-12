@@ -97,6 +97,7 @@ class MusicService : MediaLibraryService() {
     private var volumeObserver: android.database.ContentObserver? = null
     private var volumeJob: Job? = null
     private var crossfade: com.example.playback.CrossfadeController? = null
+    private var castTransfer: com.example.playback.CastPlaybackTransfer? = null
     private var nextAudioPrefetcher: NextAudioPrefetcher? = null
     private val outputPrecision = java.util.concurrent.atomic.AtomicReference(com.example.playback.OutputPrecision.PCM_16)
     private val bitPerfect = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -202,7 +203,8 @@ class MusicService : MediaLibraryService() {
             // manual bookmark can pin that provider when resolving a fresh start.
             val restoring = !policy.enhancer && (origin?.automaticFastStart == false || returnToYouTube)
             val start = app.repository.resolvePlaybackStart(if (restoring && !returnToYouTube) origin!!.track else selected,
-                preferredSourceId = if (returnToYouTube) policy.sourceId(com.example.playback.PlaybackSourceKind.YOUTUBE) else origin?.sourceId.takeIf { restoring })
+                preferredSourceId = if (returnToYouTube) policy.sourceId(com.example.playback.PlaybackSourceKind.YOUTUBE) else origin?.sourceId.takeIf { restoring },
+                playbackMode = item.playbackMode.takeIf { previous?.getBoolean("restored_queue_item") == true })
             val resolved = start.track
             currentCoroutineContext().ensureActive()
             if (policy.key != networkQuality.sourcePolicySnapshot().key) return@repeat
@@ -287,24 +289,26 @@ class MusicService : MediaLibraryService() {
     }
 
     private fun checkpoint(sampleListeningTime: Boolean = true) {
+        if (castTransfer?.active == true) return
         if (sampleListeningTime) sampleListening()
         val player = exoPlayer ?: return
         if (player.mediaItemCount == 0) return
         // Immutable timeline capture is O(1). Building/validating its item list is
         // cached by timeline identity on the persistence CPU lane, never in callbacks.
         PlaybackSessionStore.checkpoint(this, player.currentTimeline,
-            player.currentMediaItemIndex.coerceIn(0, player.mediaItemCount - 1), player.currentPosition.coerceAtLeast(0L))
+            player.currentMediaItemIndex.coerceIn(0, player.mediaItemCount - 1), player.currentPosition.coerceAtLeast(0L),
+            player.shuffleModeEnabled, player.repeatMode)
     }
 
     private suspend fun currentQueueForResumption(): MediaSession.MediaItemsWithStartPosition? {
         repeat(3) {
-            val player = exoPlayer ?: return null
+            val player = mediaLibrarySession?.player ?: exoPlayer ?: return null
             val generation = queueGeneration
             val timeline = player.currentTimeline
             if (timeline.isEmpty) return null
             val items = PlaybackSessionStore.validatedTimelineItems(timeline)
             currentCoroutineContext().ensureActive()
-            if (exoPlayer !== player || generation != queueGeneration || timeline !== player.currentTimeline) return@repeat
+            if ((mediaLibrarySession?.player ?: exoPlayer) !== player || generation != queueGeneration || timeline !== player.currentTimeline) return@repeat
             if (items == null) return null
             return MediaSession.MediaItemsWithStartPosition(items,
                 player.currentMediaItemIndex.coerceIn(items.indices), player.currentPosition)
@@ -1035,6 +1039,7 @@ class MusicService : MediaLibraryService() {
         crossfade = com.example.playback.CrossfadeController(player, serviceScope,
             canMix = { !com.example.playback.AudioSignalPath.state.value.directApproved },
             sourcePolicy = { networkQuality.sourcePolicy.value.key },
+            analyze = com.example.playback.IntelligentAutoMix(this)::plan,
             createTail = {
                 // The muted tail preloads the next period through the shared
                 // source/cache path, without a second MediaSession or focus owner.
@@ -1073,7 +1078,7 @@ class MusicService : MediaLibraryService() {
                 outputPrecision.set(it.outputPrecision)
                 com.example.playback.PsychoacousticAudioProcessor.spatialEnabled = spatial
                 player.skipSilenceEnabled = skipSilence
-                crossfade?.setEnabled(it.crossfade && !it.bitPerfect)
+                crossfade?.setEnabled((it.crossfade || it.intelligentAutoMix) && !it.bitPerfect, it.intelligentAutoMix)
                 if (modeChanged) {
                     com.example.playback.AudioSignalPath.update { state -> state.copy(bitPerfectRequested = it.bitPerfect) }
                     if (it.bitPerfect) {
@@ -1256,10 +1261,24 @@ class MusicService : MediaLibraryService() {
         }
         var localRecovery: Job? = null
         var installingLocalRecovery = false
+        var restoredQueueToken: String? = null
         player.addListener(object : Player.Listener {
             override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
                 if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) {
                     queueGeneration++
+                    if (timeline.isEmpty) PlaybackSessionStore.clear(this@MusicService)
+                    val restore = player.currentMediaItem?.mediaMetadata?.extras
+                    val token = restore?.getString("session_restore_token")
+                    if (token != null && token != restoredQueueToken) {
+                        restoredQueueToken = token
+                        restore.getIntArray("session_order")?.takeIf {
+                            PlaybackSessionStore.isQueueOrder(it.asList(), timeline.windowCount)
+                        }?.let { order ->
+                            player.setShuffleOrder(androidx.media3.exoplayer.source.ShuffleOrder.DefaultShuffleOrder(order, 0L))
+                        }
+                        player.shuffleModeEnabled = restore.getBoolean("session_shuffle")
+                        player.repeatMode = restore.getInt("session_repeat").coerceIn(Player.REPEAT_MODE_OFF, Player.REPEAT_MODE_ALL)
+                    }
                     if (!installingLocalRecovery) {
                         localRecovery?.cancel()
                         failedLocalFiles.reset()
@@ -1366,7 +1385,8 @@ class MusicService : MediaLibraryService() {
                     scheduleHeadlessLossless(networkQuality.sourcePolicy.value)
                 }
                 if (queueChanged || events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION) ||
-                    events.contains(Player.EVENT_POSITION_DISCONTINUITY) || events.contains(Player.EVENT_PLAY_WHEN_READY_CHANGED)) {
+                    events.contains(Player.EVENT_POSITION_DISCONTINUITY) || events.contains(Player.EVENT_PLAY_WHEN_READY_CHANGED) ||
+                    events.contains(Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED) || events.contains(Player.EVENT_REPEAT_MODE_CHANGED)) {
                     checkpoint(sampleListeningTime = false)
                 }
             }
@@ -1562,6 +1582,17 @@ class MusicService : MediaLibraryService() {
                 else null
             }))
             .build()
+        val library = requireNotNull(mediaLibrarySession)
+        serviceScope.launch {
+            com.example.playback.WavTapeConnect.sdk.collect { sdk ->
+                if (sdk != null && castTransfer == null) {
+                    castTransfer = com.example.playback.CastPlaybackTransfer(this@MusicService, sdk, library, player, serviceScope,
+                        sourceAuthorized = { networkQuality.sourcePolicy.value.allowsArchive }) {
+                        crossfade?.cancelTransition()
+                    }
+                }
+            }
+        }
         _liveSession.value = true
     }
 
@@ -1570,6 +1601,7 @@ class MusicService : MediaLibraryService() {
     }
 
     private fun publishSignalSource(item: MediaItem?) {
+        if (castTransfer?.active == true) return
         if (item == null) return
         val uri = item.localConfiguration?.uri ?: return
         if (item.mediaMetadata.extras?.getBoolean("lossless_upgrade_pending") == true ||
@@ -1637,7 +1669,10 @@ class MusicService : MediaLibraryService() {
             try { com.example.data.repository.ListeningStatsRepository.flushJournalExisting() }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (error: java.io.IOException) { android.util.Log.w("MusicService", "Listening checkpoint could not be made durable", error) }
-            finally { super@MusicService.onTaskRemoved(rootIntent) }
+            finally {
+                try { PlaybackSessionStore.awaitCheckpoint() }
+                finally { super@MusicService.onTaskRemoved(rootIntent) }
+            }
         }
     }
 
@@ -1656,6 +1691,7 @@ class MusicService : MediaLibraryService() {
         connectionScrobbler.close()
         if (youtubeHistorySync.isInitialized()) youtubeHistorySync.value.close()
         nextAudioPrefetcher?.close(); nextAudioPrefetcher = null
+        castTransfer?.close(); castTransfer = null
         crossfade?.close(); crossfade = null
         jioFallback?.cancel(); jioFallback = null
         serviceScope.cancel()
@@ -1708,7 +1744,7 @@ class MusicService : MediaLibraryService() {
                 val saved = PlaybackSessionStore.restore(this@MusicService, userRequested = true)
                 val ceiling = withContext(AppDispatchers.Io) { networkQuality.snapshot().effectiveCeiling.maxBitrateBps }
                 val restoredItems = withContext(AppDispatchers.CpuBounded) {
-                    saved?.items.orEmpty().map { NetworkAudioQualityPolicy.constrain(it, ceiling) }
+                    saved?.queueForRestore().orEmpty().map { NetworkAudioQualityPolicy.constrain(it, ceiling) }
                 }
                 // A new local selection or queue mutation supersedes this disk restore.
                 // Return the current queue instead of installing an older saved song.
@@ -1976,6 +2012,7 @@ class MusicService : MediaLibraryService() {
             if (customCommand.customAction == COMMAND_SET_OUTPUT_DEVICE) {
                 val deviceId = args.getInt("device_id", -1)
                 return future {
+                    if (castTransfer?.active == true) com.example.playback.WavTapeConnect.disconnect()
                     crossfade?.outputRouteChanging()
                     com.example.playback.AudioDeviceManager.routeDevice(this@MusicService, deviceId, exoPlayer)
                     SessionResult(SessionResult.RESULT_SUCCESS)
@@ -1996,6 +2033,13 @@ class MusicService : MediaLibraryService() {
             val trustedController = controller.isTrusted
             if (!fromApp && !trustedController) {
                 return Futures.immediateFailedFuture(SecurityException("Controller cannot replace the playback queue"))
+            }
+            if (castTransfer?.active == true) {
+                val castItems = mediaItems.map { item ->
+                    com.example.playback.publicCastItem(item) ?: return Futures.immediateFailedFuture(
+                        IllegalArgumentException("This track isn't available on the Cast receiver"))
+                }
+                return Futures.immediateFuture(castItems.toMutableList())
             }
             val policy = networkQuality.sourcePolicy.value
             if (fromApp && mediaItems.all {
@@ -2019,6 +2063,15 @@ class MusicService : MediaLibraryService() {
                             items.addAll(withContext(AppDispatchers.CpuBounded) {
                                 tracks.take(100).map { LibrarySelection(it.toMediaItem(), fromApp = true) }
                             })
+                        } else if (!fromApp && item.mediaMetadata.extras?.let {
+                            it.containsKey("session_restore_token") || it.containsKey("restored_queue_item")
+                        } == true) {
+                            val extras = Bundle(item.mediaMetadata.extras ?: Bundle()).apply {
+                                listOf("session_restore_token", "session_order", "session_shuffle", "session_repeat",
+                                    "restored_queue_item").forEach(::remove)
+                            }
+                            items.add(LibrarySelection(item.buildUpon().setMediaMetadata(
+                                item.mediaMetadata.buildUpon().setExtras(extras).build()).build(), false))
                         } else items.add(LibrarySelection(item, fromApp))
                     }
                     val expandingCategory = mediaItems.any { it.mediaId.startsWith("category_") }

@@ -70,6 +70,7 @@ fun TrackListItem(
     onRemoveClick: (() -> Unit)? = null,
     onMoreClick: (() -> Unit)? = null,
     gradientPlayingAccent: Boolean = false,
+    contributor: String? = null,
     trailingContent: (@Composable () -> Unit)? = null
 ) {
     val appColors = LocalAppColors.current
@@ -186,7 +187,8 @@ fun TrackListItem(
                 }
 
                 Text(
-                    text = localizedCatalogText(track.artist.ifBlank { stringResource(R.string.unknown_artist) }),
+                    text = localizedCatalogText(track.artist.ifBlank { stringResource(R.string.unknown_artist) }) +
+                        contributor?.let { " • Added by $it" }.orEmpty(),
                     style = MaterialTheme.typography.bodySmall.copy(
                         fontSize = 12.sp,
                         color = appColors.textSecondary

@@ -2,7 +2,6 @@ package com.example.ui.components
 
 import com.example.downloads.observeStatus
 
-import android.content.Intent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -264,15 +263,7 @@ fun TrackActionSheet(
                 onClick = {
                     scope.launch { sheetState.hide() }.invokeOnCompletion {
                         onDismiss()
-                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(Intent.EXTRA_SUBJECT, track.title)
-                            putExtra(
-                                Intent.EXTRA_TEXT,
-                                com.example.ui.util.buildTrackShareText(track)
-                            )
-                        }
-                        context.startActivity(Intent.createChooser(shareIntent, "Share \"${track.title}\""))
+                        com.example.ui.util.shareTrack(context, track)
                     }
                 }
             )

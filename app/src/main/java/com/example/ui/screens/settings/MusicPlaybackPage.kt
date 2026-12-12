@@ -356,6 +356,14 @@ fun MusicPlaybackPage(
 
                 HorizontalDivider(color = dividerColor, thickness = 1.dp, modifier = Modifier.padding(vertical = 12.dp))
                 PlaybackProcessingSettingRow(
+                    title = "Intelligent AutoMix",
+                    description = "Analyze compatible tracks for beat-aligned transitions. Uses gapless playback when a mix is unsuitable.",
+                    checked = playerExperience.intelligentAutoMix,
+                    onCheckedChange = { com.example.data.local.OtherSettingsPreferences.setIntelligentAutoMix(settingsContext, it) },
+                    tag = "switch_intelligent_auto_mix"
+                )
+                HorizontalDivider(color = dividerColor, thickness = 1.dp, modifier = Modifier.padding(vertical = 12.dp))
+                PlaybackProcessingSettingRow(
                     title = "Spatial Audio",
                     description = "Stereo widening & crossfeed — best with headphones",
                     checked = playerExperience.spatialAudio,

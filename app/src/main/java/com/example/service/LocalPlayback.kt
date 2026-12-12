@@ -11,6 +11,9 @@ internal class LocalRecordingUnavailable : IOException("This local file is unava
 internal fun localRecordingReference(id: String): Uri = Uri.Builder().scheme("wavtape-local")
     .authority("recording").appendPath(id).build()
 
+internal fun catalogRecordingReference(id: String): Uri = Uri.Builder().scheme("wavtape-catalog")
+    .authority("recording").appendPath(id).build()
+
 internal fun withLocalRecording(item: MediaItem, track: MusicTrack): MediaItem {
     check(item.mediaId == track.id)
     val uri = Uri.parse(track.audioUrl)

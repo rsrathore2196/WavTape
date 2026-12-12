@@ -433,7 +433,20 @@ class MusicRepository private constructor(
 
     fun getRecentlyPlayedTracks(): Flow<List<MusicTrack>> = recentSnapshots
 
+    internal val collaborativePlaylists by lazy {
+        context?.let { com.example.data.local.CollaborativePlaylistStore.get(it) }
+    }
+
+    internal val smartPlaylists by lazy {
+        context?.let { com.example.data.local.SmartPlaylistStore(it, MusicDatabase.getDatabase(it)) }
+    }
+
+    internal suspend fun smartRules(id: Long) = context?.let {
+        MusicDatabase.getDatabase(it).smartPlaylistDao().rule(id)?.let(com.example.data.local.SmartRules::decode)
+    }
+
     private val playlistSnapshots by lazy {
+        smartPlaylists
         sharedLibrarySnapshots("playlists", flow { emitAll(musicDao.getAllPlaylists()) }
             .flowOn(AppDispatchers.Database)) { retainedPlaylists = it }
     }
@@ -479,20 +492,42 @@ class MusicRepository private constructor(
     }
 
     suspend fun deletePlaylist(playlistId: Long) {
+        check(collaborativePlaylists?.observe(playlistId)?.first() == null) {
+            "Disable collaboration or keep a local copy before deleting the playlist"
+        }
         musicDao.deletePlaylist(playlistId)
     }
 
     suspend fun renamePlaylist(playlistId: Long, newTitle: String) {
+        check(collaborativePlaylists?.observe(playlistId)?.first() == null) { "Shared playlist titles are managed by the server" }
         musicDao.updatePlaylistTitle(playlistId, newTitle.trim())
     }
 
     suspend fun addTrackToPlaylist(playlistId: Long, track: MusicTrack) {
+        val collaboration = collaborativePlaylists
+        if (collaboration?.observe(playlistId)?.first() != null) {
+            val public = requireNotNull(com.example.data.local.collaborativePublicTrack(track)) {
+                "Only public catalogue recordings can be added"
+            }
+            collaboration.edit(playlistId, JSONObject().put("kind", "add").put("track", public))
+            return
+        }
+        check(smartRules(playlistId) == null) { "Edit the smart playlist’s rules to change its tracks" }
         musicDao.appendPlaylistTrack(playlistId, TrackEntity.fromMusicTrack(track))
     }
 
-    suspend fun removePlaylistEntry(playlistId: Long, entryId: Long) = musicDao.removePlaylistEntry(playlistId, entryId)
+    suspend fun removePlaylistEntry(playlistId: Long, entryId: Long) {
+        val collaboration = collaborativePlaylists
+        if (collaboration?.observe(playlistId)?.first() != null) {
+            val track = musicDao.playlistEntries(playlistId).firstOrNull { it.entryId == entryId } ?: return
+            collaboration.edit(playlistId, JSONObject().put("kind", "remove").put("trackId", track.trackId))
+            return
+        }
+        musicDao.removePlaylistEntry(playlistId, entryId)
+    }
 
     suspend fun removeTrackFromPlaylist(playlistId: Long, trackId: String) {
+        if (collaborativePlaylists?.edit(playlistId, JSONObject().put("kind", "remove").put("trackId", trackId)) == true) return
         musicDao.removeTrackFromPlaylist(playlistId, trackId)
     }
 
@@ -527,12 +562,13 @@ class MusicRepository private constructor(
 
     /** Startup policy is separate from retries, downloads and explicit source changes. */
     internal suspend fun resolvePlaybackStart(track: MusicTrack, preferredSourceId: String? = null,
-        jioDeadlineMs: Long = 0L, onAddonLookupFinished: (suspend (Long) -> Unit)? = null): PlaybackStart =
+        jioDeadlineMs: Long = 0L, onAddonLookupFinished: (suspend (Long) -> Unit)? = null,
+        playbackMode: PlaybackMode? = null): PlaybackStart =
         withContext(AppDispatchers.Io) {
             if (com.example.data.model.isLocalRecording(track.id)) {
                 return@withContext PlaybackStart(localRecording(track), PlaybackMode.BEST_QUALITY)
             }
-            val mode = context?.let(com.example.data.local.AudioQualityPreferences::playbackMode) ?: PlaybackMode.BEST_QUALITY
+            val mode = playbackMode ?: context?.let(com.example.data.local.AudioQualityPreferences::playbackMode) ?: PlaybackMode.BEST_QUALITY
             val online = context?.let { com.example.playback.NetworkQualityMonitor.getInstance(it).snapshot() }
                 ?.connectionType != com.example.playback.NetworkConnectionType.OFFLINE
             if (mode == PlaybackMode.FAST_START && online && preferredSourceId == null &&

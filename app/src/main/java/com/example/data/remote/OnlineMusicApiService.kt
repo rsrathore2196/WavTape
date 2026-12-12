@@ -18,6 +18,7 @@ import kotlinx.coroutines.sync.withLock
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONObject
 import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
@@ -409,7 +410,26 @@ object OnlineMusicApiService {
             primaryArtists = primaryArtists)
     }
 
-    suspend fun fetchSongDetails(songId: String, forceRefresh: Boolean = false): MusicTrack? = withContext(Dispatchers.IO) {
+    suspend fun fetchSongDetails(songId: String, forceRefresh: Boolean = false): MusicTrack? =
+        songDetails(songId, forceRefresh)?.let(::parseSong)
+
+    internal suspend fun publicSongUrl(songId: String): String? =
+        songDetails(songId, false)?.optString("perma_url")?.takeIf(String::isNotBlank)
+
+    internal suspend fun songFromPublicToken(token: String): MusicTrack? = withContext(Dispatchers.IO) {
+        val url = "https://www.jiosaavn.com/api.php".toHttpUrl().newBuilder()
+            .addQueryParameter("__call", "webapi.get").addQueryParameter("token", token)
+            .addQueryParameter("type", "song").addQueryParameter("_format", "json")
+            .addQueryParameter("api_version", "4").addQueryParameter("ctx", "web6dot0").build()
+        val root = JSONObject(httpClient.catalogRequest(Request.Builder().url(url).build()))
+        val items = root.optJSONArray("songs")
+        val candidates = (0 until (items?.length() ?: 0)).mapNotNull { items?.optJSONObject(it) } + root
+        candidates.firstOrNull {
+            it.optString("perma_url").toHttpUrlOrNull()?.pathSegments?.lastOrNull() == token
+        }?.let(::parseSong)
+    }
+
+    private suspend fun songDetails(songId: String, forceRefresh: Boolean): JSONObject? = withContext(Dispatchers.IO) {
         if (songId.isBlank()) return@withContext null
         try {
             val url = "https://www.jiosaavn.com/api.php".toHttpUrl().newBuilder()
@@ -424,7 +444,7 @@ object OnlineMusicApiService {
             val exact = root.optJSONObject(songId) ?: (0 until (songs?.length() ?: 0))
                 .mapNotNull { songs?.optJSONObject(it) }.firstOrNull { it.optString("id") == songId }
                 ?: root.takeIf { it.optString("id") == songId }
-            exact?.takeIf { it.optString("id") == songId }?.let { parseSong(it) }
+            exact?.takeIf { it.optString("id") == songId }
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) { Log.w(TAG, "Song details unavailable: ${e.message}"); null }
     }

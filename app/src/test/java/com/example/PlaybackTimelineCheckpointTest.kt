@@ -6,6 +6,7 @@ import android.os.Looper
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.test.core.app.ApplicationProvider
 import com.example.playback.ARTIST_RADIO_EXTRA
@@ -147,6 +148,31 @@ class PlaybackTimelineCheckpointTest {
             restored.items.map { it.playbackMode })
         assertEquals(1, restored.index)
         assertEquals(140_000L, restored.positionMs)
+    }
+
+    @Test fun shuffledOrderAndRepeatPersistWithTheOriginalQueue() = runBlocking {
+        val items = listOf(item("a"), item("b"), item("c"))
+        val order = listOf(2, 0, 1)
+        PlaybackSessionStore.checkpoint(context, PlaybackSessionStore.Snapshot(items, 2, 445L,
+            shuffleEnabled = true, repeatMode = Player.REPEAT_MODE_ALL, shuffleOrder = order))
+        val saved = restoreFromDiskAt(445L)
+        assertEquals(items.map { it.mediaId }, saved.items.map { it.mediaId })
+        assertEquals(2, saved.index)
+        assertTrue(saved.shuffleEnabled)
+        assertEquals(Player.REPEAT_MODE_ALL, saved.repeatMode)
+        assertEquals(order, saved.shuffleOrder)
+        assertArrayEquals(order.toIntArray(), saved.queueForRestore()[2].mediaMetadata.extras?.getIntArray("session_order"))
+        assertFalse(PlaybackSessionStore.isQueueOrder(listOf(2, 0, 2), items.size))
+    }
+
+    @Test fun clearingTheQueueSurvivesReadingFromDiskAgain() = runBlocking {
+        PlaybackSessionStore.checkpoint(context, PlaybackSessionStore.Snapshot(listOf(item("obsolete")), 0, 321L))
+        restoreFromDiskAt(321L)
+        PlaybackSessionStore.clear(context)
+        PlaybackSessionStore.awaitCheckpoint()
+        PlaybackSessionStore::class.java.getDeclaredField("latest").apply { isAccessible = true }
+            .set(PlaybackSessionStore, null)
+        assertNull(PlaybackSessionStore.restore(context))
     }
 
     private suspend fun restoreFromDiskAt(position: Long): PlaybackSessionStore.Snapshot {

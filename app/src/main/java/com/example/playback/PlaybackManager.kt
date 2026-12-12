@@ -380,6 +380,11 @@ class PlaybackManager(
                     _uiState.update { it.copy(currentTrack = current, queue = queueSnapshot(), currentIndex = saved.index,
                         isPlaying = false, isLoading = false, isFavorite = current.isLiked,
                         currentPositionMs = saved.positionMs, durationMs = current.durationMs,
+                        isShuffle = saved.shuffleEnabled, repeatMode = when (saved.repeatMode) {
+                            Player.REPEAT_MODE_ONE -> RepeatMode.ONE
+                            Player.REPEAT_MODE_ALL -> RepeatMode.ALL
+                            else -> RepeatMode.OFF
+                        },
                         qualityBadge = current.qualityBadge.ifBlank { it.selectedQuality.badge }) }
                 }
             } catch (e: CancellationException) { throw e }
@@ -433,6 +438,7 @@ class PlaybackManager(
 
     /** Discovery owns no player mutations. The existing transition owner commits a verified result. */
     private fun scheduleLosslessDiscovery(policy: PlaybackSourcePolicy) {
+        if (controller?.deviceInfo?.playbackType == androidx.media3.common.DeviceInfo.PLAYBACK_TYPE_REMOTE) return
         val player = controller ?: return
         val track = _uiState.value.currentTrack ?: return
         val item = player.currentMediaItem ?: return
@@ -495,6 +501,7 @@ class PlaybackManager(
     /** Same selection/epoch/fallback owner as Archive upgrades; never a second player. */
     private fun reconcileSourcePolicy(policy: PlaybackSourcePolicy, force: Boolean = false, failedUrl: String? = null,
         preparedSource: MusicTrack? = null, automatic: Boolean = false) {
+        if (controller?.deviceInfo?.playbackType == androidx.media3.common.DeviceInfo.PLAYBACK_TYPE_REMOTE) return
         if (!policy.ready) return
         val preparing = controller
         if (preparedSource == null && failedUrl == null && preparing != null &&
@@ -815,10 +822,17 @@ class PlaybackManager(
             val revision = queueRevision
             val quality = _uiState.value.selectedQuality
             val tracks = queueSnapshot()
-            if (tracks.isEmpty()) return
+            if (tracks.size != saved.items.size) return
             val prepared = withContext(AppDispatchers.CpuBounded) {
-                val items = tracks.map { it.toMediaItem(quality) }
-                items to items.map(::controllerTrack).toMutableStateList()
+                val items = saved.items.zip(tracks) { item, track ->
+                    val prepared = track.toMediaItem(quality, playbackMode = item.playbackMode)
+                    prepared.buildUpon().setMediaMetadata(item.mediaMetadata.buildUpon().setExtras(
+                        Bundle(item.mediaMetadata.extras ?: Bundle()).apply {
+                            putBoolean("isLiked", track.isLiked)
+                            putInt("requested_audio_kbps", quality.kbps)
+                        }).build()).build()
+                }
+                saved.copy(items = items).queueForRestore() to tracks.toMutableStateList()
             }
             if (connection != connectionGeneration || controller !== player || selectionGeneration != generation || pendingSelectionId != null || player.mediaItemCount > 0) return
             // A settings/favorite edit during hydration must not be lost or apply the old bitrate.
@@ -1372,6 +1386,7 @@ class PlaybackManager(
             }
 
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                if (controller?.deviceInfo?.playbackType == androidx.media3.common.DeviceInfo.PLAYBACK_TYPE_REMOTE) return
                 handlePlaybackFailure(error)
             }
             override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) {
@@ -2866,7 +2881,10 @@ class PlaybackManager(
     // Persisted YouTube metadata intentionally has no signed URL. Keep these
     // recordings in playlist/search queues; their stable reference resolves on load.
     private fun MusicTrack.hasQueueSource(): Boolean = com.example.data.model.isLocalRecording(id) || audioUrl.isNotBlank() ||
-        id.startsWith("yt_") && com.example.data.remote.YouTubeAudioStreamService.isVideoId(id.removePrefix("yt_"))
+        stableSaavnIdentity() || id.startsWith("yt_") && com.example.data.remote.YouTubeAudioStreamService.isVideoId(id.removePrefix("yt_"))
+
+    private fun MusicTrack.stableSaavnIdentity() = id.startsWith("online_") &&
+        id.removePrefix("online_").let { it.length in 1..64 && it.all { char -> char in 'A'..'Z' || char in 'a'..'z' || char in '0'..'9' || char == '-' || char == '_' } }
 
     private fun MusicTrack.saavnBitrateFor(quality: AudioQuality): Int {
         val supported = bitrateKbps.takeIf { it in 1..320 } ?: 320
@@ -2894,6 +2912,7 @@ class PlaybackManager(
             com.example.data.model.isLocalRecording(id) ->
                 audioUrl.takeIf { Uri.parse(it).scheme in setOf("content", "file") }
                     ?: com.example.service.localRecordingReference(id).toString()
+            audioUrl.isBlank() && stableSaavnIdentity() -> com.example.service.catalogRecordingReference(id).toString()
             audioUrl.contains("saavncdn.com") ->
                 com.example.data.remote.OnlineMusicApiService.formatUrlForQuality(audioUrl, availableBitrate.toString())
             else -> audioUrl

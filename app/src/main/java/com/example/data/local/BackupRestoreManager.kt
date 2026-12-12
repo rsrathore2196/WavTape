@@ -400,9 +400,11 @@ object BackupRestoreManager {
             var listeningTotals = emptyList<ListeningTotal>()
             var listeningMigrations = emptyList<ListeningIdentityMigration>()
             var listeningHistory: ListeningHistoryBackup? = null
+            var smartRules = emptyMap<Long, String>()
             val (playlists, allTracks, crossRefs) = com.example.data.repository.ListeningStatsRepository.withPreparedDatabase(context, musicDatabase) { origin ->
                 musicDatabase.withTransaction {
                     dao.removeOrphanPlaylistTrackRefs()
+                    smartRules = musicDatabase.smartPlaylistDao().rules().associate { it.playlistId to it.rules }
                     listeningTotals = musicDatabase.listeningStatsDao().all()
                     listeningMigrations = musicDatabase.listeningStatsDao().identityMigrations()
                     val events = musicDatabase.listeningEventDao().allForBackup()
@@ -459,6 +461,7 @@ object BackupRestoreManager {
                 pObj.put("description", p.description)
                 pObj.put("coverUrl", portableArtwork(p.coverUrl))
                 pObj.put("createdAt", p.createdAt)
+                smartRules[p.playlistId]?.let { rules -> pObj.put("smartRules", rules) }
                 playlistsArray.put(pObj)
             }
             rootJson.put("playlists", playlistsArray)
@@ -569,7 +572,8 @@ object BackupRestoreManager {
         val listeningHistory: ListeningHistoryBackup? = null,
         val hasListeningStats: Boolean = false,
         val avatarImage: ByteArray? = null,
-        val replaceMissingSettings: Boolean = false
+        val replaceMissingSettings: Boolean = false,
+        val smartRules: Map<Long, String> = emptyMap()
     )
 
     private fun normalizeText(text: String): String =
@@ -731,11 +735,16 @@ object BackupRestoreManager {
         require(listOf("playlists", "libraryTracks", "tracks", "favoriteTracks", "userProfile", "listeningStats").any(root::has)) {
             "No backup data found"
         }
+        val smartRules = mutableMapOf<Long, String>()
         val playlists = if (root.has("playlists")) arrayField(root, "playlists").let { array ->
             (0 until array.length()).map { index ->
                 val item = array.getJSONObject(index)
                 val id = longField(item, "playlistId", required = true)
                 require(id > 0) { "Invalid playlist ID" }
+                if (item.has("smartRules")) {
+                    requireNotNull(SmartRules.decode(stringField(item, "smartRules"))) { "Invalid smart playlist rules" }
+                        .let { smartRules[id] = it.encode() }
+                }
                 PlaylistEntity(id, stringField(item, "title", "Restored Playlist"),
                     stringField(item, "description"), portableArtwork(stringField(item, "coverUrl")),
                     longField(item, "createdAt", System.currentTimeMillis()))
@@ -832,7 +841,7 @@ object BackupRestoreManager {
             refs.size - validParentRefs.size, portableListeningTotals(totals, addonIds),
             if (root.has("listeningIdentityMigrations")) ListeningStatsBackup.decodeMigrations(root.getJSONArray("listeningIdentityMigrations")) else emptyList(),
             if (root.has("settings")) BackupSettings.decode(root.getJSONObject("settings")) else emptyMap(), history?.let(::portableListeningHistory), root.has("listeningStats"), avatarImage,
-            replaceMissingSettings = schema >= 8)
+            replaceMissingSettings = schema >= 8, smartRules = smartRules)
     }
 
     private fun restoredProfile(json: JSONObject, previous: UserProfile): UserProfile = previous.copy(
@@ -1010,6 +1019,9 @@ object BackupRestoreManager {
                             dao.deleteAllPlaylists()
                         }
                         dao.insertRestoredPlaylists(playlists)
+                        backup.smartRules.forEach { (original, rules) ->
+                            musicDatabase.smartPlaylistDao().save(SmartPlaylistEntity(playlistIdMap.getValue(original), rules))
+                        }
                         dao.insertRestoredTracks(importedTracks.values.toList())
                         dao.insertRestoredPlaylistTrackRefs(refs)
                         ListeningStatsBackup.merge(musicDatabase.listeningStatsDao(), backup.listeningStats.map { row ->
