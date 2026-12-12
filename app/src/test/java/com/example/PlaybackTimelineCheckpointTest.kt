@@ -175,6 +175,42 @@ class PlaybackTimelineCheckpointTest {
         assertNull(PlaybackSessionStore.restore(context))
     }
 
+    @Test fun duplicateRecordingsRestoreAsDistinctQueueOccurrences() = runBlocking {
+        fun entry(occurrence: Long): MediaItem {
+            val original = item("same-id")
+            return original.buildUpon().setMediaMetadata(original.mediaMetadata.buildUpon()
+                .setExtras(Bundle().apply { putLong("playlist_entry_id", occurrence) }).build()).build()
+        }
+        val items = listOf(entry(31), item("other"), entry(32))
+        PlaybackSessionStore.checkpoint(context, PlaybackSessionStore.Snapshot(items, 2, 52_000,
+            shuffleEnabled = true, repeatMode = Player.REPEAT_MODE_ONE, shuffleOrder = listOf(2, 0, 1)))
+        val restored = restoreFromDiskAt(52_000)
+        assertEquals(2, restored.index)
+        assertEquals(listOf(31L, 0L, 32L), restored.items.map { it.mediaMetadata.extras?.getLong("playlist_entry_id") })
+        assertEquals(listOf(2, 0, 1), restored.shuffleOrder)
+        assertEquals(Player.REPEAT_MODE_ONE, restored.repeatMode)
+    }
+
+    @Test fun durableClearRejectsAnOlderQueueLeftByProcessDeath() = runBlocking {
+        PlaybackSessionStore.checkpoint(context, PlaybackSessionStore.Snapshot(listOf(item("obsolete")), 0, 811L))
+        restoreFromDiskAt(811L)
+        val writerFile = PlaybackSessionStore::class.java.getDeclaredField("file").apply { isAccessible = true }
+        val target = (writerFile.get(PlaybackSessionStore) as android.util.AtomicFile).baseFile
+        val obsolete = target.readBytes()
+        PlaybackSessionStore.clear(context)
+        PlaybackSessionStore.awaitCheckpoint()
+        target.writeBytes(obsolete)
+        PlaybackSessionStore::class.java.getDeclaredField("latest").apply { isAccessible = true }
+            .set(PlaybackSessionStore, null)
+        assertNull(PlaybackSessionStore.restore(context))
+    }
+
+    @Test fun temporaryTransportAddressesRestoreThroughTheCatalogueResolver() {
+        val restored = PlaybackSessionStore.restoredAddress("online_song", "https://media.example/song.flac?expires=1&signature=secret")
+        assertEquals("wavtape-catalog://recording/online_song", restored)
+        assertEquals("xtreme-offline://audio/saved", PlaybackSessionStore.restoredAddress("online_song", "xtreme-offline://audio/saved"))
+    }
+
     private suspend fun restoreFromDiskAt(position: Long): PlaybackSessionStore.Snapshot {
         val writerFile = PlaybackSessionStore::class.java.getDeclaredField("file").apply { isAccessible = true }
         withTimeout(5_000L) {

@@ -48,7 +48,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -182,8 +181,7 @@ internal fun LibraryScreen(
     onPlayLocal: (MusicTrack, List<MusicTrack>) -> Unit = onTrackClick,
     onQueueLocal: (MusicTrack, Boolean) -> Unit = { _, _ -> },
     onAddLocalToPlaylist: (Long, MusicTrack) -> Unit = { _, _ -> },
-    onCreateSmartPlaylist: (() -> Unit)? = null,
-    onJoinCollaboration: (() -> Unit)? = null
+    onCreateSmartPlaylist: (() -> Unit)? = null
 ) {
     val localLibraryState = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     var selectedTab by androidx.compose.runtime.saveable.rememberSaveable { mutableIntStateOf(0) }
@@ -339,12 +337,6 @@ internal fun LibraryScreen(
         topBar {
             if (selectedTab == 0) {
                 val foreground = androidx.compose.material3.LocalContentColor.current
-                onJoinCollaboration?.let { join ->
-                    IconButton(onClick = join, modifier = Modifier.size(46.dp).clip(CircleShape)
-                        .background(foreground.copy(alpha = .12f))) {
-                        Icon(Icons.Default.GroupAdd, "Join collaborative playlist", tint = foreground, modifier = Modifier.size(22.dp))
-                    }
-                }
                 onCreateSmartPlaylist?.let { create ->
                     IconButton(onClick = create, modifier = Modifier.size(46.dp).clip(CircleShape)
                         .background(foreground.copy(alpha = .12f)).testTag("create_smart_playlist_button")) {

@@ -63,6 +63,7 @@ internal object PlaybackSessionStore {
     private val fileMutex = Mutex()
     private val durableGeneration = MutableStateFlow(-1L)
     @Volatile private var file: AtomicFile? = null
+    private lateinit var clearMarker: AtomicFile
     @Volatile private var latest: Snapshot? = null
     private val publicationLock = Any()
     private var latestGeneration = -1L
@@ -102,6 +103,8 @@ internal object PlaybackSessionStore {
     @Synchronized
     private fun initialize(context: Context) {
         if (file != null) return
+        val directory = context.applicationContext.noBackupFilesDir
+        clearMarker = AtomicFile(File(directory, "playback_session_cleared"))
         file = AtomicFile(File(context.applicationContext.filesDir, "real_playback_session.json"))
         scope.launch {
             for ((snapshot, generation) in pending) fileMutex.withLock {
@@ -117,7 +120,11 @@ internal object PlaybackSessionStore {
                         output.write(queueBytes); output.write('}'.code)
                         if (synchronized(publicationLock) { generation == latestGeneration }) {
                             requireNotNull(file).finishWrite(output)
-                            durableGeneration.value = generation
+                            synchronized(publicationLock) {
+                                if (snapshot.items.isNotEmpty() && generation == latestGeneration &&
+                                    generation == checkpointGeneration.get()) clearMarker.delete()
+                                durableGeneration.value = generation
+                            }
                         } else requireNotNull(file).failWrite(output)
                     }
                     catch (error: Exception) { requireNotNull(file).failWrite(output); throw error }
@@ -185,6 +192,21 @@ internal object PlaybackSessionStore {
 
     private val stableCatalogueId = Regex("(?:yt_[a-zA-Z0-9_-]{11}|online_[a-zA-Z0-9_-]{1,64})")
 
+    internal fun restoredAddress(id: String, address: String): String {
+        val uri = Uri.parse(address)
+        if (com.example.data.model.isLocalRecording(id)) return when (uri.scheme) {
+            "content", "file" -> address
+            else -> localRecordingReference(id).toString()
+        }
+        val hasTemporaryAuth = uri.scheme in setOf("http", "https") && uri.isHierarchical &&
+            uri.queryParameterNames.any { field ->
+                val key = field.lowercase(java.util.Locale.ROOT)
+                key.startsWith("x-amz-") || key in setOf("sig", "signature", "token", "expires", "expire", "auth", "policy")
+            }
+        return if (hasTemporaryAuth && id.matches(stableCatalogueId)) catalogRecordingReference(id).toString()
+        else YouTubeAudioStreamService.playbackUri(id, address)
+    }
+
     private fun inlineCatalogueReference(item: MediaItem): Uri? {
         val address = item.localConfiguration?.uri?.toString() ?: return null
         if (!address.startsWith("data:application/dash+xml;base64,") || !item.mediaId.matches(stableCatalogueId)) return null
@@ -225,7 +247,25 @@ internal object PlaybackSessionStore {
 
     private val checkpointGeneration = java.util.concurrent.atomic.AtomicLong()
 
-    fun clear(context: Context) = publish(context, cleared, checkpointGeneration.incrementAndGet())
+    fun clear(context: Context) {
+        val generation = checkpointGeneration.incrementAndGet()
+        initialize(context)
+        synchronized(publicationLock) {
+            if (generation != checkpointGeneration.get()) return
+            // Record the clear before acknowledging the timeline removal. An older
+            // checkpoint left behind by immediate process death cannot be replayed.
+            try {
+                val output = clearMarker.startWrite()
+                try { output.write(1); clearMarker.finishWrite(output) }
+                catch (failure: Exception) { clearMarker.failWrite(output); throw failure }
+            } catch (_: java.io.IOException) {
+                android.util.Log.w("PlaybackSession", "Clear marker could not be stored")
+            }
+            latestGeneration = generation
+            latest = cleared
+            pending.trySend(Checkpoint(cleared, generation))
+        }
+    }
 
     /** Allow task-removal to wait for the queued atomic write without blocking the player looper. */
     suspend fun awaitCheckpoint() {
@@ -265,7 +305,12 @@ internal object PlaybackSessionStore {
         try {
             // Keep the coherent file read atomic, then release its lock before any
             // CPU admission or gesture wait. A concurrent newer checkpoint wins.
-            val text = fileMutex.withLock { requireNotNull(file).openRead().bufferedReader().use { it.readText() } }
+            val text = fileMutex.withLock {
+                synchronized(publicationLock) {
+                    if (clearMarker.baseFile.isFile) return@withContext null
+                }
+                requireNotNull(file).openRead().bufferedReader().use { it.readText() }
+            }
             com.example.performance.BackgroundWorkCoordinator.localDataPreparation(
                 urgent = { userRequested }, awaitFrameQuiet = false) {
                 val root = withContext(AppDispatchers.CpuBounded) {
@@ -289,9 +334,7 @@ internal object PlaybackSessionStore {
                         val entry = queue.getJSONObject(index)
                         val id = entry.getString("id")
                         val address = entry.getString("uri")
-                        val url = if (com.example.data.model.isLocalRecording(id) &&
-                            Uri.parse(address).scheme !in setOf("content", "file")) localRecordingReference(id).toString()
-                        else YouTubeAudioStreamService.playbackUri(id, address)
+                        val url = restoredAddress(id, address)
                         val metadata = MediaMetadata.Builder().setTitle(com.example.data.repository.CatalogNames.clean(entry.optString("originalProviderTitle").ifBlank { entry.getString("title") }))
                             .setArtist(entry.getString("artist")).setAlbumTitle(entry.optString("album"))
                             .setGenre(entry.optString("genre")).setArtworkUri(entry.optString("artwork")

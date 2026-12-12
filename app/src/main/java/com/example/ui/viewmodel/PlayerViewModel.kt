@@ -1689,23 +1689,10 @@ class PlayerViewModel(
         }
     }
 
-    internal suspend fun smartRules(id: Long) = withContext(AppDispatchers.Database) { repository.smartRules(id) }
+    internal fun observeSmartRules(id: Long) = repository.observeSmartRules(id)
 
     internal fun saveSmartPlaylist(id: Long?, title: String, rules: com.example.data.local.SmartRules) {
         libraryCommand("save smart playlist") { repository.smartPlaylists?.save(id, title, rules) }
-    }
-
-    internal val collaborations get() = repository.collaborativePlaylists
-
-    internal fun moveSharedTrack(playlist: com.example.data.local.PlaylistWithTracks, track: MusicTrack, direction: Int) {
-        val queue = playlist.musicTracks
-        val index = queue.indexOfFirst { it.id == track.id }
-        if (index < 0 || index + direction !in queue.indices) return
-        val before = queue.getOrNull(if (direction < 0) index - 1 else index + 2)?.id
-        libraryCommand("move shared track") {
-            collaborations?.edit(playlist.playlist.playlistId, org.json.JSONObject().put("kind", "move")
-                .put("trackId", track.id).put("before", before ?: org.json.JSONObject.NULL))
-        }
     }
 
     internal fun refreshSmartPlaylists() { repository.smartPlaylists?.requestRefresh() }
@@ -1838,6 +1825,60 @@ class PlayerViewModel(
     // ==========================================
     private val _importState = MutableStateFlow(PlaylistImportUiState())
     val importState: StateFlow<PlaylistImportUiState> = _importState.asStateFlow()
+    internal data class PortableImport(val playlist: com.example.data.importer.PortablePlaylist,
+        val progress: Int? = null, val error: String? = null)
+
+    private val _portableImport = MutableStateFlow<PortableImport?>(null)
+    internal val portableImport = _portableImport.asStateFlow()
+    private var portableImportJob: Job? = null
+
+    internal fun openPortablePlaylist(uri: android.net.Uri) {
+        portableImportJob?.cancel()
+        _portableImport.value = null
+        portableImportJob = viewModelScope.launch {
+            try {
+                val playlist = com.example.data.importer.readPortablePlaylist(application, uri)
+                ensureActive()
+                closeImportDialog()
+                _portableImport.value = PortableImport(playlist)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (_: Exception) { _libraryMessages.emit("This WavTape playlist file could not be opened.") }
+        }
+    }
+
+    internal fun closePortablePlaylist() {
+        portableImportJob?.cancel()
+        portableImportJob = null
+        _portableImport.value = null
+    }
+
+    internal fun importPortablePlaylist(dynamic: Boolean) {
+        val preview = _portableImport.value ?: return
+        if (preview.progress != null) return
+        val playlist = preview.playlist
+        _portableImport.value = preview.copy(progress = 0, error = null)
+        portableImportJob = viewModelScope.launch {
+            try {
+                val matched = if (dynamic) emptyList() else playlist.resolve(application) { progress ->
+                    _portableImport.value = preview.copy(progress = progress)
+                }
+                ensureActive()
+                if (!dynamic && playlist.tracks.isNotEmpty() && matched.isEmpty()) {
+                    _portableImport.value = preview.copy(error = "No recordings could be verified. Try again when online.")
+                    return@launch
+                }
+                val id = repository.savePortablePlaylist(playlist, matched, dynamic)
+                _portableImport.value = null
+                openPlaylist(id)
+                val missing = playlist.tracks.size - matched.size
+                _libraryMessages.emit(if (dynamic) "Smart playlist imported."
+                    else if (missing == 0) "Imported ${matched.size} tracks."
+                    else "Imported ${matched.size} tracks. $missing unavailable.")
+            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (_: Exception) { _portableImport.value = preview.copy(error = "The playlist could not be saved.") }
+        }
+    }
+
     val isImportDialogOpen = importState.map { it.isDialogOpen }.distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), false)
     private var importJob: Job? = null

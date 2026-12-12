@@ -35,7 +35,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Shuffle
@@ -140,9 +140,7 @@ fun PlaylistDetailScreen(
     blendTopArtworkEdge: Boolean = true,
     onEditSmartRules: (() -> Unit)? = null,
     onRefreshSmart: (() -> Unit)? = null,
-    onCollaborate: (() -> Unit)? = null,
-    contributors: Map<String, String> = emptyMap(),
-    onMoveTrack: ((MusicTrack, Int) -> Unit)? = null
+    onSharePlaylist: (() -> Unit)? = null
 ) {
     val playlist = playlistWithTracks.playlist
     val tracks = playlistWithTracks.musicTracks
@@ -426,7 +424,7 @@ fun PlaylistDetailScreen(
                                         style = if (isLarge) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleLarge,
                                         tag = "playlist_profile_name"
                                     ) {
-                                        onCollaborate?.let { ManageCollaborationButton(it) }
+                                        onSharePlaylist?.let { SharePlaylistButton(it) }
                                         if (!readOnly) PlaylistTitleActions(
                                             onRename = { newTitleInput = playlist.title; showRenameDialog = true },
                                             onDelete = { showDeletePlaylistDialog = true },
@@ -524,11 +522,10 @@ fun PlaylistDetailScreen(
                                 itemsIndexed(
                                     tracks,
                                     key = { index, track -> if (track.playlistEntryId > 0L) "pl_entry_${track.playlistEntryId}" else "pl_track_${track.id}_$index" }
-                                ) { index, track ->
+                                ) { _, track ->
                                     TrackListItem(
                                         track = track,
                                         gradientPlayingAccent = true,
-                                        contributor = contributors[track.id],
                                         isPlaying = track.id == currentPlayingId,
                                         onClick = { playback.play(track, tracks) },
                                         onToggleFavorite = null,
@@ -547,8 +544,6 @@ fun PlaylistDetailScreen(
                                                 onTrackInfo = onTrackInfo,
                                                 sourcePlaylistTitle = sourcePlaylistTitle,
                                                 downloadStore = downloadStore,
-                                                onMoveUp = onMoveTrack?.takeIf { index > 0 }?.let { move -> { move(track, -1) } },
-                                                onMoveDown = onMoveTrack?.takeIf { index < tracks.lastIndex }?.let { move -> { move(track, 1) } }
                                             )
                                         },
                                         modifier = Modifier.padding(vertical = 3.dp)
@@ -591,7 +586,7 @@ fun PlaylistDetailScreen(
                                     }
                                     Column(Modifier.weight(1f)) {
                                         CollectionTitleRow(title, MaterialTheme.typography.headlineSmall, "playlist_profile_name") {
-                                            onCollaborate?.let { ManageCollaborationButton(it) }
+                                            onSharePlaylist?.let { SharePlaylistButton(it) }
                                             if (!readOnly) PlaylistTitleActions(
                                                 onRename = { newTitleInput = playlist.title; showRenameDialog = true },
                                                 onDelete = { showDeletePlaylistDialog = true },
@@ -628,11 +623,10 @@ fun PlaylistDetailScreen(
                                 itemsIndexed(
                                     tracks,
                                     key = { index, track -> if (track.playlistEntryId > 0L) "pl_entry_${track.playlistEntryId}" else "pl_track_${track.id}_$index" }
-                                ) { index, track ->
+                                ) { _, track ->
                                     TrackListItem(
                                         track = track,
                                         gradientPlayingAccent = true,
-                                        contributor = contributors[track.id],
                                         isPlaying = track.id == currentPlayingId,
                                         onClick = { playback.play(track, tracks) },
                                         onToggleFavorite = null,
@@ -651,8 +645,6 @@ fun PlaylistDetailScreen(
                                                 onTrackInfo = onTrackInfo,
                                                 sourcePlaylistTitle = sourcePlaylistTitle,
                                                 downloadStore = downloadStore,
-                                                onMoveUp = onMoveTrack?.takeIf { index > 0 }?.let { move -> { move(track, -1) } },
-                                                onMoveDown = onMoveTrack?.takeIf { index < tracks.lastIndex }?.let { move -> { move(track, 1) } }
                                             )
                                         },
                                         modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
@@ -706,7 +698,7 @@ fun PlaylistDetailScreen(
                     Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp)) {
                         Text(collectionLabel, color = appColors.textMuted, style = MaterialTheme.typography.labelMedium)
                         CollectionTitleRow(title, MaterialTheme.typography.headlineLarge, "playlist_profile_name") {
-                            onCollaborate?.let { ManageCollaborationButton(it) }
+                            onSharePlaylist?.let { SharePlaylistButton(it) }
                             if (!readOnly) PlaylistTitleActions(
                                 onRename = { newTitleInput = playlist.title; showRenameDialog = true },
                                 onDelete = { showDeletePlaylistDialog = true },
@@ -761,11 +753,10 @@ fun PlaylistDetailScreen(
                     }
                 }
             } else {
-                itemsIndexed(tracks, key = { index, track -> if (track.playlistEntryId > 0L) "pl_entry_${track.playlistEntryId}" else "pl_track_${track.id}_$index" }) { index, track ->
+                itemsIndexed(tracks, key = { index, track -> if (track.playlistEntryId > 0L) "pl_entry_${track.playlistEntryId}" else "pl_track_${track.id}_$index" }) { _, track ->
                     TrackListItem(
                         track = track,
                         gradientPlayingAccent = true,
-                        contributor = contributors[track.id],
                         isPlaying = track.id == currentPlayingId,
                         onClick = { playback.play(track, tracks) },
                         onToggleFavorite = null,
@@ -787,8 +778,6 @@ fun PlaylistDetailScreen(
                                 onTrackInfo = onTrackInfo,
                                 sourcePlaylistTitle = sourcePlaylistTitle,
                                 downloadStore = downloadStore,
-                                onMoveUp = onMoveTrack?.takeIf { index > 0 }?.let { move -> { move(track, -1) } },
-                                onMoveDown = onMoveTrack?.takeIf { index < tracks.lastIndex }?.let { move -> { move(track, 1) } }
                             )
                         },
                         modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
@@ -803,11 +792,12 @@ fun PlaylistDetailScreen(
 }
 
 @Composable
-private fun ManageCollaborationButton(open: () -> Unit) {
+private fun SharePlaylistButton(action: () -> Unit) {
     val colors = LocalAppColors.current
-    Box(Modifier.padding(start = 8.dp).size(38.dp).liquidGlassButton(colors, shape = CircleShape, elevation = 3.dp)
-        .bouncyClickable(onClick = open), contentAlignment = Alignment.Center) {
-        Icon(Icons.Default.Group, "Collaborate", tint = Color.White,
+    Box(Modifier.padding(start = 8.dp).size(38.dp)
+        .liquidGlassButton(colors, shape = CircleShape, elevation = 3.dp).bouncyClickable(onClick = action),
+        contentAlignment = Alignment.Center) {
+        Icon(Icons.Default.Share, "Share Playlist", tint = Color.White,
             modifier = Modifier.size(18.dp).accentContentMask(colors.cardBackground))
     }
 }

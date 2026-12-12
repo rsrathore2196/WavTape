@@ -65,11 +65,14 @@ internal sealed interface PublicTrackLink {
     }
 }
 
+internal const val WAVTAPE_DOWNLOAD = "https://github.com/rsrathore2196/WavTape/releases/latest"
+
 internal fun buildTrackShareText(track: MusicTrack, publicUrl: String? = PublicTrackLink.forTrack(track)): String {
     fun line(text: String) = text.filterNot(Char::isISOControl).trim()
     val url = PublicTrackLink.forTrack(track) ?: publicUrl?.let(PublicTrackLink::canonicalSaavn)
         ?.takeUnless { track.isLocalAudioFile() }
-    return listOfNotNull(line(track.fullTitle), line(track.artist).takeIf(String::isNotEmpty), url).joinToString("\n")
+    val identity = listOf(line(track.fullTitle), line(track.artist)).joinToString("\n").trimEnd()
+    return listOfNotNull(identity, url, "Download WavTape:\n$WAVTAPE_DOWNLOAD").joinToString("\n\n")
 }
 
 internal fun shareTrack(context: Context, track: MusicTrack) {

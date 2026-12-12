@@ -168,10 +168,14 @@ interface MusicDao {
     @Query("SELECT * FROM tracks WHERE id IN (SELECT trackId FROM playlist_track_cross_ref WHERE playlistId = :playlistId)")
     suspend fun playlistTracks(playlistId: Long): List<TrackEntity>
 
+    @Query("SELECT EXISTS(SELECT 1 FROM smart_playlists WHERE playlistId = :playlistId)")
+    suspend fun isSmartPlaylist(playlistId: Long): Boolean
+
     /** Append new songs, preserving local edits, order and existing entry identities. */
     @Transaction
     suspend fun mergePlaylistEntries(playlistId: Long, tracks: List<TrackEntity>) {
         check(playlistExists(playlistId)) { "Playlist no longer exists" }
+        check(!isSmartPlaylist(playlistId)) { "Smart playlist entries come from its rules" }
         mergeTracksMetadata(tracks)
         val present = playlistEntries(playlistId).mapTo(mutableSetOf()) { it.trackId }
         var order = nextPlaylistOrder(playlistId)
@@ -186,13 +190,14 @@ interface MusicDao {
         val name = com.example.data.importer.importedPlaylistName(playlist.title)
         val previous = getAllPlaylistsSync().filter { com.example.data.importer.importedPlaylistName(it.title) == name }
             .minWithOrNull(compareBy<PlaylistEntity> { it.createdAt }.thenBy { it.playlistId })
-        val existing = previous?.let { playlistTracks(it.playlistId).map(TrackEntity::toMusicTrack) }.orEmpty()
+        val target = previous?.takeUnless { isSmartPlaylist(it.playlistId) }
+        val existing = target?.let { playlistTracks(it.playlistId).map(TrackEntity::toMusicTrack) }.orEmpty()
         val newIds = com.example.data.importer.newImportedTracks(existing, tracks.map(TrackEntity::toMusicTrack))
             .mapTo(mutableSetOf()) { it.id }
         val rows = keepLocalImportMetadata(tracks.distinctBy { it.id }.filter { it.id in newIds })
-        val localId = if (previous == null) createPlaylistWithEntries(playlist, rows) else {
-            mergePlaylistEntries(previous.playlistId, rows)
-            previous.playlistId
+        val localId = if (target == null) createPlaylistWithEntries(playlist, rows) else {
+            mergePlaylistEntries(target.playlistId, rows)
+            target.playlistId
         }
         return com.example.data.importer.SavedPlaylistImport(localId, rows.size)
     }
@@ -200,7 +205,7 @@ interface MusicDao {
     @Query("SELECT EXISTS(SELECT 1 FROM playlists WHERE playlistId = :playlistId)")
     suspend fun playlistExists(playlistId: Long): Boolean
 
-    @Query("DELETE FROM playlist_track_cross_ref WHERE playlistId = :playlistId AND entryId = :entryId")
+    @Query("DELETE FROM playlist_track_cross_ref WHERE playlistId = :playlistId AND entryId = :entryId AND NOT EXISTS (SELECT 1 FROM smart_playlists WHERE smart_playlists.playlistId = :playlistId)")
     suspend fun removePlaylistEntry(playlistId: Long, entryId: Long)
 
     @Transaction
@@ -214,11 +219,12 @@ interface MusicDao {
     @Transaction
     suspend fun appendPlaylistTrack(playlistId: Long, track: TrackEntity) {
         check(playlistExists(playlistId)) { "Playlist no longer exists" }
+        check(!isSmartPlaylist(playlistId)) { "Smart playlist entries come from its rules" }
         mergeTrackMetadata(track)
         insertPlaylistTrackRef(PlaylistTrackCrossRef(playlistId, track.id, nextPlaylistOrder(playlistId)))
     }
 
-    @Query("DELETE FROM playlist_track_cross_ref WHERE playlistId = :playlistId AND trackId = :trackId")
+    @Query("DELETE FROM playlist_track_cross_ref WHERE playlistId = :playlistId AND trackId = :trackId AND NOT EXISTS (SELECT 1 FROM smart_playlists WHERE smart_playlists.playlistId = :playlistId)")
     suspend fun removeTrackFromPlaylist(playlistId: Long, trackId: String)
 
     @Transaction

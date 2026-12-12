@@ -35,4 +35,24 @@ class SmartPlaylistRulesTest {
         assertEquals(listOf("downloaded", "liked"), matcher.tracks().map { it.id })
         assertNull(SmartRules.decode(rules.copy(limit = 0).encode()))
     }
+
+    @Test fun deduplicatesVerifiedSameRecordingsWithoutFoldingLiveOrRemasteredVersions() {
+        val rules = SmartRules(listOf(SmartCondition(SmartField.LIKED, SmartOperator.IS, "true")), limit = 4)
+        val matcher = SmartRuleMatcher(rules, 10_000L)
+        fun catalog(id: String, title: String, album: String) =
+            SmartCandidate(TrackEntity(id, title, "Aria", album, 175_000, "", "", isLiked = true,
+                isrc = "USABC2300042"), 0, false, false)
+        matcher.consider(catalog("yt_b", "Night Sky", "Stars"))
+        matcher.consider(catalog("online_a", "Night Sky", "Stars"))
+        matcher.consider(catalog("yt_remaster", "Night Sky", "Stars (2024 Remaster)"))
+        matcher.consider(catalog("yt_live", "Night Sky (Live)", "Stars"))
+        assertEquals(setOf("online_a", "yt_remaster", "yt_live"), matcher.tracks().map { it.id }.toSet())
+    }
+
+    @Test fun onlyExtractedAudioPropertiesCanQualifyAsHiRes() {
+        assertEquals(SmartAudioEvidence.None, SmartAudioEvidence.observed("audio/mp4a-latm", 192_000, 32))
+        assertEquals(SmartAudioEvidence(false, false), SmartAudioEvidence.observed("FLAC", 192_000, 24))
+        assertEquals(SmartAudioEvidence(true, false), SmartAudioEvidence.observed("audio/flac", 96_000, 0))
+        assertEquals(SmartAudioEvidence(true, true), SmartAudioEvidence.observed("audio/flac", 96_000, 24))
+    }
 }

@@ -1587,7 +1587,7 @@ class MusicService : MediaLibraryService() {
             com.example.playback.WavTapeConnect.sdk.collect { sdk ->
                 if (sdk != null && castTransfer == null) {
                     castTransfer = com.example.playback.CastPlaybackTransfer(this@MusicService, sdk, library, player, serviceScope,
-                        sourceAuthorized = { networkQuality.sourcePolicy.value.allowsArchive }) {
+                        policy = { networkQuality.sourcePolicy.value }) {
                         crossfade?.cancelTransition()
                     }
                 }
@@ -2036,7 +2036,7 @@ class MusicService : MediaLibraryService() {
             }
             if (castTransfer?.active == true) {
                 val castItems = mediaItems.map { item ->
-                    com.example.playback.publicCastItem(item) ?: return Futures.immediateFailedFuture(
+                    com.example.playback.publicCastItem(item, networkQuality.sourcePolicy.value) ?: return Futures.immediateFailedFuture(
                         IllegalArgumentException("This track isn't available on the Cast receiver"))
                 }
                 return Futures.immediateFuture(castItems.toMutableList())

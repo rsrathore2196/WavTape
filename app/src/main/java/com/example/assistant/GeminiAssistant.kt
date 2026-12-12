@@ -39,7 +39,8 @@ internal data class CatalogueQuery(val title: String, val artist: String) {
 internal object GeminiAssistant {
     private val client by lazy {
         GeminiClient(OkHttpClient.Builder().followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
-            .connectTimeout(5, TimeUnit.SECONDS).readTimeout(0, TimeUnit.SECONDS).build())
+            .connectTimeout(5, TimeUnit.SECONDS).readTimeout(0, TimeUnit.SECONDS).build(),
+            compatibilityPolicy = GeminiPolicySource::policy)
     }
     private val models = MutableStateFlow<Map<String, String>>(emptyMap())
     val servingModels = models.asStateFlow()
@@ -69,15 +70,17 @@ internal data class GeminiResult(val output: JSONObject, val model: String)
 
 internal class GeminiClient(
     private val transport: Call.Factory,
-    private val cooldowns: GeminiCooldowns = GeminiCooldowns()
+    private val cooldowns: GeminiCooldowns = GeminiCooldowns(),
+    private val compatibilityPolicy: suspend () -> GeminiCompatibilityPolicy = { GeminiCompatibilityPolicy.safeDefaults }
 ) {
     private val slots = Semaphore(2)
     private val discovery = GeminiModelDiscovery()
 
-    private suspend fun discover(key: String, credential: String): List<String> =
-        withTimeoutOrNull(5_000L) {
+    private suspend fun discover(key: String, credential: String, task: GeminiTask): List<String> {
+        val compatible = compatibilityPolicy().forTask(task)
+        return withTimeoutOrNull(5_000L) {
             try {
-                discovery.models(credential) { page ->
+                discovery.models(credential, compatible) { page ->
                     val url = "https://generativelanguage.googleapis.com/v1beta/models".toHttpUrl().newBuilder()
                         .addQueryParameter("pageSize", "1000")
                         .apply { page?.let { addQueryParameter("pageToken", it) } }.build()
@@ -99,7 +102,8 @@ internal class GeminiClient(
                     }
                 }
             }
-        } ?: GEMINI_MODELS
+        } ?: compatible.filter(GEMINI_MODELS::contains)
+    }
 
     suspend fun validate(key: String): String {
         if (key.length !in 8..512 || key.any { it <= ' ' || it > '~' }) throw AssistantApiException(AiFailure.KEY)
@@ -130,7 +134,7 @@ internal class GeminiClient(
             slots.withPermit {
                 val credential = ConnectionStore.digest(key)
                 cooldowns.failure(credential)?.let { throw it }
-                val models = discover(key, credential)
+                val models = discover(key, credential, task)
                 payload.getJSONObject("generationConfig").put("thinkingConfig",
                     JSONObject().put("thinkingLevel", task.thinking.name).put("includeThoughts", false))
                 val encoded = payload.toString().toRequestBody("application/json".toMediaType())

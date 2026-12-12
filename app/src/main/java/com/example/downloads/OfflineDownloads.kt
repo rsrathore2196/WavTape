@@ -427,37 +427,7 @@ class OfflineDownloads internal constructor(
         }
         val factory = dataSource(id, progressive = true)
         val address = Uri.parse("$SCHEME://audio/" + downloadKey(id))
-        return object : android.media.MediaDataSource() {
-            private var reader: DataSource? = null
-            private var offset = -1L
-            private var closed = false
-
-            @Synchronized
-            override fun readAt(position: Long, buffer: ByteArray, bufferOffset: Int, size: Int): Int {
-                if (closed || position < 0 || position >= length) return -1
-                if (size == 0) return 0
-                if (reader == null || offset != position) {
-                    reader?.close()
-                    val next = factory.createDataSource()
-                    reader = next
-                    try { next.open(DataSpec.Builder().setUri(address).setPosition(position).build()) }
-                    catch (error: Exception) { reader = null; next.close(); throw error }
-                    offset = position
-                }
-                val count = checkNotNull(reader).read(buffer, bufferOffset, minOf(size.toLong(), length - offset).toInt())
-                if (count > 0) offset += count
-                return count
-            }
-
-            override fun getSize(): Long = length
-
-            @Synchronized
-            override fun close() {
-                if (closed) return
-                closed = true
-                try { reader?.close() } finally { reader = null; releaseOwner(id) }
-            }
-        }
+        return com.example.service.CacheAnalysisReader(address, factory, length) { releaseOwner(id) }
     }
 
     /** Restored queues can reference a download before the ledger has been loaded. */

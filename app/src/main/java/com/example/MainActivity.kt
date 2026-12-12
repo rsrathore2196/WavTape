@@ -305,7 +305,10 @@ class MainActivity : ComponentActivity() {
         mediaSearchRequestId = savedInstanceState?.getString("media_search_request_id")
         mediaSearchDispatched = savedInstanceState?.getBoolean("media_search_dispatched", false) == true
         handleMediaSearchIntent(intent, mediaSearchRequestId, mediaSearchDispatched)
-        if (savedInstanceState == null) handleSharedTrack(intent)
+        if (savedInstanceState == null) {
+            handleSharedTrack(intent)
+            handlePortablePlaylist(intent)
+        }
         dsdIntentDispatched = savedInstanceState?.getBoolean("dsd_document_dispatched") == true
         if (!dsdIntentDispatched) handleDsdOpenIntent(intent)
     }
@@ -317,6 +320,7 @@ class MainActivity : ComponentActivity() {
         dsdIntentDispatched = false
         handleMediaSearchIntent(intent)
         handleSharedTrack(intent)
+        handlePortablePlaylist(intent)
         handleDsdOpenIntent(intent)
     }
 
@@ -326,6 +330,19 @@ class MainActivity : ComponentActivity() {
         outState.putBoolean("media_search_dispatched", mediaSearchDispatched)
         outState.putBoolean("dsd_document_dispatched", dsdIntentDispatched)
         super.onSaveInstanceState(outState)
+    }
+
+    private fun handlePortablePlaylist(incoming: Intent?) {
+        if (incoming?.action != Intent.ACTION_VIEW ||
+            incoming.type != com.example.data.importer.WAVTAPE_PLAYLIST_MIME) return
+        val uri = incoming.data?.takeIf { it.scheme == "content" } ?: return
+        lifecycleScope.launch {
+            val app = application as XtremeMusicApp
+            app.launchSettings.first { it != null }
+            playerViewModel.settingsReady.first { it }
+            playerViewModel.isOnboardingCompleted.first { it }
+            playerViewModel.openPortablePlaylist(uri)
+        }
     }
 
     private fun handleSharedTrack(incoming: Intent?) {

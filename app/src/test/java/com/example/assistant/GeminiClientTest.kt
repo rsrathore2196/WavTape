@@ -241,7 +241,34 @@ class GeminiClientTest {
         assertEquals(2, fixture.listRequests.size)
     }
 
-    private inner class Fixture(now: () -> Long = { 0L }, advertised: List<String> = GEMINI_MODELS, reply: (String) -> Reply) {
+    @Test fun compatibilityPolicyAdmitsNewFreeModelsOnlyForTheirVerifiedCapabilities() = runBlocking<Unit> {
+        val policy = GeminiCompatibilityPolicy.parse(JSONObject("""
+            {"version":1,"models":[
+                {"id":"gemini-future-flash","freeTierTextInputOutput":true,"structuredJson":true,
+                 "tasks":["RECOMMENDATION"],"thinkingLevels":["LOW"]}
+            ]}
+        """.trimIndent()))
+        assertEquals(listOf("gemini-future-flash"), policy.forTask(GeminiTask.RECOMMENDATION))
+        assertTrue(policy.forTask(GeminiTask.PULSE).isEmpty())
+        val fixture = Fixture(advertised = listOf("gemini-future-flash", "gemini-paid"), policy = policy) {
+            answer("""{"value":"ok"}""", "gemini-future-flash-001")
+        }
+        assertEquals("gemini-future-flash-001", fixture.generate().model)
+        assertEquals(listOf("gemini-future-flash"), fixture.models())
+        assertEquals(AiFailure.MODEL, failure {
+            fixture.client.structured(connection, "Pulse", JSONObject(), schema, GeminiTask.PULSE)
+        }.reason)
+        assertEquals(listOf("gemini-future-flash"), fixture.models())
+        assertThrows(IllegalArgumentException::class.java) {
+            GeminiCompatibilityPolicy.parse(JSONObject("""
+                {"version":1,"models":[{"id":"gemini-paid","freeTierTextInputOutput":false,"structuredJson":true,
+                 "tasks":["RECOMMENDATION"],"thinkingLevels":["LOW"]}]}
+            """.trimIndent()))
+        }
+    }
+
+    private inner class Fixture(now: () -> Long = { 0L }, advertised: List<String> = GEMINI_MODELS,
+        policy: GeminiCompatibilityPolicy = GeminiCompatibilityPolicy.safeDefaults, reply: (String) -> Reply) {
         val requests = CopyOnWriteArrayList<Request>()
         val listRequests = CopyOnWriteArrayList<Request>()
         val client = GeminiClient(OkHttpClient.Builder().retryOnConnectionFailure(false).addInterceptor { chain ->
@@ -259,7 +286,7 @@ class GeminiClientTest {
             Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(result.status).message("fixture")
                 .body(result.body.toResponseBody("application/json".toMediaType()))
                 .apply { result.retryAfter?.let { header("Retry-After", it) } }.build()
-        }.build(), GeminiCooldowns(now))
+        }.build(), GeminiCooldowns(now), compatibilityPolicy = { policy })
 
         fun models() = requests.map { it.model() }
 

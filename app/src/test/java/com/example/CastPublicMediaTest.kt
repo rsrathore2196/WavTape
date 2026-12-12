@@ -40,4 +40,19 @@ class CastPublicMediaTest {
             assertNull(address, publicCastItem(item(address)))
         }
     }
+
+    @Test fun mixedQueueUsesOccurrencePositionsInTheShuffledOrder() {
+        val order = listOf(4, 2, 0, 3, 1)
+        val selection = requireNotNull(com.example.playback.castQueueWindow(order, 0, setOf(4, 2, 0, 1)))
+        assertEquals(listOf(4, 2, 0), selection.indices)
+        assertEquals(2, selection.start)
+        assertNull(com.example.playback.castQueueWindow(order, 3, setOf(4, 2, 0, 1)))
+    }
+
+    @Test fun eligibleUnsignedSaavnAudioCanCastButPrivateAddressesCannot() {
+        val address = "https://aac.saavncdn.com/123/example_320.mp4"
+        assertEquals("audio/mp4", publicCastItem(item(address))?.localConfiguration?.mimeType)
+        assertNull(publicCastItem(item(address + "?token=secret")))
+        assertNull(publicCastItem(item("https://aac.saavncdn.com.evil.test/123/example_320.mp4")))
+    }
 }

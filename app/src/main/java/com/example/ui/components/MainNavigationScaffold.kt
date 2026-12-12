@@ -12,8 +12,8 @@ import android.content.res.Configuration
 import androidx.compose.ui.platform.LocalConfiguration
 import com.example.ui.util.landscapeSafeHorizontalPadding
 
-import androidx.lifecycle.repeatOnLifecycle
 
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 import android.Manifest
@@ -221,9 +221,8 @@ internal fun MainNavigationScaffold(
     var trackToAddToPlaylist by remember { mutableStateOf<MusicTrack?>(null) }
     var catalogPlaylistTrack by remember { mutableStateOf<MusicTrack?>(null) }
     var newPlaylistTrack by remember { mutableStateOf<MusicTrack?>(null) }
+    var sharePlaylist by remember { mutableStateOf<Pair<com.example.data.local.PlaylistWithTracks, com.example.data.local.SmartRules?>?>(null) }
     var createSmartPlaylist by remember { mutableStateOf(false) }
-    var joinCollaboration by remember { mutableStateOf(false) }
-    var collaborateOn by remember { mutableStateOf<com.example.data.local.PlaylistWithTracks?>(null) }
     var editSmartPlaylist by remember { mutableStateOf<Pair<com.example.data.local.PlaylistEntity, com.example.data.local.SmartRules>?>(null) }
     val searchVisible = selectedTabIndex == 1 && !isPlayerExpanded && catalogDetail == null && selectedPlaylistWithTracks == null
     LaunchedEffect(viewModel, messageLifecycle, searchVisible) {
@@ -486,7 +485,6 @@ internal fun MainNavigationScaffold(
                                     onOpenPlaylist = { id -> viewModel.openPlaylist(id) },
                                     onCreatePlaylistClick = { createPlaylistFromPlayer = false },
                                     onCreateSmartPlaylist = { createSmartPlaylist = true },
-                                    onJoinCollaboration = { joinCollaboration = true },
                                     onOpenArtist = { viewModel.catalogBrowser.open(com.example.data.repository.CatalogDestination.Artist(it)) },
                                     onImportPlaylistClick = { viewModel.openImportDialog() },
                                     pulseProfile = viewModel.userProfile,
@@ -557,24 +555,9 @@ internal fun MainNavigationScaffold(
                     modifier = Modifier.graphicsLayer { clip = false }
                 ) {
                     currentPlaylist?.let { playlist ->
-                        val smart by androidx.compose.runtime.produceState<com.example.data.local.SmartRules?>(null, playlist.playlist.playlistId) {
-                            value = viewModel.smartRules(playlist.playlist.playlistId)
-                        }
-                        val store = viewModel.collaborations
                         val playlistId = playlist.playlist.playlistId
-                        val binding by remember(store, playlistId) {
-                            store?.observe(playlistId) ?: kotlinx.coroutines.flow.flowOf(null)
-                        }.collectAsStateWithLifecycle(initialValue = null)
-                        val shared = remember(binding) { store?.details(binding) }
-                        val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current
-                        LaunchedEffect(lifecycle, store, playlistId, binding?.remoteId) {
-                            if (store != null && binding != null) lifecycle.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
-                                while (true) {
-                                    store.sync(playlistId)
-                                    kotlinx.coroutines.delay(12_000)
-                                }
-                            }
-                        }
+                        val ruleChanges = remember(playlistId) { viewModel.observeSmartRules(playlistId) }
+                        val smart by ruleChanges.collectAsStateWithLifecycle(initialValue = null)
                         PlaylistDetailScreen(
                             playlistWithTracks = playlist,
                             currentPlayingTrackId = currentPlayingTrackId,
@@ -583,16 +566,9 @@ internal fun MainNavigationScaffold(
                             onToggleFavorite = { track -> viewModel.toggleLike(track) },
                             onDeletePlaylist = { viewModel.deletePlaylist(playlist.playlist.playlistId) },
                             onRemoveEntry = { track -> viewModel.removePlaylistEntry(playlist.playlist.playlistId, track) },
-                            readOnly = shared != null,
-                            menuMode = if (smart == null && (shared == null || shared.editable)) TrackRowMenuMode.CUSTOM_PLAYLIST else TrackRowMenuMode.STANDARD,
-                            collectionLabel = when {
-                                shared != null -> "COLLABORATIVE PLAYLIST"
-                                smart != null -> "SMART PLAYLIST"
-                                else -> "PLAYLIST"
-                            },
-                            onCollaborate = if (smart == null && store != null) ({ collaborateOn = playlist }) else null,
-                            contributors = shared?.contributors.orEmpty(),
-                            onMoveTrack = shared?.takeIf { it.editable }?.let { { track, direction -> viewModel.moveSharedTrack(playlist, track, direction) } },
+                            menuMode = if (smart == null) TrackRowMenuMode.CUSTOM_PLAYLIST else TrackRowMenuMode.STANDARD,
+                            collectionLabel = if (smart == null) "PLAYLIST" else "SMART PLAYLIST",
+                            onSharePlaylist = { sharePlaylist = playlist to smart },
                             emptyDescription = smart?.let { "No tracks match this playlist’s rules." },
                             onEditSmartRules = smart?.let { rules -> { editSmartPlaylist = playlist.playlist to rules } },
                             onRefreshSmart = smart?.let { { viewModel.refreshSmartPlaylists() } },
@@ -900,11 +876,12 @@ internal fun MainNavigationScaffold(
             )
         }
 
-        if (joinCollaboration || collaborateOn != null) viewModel.collaborations?.let { store ->
-            CollaborativePlaylistDialog(store, collaborateOn,
-                close = { joinCollaboration = false; collaborateOn = null }, opened = viewModel::openPlaylist)
+        sharePlaylist?.let { (playlist, rules) -> SharePlaylistDialog(playlist, rules) { sharePlaylist = null } }
+        val portableImport by viewModel.portableImport.collectAsStateWithLifecycle()
+        portableImport?.let { preview ->
+            ImportPortablePlaylistDialog(preview.playlist, preview.progress, preview.error,
+                viewModel::closePortablePlaylist, viewModel::importPortablePlaylist)
         }
-
         if (createSmartPlaylist || editSmartPlaylist != null) {
             val edit = editSmartPlaylist
             fun closeEditor() { createSmartPlaylist = false; editSmartPlaylist = null }
@@ -985,6 +962,9 @@ fun FloatingPillBottomBar(
 @Composable
 private fun ImportDialogHost(viewModel: PlayerViewModel, isDarkMode: Boolean) {
     val importState by viewModel.importState.collectAsStateWithLifecycle()
+    val filePicker = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+    ) { uri -> uri?.let(viewModel::openPortablePlaylist) }
     PlaylistImportDialog(
         state = importState,
         isDarkMode = isDarkMode,
@@ -999,7 +979,8 @@ private fun ImportDialogHost(viewModel: PlayerViewModel, isDarkMode: Boolean) {
         onSavePlaylist = { onSaved -> viewModel.saveImportedPlaylist(onSaved) },
         onResetStep = { viewModel.resetImportStep() },
         onOpenPlaylist = { playlistId -> viewModel.openPlaylist(playlistId) },
-        onRetryUnmatched = viewModel::retryUnmatchedOnYouTube
+        onRetryUnmatched = viewModel::retryUnmatchedOnYouTube,
+        onOpenPortableFile = { filePicker.launch(arrayOf("*/*")) }
     )
 }
 

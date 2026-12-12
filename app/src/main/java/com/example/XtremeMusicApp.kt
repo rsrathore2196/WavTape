@@ -153,6 +153,19 @@ class XtremeMusicApp : Application(), ImageLoaderFactory, androidx.work.Configur
         com.example.network.AppNetworkProxy.install(this)
         com.example.data.local.AppLanguage.refresh(this)
         _instance = this
+        startupScope.launch {
+            // Clean up device-only state from the retired v23 playlist integration.
+            val legacy = getSharedPreferences("collaboration_secure", MODE_PRIVATE)
+            if (legacy.all.isNotEmpty()) {
+                runCatching {
+                    androidx.work.WorkManager.getInstance(this@XtremeMusicApp)
+                        .cancelAllWorkByTag("com.example.data.local.CollaborationSyncWorker").result.get()
+                    val keys = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+                    keys.deleteEntry("wavtape.collaboration.master")
+                    check(deleteSharedPreferences("collaboration_secure"))
+                }.onFailure { android.util.Log.w("WavTape", "Retired playlist credential cleanup will retry") }
+            }
+        }
         com.example.performance.DisplayRefreshRatePolicy.applyAdaptiveRefreshRatePolicy()
         // Coil remains a lazy singleton; the first visible image owns cache creation.
         coil.Coil.setImageLoader(asynchronousImageLoader)

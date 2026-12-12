@@ -188,12 +188,12 @@ class MusicDatabaseMigrationTest {
 
     @Test
     fun everySupportedVersionPreservesAllExistingRecordsAndOrder() = runBlocking {
-        for (version in 1..22) {
+        for (version in 1..23) {
             context.deleteDatabase(testDbName)
             val before = createOldDatabase(version)
             openCurrentDatabase().withClose { db ->
                 val sqlite = db.openHelper.writableDatabase // Force the real Room migration and validation.
-                assertEquals(23, sqlite.version)
+                assertEquals(24, sqlite.version)
                 sqlite.query("SELECT COUNT(*) FROM sqlite_master WHERE name = 'artwork_cache'").use {
                     assertTrue(it.moveToFirst()); assertEquals(0, it.getInt(0))
                 }
@@ -267,7 +267,7 @@ class MusicDatabaseMigrationTest {
         val before = createOldDatabase(21)
         openCurrentDatabase().withClose { db ->
             val sqlite = db.openHelper.writableDatabase
-            assertEquals(23, sqlite.version)
+            assertEquals(24, sqlite.version)
             assertPreserved(before, snapshot(sqlite))
             val existing = requireNotNull(db.musicDao().getTrackById("old_favorite"))
             assertEquals("[]", existing.artistCredits)
@@ -294,8 +294,48 @@ class MusicDatabaseMigrationTest {
     }
 
     @Test
+    fun migrationRemovesOnlyTheLegacySharedBinding() = runBlocking<Unit> {
+        val rules = com.example.data.local.SmartPreset.RECENT.rules.encode()
+        val before = createOldDatabase(23) { sql ->
+            val id = sql.query("SELECT playlistId FROM playlists LIMIT 1").use { rows ->
+                check(rows.moveToFirst())
+                rows.getLong(0)
+            }
+            sql.execSQL("INSERT INTO collaborative_playlists VALUES (?, 'remote-id', 'owner', '{}', '[]', 1, '')", arrayOf(id))
+            sql.execSQL("INSERT INTO smart_playlists (playlistId, rules) VALUES (110, ?)", arrayOf(rules))
+        }
+        openCurrentDatabase().withClose { database ->
+            val sql = database.openHelper.writableDatabase
+            assertEquals(24, sql.version)
+            sql.query("SELECT name FROM sqlite_master WHERE name = 'collaborative_playlists'").use { assertFalse(it.moveToFirst()) }
+            assertPreserved(before - "collaborative_playlists", snapshot(sql))
+            assertEquals(rules, database.smartPlaylistDao().rule(110))
+        }
+    }
+
+    @Test
+    fun smartRulesProtectEntriesFromManualEditsAndNameBasedImports() = runBlocking<Unit> {
+        createOldDatabase(23)
+        openCurrentDatabase().withClose { database ->
+            val music = database.musicDao()
+            val rules = com.example.data.local.SmartPreset.RECENT.rules.encode()
+            database.smartPlaylistDao().save(com.example.data.local.SmartPlaylistEntity(101, rules))
+            val original = music.playlistEntries(101)
+            val track = requireNotNull(music.getTrackById("old_favorite"))
+            assertTrue(runCatching { music.appendPlaylistTrack(101, track) }.exceptionOrNull() is IllegalStateException)
+            assertTrue(runCatching { music.mergePlaylistEntries(101, listOf(track)) }.exceptionOrNull() is IllegalStateException)
+            music.removePlaylistEntry(101, original.first().entryId)
+            music.removeTrackFromPlaylist(101, track.id)
+            val imported = music.mergeImportedPlaylist(PlaylistEntity(title = "Personal Playlist"), listOf(track))
+            assertNotEquals(101L, imported.id)
+            assertEquals(original, music.playlistEntries(101))
+            assertEquals(rules, database.smartPlaylistDao().rule(101))
+        }
+    }
+
+    @Test
     fun unsupportedFutureDowngradeFailsWithoutDeletingAnyRecords() {
-        val before = createOldDatabase(version = 24, schemaVersion = 12)
+        val before = createOldDatabase(version = 25, schemaVersion = 12)
         val room = openCurrentDatabase()
         try {
             room.openHelper.writableDatabase
@@ -307,8 +347,8 @@ class MusicDatabaseMigrationTest {
         } finally {
             room.close()
         }
-        helper(24).use { original ->
-            assertEquals(24, original.writableDatabase.version)
+        helper(25).use { original ->
+            assertEquals(25, original.writableDatabase.version)
             assertPreserved(before, snapshot(original.writableDatabase))
         }
     }

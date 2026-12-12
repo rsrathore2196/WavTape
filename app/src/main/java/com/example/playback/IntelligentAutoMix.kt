@@ -28,7 +28,8 @@ internal sealed interface MixDecision {
 
 internal data class MixFeatures(
     val rms: Double, val peak: Double, val tempo: Double?, val beatPhaseMs: Long,
-    val firstAudibleMs: Long, val key: Int?, val windowStartMs: Long
+    val firstAudibleMs: Long, val key: Int?, val windowStartMs: Long,
+    val downbeatMs: Long? = null, val phraseStartsMs: List<Long> = emptyList()
 )
 
 /** Estimates a beat grid from positive RMS transients and rejects weak periodicity. */
@@ -58,23 +59,38 @@ internal fun measureMixRhythm(levels: DoubleArray, windowStartMs: Long, peak: Do
     }
     val key = chroma.indices.maxByOrNull { chroma[it] }?.takeIf { chroma[it] > 0 &&
         chroma[it] > chroma.sum() * .23 }
-    return MixFeatures(energy, peak, tempo, phase * 20L, first, key, windowStartMs)
+    val beats = if (tempo != null) (phase until attacks.size step lag).toList() else emptyList()
+    val accent = (0..3).map { group ->
+        beats.filterIndexed { index, _ -> index % 4 == group }.map { attacks[it] }.average().takeIf(Double::isFinite) ?: 0.0
+    }
+    val strong = accent.indices.maxBy { accent[it] }
+    val downbeat = beats.getOrNull(strong)?.times(20L)?.takeIf { accent[strong] > accent.average() * 1.15 }
+    val phrases = if (downbeat == null) emptyList() else beats.filterIndexed { index, bin ->
+        if (index < 4 || index + 3 >= beats.size || index % 4 != strong) false else {
+            val before = (beats[index - 4] until bin).map { levels[it] }.average()
+            val after = (bin until beats[index + 3]).map { levels[it] }.average()
+            before > 0.02 && (after < before * .73 || after > before * 1.42)
+        }
+    }.map { it * 20L }
+    return MixFeatures(energy, peak, tempo, phase * 20L, first, key, windowStartMs, downbeat, phrases)
 }
 
 internal fun chooseIntelligentMix(old: MixFeatures?, next: MixFeatures?, durationMs: Long): MixDecision {
     if (old == null || next == null || old.rms < .012 || next.rms < .012) return MixDecision.Gapless
     val contrast = maxOf(old.rms, next.rms) / minOf(old.rms, next.rms)
-    val ordinary = MixDecision.Overlap(if (contrast > 3) 1_200L else 3_000L,
+    val ordinary = MixDecision.Overlap((3_600.0 / sqrt(contrast)).toLong().coerceIn(1_150, 3_400),
         headroom = if (maxOf(old.peak, next.peak) > .9) .94f else 1f)
     if (old.tempo == null || next.tempo == null || next.beatPhaseMs > 180 || next.firstAudibleMs > 240 ||
         (old.key != null && next.key != null && (next.key - old.key + 12) % 12 !in setOf(0, 5, 7))) return ordinary
     val ratio = next.tempo / old.tempo
     if (ratio !in .97..1.03) return ordinary
     val beatMs = 60_000.0 / old.tempo
-    val grid = old.windowStartMs + old.beatPhaseMs
+    val grid = old.windowStartMs + (old.downbeatMs ?: old.beatPhaseMs)
     val phraseMs = beatMs * 4
     val ideal = durationMs - phraseMs * 1.25 - grid
-    val handoff = grid + (ideal / phraseMs).toLong() * phraseMs
+    val phrase = old.phraseStartsMs.map { it + old.windowStartMs }
+        .lastOrNull { durationMs - it in 1_400..4_200 }
+    val handoff = phrase?.toDouble() ?: (grid + (ideal / phraseMs).toLong() * phraseMs)
     val length = (durationMs - handoff).toLong()
     if (length !in 1_400L..4_200L) return ordinary
     return MixDecision.Overlap(length, next.beatPhaseMs, ratio.toFloat(), ordinary.headroom, beatAligned = true)
@@ -84,6 +100,7 @@ internal fun chooseIntelligentMix(old: MixFeatures?, next: MixFeatures?, duratio
 internal class IntelligentAutoMix(private val context: Context) {
     private data class Key(val id: String, val uri: String, val modified: Long, val startMs: Long)
     private val cache = LruCache<Key, MixFeatures>(48)
+    private val disk = MixAnalysisCache(context.cacheDir)
 
     suspend fun plan(old: MediaItem, next: MediaItem, durationMs: Long): MixDecision {
         val firstAlbum = old.mediaMetadata.albumTitle?.toString().orEmpty()
@@ -107,19 +124,28 @@ internal class IntelligentAutoMix(private val context: Context) {
         val downloads = if (uri.scheme == com.example.downloads.OfflineDownloads.SCHEME) {
             com.example.downloads.OfflineDownloads.get(context)
         } else null
-        if (uri.scheme !in setOf("file", "content") && downloads == null) return@withContext null
+        val buffered = if (downloads == null && uri.scheme !in setOf("file", "content"))
+            com.example.service.MusicCache.analysisMedia(item) else null
+        if (uri.scheme !in setOf("file", "content") && downloads == null && buffered == null) return@withContext null
         val modified = when (uri.scheme) {
             "file" -> uri.path?.let { java.io.File(it).lastModified() }
+            "content" -> documentVersion(uri)
             com.example.downloads.OfflineDownloads.SCHEME -> downloads?.records?.value?.get(item.mediaId)?.addedAt
             else -> null
         }
-        val key = modified?.takeIf { it > 0 }?.let { Key(item.mediaId, uri.toString(), it, start) }
-        key?.let { cache.get(it) }?.let { return@withContext it }
+        val key = buffered?.version?.let { Key(item.mediaId, it, 0, start) }
+            ?: modified?.takeIf { it > 0 }?.let { Key(item.mediaId, uri.toString(), it, start) }
+        val cached = key?.let { cache.get(it) ?: disk.read(it.toString())?.also { data -> cache.put(it, data) } }
+        if (cached != null) {
+            buffered?.source?.close()
+            return@withContext cached
+        }
         val extractor = MediaExtractor()
         var decoder: MediaCodec? = null
-        var offline: android.media.MediaDataSource? = null
+        var offline: android.media.MediaDataSource? = buffered?.source
         try {
-            if (downloads == null) extractor.setDataSource(context, uri, null)
+            if (offline != null) extractor.setDataSource(offline)
+            else if (downloads == null) extractor.setDataSource(context, uri, null)
             else {
                 val source = downloads.openProgressiveAnalysis(item.mediaId) ?: return@withContext null
                 offline = source
@@ -179,7 +205,7 @@ internal class IntelligentAutoMix(private val context: Context) {
             }
             val samples = analysis ?: return@withContext null
             withContext(AppDispatchers.CpuBounded) { samples.features(start) }
-                ?.also { result -> key?.let { cache.put(it, result) } }
+                ?.also { result -> key?.let { cache.put(it, result); disk.save(it.toString(), result) } }
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { null }
         finally {
@@ -187,6 +213,16 @@ internal class IntelligentAutoMix(private val context: Context) {
                 try { extractor.release() } finally { offline?.close() }
             }
         }
+    }
+
+    private fun documentVersion(uri: android.net.Uri): Long? {
+        val modifiedKey = if (uri.authority == "media") android.provider.MediaStore.MediaColumns.DATE_MODIFIED
+            else android.provider.DocumentsContract.Document.COLUMN_LAST_MODIFIED
+        return runCatching {
+            context.contentResolver.query(uri, arrayOf(modifiedKey), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getLong(0).takeIf { it > 0 } else null
+            }
+        }.getOrNull()
     }
 
     private class PcmWindow(private val rate: Int, private val channels: Int) {

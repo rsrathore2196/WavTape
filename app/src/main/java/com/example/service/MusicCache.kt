@@ -418,6 +418,23 @@ object MusicCache {
         return videos + StreamedAudioRepresentations.completeSongCount(cache)
     }
 
+    /** Read buffered progressive audio for analysis. This factory has no upstream. */
+    internal fun analysisMedia(item: androidx.media3.common.MediaItem): CachedAnalysisMedia? {
+        val local = item.localConfiguration ?: return null
+        val uri = local.uri
+        val cache = simpleCacheInstance ?: return null
+        if (isManifestRequest(androidx.media3.datasource.DataSpec(uri))) return null
+        val key = if (uri.scheme == OFFLINE_SCHEME) uri.pathSegments.firstOrNull()
+        else local.customCacheKey ?: StreamedAudioRepresentations.keyFor(uri)
+            ?: YouTubeAudioStreamService.cachedForUrl(uri.toString())?.takeUnless { it.isHls }?.cacheKey
+            ?: safeTransportKey(uri)
+        key ?: return null
+        val length = androidx.media3.datasource.cache.ContentMetadata.getContentLength(cache.getContentMetadata(key))
+        if (length <= 0 || !cache.isCached(key, 0, minOf(length, 16_384))) return null
+        val factory = CacheDataSource.Factory().setCache(cache).setCacheKeyFactory { key }.setCacheWriteDataSinkFactory(null)
+        return CachedAnalysisMedia("$key:$length", CacheAnalysisReader(uri, factory, length))
+    }
+
     /** Cache-only source retains the session item; no resolver or HTTP fallback is constructed. */
     internal fun cachedSource(context: Context, item: androidx.media3.common.MediaItem): androidx.media3.exoplayer.source.MediaSource {
         val uri = requireNotNull(item.localConfiguration).uri

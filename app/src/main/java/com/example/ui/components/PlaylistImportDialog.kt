@@ -128,7 +128,8 @@ fun PlaylistImportDialog(
     onSavePlaylist: (onSaved: (Long) -> Unit) -> Unit,
     onResetStep: () -> Unit,
     onOpenPlaylist: (Long) -> Unit,
-    onRetryUnmatched: (MatchResult) -> Unit
+    onRetryUnmatched: (MatchResult) -> Unit,
+    onOpenPortableFile: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     var showAdvancedAuth by remember { mutableStateOf(false) }
@@ -200,6 +201,9 @@ fun PlaylistImportDialog(
                                 )
                             }
 
+                        if (onOpenPortableFile != null && state.step == PlaylistImportStep.Idle) {
+                            androidx.compose.material3.TextButton(onClick = onOpenPortableFile) { Text("Open file") }
+                        }
                         IconButton(
                             onClick = onDismiss,
                             modifier = Modifier

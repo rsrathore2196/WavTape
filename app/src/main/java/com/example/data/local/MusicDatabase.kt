@@ -10,8 +10,8 @@ import com.example.performance.AppDispatchers
 import kotlinx.coroutines.asExecutor
 
 @Database(
-    entities = [TrackEntity::class, PlaylistEntity::class, PlaylistTrackCrossRef::class, ListeningEventEntity::class, ListeningTotal::class, ListeningCheckpoint::class, ListeningIdentityMigration::class, HomeInputRevision::class, ConnectedCollectionEntity::class, LocalAudioEntry::class, LocalAudioSource::class, LocalAudioCheckpoint::class, LocalAudioLocation::class, SmartPlaylistEntity::class, CollaborativePlaylist::class],
-    version = 23,
+    entities = [TrackEntity::class, PlaylistEntity::class, PlaylistTrackCrossRef::class, ListeningEventEntity::class, ListeningTotal::class, ListeningCheckpoint::class, ListeningIdentityMigration::class, HomeInputRevision::class, ConnectedCollectionEntity::class, LocalAudioEntry::class, LocalAudioSource::class, LocalAudioCheckpoint::class, LocalAudioLocation::class, SmartPlaylistEntity::class],
+    version = 24,
     exportSchema = true
 )
 abstract class MusicDatabase : RoomDatabase() {
@@ -20,7 +20,6 @@ abstract class MusicDatabase : RoomDatabase() {
     abstract fun listeningEventDao(): ListeningEventDao
     internal abstract fun localAudioDao(): LocalAudioDao
     internal abstract fun smartPlaylistDao(): SmartPlaylistDao
-    internal abstract fun collaborativePlaylistDao(): CollaborativePlaylistDao
 
     companion object {
         @Volatile
@@ -338,6 +337,13 @@ abstract class MusicDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_23_24 = object : Migration(23, 24) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // The last local replica already lives in playlists, tracks and playlist_track_cross_ref.
+                db.execSQL("DROP TABLE IF EXISTS collaborative_playlists")
+            }
+        }
+
         val ALL_MIGRATIONS = arrayOf(
             MIGRATION_1_2,
             MIGRATION_2_3,
@@ -350,7 +356,7 @@ abstract class MusicDatabase : RoomDatabase() {
             MIGRATION_8_9,
             MIGRATION_9_10,
             MIGRATION_10_11,
-            MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23
+            MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23, MIGRATION_23_24
         )
 
         fun getDatabase(context: Context): MusicDatabase {

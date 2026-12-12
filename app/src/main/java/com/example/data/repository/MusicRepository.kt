@@ -1,5 +1,6 @@
 package com.example.data.repository
 
+import androidx.room.withTransaction
 import com.example.performance.AppDispatchers
 
 import android.content.Context
@@ -433,10 +434,6 @@ class MusicRepository private constructor(
 
     fun getRecentlyPlayedTracks(): Flow<List<MusicTrack>> = recentSnapshots
 
-    internal val collaborativePlaylists by lazy {
-        context?.let { com.example.data.local.CollaborativePlaylistStore.get(it) }
-    }
-
     internal val smartPlaylists by lazy {
         context?.let { com.example.data.local.SmartPlaylistStore(it, MusicDatabase.getDatabase(it)) }
     }
@@ -444,6 +441,13 @@ class MusicRepository private constructor(
     internal suspend fun smartRules(id: Long) = context?.let {
         MusicDatabase.getDatabase(it).smartPlaylistDao().rule(id)?.let(com.example.data.local.SmartRules::decode)
     }
+
+    internal fun observeSmartRules(id: Long): Flow<com.example.data.local.SmartRules?> = flow {
+        val app = context
+        if (app == null) emit(null)
+        else emitAll(MusicDatabase.getDatabase(app).smartPlaylistDao().observeRule(id)
+            .map { raw -> raw?.let(com.example.data.local.SmartRules::decode) })
+    }.distinctUntilChanged().flowOn(AppDispatchers.Database)
 
     private val playlistSnapshots by lazy {
         smartPlaylists
@@ -478,6 +482,21 @@ class MusicRepository private constructor(
         return musicDao.insertPlaylist(entity)
     }
 
+    internal suspend fun savePortablePlaylist(playlist: com.example.data.importer.PortablePlaylist,
+        tracks: List<MusicTrack>, dynamic: Boolean): Long {
+        val db = MusicDatabase.getDatabase(requireNotNull(context))
+        val rows = withContext(AppDispatchers.CpuBounded) { tracks.map(TrackEntity::fromMusicTrack) }
+        val id = db.withTransaction {
+            val saved = musicDao.createPlaylistWithEntries(PlaylistEntity(title = playlist.title,
+                description = playlist.description, coverUrl = playlist.artwork), rows)
+            if (dynamic) db.smartPlaylistDao().save(com.example.data.local.SmartPlaylistEntity(saved,
+                requireNotNull(playlist.rules).encode()))
+            saved
+        }
+        if (dynamic) smartPlaylists?.requestRefresh()
+        return id
+    }
+
     suspend fun createPlaylistWithTracks(title: String, description: String, coverUrl: String = "", tracks: List<MusicTrack>): Long {
         val rows = withContext(AppDispatchers.CpuBounded) { tracks.map { TrackEntity.fromMusicTrack(it) } }
         return withContext(AppDispatchers.Database) {
@@ -491,45 +510,19 @@ class MusicRepository private constructor(
             tracks.map(TrackEntity::fromMusicTrack))
     }
 
-    suspend fun deletePlaylist(playlistId: Long) {
-        check(collaborativePlaylists?.observe(playlistId)?.first() == null) {
-            "Disable collaboration or keep a local copy before deleting the playlist"
-        }
-        musicDao.deletePlaylist(playlistId)
-    }
+    suspend fun deletePlaylist(playlistId: Long) = musicDao.deletePlaylist(playlistId)
 
-    suspend fun renamePlaylist(playlistId: Long, newTitle: String) {
-        check(collaborativePlaylists?.observe(playlistId)?.first() == null) { "Shared playlist titles are managed by the server" }
+    suspend fun renamePlaylist(playlistId: Long, newTitle: String) =
         musicDao.updatePlaylistTitle(playlistId, newTitle.trim())
-    }
 
-    suspend fun addTrackToPlaylist(playlistId: Long, track: MusicTrack) {
-        val collaboration = collaborativePlaylists
-        if (collaboration?.observe(playlistId)?.first() != null) {
-            val public = requireNotNull(com.example.data.local.collaborativePublicTrack(track)) {
-                "Only public catalogue recordings can be added"
-            }
-            collaboration.edit(playlistId, JSONObject().put("kind", "add").put("track", public))
-            return
-        }
-        check(smartRules(playlistId) == null) { "Edit the smart playlist’s rules to change its tracks" }
+    suspend fun addTrackToPlaylist(playlistId: Long, track: MusicTrack) =
         musicDao.appendPlaylistTrack(playlistId, TrackEntity.fromMusicTrack(track))
-    }
 
-    suspend fun removePlaylistEntry(playlistId: Long, entryId: Long) {
-        val collaboration = collaborativePlaylists
-        if (collaboration?.observe(playlistId)?.first() != null) {
-            val track = musicDao.playlistEntries(playlistId).firstOrNull { it.entryId == entryId } ?: return
-            collaboration.edit(playlistId, JSONObject().put("kind", "remove").put("trackId", track.trackId))
-            return
-        }
-        musicDao.removePlaylistEntry(playlistId, entryId)
-    }
+    suspend fun removePlaylistEntry(playlistId: Long, entryId: Long) = musicDao.removePlaylistEntry(playlistId, entryId)
 
-    suspend fun removeTrackFromPlaylist(playlistId: Long, trackId: String) {
-        if (collaborativePlaylists?.edit(playlistId, JSONObject().put("kind", "remove").put("trackId", trackId)) == true) return
+    suspend fun removeTrackFromPlaylist(playlistId: Long, trackId: String) =
         musicDao.removeTrackFromPlaylist(playlistId, trackId)
-    }
+
 
     /** User search returns matching catalog entities; discovery remains in its own flows. */
     suspend fun search(query: String, context: android.content.Context? = null): SearchResultCategory = withContext(AppDispatchers.CpuBounded) {
