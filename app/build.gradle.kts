@@ -54,8 +54,8 @@ android {
     applicationId = "com.aistudio.xtremeplayer.vkmz"
     minSdk = 24
     targetSdk = 36
-    versionCode = 13
-    versionName = "2.3"
+    versionCode = 14
+    versionName = "2.4"
     manifestPlaceholders["wavtapeAppLinkEnabled"] = wavtapeAppLinkHost.isNotEmpty().toString()
     manifestPlaceholders["wavtapeAppLinkHost"] = wavtapeAppLinkHost.ifEmpty { "disabled.invalid" }
     buildConfigField("String", "WAVTAPE_APP_LINK_HOST", "\"$wavtapeAppLinkHost\"")
