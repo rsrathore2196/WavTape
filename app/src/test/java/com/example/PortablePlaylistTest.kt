@@ -32,7 +32,7 @@ class PortablePlaylistTest {
         assertEquals(listOf("Sample", "Local cover", "Sample"), export.tracks.map { it.title })
         assertEquals(listOf(public.id, "", public.id), export.tracks.map { it.id })
         for (secret in listOf("private.example", "content://", "file://", "secret", "local-audio-abc")) assertFalse(json.contains(secret))
-        assertTrue(export.readable().endsWith("Download WavTape:\nhttps://github.com/rsrathore2196/WavTape/releases/latest"))
+        assertTrue(export.readable().endsWith("Download WavTape:\nhttps://wavtape.pages.dev/"))
     }
 
     @Test fun supportsRulesOnlyAndRejectsVersionsSizesAndPrivatePathMetadata() {

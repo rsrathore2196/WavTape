@@ -1,6 +1,7 @@
 package com.example.assistant
 
 import android.app.Application
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -39,5 +40,47 @@ class GeminiPolicyFileTest {
         assertFalse(acceptGeminiPolicyUpdate(previous, entry(2, "gemini-approved-flash", 2_000)))
         assertFalse(acceptGeminiPolicyUpdate(previous, entry(3, "gemini-other-flash", 2_000)))
         assertTrue(acceptGeminiPolicyUpdate(previous, entry(4, "gemini-other-flash", 2_000)))
+    }
+
+    @Test fun staleOrMissingRemotePolicyNeverDisablesLiveDiscovery() {
+        assertFalse(resolveActivePolicy(null, 1_000L).advisory)
+        assertTrue(resolveActivePolicy(null, 1_000L).allows("gemini-brand-new-flash", GeminiTask.RECOMMENDATION))
+
+        val saved = CachedGeminiPolicy("""
+            {"version":1,"revision":5,
+             "models":[{"id":"gemini-profiled-flash","freeTierTextInputOutput":true,
+               "structuredJson":true,"tasks":["RECOMMENDATION"],"thinkingLevels":["LOW"]}],
+             "retiredModels":["gemini-old-retired"]}
+        """.trimIndent(), 1_000L)
+
+        val fresh = resolveActivePolicy(saved, 2_000L)
+        assertFalse(fresh.advisory)
+        assertTrue(fresh.allows("gemini-profiled-flash", GeminiTask.RECOMMENDATION))
+        assertFalse(fresh.allows("gemini-profiled-flash", GeminiTask.PULSE))
+        assertFalse(fresh.allows("gemini-old-retired", GeminiTask.RECOMMENDATION))
+        assertTrue(fresh.allows("gemini-future-unknown", GeminiTask.PULSE))
+
+        val stale = resolveActivePolicy(saved, 1_000L + 10 * 24 * 60 * 60_000L)
+        assertTrue(stale.advisory)
+        assertTrue(stale.allows("gemini-profiled-flash", GeminiTask.RECOMMENDATION))
+        assertFalse(stale.allows("gemini-old-retired", GeminiTask.RECOMMENDATION))
+        assertTrue(stale.allows("gemini-future-unknown", GeminiTask.RECOMMENDATION))
+    }
+
+    @Test fun parseSupportsOptionalRetiredModelsAndRejectsInvalidIds() {
+        val policy = GeminiCompatibilityPolicy.parse(JSONObject("""
+            {"version":1,"models":[{"id":"gemini-2.5-flash","freeTierTextInputOutput":true,
+              "structuredJson":true,"tasks":["RECOMMENDATION"],"thinkingLevels":["LOW"]}],
+             "retiredModels":["gemini-1.0-pro"]}
+        """.trimIndent()))
+        assertTrue(policy.isRetired("gemini-1.0-pro"))
+        assertFalse(policy.isRetired("gemini-2.5-flash"))
+        assertThrows(IllegalArgumentException::class.java) {
+            GeminiCompatibilityPolicy.parse(JSONObject("""
+                {"version":1,"models":[{"id":"gemini-2.5-flash","freeTierTextInputOutput":true,
+                  "structuredJson":true,"tasks":["RECOMMENDATION"],"thinkingLevels":["LOW"]}],
+                 "retiredModels":["bad id with spaces"]}
+            """.trimIndent()))
+        }
     }
 }

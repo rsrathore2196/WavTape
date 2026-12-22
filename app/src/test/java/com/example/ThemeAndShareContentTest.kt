@@ -44,9 +44,12 @@ class ThemeAndShareContentTest {
     @Test fun shareTextContainsOnlyIdentityAndPublicCatalogueLink() {
         val track = MusicTrack("yt_dQw4w9WgXcQ", "My Song", "My Artist", "", 0,
             "file:///private/album.png", "https://private.example/stream?token=SECRET")
-        val download = "Download WavTape:\nhttps://github.com/rsrathore2196/WavTape/releases/latest"
+        val download = "Download WavTape:\nhttps://wavtape.pages.dev/"
         assertEquals("My Song\nMy Artist\n\nhttps://music.youtube.com/watch?v=dQw4w9WgXcQ\n\n$download", buildTrackShareText(track))
+        assertEquals("My Song\nMy Artist\nMy Album\n\nhttps://music.youtube.com/watch?v=dQw4w9WgXcQ\n\n$download",
+            buildTrackShareText(track.copy(album = "My Album")))
         assertEquals("My Song\nMy Artist\n\n$download", buildTrackShareText(track.copy(id = "local-audio-x", source = "LOCAL")))
+        assertFalse(buildTrackShareText(track).contains("github.com"))
         assertNull(com.example.ui.util.PublicTrackLink.parse("https://music.youtube.com.evil.test/watch?v=dQw4w9WgXcQ"))
         assertNull(com.example.ui.util.PublicTrackLink.parse("https://music.youtube.com/watch?v=dQw4w9WgXcQ&v=abcdefghijkl"))
         assertEquals("https://www.jiosaavn.com/song/track/Abc_d123",

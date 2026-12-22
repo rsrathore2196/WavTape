@@ -448,7 +448,8 @@ internal class AiRecommendationAdapter(context: Context, private val store: Conn
                             "Match the mood closely, avoid the existing picks and their albums, use the preferred music languages where suitable, " +
                             "and return the exact mood ID with recording titles and performing artists.",
                         input, jsonObject("starters" to jsonArray(jsonObject("mood_id" to jsonString(),
-                            "tracks" to jsonArray(catalogueQuerySchema(), 5)), moods.size)))
+                            "tracks" to jsonArray(catalogueQuerySchema(), 5)), moods.size)),
+                        task = GeminiTask.RECOMMENDATION, priority = GeminiPriority.BACKGROUND)
                 }
                 val rows = answer.optJSONArray("starters") ?: return@untilDisconnected emptyList()
                 (0 until minOf(rows.length(), moods.size)).mapNotNull { index ->
@@ -487,7 +488,8 @@ internal class AiRecommendationAdapter(context: Context, private val store: Conn
                                 "Prefer the requested music languages when suitable. Exclude recordings already in the station. " +
                                 "Choose standalone original recordings. Return exact recording titles and performing artists in playback order.",
                             moodRadioInput(mood, preferences, taste, queued + available),
-                            jsonObject("tracks" to jsonArray(catalogueQuerySchema(), count)))
+                            jsonObject("tracks" to jsonArray(catalogueQuerySchema(), count)),
+                            priority = if (queued.isEmpty()) GeminiPriority.FOREGROUND else GeminiPriority.BACKGROUND)
                         AssistantCatalogue.recommendations(decodeCatalogueQueries(response.optJSONArray("tracks"), count),
                             preferences.region, preferences.catalogueLanguage,
                             searchBudgetMs = aiCatalogueBudget(now + timeout - SystemClock.elapsedRealtime()))

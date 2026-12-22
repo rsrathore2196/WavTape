@@ -3,27 +3,65 @@ package com.example.assistant
 import android.content.Context
 import android.os.SystemClock
 import android.util.AtomicFile
-import com.example.performance.AppDispatchers
-import kotlinx.coroutines.withContext
-import java.io.File
-import java.security.MessageDigest
 import com.example.data.remote.catalogRequest
+import com.example.performance.AppDispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
+import java.io.File
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
-internal data class CompatibleGeminiModel(val id: String, val tasks: Set<GeminiTask>, val thinking: Set<GeminiThinking>)
+internal data class CompatibleGeminiModel(
+    val id: String,
+    val tasks: Set<GeminiTask>,
+    val thinking: Set<GeminiThinking>
+)
 
-internal data class GeminiCompatibilityPolicy(val models: List<CompatibleGeminiModel>) {
+internal data class GeminiCompatibilityPolicy(
+    val models: List<CompatibleGeminiModel>,
+    val retiredModels: Set<String> = emptySet(),
+    /** When true, policy is retained from an older refresh as optional capability guidance only. */
+    val advisory: Boolean = false
+) {
+    private val byId = models.associateBy(CompatibleGeminiModel::id)
+
+    fun profile(id: String): CompatibleGeminiModel? = byId[id]
+
+    fun isRetired(id: String): Boolean = id in retiredModels
+
+    /**
+     * Returns models explicitly verified by this policy for the given task.
+     * Unlisted live-discovered models are admitted via [allows] so new releases work automatically.
+     */
     fun forTask(task: GeminiTask): List<String> =
-        models.filter { task in it.tasks && task.thinking in it.thinking }.map { it.id }
+        models.filter { it.id !in retiredModels && task in it.tasks && task.thinking in it.thinking }.map { it.id }
+
+    /**
+     * Checks task compatibility against explicit policy entries when present.
+     * Newly released models not listed in the policy are allowed to proceed using live API capabilities.
+     */
+    fun allows(id: String, task: GeminiTask): Boolean {
+        if (id in retiredModels) return false
+        val known = byId[id] ?: return true
+        return task in known.tasks && (advisory || task.thinking in known.thinking)
+    }
+
+    /** Checks whether explicit policy metadata restricts the requested thinking level for this model. */
+    fun supportsThinking(id: String, thinking: GeminiThinking): Boolean {
+        val known = byId[id] ?: return true
+        return thinking in known.thinking
+    }
 
     companion object {
-        private val modelId = Regex("gemini-[a-z0-9][a-z0-9.-]{1,94}")
+        private val modelId = Regex("[a-zA-Z0-9][a-zA-Z0-9._-]{1,119}")
+
+        val empty = GeminiCompatibilityPolicy(emptyList())
+
         val safeDefaults = GeminiCompatibilityPolicy((GEMINI_MODELS + "gemini-3.6-flash").map {
             CompatibleGeminiModel(it, GeminiTask.entries.toSet(), GeminiThinking.entries.toSet())
         })
@@ -31,7 +69,7 @@ internal data class GeminiCompatibilityPolicy(val models: List<CompatibleGeminiM
         fun parse(payload: JSONObject): GeminiCompatibilityPolicy {
             require(payload.getInt("version") == 1)
             val rows = payload.getJSONArray("models")
-            require(rows.length() in 1..24)
+            require(rows.length() in 1..64)
             val definitions = List(rows.length()) { index ->
                 val entry = rows.getJSONObject(index)
                 val id = entry.getString("id")
@@ -46,13 +84,23 @@ internal data class GeminiCompatibilityPolicy(val models: List<CompatibleGeminiM
                 CompatibleGeminiModel(id, tasks, levels)
             }
             require(definitions.map(CompatibleGeminiModel::id).distinct().size == definitions.size)
-            return GeminiCompatibilityPolicy(definitions.sortedWith(compareBy {
-                GEMINI_MODELS.indexOf(it.id).takeIf { priority -> priority >= 0 } ?: Int.MAX_VALUE
-            }))
+            val retired = payload.optJSONArray("retiredModels")?.let { values ->
+                require(values.length() <= 128)
+                List(values.length()) { index ->
+                    val id = values.getString(index)
+                    require(modelId.matches(id))
+                    id
+                }.toSet()
+            }.orEmpty()
+            return GeminiCompatibilityPolicy(
+                models = definitions.sortedWith(compareBy {
+                    GEMINI_MODELS.indexOf(it.id).takeIf { priority -> priority >= 0 } ?: Int.MAX_VALUE
+                }),
+                retiredModels = retired
+            )
         }
     }
 }
-
 
 internal data class CachedGeminiPolicy(val payload: String, val receivedAt: Long) {
     private val json = JSONObject(payload)
@@ -104,10 +152,15 @@ internal class GeminiPolicyFile(file: File) {
         .digest("$receivedAt\n$payload".toByteArray()).joinToString("") { "%02x".format(it) }
 }
 
-/** Trusted HTTPS repository policy. This request never carries a Google key or user data. */
+/**
+ * Optional HTTPS repository policy providing extra capability metadata.
+ * Failures or staleness never block live Google API discovery.
+ * This request never carries a Google key or user data.
+ */
 internal object GeminiPolicySource {
     private const val URL = "https://raw.githubusercontent.com/rsrathore2196/WavTape/main/docs/gemini-model-policy.json"
     private const val REFRESH = 12 * 60 * 60_000L
+    private const val FAILURE_RETRY = 15 * 60_000L
     private val client = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
         .callTimeout(2, TimeUnit.SECONDS).build()
     private val lock = Mutex()
@@ -136,23 +189,30 @@ internal object GeminiPolicySource {
         val elapsed = SystemClock.elapsedRealtime()
         if (elapsed >= nextCheck) {
             try {
-                val updated = CachedGeminiPolicy(client.catalogRequest(
-                    Request.Builder().url(URL).get().build(), maxResponseBytes = 24 * 1024), System.currentTimeMillis())
+                val updated = CachedGeminiPolicy(
+                    client.catalogRequest(Request.Builder().url(URL).get().build(), maxResponseBytes = 24 * 1024),
+                    System.currentTimeMillis()
+                )
                 require(acceptGeminiPolicyUpdate(current, updated))
                 file?.let { store -> withContext(AppDispatchers.Io) { store.write(updated) } }
                 current = updated
                 nextCheck = elapsed + REFRESH
-            } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { nextCheck = elapsed + 15 * 60_000L }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                nextCheck = elapsed + FAILURE_RETRY
+            }
         }
-        val saved = current
-        when {
-            saved == null -> GeminiCompatibilityPolicy.safeDefaults
-            saved.fresh(System.currentTimeMillis()) -> saved.policy
-            // Do not reactivate models removed by a previously trusted policy.
-            else -> GeminiCompatibilityPolicy(emptyList())
-        }
+        resolveActivePolicy(current, System.currentTimeMillis())
     }
+}
+
+internal fun resolveActivePolicy(saved: CachedGeminiPolicy?, nowMs: Long): GeminiCompatibilityPolicy = when {
+    saved == null -> GeminiCompatibilityPolicy.empty
+    saved.fresh(nowMs) -> saved.policy
+    // Never disable live Gemini connectivity when the optional remote policy is stale or unreachable.
+    // Retain previously retired model exclusions and treat old profiles as advisory hints only.
+    else -> saved.policy.copy(advisory = true)
 }
 
 internal fun acceptGeminiPolicyUpdate(previous: CachedGeminiPolicy?, updated: CachedGeminiPolicy): Boolean =
