@@ -17,8 +17,14 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.EOFException
 import java.io.IOException
+import java.net.ConnectException
+import java.net.SocketException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.util.concurrent.atomic.AtomicInteger
+import javax.net.ssl.SSLException
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
@@ -132,7 +138,7 @@ class LastFmAuthTest {
         assertFalse(connected.toString().contains("app-secret"))
     }
 
-    @Test fun getSessionParsesLastFmErrorCodeFromHttp403ResponseAndRejectsIncompleteSessions() = runBlocking {
+    @Test fun getSessionParsesLastFmErrorCodeFromHttp403AndPreservesHttp4xxCodes() = runBlocking {
         val http403 = client("""{"error":14,"message":"Unauthorized Token"}""", status = 403)
         try {
             LastFmClient.getSession("tok-unapproved", LastFmConnection(), credentials, http403)
@@ -141,7 +147,19 @@ class LastFmAuthTest {
             assertEquals(LastFmClient.ERROR_TOKEN_UNAUTHORIZED, err.code)
         }
 
+        for (status in listOf(400, 401, 403, 404, 429)) {
+            try {
+                LastFmClient.getSession("tok-1", LastFmConnection(), credentials, client("<html>err</html>", status = status))
+                fail("Expected LastFmException($status)")
+            } catch (err: LastFmException) {
+                assertEquals(status, err.code)
+                assertFalse(LastFmClient.isAwaitingApproval(err))
+            }
+        }
+
         for (body in listOf(
+            "",
+            "not-json",
             "{}",
             """{"session":{"name":"Listener"}}""",
             """{"session":{"key":"token"}}""",
@@ -152,39 +170,79 @@ class LastFmAuthTest {
             try {
                 LastFmClient.getSession("tok-1", LastFmConnection(), credentials, client(body))
                 fail("Expected IOException for $body")
-            } catch (_: IOException) { }
+            } catch (err: IOException) {
+                assertFalse("Malformed response must not be retried: $body", LastFmClient.isAwaitingApproval(err))
+            }
         }
     }
 
-    @Test fun awaitSessionPollsThroughUnauthorizedAndTransientErrors() = runTest {
+    @Test fun awaitSessionPollsThroughUnauthorizedAndRecoverableNetworkErrors() = runTest {
         var asked = 0
         val expected = LastFmConnection("app-key", "app-secret", "sk-final", "Listener")
-        val connected = LastFmClient.awaitSession("tok-1", LastFmConnection(), pollMs = 1) {
+        val connected = LastFmClient.awaitSession("tok-1", LastFmConnection(), pollMs = 1, maxTransientRetries = 3) {
             asked++
             when (asked) {
                 1 -> throw LastFmException(LastFmClient.ERROR_TOKEN_UNAUTHORIZED)
-                2 -> throw IOException("network blip while switching apps")
-                3 -> throw LastFmException(503)
+                2 -> throw SocketTimeoutException("read timeout")
+                3 -> throw ConnectException("connection refused")
+                4 -> throw LastFmException(503)
+                5 -> throw LastFmException(LastFmClient.ERROR_TOKEN_UNAUTHORIZED)
+                6 -> throw UnknownHostException("dns blip")
                 else -> expected
             }
         }
-        assertEquals(4, asked)
+        assertEquals(7, asked)
         assertEquals(expected, connected)
     }
 
-    @Test fun awaitSessionStopsImmediatelyOnExpiredOrRejectedTokenAndTimesOut() = runTest {
+    @Test fun awaitSessionStopsAfterBoundedTransientRetries() = runTest {
         var asked = 0
         try {
-            LastFmClient.awaitSession("tok-1", LastFmConnection(), pollMs = 1) {
+            LastFmClient.awaitSession("tok-1", LastFmConnection(), pollMs = 1, maxTransientRetries = 2) {
                 asked++
-                throw LastFmException(LastFmClient.ERROR_TOKEN_EXPIRED)
+                throw SocketException("connection reset")
             }
-            fail("Expected expired token error")
-        } catch (err: LastFmException) {
-            assertEquals(LastFmClient.ERROR_TOKEN_EXPIRED, err.code)
-            assertEquals(1, asked)
+            fail("Expected SocketException after maxTransientRetries")
+        } catch (_: SocketException) {
+            assertEquals(3, asked)
         }
+    }
 
+    @Test fun awaitSessionStopsImmediatelyOnPermanentErrorsAndMalformedResponses() = runTest {
+        val permanentFailures = listOf<Throwable>(
+            LastFmException(LastFmClient.ERROR_TOKEN_EXPIRED),
+            LastFmException(4),
+            LastFmException(6),
+            LastFmException(9),
+            LastFmException(10),
+            LastFmException(13),
+            LastFmException(26),
+            LastFmException(29),
+            LastFmException(400),
+            LastFmException(403),
+            LastFmException(404),
+            LastFmException(429),
+            SSLException("tls failure"),
+            IOException("Empty Last.fm response"),
+            IOException("Missing Last.fm session"),
+            LastFmConfigurationException()
+        )
+        for (error in permanentFailures) {
+            var asked = 0
+            try {
+                LastFmClient.awaitSession("tok-1", LastFmConnection(), pollMs = 1) {
+                    asked++
+                    throw error
+                }
+                fail("Expected immediate failure for $error")
+            } catch (caught: Throwable) {
+                assertSame(error, caught)
+                assertEquals("Must not retry $error", 1, asked)
+            }
+        }
+    }
+
+    @Test fun awaitSessionTimesOutAsExpired() = runTest {
         var now = 0L
         try {
             LastFmClient.awaitSession("tok-1", LastFmConnection(), pollMs = 5, timeoutMs = 12, now = { now }) {
@@ -215,16 +273,34 @@ class LastFmAuthTest {
         assertTrue(cancelled)
     }
 
-    @Test fun isAwaitingApprovalClassifiesCodesAccurately() {
+    @Test fun isAwaitingApprovalClassifiesRetryableVsPermanentAccurately() {
         assertTrue(LastFmClient.isAwaitingApproval(LastFmException(14)))
         assertTrue(LastFmClient.isAwaitingApproval(LastFmException(8)))
         assertTrue(LastFmClient.isAwaitingApproval(LastFmException(11)))
         assertTrue(LastFmClient.isAwaitingApproval(LastFmException(16)))
+        assertTrue(LastFmClient.isAwaitingApproval(LastFmException(500)))
+        assertTrue(LastFmClient.isAwaitingApproval(LastFmException(502)))
         assertTrue(LastFmClient.isAwaitingApproval(LastFmException(503)))
-        assertTrue(LastFmClient.isAwaitingApproval(IOException("offline")))
-        assertFalse(LastFmClient.isAwaitingApproval(LastFmException(15)))
+        assertTrue(LastFmClient.isAwaitingApproval(LastFmException(504)))
+        assertTrue(LastFmClient.isAwaitingApproval(SocketTimeoutException("timeout")))
+        assertTrue(LastFmClient.isAwaitingApproval(ConnectException("connect")))
+        assertTrue(LastFmClient.isAwaitingApproval(SocketException("reset")))
+        assertTrue(LastFmClient.isAwaitingApproval(UnknownHostException("dns")))
+        assertTrue(LastFmClient.isAwaitingApproval(EOFException("eof")))
+
+        assertFalse(LastFmClient.isAwaitingApproval(IOException("generic parse failure")))
+        assertFalse(LastFmClient.isAwaitingApproval(SSLException("cert invalid")))
         assertFalse(LastFmClient.isAwaitingApproval(LastFmException(4)))
+        assertFalse(LastFmClient.isAwaitingApproval(LastFmException(10)))
+        assertFalse(LastFmClient.isAwaitingApproval(LastFmException(13)))
+        assertFalse(LastFmClient.isAwaitingApproval(LastFmException(15)))
+        assertFalse(LastFmClient.isAwaitingApproval(LastFmException(26)))
         assertFalse(LastFmClient.isAwaitingApproval(LastFmException(29)))
+        assertFalse(LastFmClient.isAwaitingApproval(LastFmException(400)))
+        assertFalse(LastFmClient.isAwaitingApproval(LastFmException(401)))
+        assertFalse(LastFmClient.isAwaitingApproval(LastFmException(403)))
+        assertFalse(LastFmClient.isAwaitingApproval(LastFmException(404)))
+        assertFalse(LastFmClient.isAwaitingApproval(LastFmException(429)))
         assertFalse(LastFmClient.isAwaitingApproval(CancellationException()))
         assertFalse(LastFmClient.isAwaitingApproval(null))
     }

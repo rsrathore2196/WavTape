@@ -9,8 +9,15 @@ import okhttp3.FormBody
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.json.JSONException
 import org.json.JSONObject
+import java.io.EOFException
 import java.io.IOException
+import java.io.InterruptedIOException
+import java.net.ConnectException
+import java.net.SocketException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
@@ -45,8 +52,11 @@ internal object LastFmClient {
     const val ERROR_TOKEN_UNAUTHORIZED = 14
     const val ERROR_TOKEN_EXPIRED = 15
     const val DEFAULT_POLL_MS = 2_500L
+    const val DEFAULT_MAX_BACKOFF_MS = 30_000L
+    const val DEFAULT_MAX_TRANSIENT_RETRIES = 6
     const val DEFAULT_AUTH_TIMEOUT_MS = 10 * 60_000L
 
+    private val TRANSIENT_API_CODES = setOf(8, 11, 16)
     private const val API_ENDPOINT = "https://ws.audioscrobbler.com/2.0/"
     private const val AUTH_ENDPOINT = "https://www.last.fm/api/auth/"
 
@@ -115,13 +125,15 @@ internal object LastFmClient {
 
     /**
      * Polls Last.fm's `auth.getSession` until the user approves [token] on the authorization webpage.
-     * Transient network and service errors do not abort polling while the user switches apps.
+     * Retries only on explicit authorization-pending (code 14) or bounded temporary network/server errors.
+     * Expired tokens, permanent API/HTTP 4xx errors, TLS errors, and malformed responses stop immediately.
      */
     suspend fun awaitSession(
         token: String,
         previous: LastFmConnection,
         pollMs: Long = DEFAULT_POLL_MS,
         timeoutMs: Long = DEFAULT_AUTH_TIMEOUT_MS,
+        maxTransientRetries: Int = DEFAULT_MAX_TRANSIENT_RETRIES,
         credentials: LastFmAppCredentials = appCredentials(),
         client: OkHttpClient = http,
         now: () -> Long = System::currentTimeMillis,
@@ -129,7 +141,9 @@ internal object LastFmClient {
     ): LastFmConnection {
         val cleaned = token.trim()
         require(isValidLastFmToken(cleaned)) { "Invalid Last.fm authorization token" }
+        require(pollMs >= 0L && timeoutMs >= 0L && maxTransientRetries >= 0) { "Invalid Last.fm polling parameters" }
         val deadline = now() + timeoutMs
+        var consecutiveTransientFailures = 0
         while (true) {
             try {
                 return ask(cleaned)
@@ -137,17 +151,44 @@ internal object LastFmClient {
                 throw cancelled
             } catch (failure: Throwable) {
                 if (!isAwaitingApproval(failure)) throw failure
-                if (now() + pollMs > deadline) throw LastFmException(ERROR_TOKEN_EXPIRED)
-                delay(pollMs)
+                val waitMs = if (failure is LastFmException && failure.code == ERROR_TOKEN_UNAUTHORIZED) {
+                    consecutiveTransientFailures = 0
+                    pollMs
+                } else {
+                    consecutiveTransientFailures++
+                    if (consecutiveTransientFailures > maxTransientRetries) throw failure
+                    val factor = 1L shl (consecutiveTransientFailures - 1).coerceAtMost(4)
+                    minOf(DEFAULT_MAX_BACKOFF_MS, pollMs * factor)
+                }
+                if (now() + waitMs > deadline) throw LastFmException(ERROR_TOKEN_EXPIRED)
+                delay(waitMs)
             }
         }
     }
 
-    /** Returns true when a `getSession` failure indicates the user has not finished approving the token yet. */
+    /**
+     * Returns true only when [failure] explicitly means authorization is still pending (code 14)
+     * or represents a genuinely temporary, recoverable network or server error.
+     * Generic [IOException] (such as malformed/empty responses), SSL failures, and permanent 4xx/API errors return false.
+     */
     internal fun isAwaitingApproval(failure: Throwable?): Boolean {
         if (failure == null || failure is CancellationException) return false
-        val code = (failure as? LastFmException)?.code ?: return failure is IOException
-        return code == ERROR_TOKEN_UNAUTHORIZED || code == 8 || code == 11 || code == 16 || code in 500..599
+        if (failure is LastFmException) {
+            return failure.code == ERROR_TOKEN_UNAUTHORIZED ||
+                failure.code in TRANSIENT_API_CODES ||
+                failure.code in 500..599
+        }
+        return isRetryableNetworkFailure(failure)
+    }
+
+    private fun isRetryableNetworkFailure(failure: Throwable): Boolean = when (failure) {
+        is SocketTimeoutException,
+        is InterruptedIOException,
+        is ConnectException,
+        is SocketException,
+        is UnknownHostException,
+        is EOFException -> true
+        else -> false
     }
 
     suspend fun call(
@@ -177,14 +218,11 @@ internal object LastFmClient {
             // unapproved tokens arrive with HTTP 403 and a numeric Last.fm error code.
             val root = try {
                 if (payload.isNotBlank()) JSONObject(payload) else null
-            } catch (_: org.json.JSONException) {
+            } catch (_: JSONException) {
                 null
             }
             if (root != null && root.has("error")) throw LastFmException(root.optInt("error"))
-            if (!response.isSuccessful) {
-                if (response.code in 500..599) throw LastFmException(response.code)
-                throw IOException("Last.fm is unavailable")
-            }
+            if (!response.isSuccessful) throw LastFmException(response.code)
             root ?: throw IOException("Empty Last.fm response")
         }
     }
