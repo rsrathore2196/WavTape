@@ -32,9 +32,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.connections.*
@@ -356,53 +353,166 @@ private fun ChoiceSetting(icon: androidx.compose.ui.graphics.vector.ImageVector,
 }
 
 @Composable
-internal fun LastFmConnectDialog(initial: LastFmConnection, onDismiss: () -> Unit,
-    authenticate: suspend (String, String, LastFmConnection) -> LastFmConnection = { username, password, previous ->
-        LastFmClient.signIn(username, password, previous)
-    }) {
+internal fun LastFmConnectDialog(
+    initial: LastFmConnection,
+    onDismiss: () -> Unit,
+    startAuth: suspend (LastFmConnection) -> LastFmAuthRequest = { previous ->
+        LastFmClient.requestAuthToken(previous)
+    },
+    pollSession: suspend (String, LastFmConnection) -> LastFmConnection = { token, previous ->
+        LastFmClient.awaitSession(token, previous)
+    },
+    openBrowser: ((String) -> Boolean)? = null
+) {
     val context = LocalContext.current
     val store = remember(context) { ConnectionStore.get(context) }
     val scope = rememberCoroutineScope()
-    var username by remember { mutableStateOf(initial.username) }
-    var password by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    var waitingApproval by remember { mutableStateOf(false) }
+    var authUrl by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
-    DisposableEffect(Unit) { onDispose { password = "" } }
+    var activeJob by remember { mutableStateOf<Job?>(null) }
+    val launchBrowser: (String) -> Boolean = openBrowser ?: { url ->
+        runCatching {
+            val intent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))
+                .addCategory(Intent.CATEGORY_BROWSABLE)
+            context.startActivity(intent)
+            true
+        }.getOrDefault(false)
+    }
+    DisposableEffect(Unit) { onDispose { activeJob?.cancel() } }
     CompositionLocalProvider(LocalConnectionService provides ConnectionService.LastFm) {
         val service = LocalConnectionService.current
         val colors = LocalAppColors.current
         val dialogShape = RoundedCornerShape(24.dp)
-        val fields = OutlinedTextFieldDefaults.colors(focusedTextColor = colors.textPrimary,
-            unfocusedTextColor = colors.textPrimary, focusedBorderColor = service.accent,
-            unfocusedBorderColor = service.accent.copy(alpha = .45f), focusedLabelColor = service.accent,
-            unfocusedLabelColor = colors.textSecondary, cursorColor = service.accent)
         val landscape = androidx.compose.ui.platform.LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
-        val onSignInClick: () -> Unit = {
-            scope.launch {
-                busy = true; error = null
-                try {
-                    val connected = authenticate(username.trim(), password, initial)
-                    store.change { it.copy(lastFm = it.lastFm.copy(apiKey = connected.apiKey, secret = connected.secret,
-                        session = connected.session, username = connected.username, pendingToken = "")) }
-                    password = ""
-                    ScrobbleOutbox.get(context).schedule()
-                    onDismiss()
-                } catch (cancelled: CancellationException) { throw cancelled }
-                catch (_: LastFmConfigurationException) { error = "Last.fm sign-in is not configured in this build. Please use a configured release." }
-                catch (failed: LastFmException) { error = when (failed.code) {
-                    4 -> "Incorrect username or password. Please try again."
-                    10, 13, 26 -> "Last.fm sign-in is unavailable in this build. Please update the app or contact support."
-                    29 -> "Too many attempts. Please wait and try again."
-                    else -> "Last.fm could not sign in. Please try again."
-                } }
-                catch (_: Exception) { error = "Could not reach Last.fm. Check your connection and retry." }
-                finally { busy = false }
+
+        fun cancelFlow() {
+            activeJob?.cancel()
+            activeJob = null
+            busy = false
+            waitingApproval = false
+            val hadPending = authUrl != null || initial.pendingToken.isNotBlank()
+            authUrl = null
+            if (hadPending) {
+                scope.launch {
+                    runCatching { store.change { it.copy(lastFm = it.lastFm.copy(pendingToken = "")) } }
+                }
             }
+            onDismiss()
+        }
+
+        fun runPolling(token: String, connection: LastFmConnection, url: String) {
+            authUrl = url
+            waitingApproval = true
+            activeJob = scope.launch {
+                try {
+                    val connected = pollSession(token, connection)
+                    store.change {
+                        it.copy(
+                            lastFm = it.lastFm.copy(
+                                apiKey = connected.apiKey,
+                                secret = connected.secret,
+                                session = connected.session,
+                                username = connected.username,
+                                pendingToken = ""
+                            )
+                        )
+                    }
+                    ScrobbleOutbox.get(context).schedule()
+                    waitingApproval = false
+                    busy = false
+                    authUrl = null
+                    onDismiss()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: LastFmConfigurationException) {
+                    runCatching { store.change { it.copy(lastFm = it.lastFm.copy(pendingToken = "")) } }
+                    error = "Last.fm sign-in is not configured in this build. Please use a configured release."
+                } catch (failed: LastFmException) {
+                    runCatching { store.change { it.copy(lastFm = it.lastFm.copy(pendingToken = "")) } }
+                    error = when (failed.code) {
+                        LastFmClient.ERROR_TOKEN_EXPIRED -> "Authorization expired or timed out. Please try again."
+                        10, 13, 26 -> "Last.fm sign-in is unavailable in this build. Please update the app or contact support."
+                        29 -> "Too many attempts. Please wait and try again."
+                        else -> "Last.fm could not complete sign-in. Please try again."
+                    }
+                } catch (_: Exception) {
+                    runCatching { store.change { it.copy(lastFm = it.lastFm.copy(pendingToken = "")) } }
+                    error = "Could not reach Last.fm. Check your connection and retry."
+                } finally {
+                    waitingApproval = false
+                    busy = false
+                    activeJob = null
+                }
+            }
+        }
+
+        val onConnectClick: () -> Unit = {
+            if (!busy) {
+                busy = true
+                error = null
+                activeJob = scope.launch {
+                    try {
+                        val request = startAuth(initial)
+                        store.change { it.copy(lastFm = it.lastFm.copy(pendingToken = request.token)) }
+                        val opened = launchBrowser(request.authUrl)
+                        if (!opened) {
+                            error = "Could not open a browser to authorize Last.fm."
+                            runCatching { store.change { it.copy(lastFm = it.lastFm.copy(pendingToken = "")) } }
+                            busy = false
+                            activeJob = null
+                            return@launch
+                        }
+                        runPolling(request.token, request.connection, request.authUrl)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: LastFmConfigurationException) {
+                        error = "Last.fm sign-in is not configured in this build. Please use a configured release."
+                        busy = false
+                        activeJob = null
+                    } catch (failed: LastFmException) {
+                        error = when (failed.code) {
+                            10, 13, 26 -> "Last.fm sign-in is unavailable in this build. Please update the app or contact support."
+                            29 -> "Too many attempts. Please wait and try again."
+                            else -> "Last.fm could not start sign-in. Please try again."
+                        }
+                        busy = false
+                        activeJob = null
+                    } catch (_: Exception) {
+                        error = "Could not reach Last.fm. Check your connection and retry."
+                        busy = false
+                        activeJob = null
+                    }
+                }
+            }
+        }
+
+        LaunchedEffect(initial.pendingToken) {
+            if (!busy && initial.pendingToken.isNotBlank() && isValidLastFmToken(initial.pendingToken)) {
+                val resolved = runCatching { LastFmClient.resolveCredentials(initial) }.getOrNull()
+                if (resolved != null) {
+                    val resumeUrl = LastFmClient.authUrl(resolved.apiKey, initial.pendingToken)
+                    busy = true
+                    runPolling(initial.pendingToken, initial.copy(apiKey = resolved.apiKey, secret = resolved.secret), resumeUrl)
+                }
+            }
+        }
+
+        val statusText = when {
+            waitingApproval -> "Approve WavTape in your browser to finish connecting. Waiting for Last.fm…"
+            busy -> "Opening Last.fm authorization page…"
+            else -> "Connect your Last.fm account on Last.fm’s website. WavTape never sees or stores your password."
+        }
+        val primaryLabel = when {
+            waitingApproval -> "Waiting…"
+            busy -> "Connecting…"
+            else -> "Connect Last.fm"
         }
 
         if (landscape) {
             com.example.ui.util.LandscapeSettingsDialog(
-                onDismissRequest = { if (!busy) { password = ""; onDismiss() } },
+                onDismissRequest = ::cancelFlow,
                 maxWidth = 580.dp,
                 shape = dialogShape,
                 containerColor = colors.scaffoldBackground,
@@ -410,27 +520,20 @@ internal fun LastFmConnectDialog(initial: LastFmConnection, onDismiss: () -> Uni
                 title = {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         ConnectionServiceIcon(service, size = 34.dp)
-                        Text("Sign in to Last.fm", color = colors.textPrimary, style = MaterialTheme.typography.titleLarge)
+                        Text("Connect Last.fm", color = colors.textPrimary, style = MaterialTheme.typography.titleLarge)
                     }
                 },
                 actions = {
-                    ConnectionActionButton("Cancel", { password = ""; onDismiss() }, enabled = !busy)
-                    ConnectionActionButton(if (busy) "Signing in…" else "Sign in", modifier = Modifier.testTag("lastfm_sign_in"),
-                        enabled = !busy && username.isNotBlank() && password.isNotBlank(), primary = true, onClick = onSignInClick)
+                    ConnectionActionButton("Cancel", ::cancelFlow)
+                    authUrl?.takeIf { waitingApproval }?.let { url ->
+                        ConnectionActionButton("Open again", { launchBrowser(url) }, modifier = Modifier.testTag("lastfm_reopen_browser"))
+                    }
+                    ConnectionActionButton(primaryLabel, modifier = Modifier.testTag("lastfm_connect"),
+                        enabled = !busy, primary = true, onClick = onConnectClick)
                 }
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Sign in with your Last.fm account to sync your listening history. Your password is not saved.",
-                        color = colors.textSecondary, style = MaterialTheme.typography.bodySmall)
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        OutlinedTextField(username, { username = it; error = null }, label = { Text("Username") },
-                            singleLine = true, enabled = !busy, colors = fields,
-                            modifier = Modifier.weight(1f).testTag("lastfm_username"))
-                        OutlinedTextField(password, { password = it; error = null }, label = { Text("Password") },
-                            singleLine = true, enabled = !busy, colors = fields, visualTransformation = PasswordVisualTransformation(),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
-                            modifier = Modifier.weight(1f).testTag("lastfm_password"))
-                    }
+                    Text(statusText, color = colors.textSecondary, style = MaterialTheme.typography.bodySmall)
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("lastfm_login_error")) }
                     if (busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = service.accent)
                 }
@@ -439,31 +542,29 @@ internal fun LastFmConnectDialog(initial: LastFmConnection, onDismiss: () -> Uni
         }
 
         AlertDialog(
-            onDismissRequest = { if (!busy) { password = ""; onDismiss() } },
+            onDismissRequest = ::cancelFlow,
             modifier = Modifier.border(service.popupOutline(), dialogShape),
             shape = dialogShape,
             containerColor = colors.scaffoldBackground,
             tonalElevation = 0.dp,
             titleContentColor = colors.textPrimary, textContentColor = colors.textSecondary,
             icon = { ConnectionServiceIcon(service) },
-            title = { Text("Sign in to Last.fm") }, text = {
+            title = { Text("Connect Last.fm") }, text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Sign in with your Last.fm account to sync your listening history. Your password is not saved.")
-                    OutlinedTextField(username, { username = it; error = null }, label = { Text("Username") },
-                        singleLine = true, enabled = !busy, colors = fields,
-                        modifier = Modifier.fillMaxWidth().testTag("lastfm_username"))
-                    OutlinedTextField(password, { password = it; error = null }, label = { Text("Password") },
-                        singleLine = true, enabled = !busy, colors = fields, visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
-                        modifier = Modifier.fillMaxWidth().testTag("lastfm_password"))
+                    Text(statusText)
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("lastfm_login_error")) }
                     if (busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = service.accent)
                 }
             }, confirmButton = {
-                ConnectionActionButton(if (busy) "Signing in…" else "Sign in", modifier = Modifier.testTag("lastfm_sign_in"),
-                    enabled = !busy && username.isNotBlank() && password.isNotBlank(), primary = true, onClick = onSignInClick)
+                ConnectionActionButton(primaryLabel, modifier = Modifier.testTag("lastfm_connect"),
+                    enabled = !busy, primary = true, onClick = onConnectClick)
             }, dismissButton = {
-                ConnectionActionButton("Cancel", { password = ""; onDismiss() }, enabled = !busy)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    authUrl?.takeIf { waitingApproval }?.let { url ->
+                        ConnectionActionButton("Open again", { launchBrowser(url) }, modifier = Modifier.testTag("lastfm_reopen_browser"))
+                    }
+                    ConnectionActionButton("Cancel", ::cancelFlow)
+                }
             })
     }
 }

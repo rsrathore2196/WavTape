@@ -17,40 +17,62 @@ import java.io.IOException
 @RunWith(AndroidJUnit4::class)
 class LastFmDirectLoginTest {
     private val credentials = LastFmAppCredentials("app-key", "app-secret")
-    private fun client(body: String, inspect: (Map<String, String>) -> Unit = {}) = OkHttpClient.Builder().addInterceptor { chain ->
-        val request = chain.request()
-        assertEquals("https://ws.audioscrobbler.com/2.0/", request.url.toString())
-        assertEquals("POST", request.method)
-        assertNull(request.header("Cookie"))
-        val form = request.body as FormBody
-        inspect((0 until form.size).associate { form.name(it) to form.value(it) })
-        Response.Builder().request(request).protocol(Protocol.HTTP_1_1).message("fixture").code(200)
-            .body(body.toResponseBody()).build()
-    }.build()
 
-    @Test fun mobileLoginSignsTheAccountRequestAndPreservesScrobblePreferences() = runBlocking(Dispatchers.IO) {
+    private fun client(body: String, status: Int = 200, inspect: (Map<String, String>) -> Unit = {}) =
+        OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            assertEquals("https://ws.audioscrobbler.com/2.0/", request.url.toString())
+            assertEquals("POST", request.method)
+            assertNull(request.header("Cookie"))
+            val form = request.body as FormBody
+            inspect((0 until form.size).associate { form.name(it) to form.value(it) })
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).message("fixture").code(status)
+                .body(body.toResponseBody()).build()
+        }.build()
+
+    @Test fun webAuthSignsTokenAndSessionRequestsAndPreservesScrobblePreferences() = runBlocking(Dispatchers.IO) {
         val previous = LastFmConnection(enabled = false, nowPlaying = false, thresholdPercent = 75, pendingToken = "old-token")
-        val http = client("""{"session":{"key":"session-token","name":"Listener"}}""") { form ->
-            assertEquals("auth.getMobileSession", form["method"])
-            assertEquals("listener", form["username"])
-            assertEquals(" pass +密碼 ", form["password"])
+        val tokenHttp = client("""{"token":"tok-abc"}""") { form ->
+            assertEquals("auth.getToken", form["method"])
             assertEquals("app-key", form["api_key"])
             assertEquals("json", form["format"])
-            assertEquals("2cb7810cb7b9497d9e29132d3636be87", form["api_sig"])
             assertFalse(form.containsKey("sk"))
             assertFalse(form.containsValue("app-secret"))
         }
-        val connected = LastFmClient.signIn(" listener ", " pass +密碼 ", previous, credentials, http)
-        assertEquals(previous.copy(apiKey = "app-key", secret = "app-secret", session = "session-token",
-            username = "Listener", pendingToken = ""), connected)
-        assertFalse(connected.toString().contains("pass"))
+        val auth = LastFmClient.requestAuthToken(previous, credentials, tokenHttp)
+        assertEquals("https://www.last.fm/api/auth/?api_key=app-key&token=tok-abc", auth.authUrl)
+
+        val sessionHttp = client("""{"session":{"key":"session-token","name":"Listener"}}""") { form ->
+            assertEquals("auth.getSession", form["method"])
+            assertEquals("tok-abc", form["token"])
+            assertEquals("app-key", form["api_key"])
+            assertEquals("json", form["format"])
+            assertEquals(
+                lastFmSignature(mapOf("api_key" to "app-key", "method" to "auth.getSession", "token" to "tok-abc"), "app-secret"),
+                form["api_sig"]
+            )
+            assertFalse(form.containsKey("sk"))
+            assertFalse(form.containsValue("app-secret"))
+        }
+        val connected = LastFmClient.getSession(auth.token, auth.connection, credentials, sessionHttp)
+        assertEquals(
+            previous.copy(
+                apiKey = "app-key",
+                secret = "app-secret",
+                session = "session-token",
+                username = "Listener",
+                pendingToken = ""
+            ),
+            connected
+        )
+        assertFalse(connected.toString().contains("session-token"))
         assertFalse(credentials.toString().contains("app-secret"))
     }
 
-    @Test fun missingBuildConfigurationDoesNotSendThePassword() = runBlocking(Dispatchers.IO) {
+    @Test fun missingBuildConfigurationFailsWithoutNetworkCall() = runBlocking(Dispatchers.IO) {
         var calls = 0
         try {
-            LastFmClient.signIn("listener", "private-password", LastFmConnection(), LastFmAppCredentials("", ""), client("{}") { calls++ })
+            LastFmClient.requestAuthToken(LastFmConnection(), LastFmAppCredentials("", ""), client("{}") { calls++ })
             fail("Expected a configuration error")
         } catch (_: LastFmConfigurationException) { }
         assertEquals(0, calls)
@@ -58,23 +80,34 @@ class LastFmDirectLoginTest {
 
     @Test fun savedCredentialsStillAllowExistingAccountsToReconnect() = runBlocking(Dispatchers.IO) {
         val old = LastFmConnection("legacy-key", "legacy-secret", "old-session", "Listener")
-        val connected = LastFmClient.signIn("listener", "password", old, LastFmAppCredentials("", ""),
+        val connected = LastFmClient.getSession(
+            "tok-legacy",
+            old,
+            LastFmAppCredentials("", ""),
             client("""{"session":{"key":"new-session","name":"Listener"}}""") {
                 assertEquals("legacy-key", it["api_key"])
-            })
+            }
+        )
         assertEquals("new-session", connected.session)
         assertEquals("legacy-secret", connected.secret)
     }
 
-    @Test fun rejectedCredentialsAndIncompleteSessionsNeverProduceAConnection() = runBlocking(Dispatchers.IO) {
+    @Test fun unapprovedAndIncompleteSessionsNeverProduceAConnection() = runBlocking(Dispatchers.IO) {
         try {
-            LastFmClient.signIn("listener", "incorrect", LastFmConnection(), credentials, client("""{"error":4}"""))
-            fail("Expected authentication failure")
-        } catch (failure: LastFmException) { assertEquals(4, failure.code) }
-        for (body in listOf("{}", """{"session":{"name":"Listener"}}""", """{"session":{"key":"token"}}""",
-            """{"session":{"key":123,"name":"Listener"}}""", """{"session":{"key":"token","name":null}}""")) {
+            LastFmClient.getSession("tok-1", LastFmConnection(), credentials, client("""{"error":14}""", status = 403))
+            fail("Expected unauthorized token error")
+        } catch (failure: LastFmException) {
+            assertEquals(LastFmClient.ERROR_TOKEN_UNAUTHORIZED, failure.code)
+        }
+        for (body in listOf(
+            "{}",
+            """{"session":{"name":"Listener"}}""",
+            """{"session":{"key":"token"}}""",
+            """{"session":{"key":123,"name":"Listener"}}""",
+            """{"session":{"key":"token","name":null}}"""
+        )) {
             try {
-                LastFmClient.signIn("listener", "password", LastFmConnection(), credentials, client(body))
+                LastFmClient.getSession("tok-1", LastFmConnection(), credentials, client(body))
                 fail("Expected an invalid session failure")
             } catch (_: IOException) { }
         }

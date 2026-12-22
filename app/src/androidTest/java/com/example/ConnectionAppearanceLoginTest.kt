@@ -55,41 +55,61 @@ class ConnectionAppearanceLoginTest {
         compose.onNodeWithTag("connect_youtube").assertIsDisplayed()
     }
 
-    @Test fun directLoginShowsOnlyAccountFieldsAndPersistsTheSessionWithoutThePassword() {
+    @Test fun webAuthOpensBrowserAndPersistsTheSessionWithoutPasswordFields() {
         var visible by mutableStateOf(true)
+        var openedUrl: String? = null
         val initial = LastFmConnection(thresholdPercent = 75, nowPlaying = false)
         runBlocking { store.change { it.copy(lastFm = initial) } }
         compose.setContent { MaterialTheme { CompositionLocalProvider(LocalAppColors provides DarkAppColors) {
-            if (visible) LastFmConnectDialog(initial, { visible = false }) { username, password, previous ->
-                assertEquals("listener", username)
-                assertEquals("private-login-password", password)
-                previous.copy(apiKey = "app-key", secret = "app-secret", session = "session-token", username = "Listener")
-            }
+            if (visible) LastFmConnectDialog(
+                initial = initial,
+                onDismiss = { visible = false },
+                startAuth = { previous ->
+                    LastFmAuthRequest(
+                        previous.copy(apiKey = "app-key", secret = "app-secret"),
+                        "tok-123",
+                        "https://www.last.fm/api/auth/?api_key=app-key&token=tok-123"
+                    )
+                },
+                pollSession = { token, previous ->
+                    assertEquals("tok-123", token)
+                    previous.copy(session = "session-token", username = "Listener", pendingToken = "")
+                },
+                openBrowser = { url -> openedUrl = url; true }
+            )
         } } }
         compose.onNodeWithText("API key").assertDoesNotExist()
         compose.onNodeWithText("Shared secret").assertDoesNotExist()
-        compose.onNodeWithTag("lastfm_password").assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Password))
-        compose.onNodeWithTag("lastfm_sign_in").assertIsNotEnabled()
-        compose.onNodeWithTag("lastfm_username").performTextInput(" listener ")
-        compose.onNodeWithTag("lastfm_password").performTextInput("private-login-password")
-        compose.onNodeWithTag("lastfm_sign_in").assertIsEnabled().performClick()
+        compose.onNodeWithTag("lastfm_username").assertDoesNotExist()
+        compose.onNodeWithTag("lastfm_password").assertDoesNotExist()
+        compose.onNodeWithTag("lastfm_connect").assertIsEnabled().performClick()
         compose.waitUntil(30_000) { !visible }
+        assertEquals("https://www.last.fm/api/auth/?api_key=app-key&token=tok-123", openedUrl)
         val reopened = ConnectionStore(context)
         runBlocking { reopened.load() }
-        assertEquals(initial.copy(apiKey = "app-key", secret = "app-secret", session = "session-token", username = "Listener"), reopened.state.value.lastFm)
-        compose.onNodeWithTag("lastfm_password").assertDoesNotExist()
+        assertEquals(
+            initial.copy(apiKey = "app-key", secret = "app-secret", session = "session-token", username = "Listener"),
+            reopened.state.value.lastFm
+        )
     }
 
-    @Test fun rejectedLoginKeepsTheExistingAccountAndShowsAnActionableError() {
+    @Test fun expiredWebAuthKeepsTheExistingAccountAndShowsAnActionableError() {
         val initial = LastFmConnection("existing-key", "existing-secret", "existing-session", "Listener")
         runBlocking { store.change { it.copy(lastFm = initial) } }
         compose.setContent { MaterialTheme { CompositionLocalProvider(LocalAppColors provides DarkAppColors) {
-            LastFmConnectDialog(initial, {}) { _, _, _ -> throw LastFmException(4) }
+            LastFmConnectDialog(
+                initial = initial,
+                onDismiss = {},
+                startAuth = { previous ->
+                    LastFmAuthRequest(previous, "tok-expired", "https://www.last.fm/api/auth/?api_key=existing-key&token=tok-expired")
+                },
+                pollSession = { _, _ -> throw LastFmException(LastFmClient.ERROR_TOKEN_EXPIRED) },
+                openBrowser = { true }
+            )
         } } }
-        compose.onNodeWithTag("lastfm_password").performTextInput("incorrect-password")
-        compose.onNodeWithTag("lastfm_sign_in").performClick()
+        compose.onNodeWithTag("lastfm_connect").performClick()
         compose.waitUntil(30_000) { compose.onAllNodesWithTag("lastfm_login_error").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("Incorrect username or password. Please try again.").assertExists()
-        assertEquals(initial, store.state.value.lastFm)
+        compose.onNodeWithText("Authorization expired or timed out. Please try again.").assertExists()
+        assertEquals(initial.copy(pendingToken = ""), store.state.value.lastFm)
     }
 }
