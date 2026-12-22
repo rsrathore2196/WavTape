@@ -189,7 +189,7 @@ class HomeAppHeaderUiTest {
     }
 
     private fun assertBrandFits() {
-        compose.onNodeWithTag("home_header_logo").assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
+        compose.onNodeWithTag("home_header_logo").assertWidthIsEqualTo(50.4.dp).assertHeightIsEqualTo(50.4.dp)
         compose.onNodeWithTag("top_settings_button_surface", useUnmergedTree = true)
             .assertWidthIsEqualTo(40.dp).assertHeightIsEqualTo(40.dp)
         compose.onNodeWithTag("top_settings_button").assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)

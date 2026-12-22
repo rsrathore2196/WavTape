@@ -129,10 +129,10 @@ private fun HomeHeaderContent(onOpenSettings: (() -> Unit)?) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        AppDynamicLogo(Modifier.size(48.dp).testTag("home_header_logo"),
+        AppDynamicLogo(Modifier.size(50.4.dp).testTag("home_header_logo"),
             showGlow = false, adaptForLightSurface = !colors.isDark, gradient = gradient)
         BoxWithConstraints(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-            val wordmarkWidth = minOf(100.dp, maxWidth)
+            val wordmarkWidth = minOf(115.dp, maxWidth)
             AppBrandWordmark(
                 modifier = Modifier
                     .width(wordmarkWidth)
