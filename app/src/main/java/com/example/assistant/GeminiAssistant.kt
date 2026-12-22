@@ -81,10 +81,11 @@ internal data class GeminiResult(val output: JSONObject, val model: String)
 internal class GeminiClient(
     private val transport: Call.Factory,
     private val cooldowns: GeminiCooldowns = GeminiCooldowns(),
-    private val compatibilityPolicy: suspend () -> GeminiCompatibilityPolicy = { GeminiCompatibilityPolicy.empty },
+    private val compatibilityPolicy: suspend () -> GeminiCompatibilityPolicy = { GeminiCompatibilityPolicy.safeDefaults },
     private val scheduler: GeminiRequestScheduler = GeminiRequestScheduler(),
     private val discovery: GeminiModelDiscovery = GeminiModelDiscovery(),
     private val health: GeminiModelHealth = GeminiModelHealth(),
+    private val selectionMode: GeminiModelSelectionMode = GeminiModelSelectionMode.FREE_TIER_ONLY,
     private val now: () -> Long = SystemClock::elapsedRealtime,
     private val sleep: suspend (Long) -> Unit = ::delay,
     private val randomUnit: () -> Double = Math::random
@@ -138,8 +139,14 @@ internal class GeminiClient(
     }
 
     private fun fallbackHints(policy: GeminiCompatibilityPolicy): List<DiscoveredGeminiModel> {
-        val policyHints = policy.models.filterNot { it.id in policy.retiredModels }.map { DiscoveredGeminiModel(it.id) }
-        return policyHints.ifEmpty { GEMINI_MODELS.map(::DiscoveredGeminiModel) }
+        val policyHints = policy.models
+            .filterNot { it.id in policy.retiredModels || it.id in policy.paidOnlyModels }
+            .map { DiscoveredGeminiModel(it.id) }
+        return if (selectionMode == GeminiModelSelectionMode.FREE_TIER_ONLY) {
+            policyHints
+        } else {
+            policyHints.ifEmpty { GEMINI_MODELS.map(::DiscoveredGeminiModel) }
+        }
     }
 
     suspend fun validate(key: String): String {
@@ -194,9 +201,14 @@ internal class GeminiClient(
             val deadlineAt = now() + task.deadlineMs
             val policy = safePolicy()
             val discovered = discover(key, credential, policy, deadlineAt - now())
-            val candidates = health.rank(credential, discovered, task, policy)
+            val candidates = health.rank(credential, discovered, task, policy, selectionMode)
             if (candidates.isEmpty()) {
-                throw AssistantApiException(AiFailure.MODEL, detail = AiErrorDetail.BAD_MODEL)
+                val detail = if (selectionMode == GeminiModelSelectionMode.FREE_TIER_ONLY) {
+                    AiErrorDetail.NO_ELIGIBLE_FREE_TIER_MODEL
+                } else {
+                    AiErrorDetail.BAD_MODEL
+                }
+                throw AssistantApiException(AiFailure.MODEL, detail = detail)
             }
 
             var lastFailure: AssistantApiException? = null

@@ -142,7 +142,7 @@
 
 ### 🤖 WavTape AI
 
-Connect your own Google AI Studio API key under **Accounts & Connections → Configure WavTape Ai** to enable Gemini 4 Hydrogen with Gemini 3.8 Flash and Gemini 3.5 Flash-Lite as fallbacks. [WavTape AI guide](docs/wavtape-ai.md)
+Connect your own Google AI Studio API key under **Accounts & Connections → Configure WavTape Ai**. WavTape dynamically discovers compatible models from Google’s API and selects from verified free-tier-eligible models for each task; availability alone does not guarantee free-tier eligibility or zero billing. [WavTape AI guide](docs/wavtape-ai.md)
 
 | Feature | Experience |
 | --- | --- |

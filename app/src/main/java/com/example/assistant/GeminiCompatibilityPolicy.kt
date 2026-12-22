@@ -25,7 +25,8 @@ internal data class CompatibleGeminiModel(
 internal data class GeminiCompatibilityPolicy(
     val models: List<CompatibleGeminiModel>,
     val retiredModels: Set<String> = emptySet(),
-    /** When true, policy is retained from an older refresh as optional capability guidance only. */
+    val paidOnlyModels: Set<String> = emptySet(),
+    /** When true, policy is retained from an older refresh as advisory guidance rather than fresh verification. */
     val advisory: Boolean = false
 ) {
     private val byId = models.associateBy(CompatibleGeminiModel::id)
@@ -35,18 +36,43 @@ internal data class GeminiCompatibilityPolicy(
     fun isRetired(id: String): Boolean = id in retiredModels
 
     /**
-     * Returns models explicitly verified by this policy for the given task.
-     * Unlisted live-discovered models are admitted via [allows] so new releases work automatically.
+     * Classifies free-tier eligibility strictly from verified policy metadata.
+     * Unlisted or unavailable models are always treated as [GeminiFreeTierEligibility.UNKNOWN], never as free.
      */
-    fun forTask(task: GeminiTask): List<String> =
-        models.filter { it.id !in retiredModels && task in it.tasks && task.thinking in it.thinking }.map { it.id }
+    fun freeTierEligibility(id: String): GeminiFreeTierEligibility = when {
+        id in paidOnlyModels || id in retiredModels -> GeminiFreeTierEligibility.INELIGIBLE
+        id in byId -> GeminiFreeTierEligibility.VERIFIED_ELIGIBLE
+        else -> GeminiFreeTierEligibility.UNKNOWN
+    }
 
     /**
-     * Checks task compatibility against explicit policy entries when present.
-     * Newly released models not listed in the policy are allowed to proceed using live API capabilities.
+     * Returns models explicitly verified by this policy for the given task.
+     * Excludes retired and paid-only models.
      */
-    fun allows(id: String, task: GeminiTask): Boolean {
+    fun forTask(task: GeminiTask): List<String> =
+        models.filter {
+            it.id !in retiredModels &&
+                it.id !in paidOnlyModels &&
+                task in it.tasks &&
+                task.thinking in it.thinking
+        }.map { it.id }
+
+    /**
+     * Checks task compatibility under the requested [GeminiModelSelectionMode].
+     * - [GeminiModelSelectionMode.FREE_TIER_ONLY]: admits only [GeminiFreeTierEligibility.VERIFIED_ELIGIBLE] models.
+     * - [GeminiModelSelectionMode.UNRESTRICTED]: admits live-discovered unlisted models while still excluding retired models.
+     */
+    fun allows(
+        id: String,
+        task: GeminiTask,
+        mode: GeminiModelSelectionMode = GeminiModelSelectionMode.FREE_TIER_ONLY
+    ): Boolean {
         if (id in retiredModels) return false
+        if (mode == GeminiModelSelectionMode.FREE_TIER_ONLY) {
+            if (freeTierEligibility(id) != GeminiFreeTierEligibility.VERIFIED_ELIGIBLE) return false
+            val known = byId[id] ?: return false
+            return task in known.tasks && (advisory || task.thinking in known.thinking)
+        }
         val known = byId[id] ?: return true
         return task in known.tasks && (advisory || task.thinking in known.thinking)
     }
@@ -62,9 +88,17 @@ internal data class GeminiCompatibilityPolicy(
 
         val empty = GeminiCompatibilityPolicy(emptyList())
 
-        val safeDefaults = GeminiCompatibilityPolicy((GEMINI_MODELS + "gemini-3.6-flash").map {
-            CompatibleGeminiModel(it, GeminiTask.entries.toSet(), GeminiThinking.entries.toSet())
-        })
+        /**
+         * Initial verified snapshot mirroring docs/gemini-model-policy.json (verified Dec 2026 against
+         * Google's official pricing docs). Paid-only and deprecated models are explicitly excluded.
+         */
+        val safeDefaults = GeminiCompatibilityPolicy(
+            models = (GEMINI_MODELS + "gemini-3.6-flash").map {
+                CompatibleGeminiModel(it, GeminiTask.entries.toSet(), GeminiThinking.entries.toSet())
+            },
+            retiredModels = setOf("gemini-4-argon"),
+            paidOnlyModels = setOf("gemini-4-carbon", "gemini-4-neon", "gemini-omni-flash")
+        )
 
         fun parse(payload: JSONObject): GeminiCompatibilityPolicy {
             require(payload.getInt("version") == 1)
@@ -84,7 +118,20 @@ internal data class GeminiCompatibilityPolicy(
                 CompatibleGeminiModel(id, tasks, levels)
             }
             require(definitions.map(CompatibleGeminiModel::id).distinct().size == definitions.size)
-            val retired = payload.optJSONArray("retiredModels")?.let { values ->
+            val retired = parseModelIdSet(payload, "retiredModels")
+            val paidOnly = parseModelIdSet(payload, "paidOnlyModels")
+            require(definitions.none { it.id in paidOnly }) { "Model cannot be both free-tier eligible and paid-only" }
+            return GeminiCompatibilityPolicy(
+                models = definitions.sortedWith(compareBy {
+                    GEMINI_MODELS.indexOf(it.id).takeIf { priority -> priority >= 0 } ?: Int.MAX_VALUE
+                }),
+                retiredModels = retired,
+                paidOnlyModels = paidOnly
+            )
+        }
+
+        private fun parseModelIdSet(payload: JSONObject, key: String): Set<String> =
+            payload.optJSONArray(key)?.let { values ->
                 require(values.length() <= 128)
                 List(values.length()) { index ->
                     val id = values.getString(index)
@@ -92,13 +139,6 @@ internal data class GeminiCompatibilityPolicy(
                     id
                 }.toSet()
             }.orEmpty()
-            return GeminiCompatibilityPolicy(
-                models = definitions.sortedWith(compareBy {
-                    GEMINI_MODELS.indexOf(it.id).takeIf { priority -> priority >= 0 } ?: Int.MAX_VALUE
-                }),
-                retiredModels = retired
-            )
-        }
     }
 }
 
@@ -153,9 +193,8 @@ internal class GeminiPolicyFile(file: File) {
 }
 
 /**
- * Optional HTTPS repository policy providing extra capability metadata.
- * Failures or staleness never block live Google API discovery.
- * This request never carries a Google key or user data.
+ * HTTPS repository policy supplying verified free-tier eligibility, paid-only exclusions,
+ * retired model exclusions, and task/thinking metadata. This request never carries a Google key or user data.
  */
 internal object GeminiPolicySource {
     private const val URL = "https://raw.githubusercontent.com/rsrathore2196/WavTape/main/docs/gemini-model-policy.json"
@@ -208,10 +247,10 @@ internal object GeminiPolicySource {
 }
 
 internal fun resolveActivePolicy(saved: CachedGeminiPolicy?, nowMs: Long): GeminiCompatibilityPolicy = when {
-    saved == null -> GeminiCompatibilityPolicy.empty
+    // Before the first remote policy download, use the shipped verified snapshot (never treat unlisted models as free).
+    saved == null -> GeminiCompatibilityPolicy.safeDefaults
     saved.fresh(nowMs) -> saved.policy
-    // Never disable live Gemini connectivity when the optional remote policy is stale or unreachable.
-    // Retain previously retired model exclusions and treat old profiles as advisory hints only.
+    // Retain previously verified entries, paid-only exclusions, and retired exclusions when refresh fails.
     else -> saved.policy.copy(advisory = true)
 }
 

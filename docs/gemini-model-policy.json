@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": 1,
+  "revision": 2,
   "models": [
     {
       "id": "gemini-4-hydrogen",
@@ -70,5 +70,13 @@
         "MEDIUM"
       ]
     }
+  ],
+  "paidOnlyModels": [
+    "gemini-4-carbon",
+    "gemini-4-neon",
+    "gemini-omni-flash"
+  ],
+  "retiredModels": [
+    "gemini-4-argon"
   ]
 }

@@ -30,6 +30,7 @@ internal enum class AiErrorDetail {
     QUOTA_EXHAUSTED,
     MODEL_QUOTA_EXHAUSTED,
     BAD_MODEL,
+    NO_ELIGIBLE_FREE_TIER_MODEL,
     UNSUPPORTED_CAPABILITY,
     INVALID_REQUEST,
     OVERLOADED,
@@ -39,6 +40,19 @@ internal enum class AiErrorDetail {
     CONNECTION_RESET,
     TLS,
     NETWORK_IO
+}
+
+internal enum class GeminiModelSelectionMode {
+    /** Only selects models explicitly verified as free-tier eligible; never falls back to unknown or paid-only models. */
+    FREE_TIER_ONLY,
+    /** Selects any live-discovered compatible text model; projects with billing enabled may incur charges. */
+    UNRESTRICTED
+}
+
+internal enum class GeminiFreeTierEligibility {
+    VERIFIED_ELIGIBLE,
+    INELIGIBLE,
+    UNKNOWN
 }
 
 internal enum class ModelCapabilityIssue {
@@ -59,7 +73,7 @@ internal class AssistantApiException(
     val capabilityIssue: ModelCapabilityIssue? = null
 ) : IOException()
 
-/** Soft preference hints only; never used as an allowlist or exclusion gate. */
+/** Initial known free-tier reference IDs; soft bootstrap/tie-break hints only, not a static allowlist. */
 internal val GEMINI_MODELS = listOf("gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.5-flash-lite")
 
 internal enum class GeminiThinking { LOW, MEDIUM }

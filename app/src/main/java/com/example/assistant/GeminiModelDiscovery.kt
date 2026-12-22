@@ -260,11 +260,12 @@ internal class GeminiModelHealth(
         credential: String,
         discovered: List<DiscoveredGeminiModel>,
         task: GeminiTask,
-        policy: GeminiCompatibilityPolicy
+        policy: GeminiCompatibilityPolicy,
+        mode: GeminiModelSelectionMode = GeminiModelSelectionMode.FREE_TIER_ONLY
     ): List<DiscoveredGeminiModel> {
         val snapshot = discovered.mapNotNull { model ->
             if (policy.isRetired(model.id)) return@mapNotNull null
-            if (!policy.allows(model.id, task)) return@mapNotNull null
+            if (!policy.allows(model.id, task, mode)) return@mapNotNull null
             val stats = synchronized(this) { entries.get(Scope(credential, model.id)) ?: Stats() }
             if (stats.capabilities.structuredJsonSupported == false) return@mapNotNull null
             model to stats

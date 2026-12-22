@@ -113,19 +113,56 @@ class GeminiClientTest {
         assertTrue(neverCalled.requests.isEmpty())
     }
 
-    @Test fun unknownFutureCompatibleModelIsDiscoveredAndUsedWithoutHardcodedAllowlist() = runBlocking {
+    @Test fun unknownFutureCompatibleModelIsDiscoveredAndUsedInUnrestrictedModeOnly() = runBlocking {
         val futureModel = "gemini-7.5-flash"
-        val fixture = Fixture(
+        val unrestricted = Fixture(
             advertised = listOf("gemini-2.5-flash", futureModel, "gemini-4-carbon"),
-            policy = GeminiCompatibilityPolicy.empty
+            policy = GeminiCompatibilityPolicy.empty,
+            selectionMode = GeminiModelSelectionMode.UNRESTRICTED
         ) { model ->
             if (model == futureModel) answer("""{"value":"future-ok"}""", "gemini-7.5-flash-001")
             else Reply(404)
         }
-        val result = fixture.generate()
+        val result = unrestricted.generate()
         assertEquals("gemini-7.5-flash-001", result.model)
         assertEquals("future-ok", result.output.getString("value"))
-        assertEquals(listOf(futureModel), fixture.models())
+        assertEquals(listOf(futureModel), unrestricted.models())
+
+        // In FREE_TIER_ONLY mode, unknown or paid-only models must never be selected.
+        val restricted = Fixture(
+            advertised = listOf("gemini-4-carbon", "gemini-4-neon", futureModel),
+            policy = GeminiCompatibilityPolicy.safeDefaults,
+            selectionMode = GeminiModelSelectionMode.FREE_TIER_ONLY
+        ) { error("Must never call unverified or paid-only model") }
+        val err = failure { restricted.generate() }
+        assertEquals(AiFailure.MODEL, err.reason)
+        assertEquals(AiErrorDetail.NO_ELIGIBLE_FREE_TIER_MODEL, err.detail)
+        assertTrue(restricted.requests.isEmpty())
+    }
+
+    @Test fun freeTierOnlyModeNeverFallsBackToPaidOrUnknownWhenVerifiedModelFails() = runBlocking {
+        val fixture = Fixture(
+            advertised = listOf("gemini-4-hydrogen", "gemini-4-carbon", "gemini-unknown-flash"),
+            policy = GeminiCompatibilityPolicy.safeDefaults,
+            selectionMode = GeminiModelSelectionMode.FREE_TIER_ONLY
+        ) { model ->
+            if (model == "gemini-4-hydrogen") Reply(404)
+            else error("Must not fall back to $model")
+        }
+        val err = failure { fixture.generate() }
+        assertEquals(AiFailure.MODEL, err.reason)
+        assertEquals(listOf("gemini-4-hydrogen"), fixture.models())
+
+        // Unavailable/empty eligibility metadata also fails safely in FREE_TIER_ONLY mode.
+        val noMetadata = Fixture(
+            advertised = listOf("gemini-4-hydrogen"),
+            policy = GeminiCompatibilityPolicy.empty,
+            selectionMode = GeminiModelSelectionMode.FREE_TIER_ONLY
+        ) { error("Must not call models when eligibility metadata is unavailable") }
+        val noMetaErr = failure { noMetadata.generate() }
+        assertEquals(AiFailure.MODEL, noMetaErr.reason)
+        assertEquals(AiErrorDetail.NO_ELIGIBLE_FREE_TIER_MODEL, noMetaErr.detail)
+        assertTrue(noMetadata.requests.isEmpty())
     }
 
     @Test fun incompatibleModelsAreSafelyExcludedDuringDiscovery() = runBlocking {
@@ -184,26 +221,26 @@ class GeminiClientTest {
             DiscoveredGeminiModel("gemini-3.0-flash"),
             DiscoveredGeminiModel("gemini-3.0-flash-lite")
         )
-        val quick = health.rank("c", discovered, GeminiTask.QUICK_RECOMMENDATION, GeminiCompatibilityPolicy.empty)
+        val quick = health.rank("c", discovered, GeminiTask.QUICK_RECOMMENDATION, GeminiCompatibilityPolicy.empty, GeminiModelSelectionMode.UNRESTRICTED)
         assertEquals("gemini-3.0-flash-lite", quick.first().id)
 
-        val pulse = health.rank("c", discovered, GeminiTask.PULSE, GeminiCompatibilityPolicy.empty)
+        val pulse = health.rank("c", discovered, GeminiTask.PULSE, GeminiCompatibilityPolicy.empty, GeminiModelSelectionMode.UNRESTRICTED)
         assertEquals("gemini-3.0-pro", pulse.first().id)
 
-        val rec = health.rank("c", discovered, GeminiTask.RECOMMENDATION, GeminiCompatibilityPolicy.empty)
+        val rec = health.rank("c", discovered, GeminiTask.RECOMMENDATION, GeminiCompatibilityPolicy.empty, GeminiModelSelectionMode.UNRESTRICTED)
         assertEquals("gemini-3.0-flash", rec.first().id)
 
         // When flash-lite becomes slow/unreliable, healthy fast flash overtakes it for quick tasks.
         health.recordFailure("c", "gemini-3.0-flash-lite", AssistantApiException(AiFailure.NETWORK, httpStatus = 502))
         health.recordSuccess("c", "gemini-3.0-flash", 180L)
-        val adapted = health.rank("c", discovered, GeminiTask.QUICK_RECOMMENDATION, GeminiCompatibilityPolicy.empty)
+        val adapted = health.rank("c", discovered, GeminiTask.QUICK_RECOMMENDATION, GeminiCompatibilityPolicy.empty, GeminiModelSelectionMode.UNRESTRICTED)
         assertEquals("gemini-3.0-flash", adapted.first().id)
     }
 
     @Test fun capabilityAdaptationRetriesWithoutThinkingOrWithLegacySchemaFormat() = runBlocking {
         // 1. Unsupported thinkingConfig -> retry once without thinkingConfig and remember it.
         val thinkingCalls = AtomicInteger()
-        val thinkingFixture = Fixture(advertised = listOf("gemini-2.0-flash")) { _ ->
+        val thinkingFixture = Fixture(advertised = listOf("gemini-2.0-flash"), selectionMode = GeminiModelSelectionMode.UNRESTRICTED) { _ ->
             if (thinkingCalls.incrementAndGet() == 1) {
                 Reply(400, """{"error":{"status":"INVALID_ARGUMENT","message":"Unknown name thinkingConfig in generationConfig"}}""")
             } else {
@@ -220,7 +257,7 @@ class GeminiClientTest {
 
         // 2. Unsupported responseFormat -> retry once with responseMimeType + responseSchema.
         val schemaCalls = AtomicInteger()
-        val schemaFixture = Fixture(advertised = listOf("gemini-2.5-flash")) { _ ->
+        val schemaFixture = Fixture(advertised = listOf("gemini-2.5-flash"), selectionMode = GeminiModelSelectionMode.UNRESTRICTED) { _ ->
             if (schemaCalls.incrementAndGet() == 1) {
                 Reply(400, """{"error":{"status":"INVALID_ARGUMENT","message":"Unknown name \"responseFormat\": Cannot find field."}}""")
             } else {
@@ -234,7 +271,7 @@ class GeminiClientTest {
         assertEquals(schema.toString(), secondConfig.getJSONObject("responseSchema").toString())
 
         // 3. Model rejecting structured output completely falls back to the next model.
-        val fallbackFixture = Fixture(advertised = listOf("gemini-4.0-flash", "gemini-3.0-flash")) { model ->
+        val fallbackFixture = Fixture(advertised = listOf("gemini-4.0-flash", "gemini-3.0-flash"), selectionMode = GeminiModelSelectionMode.UNRESTRICTED) { model ->
             if (model == "gemini-4.0-flash") {
                 Reply(400, """{"error":{"status":"INVALID_ARGUMENT","message":"JSON mode is not enabled for this model"}}""")
             } else {
@@ -388,36 +425,50 @@ class GeminiClientTest {
         assertEquals(listOf(hydrogen), retry.models())
     }
 
-    @Test fun failingRemotePolicyAndTransientDiscoveryFailureStillUseLiveOrCachedModels() = runBlocking {
-        val failingPolicyClient = GeminiClient(
-            transport = OkHttpClient.Builder().retryOnConnectionFailure(false).addInterceptor { chain ->
-                val req = chain.request()
-                val reply = if (req.method == "GET") {
-                    Reply(200, JSONObject().put("models", JSONArray().put(modelEntry("gemini-5.0-flash", listOf("generateContent")))).toString())
-                } else {
-                    answer("""{"value":"ok"}""", "gemini-5.0-flash-001")
-                }
-                Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(reply.status).message("ok")
-                    .body(reply.body.toResponseBody("application/json".toMediaType())).build()
-            }.build(),
-            compatibilityPolicy = { throw IOException("GitHub unreachable") }
+    @Test fun failingRemotePolicyAndTransientDiscoveryFailureBehaveSafelyByMode() = runBlocking {
+        val failingPolicyTransport = OkHttpClient.Builder().retryOnConnectionFailure(false).addInterceptor { chain ->
+            val req = chain.request()
+            val reply = if (req.method == "GET") {
+                Reply(200, JSONObject().put("models", JSONArray().put(modelEntry("gemini-5.0-flash", listOf("generateContent")))).toString())
+            } else {
+                answer("""{"value":"ok"}""", "gemini-5.0-flash-001")
+            }
+            Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(reply.status).message("ok")
+                .body(reply.body.toResponseBody("application/json".toMediaType())).build()
+        }.build()
+
+        // FREE_TIER_ONLY refuses unverified models when eligibility policy throws unexpectedly.
+        val restrictedFailingPolicy = GeminiClient(
+            transport = failingPolicyTransport,
+            compatibilityPolicy = { throw IOException("GitHub unreachable") },
+            selectionMode = GeminiModelSelectionMode.FREE_TIER_ONLY
         )
-        val result = failingPolicyClient.structured(connection, "Recommend", JSONObject(), schema, GeminiTask.RECOMMENDATION)
+        val restrictedErr = failure {
+            restrictedFailingPolicy.structured(connection, "Recommend", JSONObject(), schema, GeminiTask.RECOMMENDATION)
+        }
+        assertEquals(AiFailure.MODEL, restrictedErr.reason)
+        assertEquals(AiErrorDetail.NO_ELIGIBLE_FREE_TIER_MODEL, restrictedErr.detail)
+
+        // UNRESTRICTED still uses live-discovered compatible models when policy fails.
+        val unrestrictedFailingPolicy = GeminiClient(
+            transport = failingPolicyTransport,
+            compatibilityPolicy = { throw IOException("GitHub unreachable") },
+            selectionMode = GeminiModelSelectionMode.UNRESTRICTED
+        )
+        val result = unrestrictedFailingPolicy.structured(connection, "Recommend", JSONObject(), schema, GeminiTask.RECOMMENDATION)
         assertEquals("gemini-5.0-flash-001", result.model)
 
-        // Stale discovery cache recovers when models.list fails transiently.
+        // Stale discovery cache recovers verified free-tier models when models.list fails transiently.
         var now = 0L
-        val listCalls = AtomicInteger()
         val discovery = GeminiModelDiscovery { now }
         discovery.models(com.example.connections.ConnectionStore.digest(connection.key)) {
-            listCalls.incrementAndGet()
-            JSONObject().put("models", JSONArray().put(modelEntry("gemini-5.5-flash", listOf("generateContent"))))
+            JSONObject().put("models", JSONArray().put(modelEntry(flash, listOf("generateContent"))))
         }
         now = 2 * 60 * 60_000L // expire cache TTL
         val staleClient = GeminiClient(
             transport = OkHttpClient.Builder().retryOnConnectionFailure(false).addInterceptor { chain ->
                 val req = chain.request()
-                val reply = if (req.method == "GET") Reply(500) else answer("""{"value":"stale-ok"}""", "gemini-5.5-flash")
+                val reply = if (req.method == "GET") Reply(500) else answer("""{"value":"stale-ok"}""", flash)
                 Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(reply.status).message("ok")
                     .body(reply.body.toResponseBody("application/json".toMediaType())).build()
             }.build(),
@@ -425,7 +476,7 @@ class GeminiClientTest {
             now = { now }
         )
         val staleResult = staleClient.structured(connection, "Recommend", JSONObject(), schema, GeminiTask.RECOMMENDATION)
-        assertEquals("gemini-5.5-flash", staleResult.model)
+        assertEquals(flash, staleResult.model)
     }
 
     @Test fun backgroundRequestsCannotStarveForegroundRequests() = runBlocking {
@@ -606,6 +657,7 @@ class GeminiClientTest {
         now: () -> Long = { 0L },
         advertised: List<String> = GEMINI_MODELS,
         policy: GeminiCompatibilityPolicy = GeminiCompatibilityPolicy.safeDefaults,
+        selectionMode: GeminiModelSelectionMode = GeminiModelSelectionMode.FREE_TIER_ONLY,
         sleep: suspend (Long) -> Unit = {},
         reply: (String) -> Reply
     ) {
@@ -629,6 +681,7 @@ class GeminiClientTest {
             }.build(),
             cooldowns = GeminiCooldowns(now),
             compatibilityPolicy = { policy },
+            selectionMode = selectionMode,
             now = now,
             sleep = sleep,
             randomUnit = { 0.5 }

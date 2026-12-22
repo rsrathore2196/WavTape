@@ -14,13 +14,13 @@
     <string name="assistant_user_agreement">User Agreement</string>
     <string name="assistant_privacy_policy">Privacy Policy</string>
     <string name="assistant_legal_notice">By connecting, you agree to the %1$s and acknowledge the %2$s.</string>
-    <string name="assistant_connection_notice">Use your own Google AI Studio key from a Free tier project without billing enabled. WavTape cannot check your project’s billing status. Gemini receives the data needed for the features you use, such as lyrics you translate or a listening summary you request. Your raw listening history stays on your device.</string>
+    <string name="assistant_connection_notice">Use your own Google AI Studio key from a Free tier project without billing enabled. Availability does not guarantee free-tier eligibility, and WavTape cannot check your project’s billing status. By default, WavTape selects only policy-verified free-tier models; Google controls actual pricing, quotas, and charges. Gemini receives the data needed for the features you use, such as lyrics you translate or a listening summary you request. Your raw listening history stays on your device.</string>
     <string name="assistant_provider_summary">Picks music for Home, radio and upcoming tracks.</string>
     <string name="assistant_provider_disabled">Connect and turn on WavTape Ai first.</string>
     <string name="assistant_key_failure">Google rejected this API key. Check or replace your key in Accounts &amp; Connections.</string>
     <string name="assistant_region_failure">Gemini is unavailable for this project or region.</string>
-    <string name="assistant_quota_failure">Your Gemini quota is used up. Try again later.</string>
-    <string name="assistant_model_failure">Your project could not access the Gemini model. Check access in Google AI Studio.</string>
+    <string name="assistant_quota_failure">Your Gemini quota or rate limit was reached. Try again later or check limits in Google AI Studio.</string>
+    <string name="assistant_model_failure">No eligible Gemini model is available for this task with your key and current compatibility policy. Check access and tier eligibility in Google AI Studio.</string>
     <string name="assistant_network_failure">Could not reach Gemini. Check your connection and try again.</string>
     <string name="assistant_response_failure">Gemini did not return a usable answer. Try again.</string>
 </resources>
