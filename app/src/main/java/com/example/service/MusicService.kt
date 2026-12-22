@@ -250,8 +250,8 @@ class MusicService : MediaLibraryService() {
     private val youtubeHistorySync = lazy { com.example.connections.YouTubeHistorySync(this) }
     private val listeningClock = com.example.data.local.ListeningClock(
         emit = { snapshot ->
+            com.example.data.repository.ListeningStatsRepository.get(this).record(snapshot)
             if (!com.example.data.model.isLocalTrackIdOrSource(snapshot.track.id, snapshot.track.source)) {
-                com.example.data.repository.ListeningStatsRepository.get(this).record(snapshot)
                 connectionScrobbler.accept(snapshot)
                 if (youtubeHistorySync.isInitialized()) youtubeHistorySync.value.accept(snapshot)
             }

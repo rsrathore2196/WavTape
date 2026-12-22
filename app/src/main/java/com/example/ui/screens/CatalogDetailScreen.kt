@@ -30,6 +30,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material3.*
@@ -89,7 +90,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /** Shared artist/album destination using the existing track rows, typography and theme. */
 @Composable
-fun CatalogDetailScreen(state: CatalogDetailState, player: PlayerUiState, onBack: () -> Unit,
+internal fun CatalogDetailScreen(state: CatalogDetailState, player: PlayerUiState, onBack: () -> Unit,
     onMore: () -> Unit, onPlay: (MusicTrack, List<MusicTrack>) -> Unit, onFavorite: (MusicTrack) -> Unit,
     onScroll: (Int, Int) -> Unit, handleBack: Boolean = true,
     onOpenAlbum: (CatalogAlbum) -> Unit = {}, onOpenArtist: (CatalogArtist) -> Unit = {},
@@ -101,6 +102,7 @@ fun CatalogDetailScreen(state: CatalogDetailState, player: PlayerUiState, onBack
     onOpenArtistYouTube: ((CatalogArtist) -> Unit)? = null,
     onShuffleGenre: ((String) -> Unit)? = null,
     isShufflingGenre: Boolean = false,
+    onCreateSmartPlaylist: ((String, com.example.data.local.SmartRules) -> Unit)? = null,
     downloadStore: com.example.downloads.OfflineDownloads = com.example.downloads.OfflineDownloads.get(androidx.compose.ui.platform.LocalContext.current)) {
     val colors = LocalAppColors.current
     val downloadContext = androidx.compose.ui.platform.LocalContext.current
@@ -143,7 +145,13 @@ fun CatalogDetailScreen(state: CatalogDetailState, player: PlayerUiState, onBack
             onPlay = onPlay,
             onFavorite = onFavorite,
             onOpenAlbum = onOpenAlbum,
-            onOpenPlaylist = onOpenPlaylist
+            onOpenPlaylist = onOpenPlaylist,
+            onCreateSmartPlaylist = onCreateSmartPlaylist?.let { create ->
+                {
+                    val genre = state.destination.genre
+                    create("$genre Smart Mix", com.example.data.local.SmartRules.forGenre(genre))
+                }
+            }
         )
         return
     }
@@ -188,8 +196,9 @@ fun CatalogDetailScreen(state: CatalogDetailState, player: PlayerUiState, onBack
         is CatalogDestination.Genre -> target.genre
     }
     if (landscape && state.destination is CatalogDestination.Album) {
+        val album = state.destination.album
         LandscapeAlbumDetailLayout(
-            album = state.destination.album,
+            album = album,
             state = state,
             player = player,
             list = list,
@@ -198,6 +207,14 @@ fun CatalogDetailScreen(state: CatalogDetailState, player: PlayerUiState, onBack
             onPlay = onPlay,
             onFavorite = onFavorite,
             onShuffleCollection = onShuffleCollection,
+            onCreateSmartPlaylist = onCreateSmartPlaylist?.let { create ->
+                {
+                    create(
+                        "${album.title} Smart Mix",
+                        com.example.data.local.SmartRules.forAlbum(album.title, album.artists.firstOrNull()?.name.orEmpty())
+                    )
+                }
+            },
             downloadStore = downloadStore
         )
         return
@@ -316,12 +333,35 @@ fun CatalogDetailScreen(state: CatalogDetailState, player: PlayerUiState, onBack
                             }
                         }
                     }
+                },
+                onCreateSmartPlaylist = onCreateSmartPlaylist?.let { create ->
+                    {
+                        create(
+                            "${resolvedArtist.name} Smart Mix",
+                            com.example.data.local.SmartRules.forArtist(resolvedArtist.name)
+                        )
+                    }
                 }
             )
         }
         if (state.destination is CatalogDestination.Album) item("album_playback_actions") {
+            val album = state.destination.album
+            val albumSmartAction: (@Composable () -> Unit)? = onCreateSmartPlaylist?.let { create ->
+                {
+                    SmartPlaylistContextActionButton(
+                        contentDescription = "Create Smart Playlist for ${album.title}",
+                        tag = "album_create_smart_playlist_button",
+                        onClick = {
+                            create(
+                                "${album.title} Smart Mix",
+                                com.example.data.local.SmartRules.forAlbum(album.title, album.artists.firstOrNull()?.name.orEmpty())
+                            )
+                        }
+                    )
+                }
+            }
             CollectionPlaybackButtons(state.tracks, onPlay, tagPrefix = "album", onShuffle = onShuffleCollection,
-                download = albumDownload)
+                download = albumDownload, trailingAction = albumSmartAction)
         }
         state.artistProfile?.let { profile ->
             item("artist_stats") {
@@ -479,7 +519,8 @@ private fun ArtistPlaybackButtons(
     onShuffle: () -> Unit,
     onPlayRadio: () -> Unit,
     onOpenYouTube: () -> Unit,
-    compactInline: Boolean = false
+    compactInline: Boolean = false,
+    onCreateSmartPlaylist: (() -> Unit)? = null
 ) {
     val colors = LocalAppColors.current
     val canPlay = artist.name.isNotBlank()
@@ -569,6 +610,42 @@ private fun ArtistPlaybackButtons(
                     )
                 }
             }
+        }
+        onCreateSmartPlaylist?.let { createSmart ->
+            SmartPlaylistContextActionButton(
+                contentDescription = "Create Smart Playlist for ${artist.name}",
+                tag = "artist_create_smart_playlist_button",
+                onClick = createSmart
+            )
+        }
+    }
+}
+
+@Composable
+private fun SmartPlaylistContextActionButton(
+    contentDescription: String,
+    tag: String,
+    onClick: () -> Unit
+) {
+    val colors = LocalAppColors.current
+    IconButton(
+        onClick = onClick,
+        modifier = Modifier
+            .size(CollectionActionSize)
+            .testTag(tag)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(CollectionActionSurfaceSize)
+                .liquidGlassButton(colors, shape = CircleShape, elevation = 3.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Default.AutoAwesome,
+                contentDescription = contentDescription,
+                tint = Color.White,
+                modifier = Modifier.size(22.dp).accentContentMask(colors.cardBackground)
+            )
         }
     }
 }
@@ -688,6 +765,7 @@ private fun LandscapeAlbumDetailLayout(
     onPlay: (MusicTrack, List<MusicTrack>) -> Unit,
     onFavorite: (MusicTrack) -> Unit,
     onShuffleCollection: (() -> Unit)?,
+    onCreateSmartPlaylist: (() -> Unit)? = null,
     downloadStore: com.example.downloads.OfflineDownloads
 ) {
     val colors = LocalAppColors.current
@@ -695,6 +773,15 @@ private fun LandscapeAlbumDetailLayout(
     val title = remember(album.title) { CollectionPageMetadata.title(album.title, "Untitled album") }
     val subtitle = remember(album) { CollectionPageMetadata.albumSubtitle(album) }
     val summary = remember(state.tracks, collectionComplete) { CollectionPageMetadata.trackSummary(state.tracks, collectionComplete) }
+    val albumSmartAction: (@Composable () -> Unit)? = onCreateSmartPlaylist?.let { createSmart ->
+        {
+            SmartPlaylistContextActionButton(
+                contentDescription = "Create Smart Playlist for ${album.title}",
+                tag = "album_create_smart_playlist_button",
+                onClick = createSmart
+            )
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -812,6 +899,7 @@ private fun LandscapeAlbumDetailLayout(
                                 tagPrefix = "album",
                                 onShuffle = onShuffleCollection,
                                 download = albumDownload,
+                                trailingAction = albumSmartAction,
                                 horizontalPadding = 4.dp
                             )
                         }
@@ -905,7 +993,7 @@ private fun LandscapeAlbumDetailLayout(
                     }
                     item("album_playback_actions") {
                         CollectionPlaybackButtons(state.tracks, onPlay, tagPrefix = "album", onShuffle = onShuffleCollection,
-                            download = albumDownload)
+                            download = albumDownload, trailingAction = albumSmartAction)
                     }
                     items(state.tracks, key = { it.id }, contentType = { "track" }) { song ->
                         TrackListItem(

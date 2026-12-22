@@ -1691,8 +1691,21 @@ class PlayerViewModel(
 
     internal fun observeSmartRules(id: Long) = repository.observeSmartRules(id)
 
+    internal fun observeAllSmartRules() = repository.observeAllSmartRules()
+
+    internal fun observePlaylistTrackCounts() = repository.observePlaylistTrackCounts()
+
+    internal val smartRefreshStatus get() = repository.smartRefreshStatus()
+
+    internal suspend fun previewSmartPlaylist(rules: com.example.data.local.SmartRules) =
+        repository.previewSmartPlaylist(rules)
+
     internal fun saveSmartPlaylist(id: Long?, title: String, rules: com.example.data.local.SmartRules) {
         libraryCommand("save smart playlist") { repository.smartPlaylists?.save(id, title, rules) }
+    }
+
+    internal fun refreshSmartPlaylist(id: Long, reshuffle: Boolean = false) {
+        libraryCommand("refresh smart playlist") { repository.smartPlaylists?.refreshPlaylist(id, reshuffle) }
     }
 
     internal fun refreshSmartPlaylists() { repository.smartPlaylists?.requestRefresh() }

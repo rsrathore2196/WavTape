@@ -181,7 +181,9 @@ internal fun LibraryScreen(
     onPlayLocal: (MusicTrack, List<MusicTrack>) -> Unit = onTrackClick,
     onQueueLocal: (MusicTrack, Boolean) -> Unit = { _, _ -> },
     onAddLocalToPlaylist: (Long, MusicTrack) -> Unit = { _, _ -> },
-    onCreateSmartPlaylist: (() -> Unit)? = null
+    onCreateSmartPlaylist: (() -> Unit)? = null,
+    smartRules: Map<Long, com.example.data.local.SmartRules> = emptyMap(),
+    playlistCounts: Map<Long, Int> = emptyMap()
 ) {
     val localLibraryState = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     var selectedTab by androidx.compose.runtime.saveable.rememberSaveable { mutableIntStateOf(0) }
@@ -792,6 +794,8 @@ internal fun LibraryScreen(
                         ) {
                             rowItems.forEach { playlist ->
                                 key(playlist.playlistId) {
+                                    val rule = smartRules[playlist.playlistId]
+                                    val count = playlistCounts[playlist.playlistId]
                                     PlaylistGridCard(
                                         playlist = playlist,
                                         onClick = { onOpenPlaylist(playlist.playlistId) },
@@ -799,6 +803,9 @@ internal fun LibraryScreen(
                                         coverSize = coverSize,
                                         onPlayClick = { playback.play(CollectionPlaybackTarget.SavedPlaylist(playlist.playlistId)) },
                                         playLoading = playback.pendingKey == CollectionPlaybackTarget.SavedPlaylist(playlist.playlistId).key,
+                                        isSmart = rule != null,
+                                        subtitleOverride = rule?.describe(),
+                                        trackCount = count,
                                         modifier = if (landscape) Modifier.width(tileWidth.dp) else Modifier.weight(1f)
                                     )
                                 }
@@ -834,7 +841,10 @@ fun PlaylistGridCard(
     artworkTint: Color? = null,
     onPlayClick: (() -> Unit)? = null,
     playLoading: Boolean = false,
-    playButtonTag: String = "play_playlist_${playlist.playlistId}"
+    playButtonTag: String = "play_playlist_${playlist.playlistId}",
+    isSmart: Boolean = false,
+    subtitleOverride: String? = null,
+    trackCount: Int? = null
 ) {
     val appColors = LocalAppColors.current
     Column(
@@ -892,10 +902,37 @@ fun PlaylistGridCard(
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = artworkIcon,
+                        imageVector = if (isSmart) Icons.Default.AutoAwesome else artworkIcon,
                         contentDescription = null,
                         tint = artworkTint ?: appColors.primaryAccent,
                         modifier = Modifier.size(46.dp)
+                    )
+                }
+            }
+            if (isSmart) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(8.dp)
+                        .clip(CircleShape)
+                        .background(appColors.accentBrush())
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                        .testTag("${cardTag}_smart_badge"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.AutoAwesome,
+                        contentDescription = null,
+                        tint = appColors.onAccentGradient,
+                        modifier = Modifier.size(11.dp)
+                    )
+                    Text(
+                        text = "Smart",
+                        color = appColors.onAccentGradient,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
                     )
                 }
             }
@@ -919,14 +956,33 @@ fun PlaylistGridCard(
         )
 
         // Description / subtitle below name
+        val countLabel = trackCount?.let { "$it ${if (it == 1) "song" else "songs"}" }
+        val baseSubtitle = subtitleOverride?.takeIf { it.isNotBlank() }
+            ?: playlist.description.takeIf { it.isNotBlank() }
+            ?: if (isSmart) "Auto-updating" else "Custom Playlist"
+        val subtitleText = if (countLabel != null && !baseSubtitle.contains(countLabel)) {
+            if (isSmart) "$countLabel · Auto-updating" else "$countLabel · $baseSubtitle"
+        } else {
+            baseSubtitle
+        }
         Text(
-            text = if (playlist.description.isNotBlank()) playlist.description else "Custom Playlist",
+            text = subtitleText,
             color = appColors.textSecondary,
             fontSize = 12.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(horizontal = 2.dp, vertical = 1.dp)
         )
+        if (isSmart && subtitleOverride != null && subtitleOverride.isNotBlank()) {
+            Text(
+                text = subtitleOverride,
+                color = appColors.textMuted,
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 2.dp)
+            )
+        }
     }
 }
 

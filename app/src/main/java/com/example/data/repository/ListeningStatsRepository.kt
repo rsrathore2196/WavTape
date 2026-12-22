@@ -223,14 +223,22 @@ class ListeningStatsRepository internal constructor(context: Context, suppliedDa
     }
     private data class Persisted(val totals: Boolean, val identity: Boolean)
     private suspend fun persist(snapshot: ListeningSnapshot): Persisted {
-        if (com.example.data.model.isLocalTrackIdOrSource(snapshot.track.id, snapshot.track.source)) {
-            return Persisted(totals = false, identity = false)
-        }
+        val isLocal = com.example.data.model.isLocalTrackIdOrSource(snapshot.track.id, snapshot.track.source)
         // Reuse rich catalog metadata already owned by the library. The service's
         // decoder metadata must not replace credits, language, artwork or favorites.
-        CanonicalArtistIdentity.hydrate(app)
+        if (!isLocal) CanonicalArtistIdentity.hydrate(app)
         val saved = database.musicDao().getTrackById(snapshot.track.id)
         val (track, artists) = withContext(AppDispatchers.CpuBounded) {
+            if (isLocal) {
+                val base = saved?.toMusicTrack() ?: snapshot.track
+                val metadata = base.copy(
+                    durationMs = snapshot.track.durationMs.takeIf { it > 0 } ?: base.durationMs
+                )
+                val localArtist = metadata.artist.takeIf(String::isNotBlank)?.let { name ->
+                    listOf(CatalogArtist(id = "", name = name, provider = CatalogProvider.YOUTUBE_MUSIC, verified = false, sourceTrackId = metadata.id))
+                }.orEmpty()
+                return@withContext metadata to localArtist
+            }
             val original = saved?.toMusicTrack() ?: snapshot.track
             val mergedCredits = CanonicalArtistIdentity.mergeTrackArtistCredits(
                 original.artistCredits.ifEmpty { CanonicalArtistIdentity.creditsForTrack(original.id) },
@@ -370,6 +378,9 @@ class ListeningStatsRepository internal constructor(context: Context, suppliedDa
                 listened - priorEvent.playedDurationMs >= 30_000 ||
                 meaningful(listened) && !meaningful(priorEvent.playedDurationMs)
             val published = if (publishHistory) event.copy(id = history.insertListeningEvent(event)) else requireNotNull(priorEvent)
+            if (listened > 0L && published.timestamp > (saved?.lastPlayedAt ?: 0L)) {
+                database.musicDao().updateLastPlayed(track.id, published.timestamp)
+            }
             historyRecord = published
             dao.checkpoint(ListeningCheckpoint(occurrence = snapshot.occurrence, days = encodeDays(cumulative), eventId = published.id))
         }

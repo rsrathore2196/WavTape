@@ -451,6 +451,34 @@ class MusicRepository private constructor(
             .map { raw -> raw?.let(com.example.data.local.SmartRules::decode) })
     }.distinctUntilChanged().flowOn(AppDispatchers.Database)
 
+    internal fun observeAllSmartRules(): Flow<Map<Long, com.example.data.local.SmartRules>> = flow {
+        val app = context
+        if (app == null) emit(emptyMap())
+        else emitAll(MusicDatabase.getDatabase(app).smartPlaylistDao().observeAll()
+            .map { rows ->
+                rows.mapNotNull { row ->
+                    com.example.data.local.SmartRules.decode(row.rules)?.let { row.playlistId to it }
+                }.toMap()
+            })
+    }.distinctUntilChanged().flowOn(AppDispatchers.Database)
+
+    internal fun observePlaylistTrackCounts(): Flow<Map<Long, Int>> = flow {
+        val app = context
+        if (app == null) emit(emptyMap())
+        else emitAll(MusicDatabase.getDatabase(app).smartPlaylistDao().observePlaylistCounts()
+            .map { rows -> rows.associate { it.playlistId to it.count } })
+    }.distinctUntilChanged().flowOn(AppDispatchers.Database)
+
+    internal fun smartRefreshStatus(): kotlinx.coroutines.flow.StateFlow<com.example.data.local.SmartRefreshStatus>? =
+        smartPlaylists?.status
+
+    internal suspend fun previewSmartPlaylist(
+        rules: com.example.data.local.SmartRules,
+        sampleLimit: Int = 8
+    ): com.example.data.local.SmartPreviewResult =
+        smartPlaylists?.preview(rules, sampleLimit)
+            ?: com.example.data.local.SmartPreviewResult(0, 0, emptyList())
+
     private val playlistSnapshots by lazy {
         smartPlaylists
         sharedLibrarySnapshots("playlists", flow { emitAll(musicDao.getAllPlaylists()) }
@@ -468,7 +496,6 @@ class MusicRepository private constructor(
         musicDao.toggleTrackFavorite(TrackEntity.fromMusicTrack(track))
 
     suspend fun markTrackPlayed(track: MusicTrack) {
-        if (com.example.data.model.isLocalTrackIdOrSource(track.id, track.source)) return
         musicDao.recordTrackPlayed(TrackEntity.fromMusicTrack(track), System.currentTimeMillis())
     }
 

@@ -30,6 +30,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -84,7 +85,8 @@ fun GenreDetailScreen(
     onPlay: (MusicTrack, List<MusicTrack>) -> Unit,
     onFavorite: (MusicTrack) -> Unit,
     onOpenAlbum: (CatalogAlbum) -> Unit = {},
-    onOpenPlaylist: (CatalogPlaylist) -> Unit = {}
+    onOpenPlaylist: (CatalogPlaylist) -> Unit = {},
+    onCreateSmartPlaylist: (() -> Unit)? = null
 ) {
     val colors = LocalAppColors.current
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -101,7 +103,8 @@ fun GenreDetailScreen(
             onPlay = onPlay,
             onFavorite = onFavorite,
             onOpenAlbum = onOpenAlbum,
-            onOpenPlaylist = onOpenPlaylist
+            onOpenPlaylist = onOpenPlaylist,
+            onCreateSmartPlaylist = onCreateSmartPlaylist
         )
         return
     }
@@ -196,29 +199,53 @@ fun GenreDetailScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Box(
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.22f))
-                            .border(BorderStroke(1.dp, Color.White.copy(alpha = 0.30f)), CircleShape)
-                            .clickable(enabled = !isShufflingGenre, onClick = onShuffleGenre)
-                            .testTag("reshuffle_genre_button"),
-                        contentAlignment = Alignment.Center
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (isShufflingGenre) {
-                            VisibleCircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                                color = Color.White
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Default.Shuffle,
-                                contentDescription = "Shuffle genre",
-                                tint = Color.White,
-                                modifier = Modifier.size(20.dp)
-                            )
+                        onCreateSmartPlaylist?.let { createSmart ->
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.22f))
+                                    .border(BorderStroke(1.dp, Color.White.copy(alpha = 0.30f)), CircleShape)
+                                    .clickable(onClick = createSmart)
+                                    .testTag("genre_create_smart_playlist_button"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.AutoAwesome,
+                                    contentDescription = "Create Smart Playlist for $genreName",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.22f))
+                                .border(BorderStroke(1.dp, Color.White.copy(alpha = 0.30f)), CircleShape)
+                                .clickable(enabled = !isShufflingGenre, onClick = onShuffleGenre)
+                                .testTag("reshuffle_genre_button"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (isShufflingGenre) {
+                                VisibleCircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = Color.White
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Default.Shuffle,
+                                    contentDescription = "Shuffle genre",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -393,7 +420,8 @@ private fun LandscapeGenreDetailLayout(
     onPlay: (MusicTrack, List<MusicTrack>) -> Unit,
     onFavorite: (MusicTrack) -> Unit,
     onOpenAlbum: (CatalogAlbum) -> Unit,
-    onOpenPlaylist: (CatalogPlaylist) -> Unit
+    onOpenPlaylist: (CatalogPlaylist) -> Unit,
+    onCreateSmartPlaylist: (() -> Unit)? = null
 ) {
     val colors = LocalAppColors.current
     val genreTheme = remember(genreName) { getGenreVisualTheme(genreName) }
@@ -505,36 +533,67 @@ private fun LandscapeGenreDetailLayout(
                                 )
                             }
                             Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(20.dp))
-                                    .background(Color.White.copy(alpha = 0.22f))
-                                    .border(BorderStroke(1.dp, Color.White.copy(alpha = 0.30f)), RoundedCornerShape(20.dp))
-                                    .clickable(enabled = !isShufflingGenre, onClick = onShuffleGenre)
-                                    .padding(horizontal = 14.dp, vertical = 10.dp)
-                                    .testTag("reshuffle_genre_button"),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                if (isShufflingGenre) {
-                                    VisibleCircularProgressIndicator(
-                                        modifier = Modifier.size(16.dp),
-                                        strokeWidth = 2.dp,
-                                        color = Color.White
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = Icons.Default.Shuffle,
-                                        contentDescription = "Shuffle genre",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(16.dp)
+                                onCreateSmartPlaylist?.let { createSmart ->
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(20.dp))
+                                            .background(Color.White.copy(alpha = 0.22f))
+                                            .border(BorderStroke(1.dp, Color.White.copy(alpha = 0.30f)), RoundedCornerShape(20.dp))
+                                            .clickable(onClick = createSmart)
+                                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                                            .testTag("genre_create_smart_playlist_button"),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.AutoAwesome,
+                                            contentDescription = "Create Smart Playlist for $genreName",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = "Smart",
+                                            color = Color.White,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(20.dp))
+                                        .background(Color.White.copy(alpha = 0.22f))
+                                        .border(BorderStroke(1.dp, Color.White.copy(alpha = 0.30f)), RoundedCornerShape(20.dp))
+                                        .clickable(enabled = !isShufflingGenre, onClick = onShuffleGenre)
+                                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                                        .testTag("reshuffle_genre_button"),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    if (isShufflingGenre) {
+                                        VisibleCircularProgressIndicator(
+                                            modifier = Modifier.size(16.dp),
+                                            strokeWidth = 2.dp,
+                                            color = Color.White
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Default.Shuffle,
+                                            contentDescription = "Shuffle genre",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = "Shuffle",
+                                        color = Color.White,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold
                                     )
                                 }
-                                Text(
-                                    text = "Shuffle",
-                                    color = Color.White,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold
-                                )
                             }
                         }
                     }
