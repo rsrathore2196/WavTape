@@ -348,16 +348,16 @@ class SmartSearchOptimizationTest {
         assertEquals(RecentSearchEntryType.TRACK, entries[4].type)
         assertEquals("yt_t1", entries[4].toTrackOrNull()?.id)
 
-        // Cap at 10 entries
-        for (i in 1..12) {
+        // Cap at 20 entries
+        for (i in 1..22) {
             RecentSearchPreferences.addRecentSearch(app, "extra $i")
         }
-        assertEquals(10, RecentSearchPreferences.getRecentSearchEntries(app).size)
+        assertEquals(20, RecentSearchPreferences.getRecentSearchEntries(app).size)
 
         // Remove individual & clear all
         val first = RecentSearchPreferences.getRecentSearchEntries(app).first()
         RecentSearchPreferences.removeRecentEntry(app, first)
-        assertEquals(9, RecentSearchPreferences.getRecentSearchEntries(app).size)
+        assertEquals(19, RecentSearchPreferences.getRecentSearchEntries(app).size)
         RecentSearchPreferences.clearRecentSearches(app)
         assertTrue(RecentSearchPreferences.getRecentSearchEntries(app).isEmpty())
     }

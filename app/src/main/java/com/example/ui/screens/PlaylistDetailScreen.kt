@@ -106,6 +106,7 @@ import com.example.ui.components.CollectionActionSurfaceSize
 import com.example.ui.components.CollectionDownloadButton
 import com.example.ui.theme.accentBrush
 import com.example.ui.theme.onAccentGradient
+import com.example.ui.theme.popupOutline
 
 @Composable
 fun PlaylistDetailScreen(
@@ -290,9 +291,11 @@ fun PlaylistDetailScreen(
     }
 
     if (showRenameDialog) {
+        val dialogShape = RoundedCornerShape(18.dp)
         AlertDialog(
             tonalElevation = 0.dp,
             onDismissRequest = { showRenameDialog = false },
+            modifier = Modifier.border(appColors.popupOutline(), dialogShape),
             title = {
                 com.example.ui.util.ConfigureLandscapeDialogWindow(clearDim = false, clearElevation = true, edgeToEdge = false)
                 Text(
@@ -342,7 +345,7 @@ fun PlaylistDetailScreen(
                 }
             },
             containerColor = LocalAppColors.current.scaffoldBackground,
-            shape = RoundedCornerShape(18.dp)
+            shape = dialogShape
         )
     }
 

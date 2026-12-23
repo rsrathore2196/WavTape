@@ -10,7 +10,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Lightweight, bounded (max 10 entries) recent search history supporting both
+ * Lightweight, bounded (max 20 entries) recent search history supporting both
  * rich selected catalog entities (tracks, albums, artists, playlists) and raw
  * text queries, with lossless migration from legacy plain-string history.
  */
@@ -18,7 +18,7 @@ object RecentSearchPreferences {
     private const val PREFS_NAME = "xtreme_recent_searches_prefs"
     private const val KEY_RECENT_SEARCHES = "recent_search_queries"
     private const val KEY_RECENT_ENTRIES = "recent_search_entries_v2"
-    const val MAX_RECENT_SEARCHES = 10
+    const val MAX_RECENT_SEARCHES = 20
 
     fun getRecentSearchEntries(context: Context): List<RecentSearchEntry> {
         val prefs = ReactiveSettingsRepository.preferences(context, PREFS_NAME)

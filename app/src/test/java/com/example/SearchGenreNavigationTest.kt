@@ -109,7 +109,7 @@ class SearchGenreNavigationTest {
 
     }
 
-    @Test fun focusedHistoryShowsOnlyRichEntriesAndKeepsNavigationRemovalAndClearWorking() {
+    @Test fun inlineHistoryShowsUpToTwentyRichEntriesAndKeepsNavigationRemovalAndClearWorking() {
         var opened: CatalogDestination? = null
         var remembered: com.example.search.RecentSearchEntry? = null
         var removed: String? = null
@@ -126,34 +126,27 @@ class SearchGenreNavigationTest {
                 },
                 onClearRecentSearches = { state = state.copy(recentSearchEntries = emptyList()) })
         }
-        compose.onNodeWithTag("recent_searches_list").assertDoesNotExist()
-        compose.onNodeWithTag("search_query_input").performClick().assertIsFocused()
-        val list = compose.onNodeWithTag("recent_searches_list").assertIsDisplayed()
-        val field = compose.onNodeWithTag("search_query_input").fetchSemanticsNode().boundsInRoot
-        val history = list.fetchSemanticsNode().boundsInRoot
-        assertTrue(history.top >= field.bottom)
-        assertEquals(field.left, history.left, 1f)
-        assertEquals(field.right, history.right, 1f)
+        // History is visible directly on the Search page without tapping the search bar.
+        val list = compose.onNodeWithTag("search_screen").assertIsDisplayed()
+        val filterBar = compose.onNodeWithTag("search_type_filters").fetchSemanticsNode().boundsInRoot
+        val firstRow = compose.onNodeWithTag("recent_search_item_Album 1").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue("History renders directly under search bar pills", firstRow.top >= filterBar.bottom)
         compose.onNodeWithText(raw.query).assertDoesNotExist()
-        list.performScrollToNode(hasTestTag("recent_search_item_Album 10"))
-        compose.onNodeWithTag("recent_search_item_Album 10").assertIsDisplayed()
-        compose.onNodeWithTag("recent_search_item_Album 11").assertDoesNotExist()
-        compose.onNodeWithTag("remove_recent_search_Album 10").performClick()
-        compose.runOnIdle { assertEquals("Album 10", removed); assertNull(opened); assertNull(remembered) }
-        compose.onNodeWithTag("search_query_input").assertIsFocused()
-        compose.onNodeWithTag("recent_search_item_Album 10").assertDoesNotExist()
-        list.performScrollToNode(hasTestTag("recent_search_item_Album 9"))
-        compose.onNodeWithTag("recent_search_item_Album 9").performClick()
+        list.performScrollToNode(hasTestTag("recent_search_item_Album 20"))
+        compose.onNodeWithTag("recent_search_item_Album 20").assertIsDisplayed()
+        compose.onNodeWithTag("recent_search_item_Album 21").assertDoesNotExist()
+        compose.onNodeWithTag("remove_recent_search_Album 20").performClick()
+        compose.runOnIdle { assertEquals("Album 20", removed); assertNull(opened); assertNull(remembered) }
+        compose.onNodeWithTag("recent_search_item_Album 20").assertDoesNotExist()
+        list.performScrollToNode(hasTestTag("recent_search_item_Album 19"))
+        compose.onNodeWithTag("recent_search_item_Album 19").performClick()
         compose.runOnIdle {
-            assertEquals("MPREAlbum9", (opened as? CatalogDestination.Album)?.album?.id)
-            assertEquals("Album 9", remembered?.title)
+            assertEquals("MPREAlbum19", (opened as? CatalogDestination.Album)?.album?.id)
+            assertEquals("Album 19", remembered?.title)
         }
-        list.assertDoesNotExist()
-        // Activating the field again brings back recent searches so Clear all works.
-        compose.onNodeWithTag("search_query_input").performClick().assertIsFocused()
-        list.assertIsDisplayed().performScrollToNode(hasTestTag("clear_recent_searches_button"))
+        list.performScrollToNode(hasTestTag("clear_recent_searches_button"))
         compose.onNodeWithTag("clear_recent_searches_button").performClick()
-        list.assertDoesNotExist()
+        compose.onNodeWithTag("recent_searches_empty").assertIsDisplayed()
     }
 
     @Test fun legacyTextOnlyHistoryDoesNotRenderTheOldList() {
@@ -162,20 +155,19 @@ class SearchGenreNavigationTest {
             SearchScreen(SearchUiState(recentSearches = listOf(query.query), recentSearchEntries = listOf(query)),
                 onQueryChange = {}, onSelectGenre = {}, onTrackClick = { _, _ -> }, onToggleFavorite = {})
         }
-        compose.onNodeWithTag("search_query_input").performClick().assertIsFocused()
-        compose.onNodeWithTag("recent_searches_list").assertDoesNotExist()
+        compose.onNodeWithTag("recent_search_item_${query.query}").assertDoesNotExist()
+        compose.onNodeWithTag("recent_searches_empty").assertIsDisplayed()
     }
 
-    @Test fun historyIsShownWhenEmptyHiddenOnceTypingStartsAndHiddenWhenTabIsInactive() = checkHistoryVisibility()
+    @Test fun inlineHistoryIsVisibleWhenEmptyAndHiddenOnceTypingStarts() = checkHistoryVisibility()
 
     @Test @Config(qualifiers = "w891dp-h411dp-land")
-    fun landscapeHistoryFitsBelowTheFocusedField() = checkHistoryVisibility()
+    fun landscapeInlineHistoryStaysBelowTheSearchPills() = checkHistoryVisibility()
 
     private fun checkHistoryVisibility() {
         val track = MusicTrack("yt_result001", "Mix Track", "Artist", "Album", 180000, "", "")
         var state by mutableStateOf(SearchUiState(recentSearchEntries = listOf(recentAlbum("First"), recentAlbum("Second"))))
         var catalog by mutableStateOf(CatalogSearchState())
-        var active by mutableStateOf(true)
         content {
             SearchScreen(state, onQueryChange = { q ->
                 state = state.copy(query = q)
@@ -185,114 +177,24 @@ class SearchGenreNavigationTest {
                     display = com.example.ui.viewmodel.CatalogSearchDisplay(songs = listOf(track))
                 )
             }, onSelectGenre = {}, onTrackClick = { _, _ -> }, onToggleFavorite = {},
-                isScreenActive = active, catalogState = catalog)
+                catalogState = catalog)
         }
-        compose.onNodeWithTag("search_query_input").performClick().assertIsFocused()
-        val field = compose.onNodeWithTag("search_query_input").fetchSemanticsNode().boundsInRoot
-        val history = compose.onNodeWithTag("recent_searches_list").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        assertTrue("History stays below the focused field", history.top >= field.bottom)
+        val filterBar = compose.onNodeWithTag("search_type_filters").fetchSemanticsNode().boundsInRoot
+        val firstRow = compose.onNodeWithTag("recent_search_item_First").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue("Inline history stays below the search pills", firstRow.top >= filterBar.bottom)
         compose.onNodeWithTag("recent_search_item_Second").assertIsDisplayed()
 
         // Typing even a single letter hides recent searches and prioritizes search results immediately.
-        compose.onNodeWithTag("search_query_input").performTextInput("m")
-        compose.onNodeWithTag("recent_searches_list").assertDoesNotExist()
+        compose.onNodeWithTag("search_query_input").performClick().performTextInput("m")
+        compose.onNodeWithTag("recent_search_item_First").assertDoesNotExist()
         compose.onNodeWithText("Mix Track").assertIsDisplayed()
 
-        // Clearing back to empty while focused shows recent searches again.
+        // Clearing back to empty shows inline recent searches again without requiring focus.
         compose.runOnIdle { state = state.copy(query = ""); catalog = CatalogSearchState() }
-        compose.onNodeWithTag("recent_searches_list").assertIsDisplayed()
-
-        androidx.test.espresso.Espresso.pressBack()
-        compose.onNodeWithTag("recent_searches_list").assertDoesNotExist()
-
-        compose.onNodeWithTag("search_query_input").performClick()
-        compose.onNodeWithTag("recent_searches_list").assertIsDisplayed()
-        compose.runOnIdle { active = false }
-        compose.onNodeWithTag("recent_searches_list").assertDoesNotExist()
-        compose.runOnIdle { active = true }
-        compose.onNodeWithTag("recent_searches_list").assertDoesNotExist()
-        compose.onNodeWithTag("search_query_input").performClick()
-        compose.onNodeWithTag("recent_searches_list").assertIsDisplayed()
-        compose.onNodeWithTag("finish_search_button").performClick()
-        compose.onNodeWithTag("recent_searches_list").assertDoesNotExist()
+        compose.onNodeWithTag("recent_search_item_First").assertIsDisplayed()
     }
 
-    @Test fun swipingDownOnRecentSearchesKeepsKeyboardFocusAndHistoryOpen() {
-        var state by mutableStateOf(SearchUiState(recentSearchEntries = (1..10).map { recentAlbum("Album $it") }))
-        content {
-            SearchScreen(state, onQueryChange = { state = state.copy(query = it) },
-                onSelectGenre = {}, onTrackClick = { _, _ -> }, onToggleFavorite = {})
-        }
-        compose.onNodeWithTag("search_query_input").performClick().assertIsFocused()
-        val list = compose.onNodeWithTag("recent_searches_list").assertIsDisplayed()
-
-        // Swiping down from the top of the scrollable history list must not dismiss keyboard/focus.
-        list.performTouchInput { swipeDown() }
-        compose.waitForIdle()
-        compose.onNodeWithTag("search_query_input").assertIsFocused()
-        compose.onNodeWithTag("recent_searches_list").assertIsDisplayed()
-
-        // Swiping up and back down inside history must also preserve focus.
-        list.performTouchInput { swipeUp() }
-        list.performTouchInput { swipeDown() }
-        compose.waitForIdle()
-        compose.onNodeWithTag("search_query_input").assertIsFocused()
-        compose.onNodeWithTag("recent_searches_list").assertIsDisplayed()
-
-        // Even with a short (non-scrollable) history list, swiping down must not dismiss keyboard/focus.
-        compose.runOnIdle { state = state.copy(recentSearchEntries = listOf(recentAlbum("One"), recentAlbum("Two"))) }
-        compose.onNodeWithTag("recent_searches_list").performTouchInput { swipeDown() }
-        compose.waitForIdle()
-        compose.onNodeWithTag("search_query_input").assertIsFocused()
-        compose.onNodeWithTag("recent_searches_list").assertIsDisplayed()
-    }
-
-    @Test fun preImeBackKeyAndImeCloseHideRecentSearchesWhenKeyboardDismisses() {
-        var state by mutableStateOf(SearchUiState(recentSearchEntries = listOf(recentAlbum("First"), recentAlbum("Second"))))
-        lateinit var hostView: android.view.View
-        content {
-            hostView = androidx.compose.ui.platform.LocalView.current
-            SearchScreen(state, onQueryChange = { state = state.copy(query = it) },
-                onSelectGenre = {}, onTrackClick = { _, _ -> }, onToggleFavorite = {})
-        }
-        // 1. Pre-IME Back key (Android 3-button back while soft keyboard is open)
-        compose.onNodeWithTag("search_query_input").performClick()
-        compose.onNodeWithTag("recent_searches_list").assertIsDisplayed()
-        compose.runOnUiThread {
-            hostView.dispatchKeyEventPreIme(
-                android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_BACK)
-            )
-        }
-        compose.waitForIdle()
-        compose.onNodeWithTag("recent_searches_list").assertDoesNotExist()
-        compose.onNodeWithTag("search_query_input").assertIsNotFocused()
-
-        // 2. IME WindowInsets open -> close (Android back gesture / predictive back / keyboard hide button)
-        val insetsTarget = (hostView.parent as? android.view.View) ?: hostView
-        compose.onNodeWithTag("search_query_input").performClick()
-        compose.onNodeWithTag("recent_searches_list").assertIsDisplayed()
-        compose.runOnUiThread {
-            val imeOpen = androidx.core.view.WindowInsetsCompat.Builder()
-                .setInsets(androidx.core.view.WindowInsetsCompat.Type.ime(), androidx.core.graphics.Insets.of(0, 0, 0, 600))
-                .setVisible(androidx.core.view.WindowInsetsCompat.Type.ime(), true)
-                .build()
-            androidx.core.view.ViewCompat.dispatchApplyWindowInsets(insetsTarget, imeOpen)
-        }
-        compose.waitForIdle()
-        compose.onNodeWithTag("recent_searches_list").assertIsDisplayed()
-        compose.runOnUiThread {
-            val imeClosed = androidx.core.view.WindowInsetsCompat.Builder()
-                .setInsets(androidx.core.view.WindowInsetsCompat.Type.ime(), androidx.core.graphics.Insets.NONE)
-                .setVisible(androidx.core.view.WindowInsetsCompat.Type.ime(), false)
-                .build()
-            androidx.core.view.ViewCompat.dispatchApplyWindowInsets(insetsTarget, imeClosed)
-        }
-        compose.waitForIdle()
-        compose.onNodeWithTag("recent_searches_list").assertDoesNotExist()
-        compose.onNodeWithTag("search_query_input").assertIsNotFocused()
-    }
-
-    @Test fun genreOpensItsOwnPageWithPlayableSongsAlbumsAndBackNavigation() {
+    @Test fun genreOpensFromHeaderButtonWithPlayableSongsAlbumsAndBackNavigation() {
         val track = MusicTrack("yt_abcdefghijk", "Pop Song", "Artist", "Pop Album", 180000, "", "")
         val album = CatalogAlbum("pop_album", "Pop Album", listOf(CatalogArtist("artist", "Artist")), "", "2026")
         val results = SearchResultCategory(songs = listOf(track), catalogAlbums = listOf(album))
@@ -307,7 +209,12 @@ class SearchGenreNavigationTest {
                 onTrackClick = { song, songs -> played = song; queue = songs }, onToggleFavorite = {},
                 onOpenCatalog = { opened = it })
         }
-        compose.onNodeWithTag("search_screen").performScrollToNode(hasTestTag("explore_chip_${category.key}"))
+        // Genres are NOT on the main Search page anymore.
+        compose.onNodeWithTag("explore_chip_${category.key}").assertDoesNotExist()
+        // Tapping the top-right round button opens the dedicated Explore Genres page.
+        compose.onNodeWithTag("open_explore_genres_button").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("explore_genres_page").assertIsDisplayed()
+        compose.onNodeWithTag("explore_genres_list").performScrollToNode(hasTestTag("explore_chip_${category.key}"))
         compose.onNodeWithTag("explore_chip_${category.key}").performClick()
         compose.onNodeWithTag("genre_results_page").assertExists()
         compose.onNodeWithTag("search_screen").assertDoesNotExist()
@@ -322,9 +229,12 @@ class SearchGenreNavigationTest {
         compose.runOnIdle { assertEquals(CatalogDestination.Album(album), opened) }
         compose.onNodeWithTag("back_to_all_genres_button").assertDoesNotExist()
         androidx.test.espresso.Espresso.pressBack()
-        compose.onNodeWithTag("search_screen").assertExists()
+        compose.onNodeWithTag("explore_genres_page").assertExists()
         compose.onNodeWithTag("genre_results_page").assertDoesNotExist()
         compose.onNodeWithTag("explore_chip_${category.key}").assertIsDisplayed()
+        androidx.test.espresso.Espresso.pressBack()
+        compose.onNodeWithTag("search_screen").assertExists()
+        compose.onNodeWithTag("explore_genres_page").assertDoesNotExist()
     }
 
     @Test fun voiceSearchMicButtonLaunchesSpeechRecognizerAndExecutesRecognizedTrackQuery() {
@@ -441,7 +351,8 @@ class SearchGenreNavigationTest {
             state = state.copy(query = "mo")
         }
         input.assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")))
-        compose.onNodeWithText("Explore Genres").assertIsDisplayed()
+        compose.onNodeWithTag("open_explore_genres_button").assertIsDisplayed()
+        compose.onNodeWithTag("recent_searches_empty").assertIsDisplayed()
         compose.runOnIdle { state = state.copy(query = "") }
         input.assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")))
         compose.runOnIdle { state = state.copy(query = "new selection") }

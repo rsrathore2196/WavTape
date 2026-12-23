@@ -74,6 +74,7 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -92,6 +93,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import com.example.search.RecentSearchEntry
@@ -122,6 +124,10 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -551,6 +557,222 @@ private fun GenreResultsPage(
     }
 }
 
+/** Dedicated Explore Genres page opened from the Search header button. */
+@Composable
+private fun ExploreGenresPage(
+    exploreItems: List<Pair<String, ExploreCategory?>>,
+    exploreIndexReady: Boolean,
+    selectedGenre: String,
+    selectedExploreCategory: ExploreCategory?,
+    onBack: () -> Unit,
+    onSelectCategory: ((ExploreCategory, Boolean) -> Unit)?,
+    onSelectGenre: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val appColors = LocalAppColors.current
+    val configuration = LocalConfiguration.current
+    val landscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val listState = rememberLazyListState()
+    val backLabel = stringResource(R.string.search_title)
+
+    com.example.ui.components.TabHeaderScaffold(
+        modifier = modifier
+            .fillMaxSize()
+            .background(appColors.scaffoldBackground)
+            .testTag("explore_genres_page"),
+        header = {
+            val subtitle = if (exploreItems.isNotEmpty()) {
+                "${exploreItems.size} moods & genres"
+            } else {
+                "Browse by mood & genre"
+            }
+            com.example.ui.components.AccentPageHeader(
+                title = stringResource(R.string.search_explore),
+                subtitle = subtitle,
+                headerTag = "explore_genres_header"
+            ) {
+                val foreground = androidx.compose.material3.LocalContentColor.current
+                Box(
+                    modifier = Modifier
+                        .size(46.dp)
+                        .clip(CircleShape)
+                        .background(foreground.copy(alpha = .12f))
+                        .bouncyClickable(onClick = onBack)
+                        .semantics {
+                            contentDescription = "Back to $backLabel"
+                            role = Role.Button
+                        }
+                        .testTag("explore_genres_back_button"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = null,
+                        tint = foreground,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
+        }
+    ) { headerInsets ->
+        BoxWithConstraints(
+            modifier = if (landscape) {
+                Modifier.landscapeContentBounds(true, maxWidthDp = null)
+            } else {
+                Modifier
+                    .fillMaxSize()
+                    .widthIn(max = 640.dp)
+            }
+        ) {
+            val exploreColumns = if (!landscape) 2 else when {
+                maxWidth >= 1240.dp -> 6
+                maxWidth >= 980.dp -> 5
+                maxWidth >= 740.dp -> 4
+                else -> 3
+            }
+            val exploreCardHeight = if (!landscape) 88.dp else when {
+                maxWidth >= 980.dp -> 92.dp
+                maxHeight < 420.dp -> 76.dp
+                else -> 82.dp
+            }
+            val exploreSpacing = if (landscape && maxWidth >= 960.dp) 12.dp else 10.dp
+            val exploreRows = remember(exploreItems, exploreColumns) { exploreItems.chunked(exploreColumns) }
+
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clipToBounds()
+                    .bouncyOverscroll()
+                    .testTag("explore_genres_list"),
+                contentPadding = PaddingValues(
+                    top = headerInsets.calculateTopPadding() + 8.dp,
+                    bottom = if (landscape) 140.dp else 150.dp
+                )
+            ) {
+                if (exploreRows.isEmpty() && !exploreIndexReady) {
+                    items(4, key = { "search_genres_loading_$it" }, contentType = { "genre_grid_row" }) { index ->
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 5.dp)
+                                .testTag("search_genres_loading_$index"),
+                            horizontalArrangement = Arrangement.spacedBy(exploreSpacing)
+                        ) {
+                            repeat(exploreColumns) {
+                                Box(
+                                    Modifier
+                                        .weight(1f)
+                                        .height(exploreCardHeight)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(appColors.cardBackground)
+                                )
+                            }
+                        }
+                    }
+                } else if (exploreRows.isEmpty()) {
+                    item(key = "explore_genres_empty", contentType = "empty") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 24.dp, vertical = 48.dp)
+                                .testTag("explore_genres_empty"),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.GridView,
+                                contentDescription = null,
+                                tint = appColors.textMuted.copy(alpha = 0.65f),
+                                modifier = Modifier.size(34.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.search_explore),
+                                color = appColors.textPrimary,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "Genres and moods will appear here when available.",
+                                color = appColors.textMuted,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                    }
+                } else {
+                    item(key = "explore_genres_intro", contentType = "header") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Moods & Genres",
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    color = appColors.textPrimary,
+                                    fontSize = 18.sp
+                                )
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(appColors.accentBrush(alpha = 0.14f, over = appColors.cardBackground))
+                                    .border(
+                                        BorderStroke(1.dp, appColors.accentBrush(alpha = 0.30f)),
+                                        CircleShape
+                                    )
+                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    text = "${exploreItems.size}",
+                                    style = accentTextStyle(appColors.cardBackground, MaterialTheme.typography.labelSmall),
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                    items(
+                        items = exploreRows,
+                        key = { row -> "genre_grid_row_${row.first().second?.key ?: row.first().first}" },
+                        contentType = { "genre_grid_row" }
+                    ) { rowItems ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(
+                                    horizontal = 20.dp,
+                                    vertical = if (landscape && maxWidth >= 960.dp) 6.dp else 5.dp
+                                ),
+                            horizontalArrangement = Arrangement.spacedBy(exploreSpacing)
+                        ) {
+                            rowItems.forEach { item ->
+                                ExploreGenreCard(
+                                    genre = item.first,
+                                    category = item.second,
+                                    isSelected = if (item.second == null) selectedGenre.equals(item.first, ignoreCase = true)
+                                    else selectedExploreCategory?.key == item.second?.key,
+                                    onClick = {
+                                        if (item.second != null && onSelectCategory != null) onSelectCategory(item.second!!, false)
+                                        else onSelectGenre(item.first)
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                    cardHeight = exploreCardHeight
+                                )
+                            }
+                            repeat(exploreColumns - rowItems.size) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class, ExperimentalComposeUiApi::class)
 @Composable
 fun SearchScreen(
@@ -665,14 +887,15 @@ fun SearchScreen(
         }
     }
 
+    var exploreGenresOpen by rememberSaveable { mutableStateOf(false) }
     val hasQuery = queryFieldValue.text.isNotBlank()
     val configuration = LocalConfiguration.current
     val landscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
     val isGenreActive = searchState.selectedExploreCategory != null || !searchState.selectedGenre.equals("All", ignoreCase = true)
     val exploreVisibilityChanged by rememberUpdatedState(onExploreVisibilityChanged)
     val localeKey = configuration.locales.toLanguageTags()
-    LaunchedEffect(isScreenActive, hasQuery, isGenreActive, localeKey) {
-        exploreVisibilityChanged(isScreenActive && !hasQuery && !isGenreActive)
+    LaunchedEffect(isScreenActive, exploreGenresOpen, isGenreActive, localeKey) {
+        exploreVisibilityChanged(isScreenActive && exploreGenresOpen && !isGenreActive)
     }
     DisposableEffect(Unit) { onDispose { exploreVisibilityChanged(false) } }
     val appColors = LocalAppColors.current
@@ -710,13 +933,15 @@ fun SearchScreen(
     // avoiding a redundant request while the existing transition is running.
 
     // Gracefully handle back press: Return to default "All" genres page rather than closing the app
-    BackHandler(enabled = isScreenActive && (searchFocused || isGenreActive || hasQuery || selectedTypeFilter != null)) {
-        val dismissHistory = searchFocused
+    BackHandler(enabled = isScreenActive && (searchFocused || isGenreActive || exploreGenresOpen || hasQuery || selectedTypeFilter != null)) {
+        val dismissFocus = searchFocused
         keyboardController?.hide()
         focusManager.clearFocus()
-        if (dismissHistory) return@BackHandler
+        if (dismissFocus) return@BackHandler
         if (isGenreActive) {
             onSelectGenre("All")
+        } else if (exploreGenresOpen) {
+            exploreGenresOpen = false
         } else if (selectedTypeFilter != null) {
             onSelectType("All")
         } else if (hasQuery) {
@@ -724,12 +949,9 @@ fun SearchScreen(
         }
     }
 
-    val recentSearchesListState = rememberLazyListState()
-
-    // Automatically close keyboard when user starts scrolling the results list,
-    // without dismissing the keyboard while interacting with the recent searches list.
-    LaunchedEffect(isScreenActive, listState.isScrollInProgress, recentSearchesListState.isScrollInProgress) {
-        if (isScreenActive && listState.isScrollInProgress && !recentSearchesListState.isScrollInProgress) {
+    // Automatically close keyboard when user starts scrolling the Search page list.
+    LaunchedEffect(isScreenActive, listState.isScrollInProgress) {
+        if (isScreenActive && listState.isScrollInProgress) {
             keyboardController?.hide()
             focusManager.clearFocus()
         }
@@ -858,11 +1080,55 @@ fun SearchScreen(
         return
     }
 
+    if (exploreGenresOpen) {
+        ExploreGenresPage(
+            exploreItems = exploreItems,
+            exploreIndexReady = searchState.exploreIndexReady,
+            selectedGenre = searchState.selectedGenre,
+            selectedExploreCategory = searchState.selectedExploreCategory,
+            onBack = { exploreGenresOpen = false },
+            onSelectCategory = onSelectExploreCategory,
+            onSelectGenre = onSelectGenre,
+            modifier = modifier
+        )
+        return
+    }
+
+    val exploreTitle = stringResource(R.string.search_explore)
     com.example.ui.components.TabHeaderScaffold(
         modifier = modifier.fillMaxSize().background(appColors.scaffoldBackground),
         header = {
-            com.example.ui.components.AccentPageHeader(stringResource(R.string.search_title),
-                stringResource(R.string.search_subtitle), "search_fixed_header")
+            com.example.ui.components.AccentPageHeader(
+                stringResource(R.string.search_title),
+                stringResource(R.string.search_subtitle),
+                "search_fixed_header"
+            ) {
+                val foreground = androidx.compose.material3.LocalContentColor.current
+                Box(
+                    modifier = Modifier
+                        .size(46.dp)
+                        .clip(CircleShape)
+                        .background(foreground.copy(alpha = .12f))
+                        .bouncyClickable {
+                            keyboardController?.hide()
+                            focusManager.clearFocus()
+                            exploreGenresOpen = true
+                        }
+                        .semantics {
+                            contentDescription = exploreTitle
+                            role = Role.Button
+                        }
+                        .testTag("open_explore_genres_button"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.GridView,
+                        contentDescription = null,
+                        tint = foreground,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
         }
     ) { headerInsets ->
         BoxWithConstraints(
@@ -874,19 +1140,6 @@ fun SearchScreen(
                     .widthIn(max = 640.dp)
             }
         ) {
-        val exploreColumns = if (!landscape) 2 else when {
-            maxWidth >= 1240.dp -> 6
-            maxWidth >= 980.dp -> 5
-            maxWidth >= 740.dp -> 4
-            else -> 3
-        }
-        val exploreCardHeight = if (!landscape) 88.dp else when {
-            maxWidth >= 980.dp -> 92.dp
-            maxHeight < 420.dp -> 76.dp
-            else -> 82.dp
-        }
-        val exploreSpacing = if (landscape && maxWidth >= 960.dp) 12.dp else 10.dp
-        val exploreRows = remember(exploreItems, exploreColumns) { exploreItems.chunked(exploreColumns) }
         LazyColumn(
             state = listState,
             modifier = Modifier
@@ -1072,48 +1325,6 @@ fun SearchScreen(
                         .testTag("search_query_input")
                 )
 
-                if (isScreenActive && searchFocused && !hasQuery && recentEntries.isNotEmpty()) {
-                    RichRecentSearchList(
-                        entries = recentEntries,
-                        onSelectQuery = triggerSearch,
-                        onSelectTrack = { entry ->
-                            recentSelection.value?.cancel()
-                            keyboardController?.hide()
-                            recentSelection.value = historyScope.launch {
-                                val track = try {
-                                    onRestoreRecentTrack(entry)
-                                } catch (cancelled: CancellationException) {
-                                    throw cancelled
-                                } catch (_: Exception) { null }
-                                if (track == null) {
-                                    Toast.makeText(context, R.string.search_recent_track_unavailable, Toast.LENGTH_SHORT).show()
-                                } else {
-                                    focusManager.clearFocus()
-                                    onRememberRecentEntry?.invoke(RecentSearchEntry.fromTrack(track))
-                                    pendingLoadingTrackId = track.id
-                                    onTrackClick(track, listOf(track))
-                                }
-                            }
-                        },
-                        onSelectDestination = { destination, entry ->
-                            recentSelection.value?.cancel()
-                            keyboardController?.hide()
-                            focusManager.clearFocus()
-                            onRememberRecentEntry?.invoke(entry)
-                            onOpenCatalog(destination)
-                        },
-                        onRemove = { entry ->
-                            if (onRemoveRecentEntry != null) {
-                                onRemoveRecentEntry(entry)
-                            } else {
-                                onRemoveRecentSearch(entry.title)
-                            }
-                        },
-                        onClear = onClearRecentSearches,
-                        listState = recentSearchesListState
-                    )
-                }
-
                 Spacer(modifier = Modifier.height(10.dp))
 
                 // Horizontally scrollable compact Liquid Glass category filter pills
@@ -1125,96 +1336,46 @@ fun SearchScreen(
             }
         }
 
-        // EXPLORE GENRE GRID (2-column portrait; adaptive 3-6 column landscape)
-        if (!hasQuery) {
-            item(key = "search_genres_header", contentType = "header") {
-                if (landscape) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = stringResource(R.string.search_explore),
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontWeight = FontWeight.Bold,
-                                color = appColors.textPrimary,
-                                fontSize = 18.sp
-                            )
-                        )
-                        if (exploreItems.isNotEmpty()) {
-                            Text(
-                                text = "${exploreItems.size} moods & genres",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = appColors.textMuted
-                            )
+        // RECENT SEARCH HISTORY (inline on page directly under search bar pills)
+        if (!hasQuery && !isGenreActive) {
+            inlineRecentSearchItems(
+                entries = recentEntries,
+                onSelectQuery = triggerSearch,
+                onSelectTrack = { entry ->
+                    recentSelection.value?.cancel()
+                    keyboardController?.hide()
+                    recentSelection.value = historyScope.launch {
+                        val track = try {
+                            onRestoreRecentTrack(entry)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) { null }
+                        if (track == null) {
+                            Toast.makeText(context, R.string.search_recent_track_unavailable, Toast.LENGTH_SHORT).show()
+                        } else {
+                            focusManager.clearFocus()
+                            onRememberRecentEntry?.invoke(RecentSearchEntry.fromTrack(track))
+                            pendingLoadingTrackId = track.id
+                            onTrackClick(track, listOf(track))
                         }
                     }
-                } else {
-                    Text(
-                        text = stringResource(R.string.search_explore),
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontWeight = FontWeight.Bold,
-                            color = appColors.textPrimary,
-                            fontSize = 18.sp
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 10.dp)
-                    )
-                }
-            }
-
-            if (exploreRows.isEmpty() && !searchState.exploreIndexReady) {
-                items(3, key = { "search_genres_loading_$it" }, contentType = { "genre_grid_row" }) { index ->
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 5.dp)
-                        .testTag("search_genres_loading_$index"), horizontalArrangement = Arrangement.spacedBy(exploreSpacing)) {
-                        repeat(exploreColumns) {
-                            Box(Modifier.weight(1f).height(exploreCardHeight).clip(RoundedCornerShape(16.dp))
-                                .background(appColors.cardBackground))
-                        }
+                },
+                onSelectDestination = { destination, entry ->
+                    recentSelection.value?.cancel()
+                    keyboardController?.hide()
+                    focusManager.clearFocus()
+                    onRememberRecentEntry?.invoke(entry)
+                    onOpenCatalog(destination)
+                },
+                onRemove = { entry ->
+                    if (onRemoveRecentEntry != null) {
+                        onRemoveRecentEntry(entry)
+                    } else {
+                        onRemoveRecentSearch(entry.title)
                     }
-                }
-            }
-
-            items(
-                items = exploreRows,
-                key = { row -> "genre_grid_row_${row.first().second?.key ?: row.first().first}" },
-                contentType = { "genre_grid_row" }
-            ) { rowItems ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = if (landscape && maxWidth >= 960.dp) 6.dp else 5.dp),
-                    horizontalArrangement = Arrangement.spacedBy(exploreSpacing)
-                ) {
-                    rowItems.forEach { item ->
-                        ExploreGenreCard(
-                            genre = item.first,
-                            category = item.second,
-                            isSelected = if (item.second == null) searchState.selectedGenre.equals(item.first, ignoreCase = true)
-                                else searchState.selectedExploreCategory?.key == item.second?.key,
-                            onClick = {
-                                keyboardController?.hide()
-                                focusManager.clearFocus()
-                                if (item.second != null && onSelectExploreCategory != null) onSelectExploreCategory(item.second!!, false)
-                                else onSelectGenre(item.first)
-                            },
-                            modifier = Modifier.weight(1f),
-                            cardHeight = exploreCardHeight
-                        )
-                    }
-                    repeat(exploreColumns - rowItems.size) {
-                        Spacer(modifier = Modifier.weight(1f))
-                    }
-                }
-            }
-
-            item(key = "search_genres_spacing", contentType = "spacing") {
-                Spacer(modifier = Modifier.height(14.dp))
-            }
+                },
+                onClear = onClearRecentSearches
+            )
         }
 
         // IF QUERY ACTIVE OR FILTER SELECTED -> SHOW CATEGORIZED RESULTS

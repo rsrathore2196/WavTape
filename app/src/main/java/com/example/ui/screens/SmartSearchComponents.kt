@@ -113,6 +113,199 @@ internal fun SearchCategoryFilterBar(
     }
 }
 
+@Composable
+internal fun RecentSearchHeading(
+    onClear: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = LocalAppColors.current
+    Row(
+        modifier
+            .fillMaxWidth()
+            .padding(start = 20.dp, end = 12.dp, top = 6.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            stringResource(R.string.search_recent),
+            Modifier.weight(1f),
+            color = colors.textPrimary,
+            style = MaterialTheme.typography.titleMedium.copy(
+                fontWeight = FontWeight.Bold,
+                fontSize = 18.sp
+            )
+        )
+        Text(
+            stringResource(R.string.clear_all),
+            color = colors.textMuted,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier
+                .clip(RoundedCornerShape(10.dp))
+                .clickable(onClick = onClear)
+                .padding(horizontal = 10.dp, vertical = 8.dp)
+                .testTag("clear_recent_searches_button")
+        )
+    }
+}
+
+@Composable
+internal fun RecentSearchRow(
+    entry: RecentSearchEntry,
+    onSelectQuery: (String) -> Unit,
+    onSelectTrack: (RecentSearchEntry) -> Unit,
+    onSelectDestination: (CatalogDestination, RecentSearchEntry) -> Unit,
+    onRemove: (RecentSearchEntry) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = LocalAppColors.current
+    val labelForTag = entry.title
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 52.dp)
+            .clickable {
+                if (entry.type == RecentSearchEntryType.TRACK) {
+                    onSelectTrack(entry)
+                } else {
+                    val destination = entry.toDestinationOrNull()
+                    if (destination != null) onSelectDestination(destination, entry) else onSelectQuery(entry.title)
+                }
+            }
+            .padding(start = 20.dp, end = 10.dp, top = 6.dp, bottom = 6.dp)
+            .testTag("recent_search_item_$labelForTag"),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        val thumbShape = if (entry.type == RecentSearchEntryType.ARTIST) CircleShape else RoundedCornerShape(10.dp)
+        val fallbackIcon = when (entry.type) {
+            RecentSearchEntryType.ARTIST -> Icons.Default.Person
+            RecentSearchEntryType.ALBUM -> Icons.Default.Album
+            RecentSearchEntryType.PLAYLIST -> Icons.Default.QueueMusic
+            else -> Icons.Default.MusicNote
+        }
+        Box(
+            modifier = Modifier
+                .size(42.dp)
+                .clip(thumbShape)
+                .background(colors.chipBackground),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = fallbackIcon,
+                contentDescription = null,
+                tint = colors.textMuted,
+                modifier = Modifier.size(20.dp)
+            )
+            if (entry.artworkUrl.isNotBlank()) {
+                AsyncImage(
+                    model = entry.artworkUrl,
+                    contentDescription = entry.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(horizontal = 12.dp)
+        ) {
+            Text(
+                text = entry.title,
+                color = colors.textPrimary,
+                fontSize = 14.5.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (entry.subtitle.isNotBlank()) {
+                Text(
+                    text = entry.subtitle,
+                    color = colors.textMuted,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .clickable { onRemove(entry) }
+                .testTag("remove_recent_search_$labelForTag"),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Default.Clear,
+                contentDescription = "Remove $labelForTag",
+                tint = colors.textMuted,
+                modifier = Modifier.size(16.dp)
+            )
+        }
+    }
+}
+
+/**
+ * Emits recent search history directly onto the Search page's LazyColumn (no popup or nested scroll).
+ */
+internal fun LazyListScope.inlineRecentSearchItems(
+    entries: List<RecentSearchEntry>,
+    onSelectQuery: (String) -> Unit,
+    onSelectTrack: (RecentSearchEntry) -> Unit,
+    onSelectDestination: (CatalogDestination, RecentSearchEntry) -> Unit,
+    onRemove: (RecentSearchEntry) -> Unit,
+    onClear: () -> Unit
+) {
+    if (entries.isEmpty()) {
+        item(key = "recent_searches_empty", contentType = "empty") {
+            val colors = LocalAppColors.current
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 48.dp)
+                    .testTag("recent_searches_empty"),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.History,
+                    contentDescription = null,
+                    tint = colors.textMuted.copy(alpha = 0.65f),
+                    modifier = Modifier.size(34.dp)
+                )
+                Text(
+                    text = stringResource(R.string.search_recent),
+                    color = colors.textPrimary,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = "Songs, artists, albums, and playlists you open will appear here.",
+                    color = colors.textMuted,
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+        }
+        return
+    }
+    item(key = "history_heading", contentType = "header") {
+        RecentSearchHeading(onClear = onClear)
+    }
+    items(
+        items = entries,
+        key = { "recent:${it.dedupKey()}" },
+        contentType = { "recent_search_row" }
+    ) { entry ->
+        RecentSearchRow(
+            entry = entry,
+            onSelectQuery = onSelectQuery,
+            onSelectTrack = onSelectTrack,
+            onSelectDestination = onSelectDestination,
+            onRemove = onRemove
+        )
+    }
+}
+
 /**
  * Rich recent search history list supporting both raw search queries and selected catalog entities
  * (tracks, albums, artists, playlists) with lightweight Coil thumbnail rendering, direct entity
@@ -158,116 +351,16 @@ internal fun RichRecentSearchList(
             .testTag("recent_searches_list")
     ) {
         item(key = "history_heading") {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(start = 14.dp, end = 10.dp, top = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    stringResource(R.string.search_recent),
-                    Modifier.weight(1f),
-                    color = colors.textMuted,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Text(
-                    stringResource(R.string.clear_all),
-                    color = colors.textMuted,
-                    fontSize = 11.5.sp,
-                    modifier = Modifier
-                        .clickable(onClick = onClear)
-                        .padding(8.dp)
-                        .testTag("clear_recent_searches_button")
-                )
-            }
+            RecentSearchHeading(onClear = onClear)
         }
         items(entries, key = { "recent:${it.dedupKey()}" }) { entry ->
-            val labelForTag = entry.title
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .clickable {
-                        if (entry.type == RecentSearchEntryType.TRACK) {
-                            onSelectTrack(entry)
-                        } else {
-                            val destination = entry.toDestinationOrNull()
-                            if (destination != null) onSelectDestination(destination, entry) else onSelectQuery(entry.title)
-                        }
-                    }
-                    .padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp)
-                    .testTag("recent_search_item_$labelForTag"),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                val thumbShape = if (entry.type == RecentSearchEntryType.ARTIST) CircleShape else RoundedCornerShape(8.dp)
-                val fallbackIcon = when (entry.type) {
-                    RecentSearchEntryType.ARTIST -> Icons.Default.Person
-                    RecentSearchEntryType.ALBUM -> Icons.Default.Album
-                    RecentSearchEntryType.PLAYLIST -> Icons.Default.QueueMusic
-                    else -> Icons.Default.MusicNote
-                }
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(thumbShape)
-                        .background(colors.chipBackground),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = fallbackIcon,
-                        contentDescription = null,
-                        tint = colors.textMuted,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    if (entry.artworkUrl.isNotBlank()) {
-                        AsyncImage(
-                            model = entry.artworkUrl,
-                            contentDescription = entry.title,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-                }
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(horizontal = 10.dp)
-                ) {
-                    Text(
-                        text = entry.title,
-                        color = colors.textPrimary,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (entry.subtitle.isNotBlank()) {
-                        Text(
-                            text = entry.subtitle,
-                            color = colors.textMuted,
-                            fontSize = 12.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .clickable { onRemove(entry) }
-                        .testTag("remove_recent_search_$labelForTag"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Clear,
-                        contentDescription = "Remove $labelForTag",
-                        tint = colors.textMuted,
-                        modifier = Modifier.size(15.dp)
-                    )
-                }
-            }
+            RecentSearchRow(
+                entry = entry,
+                onSelectQuery = onSelectQuery,
+                onSelectTrack = onSelectTrack,
+                onSelectDestination = onSelectDestination,
+                onRemove = onRemove
+            )
         }
     }
 }

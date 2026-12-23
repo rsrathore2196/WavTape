@@ -37,11 +37,13 @@ class ExploreCategoriesUiTest {
             SearchScreen(state, onQueryChange = {}, onSelectGenre = {},
                 onTrackClick = { _, _ -> }, onToggleFavorite = {})
         }
+        compose.onNodeWithTag("open_explore_genres_button").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("explore_genres_page").assertIsDisplayed()
         compose.onNodeWithTag("search_genres_loading_0").assertExists()
         compose.onNodeWithTag("genre_chip_pop").assertDoesNotExist()
         compose.runOnIdle { state = state.copy(exploreCategories = listOf(mood), exploreIndexReady = true) }
         compose.onNodeWithTag("search_genres_loading_0").assertDoesNotExist()
-        compose.onNodeWithTag("search_screen").performScrollToNode(hasTestTag("explore_chip_${mood.key}"))
+        compose.onNodeWithTag("explore_genres_list").performScrollToNode(hasTestTag("explore_chip_${mood.key}"))
         compose.onNodeWithTag("explore_chip_${mood.key}").assertIsDisplayed()
     }
 
@@ -54,10 +56,12 @@ class ExploreCategoriesUiTest {
                 onTrackClick = { _, _ -> }, onToggleFavorite = {}, onExploreVisibilityChanged = { visibility.add(it) })
         }
         compose.runOnIdle { assertEquals(listOf(false), visibility); active = true }
-        compose.runOnIdle { assertEquals(listOf(false, true), visibility); state = state.copy(query = "Song") }
+        compose.runOnIdle { assertTrue(visibility.all { !it }); state = state.copy(query = "Song") }
         compose.runOnIdle { assertEquals(false, visibility.last()); state = state.copy(query = "") }
+        compose.onNodeWithTag("open_explore_genres_button").performClick()
         compose.runOnIdle { assertEquals(true, visibility.last()); state = state.copy(selectedGenre = mood.title, selectedExploreCategory = mood) }
-        compose.runOnIdle { assertEquals(false, visibility.last()); active = false }
+        compose.runOnIdle { assertEquals(false, visibility.last()); state = state.copy(selectedGenre = "All", selectedExploreCategory = null) }
+        compose.runOnIdle { assertEquals(true, visibility.last()); active = false }
         compose.runOnIdle { assertEquals(false, visibility.last()) }
     }
 
@@ -69,7 +73,8 @@ class ExploreCategoriesUiTest {
                 onTrackClick = { _, _ -> fail("Category browsing must not start playback") }, onToggleFavorite = {},
                 onSelectExploreCategory = { category, force -> selected = category; refresh = force })
         }
-        compose.onNodeWithTag("search_screen").performScrollToNode(hasTestTag("explore_chip_${genre.key}"))
+        compose.onNodeWithTag("open_explore_genres_button").performClick()
+        compose.onNodeWithTag("explore_genres_list").performScrollToNode(hasTestTag("explore_chip_${genre.key}"))
         compose.onNodeWithTag("explore_chip_${mood.key}").assertExists()
         compose.onNodeWithTag("explore_chip_${genre.key}").performClick()
         compose.runOnIdle { assertEquals(genre, selected); assertEquals(false, refresh) }
@@ -81,10 +86,11 @@ class ExploreCategoriesUiTest {
             SearchScreen(SearchUiState(exploreIndexReady = true), onQueryChange = {}, onSelectGenre = { fail("No custom category exists") },
                 onTrackClick = { _, _ -> }, onToggleFavorite = {})
         }
+        compose.onNodeWithTag("open_explore_genres_button").performClick()
         compose.onNodeWithTag("genre_chip_pop").assertDoesNotExist()
         compose.onNodeWithTag("genre_chip_rock").assertDoesNotExist()
         compose.onNodeWithTag("search_genres_loading_0").assertDoesNotExist()
-        compose.onNodeWithText("Explore Genres").assertExists()
+        compose.onNodeWithTag("explore_genres_empty").assertIsDisplayed()
     }
 
     @Test fun pendingIndexDoesNotFlashLegacyGenresBeforeTheCompleteCatalogueArrives() {
@@ -96,13 +102,14 @@ class ExploreCategoriesUiTest {
             SearchScreen(state, onQueryChange = {}, onSelectGenre = {},
                 onTrackClick = { _, _ -> }, onToggleFavorite = {})
         }
-        compose.onNodeWithTag("search_screen").performScrollToNode(hasText("Explore Genres"))
+        compose.onNodeWithTag("open_explore_genres_button").performClick()
+        compose.onNodeWithTag("explore_genres_page").assertIsDisplayed()
         compose.onNodeWithTag("genre_chip_pop").assertDoesNotExist()
         compose.runOnIdle {
             state = state.copy(exploreCategories = categories, exploreIndexReady = true, isExploreLoading = false)
         }
         categories.forEach { category ->
-            compose.onNodeWithTag("search_screen").performScrollToNode(hasTestTag("explore_chip_${category.key}"))
+            compose.onNodeWithTag("explore_genres_list").performScrollToNode(hasTestTag("explore_chip_${category.key}"))
             compose.onNodeWithTag("explore_chip_${category.key}").assertIsDisplayed()
         }
         compose.onNodeWithTag("genre_chip_pop").assertDoesNotExist()
@@ -208,7 +215,8 @@ class ExploreCategoriesUiTest {
         compose.onNodeWithTag("filter_pill_albums").assertExists()
         compose.onNodeWithTag("filter_pill_playlists").assertDoesNotExist()
 
-        // Excluded genres must not exist in Explore Genres.
+        // Excluded genres must not exist on Search or Explore Genres.
+        compose.onNodeWithTag("open_explore_genres_button").performClick()
         compose.onNodeWithText("Carnatic Classical").assertDoesNotExist()
         compose.onNodeWithText("Country & Americana").assertDoesNotExist()
         compose.onNodeWithText("Hindustani Classical").assertDoesNotExist()
@@ -218,7 +226,7 @@ class ExploreCategoriesUiTest {
 
         // Dance & Electronic must be renamed to Dance
         compose.onNodeWithText("Dance & Electronic").assertDoesNotExist()
-        compose.onNodeWithTag("search_screen").performScrollToNode(hasText("Dance"))
+        compose.onNodeWithTag("explore_genres_list").performScrollToNode(hasText("Dance"))
         compose.onNodeWithText("Dance").assertExists()
         compose.onNodeWithText("Pop Hits").assertExists()
     }
@@ -238,6 +246,7 @@ class ExploreCategoriesUiTest {
                 onTrackClick = { _, _ -> }, onToggleFavorite = {})
         }
 
+        compose.onNodeWithTag("open_explore_genres_button").performClick()
         val hindiBounds = compose.onNodeWithText("Hindi").fetchSemanticsNode().boundsInRoot
         val punjabiBounds = compose.onNodeWithText("Punjabi").fetchSemanticsNode().boundsInRoot
         val rockBounds = compose.onNodeWithText("Rock").fetchSemanticsNode().boundsInRoot
