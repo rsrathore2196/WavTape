@@ -102,6 +102,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Cast
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Favorite
@@ -382,6 +383,7 @@ fun ExpandedPlayerScreen(
     onToggleFavorite: (MusicTrack) -> Unit,
     onOpenQueue: () -> Unit,
     onOpenEqualizer: () -> Unit = {},
+    onOpenJam: (() -> Unit)? = null,
     onAddToPlaylist: (MusicTrack) -> Unit,
     onAddToQueue: (MusicTrack) -> Unit = {},
     lyrics: com.example.data.model.TrackLyrics? = null,
@@ -1205,6 +1207,7 @@ fun ExpandedPlayerScreen(
                                     onAddToQueue = onAddToQueue,
                                     onAddToPlaylist = onAddToPlaylist,
                                     onOpenEqualizer = onOpenEqualizer,
+                                    onOpenJam = onOpenJam,
                                     onOpenSleepTimer = { isSleepTimerOpen = true },
                                     onOpenLyricsOffset = { isLyricsOffsetOpen = true }
                                 )
@@ -1790,6 +1793,7 @@ fun ExpandedPlayerScreen(
                         onAddToQueue = onAddToQueue,
                         onAddToPlaylist = onAddToPlaylist,
                         onOpenEqualizer = onOpenEqualizer,
+                        onOpenJam = onOpenJam,
                         onOpenSleepTimer = { isSleepTimerOpen = true },
                         onOpenLyricsOffset = { isLyricsOffsetOpen = true }
                     )
@@ -3099,6 +3103,7 @@ private fun PlayerOptionsMenu(
     onAddToQueue: (MusicTrack) -> Unit,
     onAddToPlaylist: (MusicTrack) -> Unit,
     onOpenEqualizer: () -> Unit,
+    onOpenJam: (() -> Unit)? = null,
     onOpenSleepTimer: () -> Unit,
     onOpenLyricsOffset: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -3361,13 +3366,26 @@ private fun PlayerOptionsMenu(
                             }
                         }
                     }
+                    if (onOpenJam != null) {
+                        LandscapeOptionTile(
+                            title = "Listen Together",
+                            onClick = { AppHaptics.performTap(context); onDismissRequest(); onOpenJam() },
+                            tileModifier = Modifier.fillMaxWidth()
+                        ) {
+                            Box(Modifier.size(30.dp).clip(CircleShape).background(itemIconBg), contentAlignment = Alignment.Center) {
+                                Icon(Icons.Rounded.Groups, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp).playerPopupControlContrast())
+                            }
+                        }
+                    }
                 }
             } else {
-                listOf(
-                    Triple("Sleep Mode", Icons.Default.Timer, onOpenSleepTimer),
-                    Triple("Equalizer", Icons.Default.Equalizer, onOpenEqualizer),
-                    Triple("Lyrics Offset", Icons.Default.Tune, onOpenLyricsOffset)
-                ).forEach { (title, icon, action) ->
+                val primaryActions = buildList {
+                    add(Triple("Sleep Mode", Icons.Default.Timer, onOpenSleepTimer))
+                    add(Triple("Equalizer", Icons.Default.Equalizer, onOpenEqualizer))
+                    add(Triple("Lyrics Offset", Icons.Default.Tune, onOpenLyricsOffset))
+                    if (onOpenJam != null) add(Triple("Listen Together", Icons.Rounded.Groups, onOpenJam))
+                }
+                primaryActions.forEach { (title, icon, action) ->
                     DropdownMenuItem(
                         text = { Text(title, style = MaterialTheme.typography.bodyMedium.copy(
                             fontWeight = FontWeight.SemiBold, color = Color.White)) },

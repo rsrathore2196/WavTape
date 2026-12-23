@@ -100,4 +100,7 @@
     <string name="recommendation_provider_done">Done</string>
     <string name="youtube_history_sync">Sync playback to YouTube Music history</string>
     <string name="youtube_history_sync_summary">Send qualified plays to this profile when the recording can be matched.</string>
+    <string name="jam_title">WavTape Jam</string>
+    <string name="jam_listen_together">Listen Together</string>
+    <string name="jam_subtitle">Sync music with up to 5 friends in real time</string>
 </resources>

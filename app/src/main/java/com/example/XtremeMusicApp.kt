@@ -70,6 +70,12 @@ class XtremeMusicApp : Application(), ImageLoaderFactory, androidx.work.Configur
         }
     }
     val playbackManager: PlaybackManager by playbackManagerDelegate
+    private val jamManagerDelegate = lazy {
+        com.example.jam.JamManager(this, repository, playbackManager)
+    }
+    val jamManager: com.example.jam.JamManager by jamManagerDelegate
+    internal fun jamManagerIfInitialized(): com.example.jam.JamManager? =
+        if (jamManagerDelegate.isInitialized()) jamManagerDelegate.value else null
     internal fun localDigestPlaybackActive(): Boolean = playbackManagerDelegate.isInitialized() &&
         playbackManager.uiState.value.let { it.isPlaying || it.isLoading }
 

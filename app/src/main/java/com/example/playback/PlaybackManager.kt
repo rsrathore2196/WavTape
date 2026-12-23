@@ -146,8 +146,11 @@ internal suspend fun <T> resolveWhileConnecting(connect: suspend () -> Unit, res
 class PlaybackManager(
     private val context: Context,
     var repository: com.example.data.repository.MusicRepository? = null
-) {
+) : com.example.jam.JamPlaybackBridge {
     private val TAG = "PlaybackManager"
+
+    @Volatile private var jamCommandListener: com.example.jam.JamLocalCommandListener? = null
+    @Volatile private var isApplyingJamCommand: Boolean = false
 
     private val scope = CoroutineScope(AppDispatchers.Main + SupervisorJob())
     private val recommendationPreferences = (context.applicationContext as? com.example.XtremeMusicApp)
@@ -1200,6 +1203,11 @@ class PlaybackManager(
                             !completedQueueSelection(_uiState.value.currentTrack, player.currentMediaItem,
                                 player.playbackState, pendingSelectionId != null)) return@launch
                         if (autoplaySuppressedBySleepTimer) return@launch
+                        val jamListener = jamCommandListener
+                        if (jamListener != null && endedId != null) {
+                            jamListener.onLocalTrackEnded(endedId)
+                            return@launch
+                        }
                         if (player.repeatMode == Player.REPEAT_MODE_ONE) {
                             player.seekTo(0)
                             player.play()
@@ -2071,6 +2079,9 @@ class PlaybackManager(
         if (artistRadio == station && moodRadio == mood) cancelQueueRefill() else updateRadioStation(station, mood)
         val generation = beginSelection(track)
         val startupTrace = selectionStartupTrace
+        if (!isApplyingJamCommand) {
+            jamCommandListener?.onLocalTrackSelected(track)
+        }
         pendingPolicyRestart = {
             playTrack(track, queue, isExplicitPlaylist, isInfiniteRadio, collectionLoader, preserveQueue, artistRadioName,
                 artistRadioShuffle, mood, tryNextMoodTrack)
@@ -2506,10 +2517,15 @@ class PlaybackManager(
         }
 
         try {
+            val willPlay = !player.isPlaying
+            val pos = currentPlaybackPositionMs
             if (player.isPlaying) {
                 player.pause()
             } else {
                 resumeCurrentPlayback(player)
+            }
+            if (!isApplyingJamCommand) {
+                jamCommandListener?.onLocalPlayPause(willPlay, pos)
             }
         } catch (e: Exception) {
             Log.e(TAG, "Error toggling play/pause: ${e.message}", e)
@@ -2529,6 +2545,9 @@ class PlaybackManager(
             positionClock.sample(positionMs, controller?.isPlaying == true, controller?.playbackParameters?.speed ?: 1f)
             _playbackPosition.value = positionMs
             _uiState.update { it.copy(currentPositionMs = positionMs) }
+            if (!isApplyingJamCommand) {
+                jamCommandListener?.onLocalSeek(positionMs)
+            }
         } catch (e: Exception) {
             Log.e(TAG, "Error seeking to $positionMs: ${e.message}", e)
         }
@@ -2611,6 +2630,11 @@ class PlaybackManager(
     }
 
     fun skipNext() {
+        val jamListener = jamCommandListener
+        if (jamListener != null && !isApplyingJamCommand) {
+            jamListener.onLocalSkipNext()
+            return
+        }
         val player = controller
         if (player == null || !player.isConnected || !controllerReady.isCompleted) {
             ensureMediaControllerConnected { skipNext() }
@@ -2978,6 +3002,152 @@ class PlaybackManager(
         return com.example.service.NetworkAudioQualityPolicy.constrain(mediaItem,
             metadata.maxBitrate)
     }
+
+    // ---- JamPlaybackBridge (reuses the single existing ExoPlayer / MediaController) ----
+
+    override fun setLocalCommandListener(listener: com.example.jam.JamLocalCommandListener?) {
+        jamCommandListener = listener
+    }
+
+    override fun playResolvedTrackForJam(
+        track: MusicTrack,
+        positionMs: Long,
+        playImmediately: Boolean,
+        playbackRate: Float
+    ) {
+        val apply: () -> Unit = {
+            val player = controller
+            if (player == null || !player.isConnected || !controllerReady.isCompleted) {
+                ensureMediaControllerConnected {
+                    playResolvedTrackForJam(track, positionMs, playImmediately, playbackRate)
+                }
+            } else {
+                isApplyingJamCommand = true
+                try {
+                    val safePos = positionMs.coerceAtLeast(0L)
+                    val safeRate = playbackRate.coerceIn(0.5f, 2.0f)
+                    cancelLosslessUpgrade()
+                    cancelRecoveryForTransport()
+                    activeSearchPlayJob?.cancel()
+                    playResolutionJob?.cancel()
+                    youtubeQualityJob?.cancel()
+                    isCurrentSessionExplicitPlaylist = true
+                    updateRadioStation(null, null)
+                    beginSelection(track)
+                    pendingSelectionId = null
+                    val targetQuality = _uiState.value.selectedQuality
+                    val item = track.toMediaItem(targetQuality, playbackMode = PlaybackMode.BEST_QUALITY)
+                    activeQueue = mutableStateListOf(track)
+                    player.setMediaItems(listOf(item), 0, safePos)
+                    player.playbackParameters = androidx.media3.common.PlaybackParameters(safeRate)
+                    player.prepare()
+                    if (playImmediately) player.play() else player.pause()
+                    positionClock.sample(safePos, playImmediately, safeRate)
+                    _playbackPosition.value = safePos
+                    if (track.durationMs > 0L) _trackDuration.value = track.durationMs
+                    _uiState.update {
+                        it.copy(
+                            currentTrack = track,
+                            queue = queueSnapshot(),
+                            currentIndex = 0,
+                            isPlaying = playImmediately,
+                            isLoading = !playImmediately && player.playbackState == Player.STATE_BUFFERING,
+                            currentPositionMs = safePos,
+                            durationMs = if (track.durationMs > 0L) track.durationMs else it.durationMs,
+                            errorMessage = null
+                        )
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Jam playback load failed: ${e.message}")
+                } finally {
+                    isApplyingJamCommand = false
+                }
+            }
+        }
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) apply()
+        else scope.launch { apply() }
+    }
+
+    override fun setPlayingForJam(playing: Boolean, positionMs: Long?, playbackRate: Float?) {
+        val apply: () -> Unit = {
+            val player = controller
+            if (player != null && player.isConnected && controllerReady.isCompleted) {
+                isApplyingJamCommand = true
+                try {
+                    if (playbackRate != null) {
+                        val safeRate = playbackRate.coerceIn(0.5f, 2.0f)
+                        if (kotlin.math.abs(player.playbackParameters.speed - safeRate) > 0.01f) {
+                            player.playbackParameters = androidx.media3.common.PlaybackParameters(safeRate)
+                        }
+                    }
+                    if (positionMs != null) {
+                        val safePos = positionMs.coerceAtLeast(0L)
+                        player.seekTo(safePos)
+                        positionClock.sample(safePos, playing, player.playbackParameters.speed)
+                        _playbackPosition.value = safePos
+                        _uiState.update { it.copy(currentPositionMs = safePos) }
+                    }
+                    if (playing) {
+                        resumeCurrentPlayback(player)
+                    } else if (player.isPlaying || player.playWhenReady) {
+                        player.pause()
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Jam play/pause sync failed: ${e.message}")
+                } finally {
+                    isApplyingJamCommand = false
+                }
+            }
+        }
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) apply()
+        else scope.launch { apply() }
+    }
+
+    override fun seekForJam(positionMs: Long) {
+        val apply: () -> Unit = {
+            val player = controller
+            if (player != null && player.isConnected && controllerReady.isCompleted) {
+                isApplyingJamCommand = true
+                try {
+                    val safePos = positionMs.coerceAtLeast(0L)
+                    player.seekTo(safePos)
+                    positionClock.sample(safePos, player.isPlaying, player.playbackParameters.speed)
+                    _playbackPosition.value = safePos
+                    _uiState.update { it.copy(currentPositionMs = safePos) }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Jam seek sync failed: ${e.message}")
+                } finally {
+                    isApplyingJamCommand = false
+                }
+            }
+        }
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) apply()
+        else scope.launch { apply() }
+    }
+
+    override fun setPlaybackSpeedForJam(speed: Float) {
+        val apply: () -> Unit = {
+            val player = controller
+            if (player != null && player.isConnected && controllerReady.isCompleted) {
+                val safeSpeed = speed.coerceIn(0.5f, 2.0f)
+                if (kotlin.math.abs(player.playbackParameters.speed - safeSpeed) > 0.01f) {
+                    player.playbackParameters = androidx.media3.common.PlaybackParameters(safeSpeed)
+                }
+            }
+        }
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) apply()
+        else scope.launch { apply() }
+    }
+
+    override fun currentTrack(): MusicTrack? = _uiState.value.currentTrack
+
+    override fun currentTrackId(): String? = _uiState.value.currentTrack?.id
+
+    override fun isPlaying(): Boolean = _uiState.value.isPlaying
+
+    override fun isBuffering(): Boolean = _uiState.value.isLoading
+
+    override fun currentPositionMs(): Long = currentPlaybackPositionMs
 }
 
 /** A completion for an old attempt can never wait on or adopt a new incomplete future. */

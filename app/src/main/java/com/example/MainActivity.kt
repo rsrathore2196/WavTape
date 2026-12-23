@@ -308,6 +308,7 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) {
             handleSharedTrack(intent)
             handlePortablePlaylist(intent)
+            handleJamInvite(intent)
         }
         dsdIntentDispatched = savedInstanceState?.getBoolean("dsd_document_dispatched") == true
         if (!dsdIntentDispatched) handleDsdOpenIntent(intent)
@@ -321,6 +322,7 @@ class MainActivity : ComponentActivity() {
         handleMediaSearchIntent(intent)
         handleSharedTrack(intent)
         handlePortablePlaylist(intent)
+        handleJamInvite(intent)
         handleDsdOpenIntent(intent)
     }
 
@@ -368,6 +370,26 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun handleJamInvite(incoming: Intent?) {
+        if (incoming?.action != Intent.ACTION_VIEW) return
+        val uri = incoming.data ?: return
+        val isJamLink = (uri.scheme.equals("https", ignoreCase = true) &&
+            uri.host.equals("wavtape-jam-backend.vercel.app", ignoreCase = true) &&
+            uri.path?.startsWith("/invite/") == true) ||
+            (uri.scheme.equals(com.example.jam.JamConfig.APP_INVITE_SCHEME, ignoreCase = true) &&
+                uri.host.equals(com.example.jam.JamConfig.APP_INVITE_HOST, ignoreCase = true) &&
+                uri.path?.startsWith("/invite/") == true)
+        if (!isJamLink) return
+        val inviteId = com.example.jam.JamTrackMapper.parseInviteIdFromInput(uri.toString()) ?: return
+        lifecycleScope.launch {
+            val app = application as XtremeMusicApp
+            app.launchSettings.first { it != null }
+            playerViewModel.settingsReady.first { it }
+            playerViewModel.isOnboardingCompleted.first { it }
+            app.jamManager.openInvite(inviteId)
+        }
+    }
+
     private fun handleDsdOpenIntent(incoming: Intent?) {
         val uri = DsdOpenRequest.uri(incoming) ?: return
         val persist = incoming != null && incoming.flags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION != 0
@@ -410,6 +432,7 @@ class MainActivity : ComponentActivity() {
         updateRefreshRate()
         com.example.performance.BackgroundWorkCoordinator.foreground(true)
         com.example.updater.AppUpdateManager.onForeground(this, updateLaunchId)
+        (application as? XtremeMusicApp)?.jamManagerIfInitialized()?.onAppForegroundChanged(true)
     }
 
     override fun onPause() {
@@ -418,6 +441,7 @@ class MainActivity : ComponentActivity() {
         updateRefreshRate()
         com.example.performance.BackgroundWorkCoordinator.foreground(false)
         com.example.updater.AppUpdateManager.onBackground()
+        (application as? XtremeMusicApp)?.jamManagerIfInitialized()?.onAppForegroundChanged(false)
         super.onPause()
     }
 

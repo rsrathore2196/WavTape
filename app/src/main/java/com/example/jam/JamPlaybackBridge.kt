@@ -1,0 +1,37 @@
+package com.example.jam
+
+import com.example.data.model.MusicTrack
+
+/**
+ * Callback interface invoked by PlaybackManager when the local user performs a transport
+ * action while a Jam session is active. Never invoked when JamManager itself applies a remote update.
+ */
+interface JamLocalCommandListener {
+    fun onLocalPlayPause(willPlay: Boolean, positionMs: Long)
+    fun onLocalSeek(positionMs: Long)
+    fun onLocalSkipNext()
+    fun onLocalTrackSelected(track: MusicTrack)
+    fun onLocalTrackEnded(trackId: String)
+}
+
+/**
+ * Thin playback abstraction implemented by WavTape's existing PlaybackManager.
+ * Guarantees Jam reuses the single existing ExoPlayer/MediaController instance.
+ */
+interface JamPlaybackBridge {
+    fun setLocalCommandListener(listener: JamLocalCommandListener?)
+    fun playResolvedTrackForJam(
+        track: MusicTrack,
+        positionMs: Long,
+        playImmediately: Boolean,
+        playbackRate: Float = 1f
+    )
+    fun setPlayingForJam(playing: Boolean, positionMs: Long? = null, playbackRate: Float? = null)
+    fun seekForJam(positionMs: Long)
+    fun setPlaybackSpeedForJam(speed: Float)
+    fun currentTrack(): MusicTrack?
+    fun currentTrackId(): String?
+    fun isPlaying(): Boolean
+    fun isBuffering(): Boolean
+    fun currentPositionMs(): Long
+}

@@ -491,7 +491,12 @@ internal fun MainNavigationScaffold(
                                     onSavePulsePlaylist = viewModel::savePulsePlaylist,
                                     onPlayLocal = viewModel::playPlaylistTrack,
                                     onQueueLocal = viewModel::addLocalAudioToQueue,
-                                    onAddLocalToPlaylist = viewModel::addTrackToPlaylist
+                                    onAddLocalToPlaylist = viewModel::addTrackToPlaylist,
+                                    onOpenJam = {
+                                        (context.applicationContext as? com.example.XtremeMusicApp)?.jamManager?.setSheetOpen(true)
+                                    },
+                                    isJamActive = (context.applicationContext as? com.example.XtremeMusicApp)
+                                        ?.jamManager?.uiState?.collectAsStateWithLifecycle()?.value?.inRoom == true
                                 )
                             }
                             3 -> {
@@ -753,6 +758,9 @@ internal fun MainNavigationScaffold(
                 onToggleFavorite = onExpandedToggleFavorite,
                 onOpenQueue = onExpandedOpenQueue,
                 onOpenEqualizer = onExpandedOpenEqualizer,
+                onOpenJam = {
+                    (context.applicationContext as? com.example.XtremeMusicApp)?.jamManager?.setSheetOpen(true)
+                },
                 onAddToPlaylist = onExpandedAddToPlaylist,
                 onAddToQueue = onExpandedAddToQueue,
                 lyrics = currentLyrics,
@@ -897,6 +905,20 @@ internal fun MainNavigationScaffold(
 
         // PLAYLIST IMPORT DIALOG (Spotify, YouTube Music, Apple Music, CSV)
         if (importDialogOpen) ImportDialogHost(viewModel, isDarkMode)
+
+        // WAVTAPE JAM DIALOG (Listen Together)
+        (context.applicationContext as? com.example.XtremeMusicApp)?.let { app ->
+            val jamState by app.jamManager.uiState.collectAsStateWithLifecycle()
+            if (jamState.isSheetOpen) {
+                val profile by viewModel.userProfile.collectAsStateWithLifecycle()
+                JamDialogHost(
+                    state = jamState,
+                    defaultDisplayName = profile.name,
+                    currentLocalTrack = navigationPlayer.value.currentTrack,
+                    manager = app.jamManager
+                )
+            }
+        }
 
     }
 }
