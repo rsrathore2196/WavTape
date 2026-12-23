@@ -296,7 +296,7 @@ class MusicDatabaseMigrationTest {
 
     @Test
     fun migrationRemovesOnlyTheLegacySharedBinding() = runBlocking<Unit> {
-        val rules = com.example.data.local.SmartPreset.RECENT.rules.encode()
+        val rules = "{\"any\":false,\"sort\":\"RECENTLY_ADDED\",\"limit\":100,\"conditions\":[]}"
         val before = createOldDatabase(23) { sql ->
             val id = sql.query("SELECT playlistId FROM playlists LIMIT 1").use { rows ->
                 check(rows.moveToFirst())
@@ -311,26 +311,6 @@ class MusicDatabaseMigrationTest {
             sql.query("SELECT name FROM sqlite_master WHERE name = 'collaborative_playlists'").use { assertFalse(it.moveToFirst()) }
             assertPreserved(before - "collaborative_playlists", snapshot(sql))
             assertEquals(rules, database.smartPlaylistDao().rule(110))
-        }
-    }
-
-    @Test
-    fun smartRulesProtectEntriesFromManualEditsAndNameBasedImports() = runBlocking<Unit> {
-        createOldDatabase(23)
-        openCurrentDatabase().withClose { database ->
-            val music = database.musicDao()
-            val rules = com.example.data.local.SmartPreset.RECENT.rules.encode()
-            database.smartPlaylistDao().save(com.example.data.local.SmartPlaylistEntity(101, rules))
-            val original = music.playlistEntries(101)
-            val track = requireNotNull(music.getTrackById("old_favorite"))
-            assertTrue(runCatching { music.appendPlaylistTrack(101, track) }.exceptionOrNull() is IllegalStateException)
-            assertTrue(runCatching { music.mergePlaylistEntries(101, listOf(track)) }.exceptionOrNull() is IllegalStateException)
-            music.removePlaylistEntry(101, original.first().entryId)
-            music.removeTrackFromPlaylist(101, track.id)
-            val imported = music.mergeImportedPlaylist(PlaylistEntity(title = "Personal Playlist"), listOf(track))
-            assertNotEquals(101L, imported.id)
-            assertEquals(original, music.playlistEntries(101))
-            assertEquals(rules, database.smartPlaylistDao().rule(101))
         }
     }
 

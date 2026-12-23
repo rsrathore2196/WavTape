@@ -21,10 +21,26 @@ import com.example.ui.util.landscapeContentBounds
 
 import com.example.ui.components.VisibleCircularProgressIndicator
 import java.util.Locale
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -564,7 +580,6 @@ private fun ExploreGenresPage(
     exploreIndexReady: Boolean,
     selectedGenre: String,
     selectedExploreCategory: ExploreCategory?,
-    onBack: () -> Unit,
     onSelectCategory: ((ExploreCategory, Boolean) -> Unit)?,
     onSelectGenre: (String) -> Unit,
     modifier: Modifier = Modifier
@@ -573,12 +588,18 @@ private fun ExploreGenresPage(
     val configuration = LocalConfiguration.current
     val landscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
     val listState = rememberLazyListState()
-    val backLabel = stringResource(R.string.search_title)
 
     com.example.ui.components.TabHeaderScaffold(
         modifier = modifier
             .fillMaxSize()
             .background(appColors.scaffoldBackground)
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        awaitPointerEvent().changes.forEach { it.consume() }
+                    }
+                }
+            }
             .testTag("explore_genres_page"),
         header = {
             val subtitle = if (exploreItems.isNotEmpty()) {
@@ -590,29 +611,7 @@ private fun ExploreGenresPage(
                 title = stringResource(R.string.search_explore),
                 subtitle = subtitle,
                 headerTag = "explore_genres_header"
-            ) {
-                val foreground = androidx.compose.material3.LocalContentColor.current
-                Box(
-                    modifier = Modifier
-                        .size(46.dp)
-                        .clip(CircleShape)
-                        .background(foreground.copy(alpha = .12f))
-                        .bouncyClickable(onClick = onBack)
-                        .semantics {
-                            contentDescription = "Back to $backLabel"
-                            role = Role.Button
-                        }
-                        .testTag("explore_genres_back_button"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = null,
-                        tint = foreground,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-            }
+            )
         }
     ) { headerInsets ->
         BoxWithConstraints(
@@ -1080,23 +1079,24 @@ fun SearchScreen(
         return
     }
 
-    if (exploreGenresOpen) {
-        ExploreGenresPage(
-            exploreItems = exploreItems,
-            exploreIndexReady = searchState.exploreIndexReady,
-            selectedGenre = searchState.selectedGenre,
-            selectedExploreCategory = searchState.selectedExploreCategory,
-            onBack = { exploreGenresOpen = false },
-            onSelectCategory = onSelectExploreCategory,
-            onSelectGenre = onSelectGenre,
-            modifier = modifier
-        )
-        return
-    }
-
     val exploreTitle = stringResource(R.string.search_explore)
+    val searchBackdropScale by animateFloatAsState(
+        targetValue = if (exploreGenresOpen) 0.97f else 1f,
+        animationSpec = spring(
+            dampingRatio = 0.88f,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "search_backdrop_scale"
+    )
+    Box(modifier = modifier.fillMaxSize().background(appColors.scaffoldBackground)) {
     com.example.ui.components.TabHeaderScaffold(
-        modifier = modifier.fillMaxSize().background(appColors.scaffoldBackground),
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                scaleX = searchBackdropScale
+                scaleY = searchBackdropScale
+            }
+            .background(appColors.scaffoldBackground),
         header = {
             com.example.ui.components.AccentPageHeader(
                 stringResource(R.string.search_title),
@@ -2070,6 +2070,44 @@ fun SearchScreen(
             }
         }
     }
+    }
+    }
+    AnimatedVisibility(
+        visible = exploreGenresOpen,
+        modifier = Modifier.fillMaxSize(),
+        enter = fadeIn(animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing)) +
+            scaleIn(
+                initialScale = 0.94f,
+                transformOrigin = TransformOrigin(0.92f, 0.06f),
+                animationSpec = spring(
+                    dampingRatio = 0.86f,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+            ) +
+            slideInHorizontally(
+                initialOffsetX = { (it * 0.08f).toInt() },
+                animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
+            ),
+        exit = fadeOut(animationSpec = tween(durationMillis = 180, easing = FastOutLinearInEasing)) +
+            scaleOut(
+                targetScale = 0.95f,
+                transformOrigin = TransformOrigin(0.92f, 0.06f),
+                animationSpec = tween(durationMillis = 200, easing = FastOutLinearInEasing)
+            ) +
+            slideOutHorizontally(
+                targetOffsetX = { (it * 0.06f).toInt() },
+                animationSpec = tween(durationMillis = 200, easing = FastOutLinearInEasing)
+            )
+    ) {
+        ExploreGenresPage(
+            exploreItems = exploreItems,
+            exploreIndexReady = searchState.exploreIndexReady,
+            selectedGenre = searchState.selectedGenre,
+            selectedExploreCategory = searchState.selectedExploreCategory,
+            onSelectCategory = onSelectExploreCategory,
+            onSelectGenre = onSelectGenre,
+            modifier = Modifier.fillMaxSize()
+        )
     }
 }
 }

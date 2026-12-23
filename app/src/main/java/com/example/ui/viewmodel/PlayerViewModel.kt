@@ -1689,27 +1689,6 @@ class PlayerViewModel(
         }
     }
 
-    internal fun observeSmartRules(id: Long) = repository.observeSmartRules(id)
-
-    internal fun observeAllSmartRules() = repository.observeAllSmartRules()
-
-    internal fun observePlaylistTrackCounts() = repository.observePlaylistTrackCounts()
-
-    internal val smartRefreshStatus get() = repository.smartRefreshStatus()
-
-    internal suspend fun previewSmartPlaylist(rules: com.example.data.local.SmartRules) =
-        repository.previewSmartPlaylist(rules)
-
-    internal fun saveSmartPlaylist(id: Long?, title: String, rules: com.example.data.local.SmartRules) {
-        libraryCommand("save smart playlist") { repository.smartPlaylists?.save(id, title, rules) }
-    }
-
-    internal fun refreshSmartPlaylist(id: Long, reshuffle: Boolean = false) {
-        libraryCommand("refresh smart playlist") { repository.smartPlaylists?.refreshPlaylist(id, reshuffle) }
-    }
-
-    internal fun refreshSmartPlaylists() { repository.smartPlaylists?.requestRefresh() }
-
     fun deletePlaylist(playlistId: Long) {
         libraryCommand("delete playlist") {
             withContext(AppDispatchers.Io) { repository.deletePlaylist(playlistId) }
@@ -1865,25 +1844,26 @@ class PlayerViewModel(
         _portableImport.value = null
     }
 
-    internal fun importPortablePlaylist(dynamic: Boolean) {
+    internal fun importPortablePlaylist() {
         val preview = _portableImport.value ?: return
         if (preview.progress != null) return
         val playlist = preview.playlist
         _portableImport.value = preview.copy(progress = 0, error = null)
         portableImportJob = viewModelScope.launch {
             try {
-                val matched = if (dynamic) emptyList() else playlist.resolve(application) { progress ->
+                val matched = playlist.resolve(application) { progress ->
                     _portableImport.value = preview.copy(progress = progress)
                 }
                 ensureActive()
-                val id = repository.savePortablePlaylist(playlist, matched, dynamic)
+                val id = repository.savePortablePlaylist(playlist, matched)
                 _portableImport.value = null
                 openPlaylist(id)
                 val available = matched.count { it != null }
                 val missing = playlist.tracks.size - available
-                _libraryMessages.emit(if (dynamic) "Smart playlist imported."
-                    else if (missing == 0) "Imported $available tracks."
-                    else "Imported $available tracks. $missing pending.")
+                _libraryMessages.emit(
+                    if (missing == 0) "Imported $available tracks."
+                    else "Imported $available tracks. $missing pending."
+                )
             } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
             catch (_: Exception) { _portableImport.value = preview.copy(error = "The playlist could not be saved.") }
         }

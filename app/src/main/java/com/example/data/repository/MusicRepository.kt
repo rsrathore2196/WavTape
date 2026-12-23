@@ -436,51 +436,7 @@ class MusicRepository private constructor(
 
     fun getRecentlyPlayedTracks(): Flow<List<MusicTrack>> = recentSnapshots
 
-    internal val smartPlaylists by lazy {
-        context?.let { com.example.data.local.SmartPlaylistStore(it, MusicDatabase.getDatabase(it)) }
-    }
-
-    internal suspend fun smartRules(id: Long) = context?.let {
-        MusicDatabase.getDatabase(it).smartPlaylistDao().rule(id)?.let(com.example.data.local.SmartRules::decode)
-    }
-
-    internal fun observeSmartRules(id: Long): Flow<com.example.data.local.SmartRules?> = flow {
-        val app = context
-        if (app == null) emit(null)
-        else emitAll(MusicDatabase.getDatabase(app).smartPlaylistDao().observeRule(id)
-            .map { raw -> raw?.let(com.example.data.local.SmartRules::decode) })
-    }.distinctUntilChanged().flowOn(AppDispatchers.Database)
-
-    internal fun observeAllSmartRules(): Flow<Map<Long, com.example.data.local.SmartRules>> = flow {
-        val app = context
-        if (app == null) emit(emptyMap())
-        else emitAll(MusicDatabase.getDatabase(app).smartPlaylistDao().observeAll()
-            .map { rows ->
-                rows.mapNotNull { row ->
-                    com.example.data.local.SmartRules.decode(row.rules)?.let { row.playlistId to it }
-                }.toMap()
-            })
-    }.distinctUntilChanged().flowOn(AppDispatchers.Database)
-
-    internal fun observePlaylistTrackCounts(): Flow<Map<Long, Int>> = flow {
-        val app = context
-        if (app == null) emit(emptyMap())
-        else emitAll(MusicDatabase.getDatabase(app).smartPlaylistDao().observePlaylistCounts()
-            .map { rows -> rows.associate { it.playlistId to it.count } })
-    }.distinctUntilChanged().flowOn(AppDispatchers.Database)
-
-    internal fun smartRefreshStatus(): kotlinx.coroutines.flow.StateFlow<com.example.data.local.SmartRefreshStatus>? =
-        smartPlaylists?.status
-
-    internal suspend fun previewSmartPlaylist(
-        rules: com.example.data.local.SmartRules,
-        sampleLimit: Int = 8
-    ): com.example.data.local.SmartPreviewResult =
-        smartPlaylists?.preview(rules, sampleLimit)
-            ?: com.example.data.local.SmartPreviewResult(0, 0, emptyList())
-
     private val playlistSnapshots by lazy {
-        smartPlaylists
         sharedLibrarySnapshots("playlists", flow { emitAll(musicDao.getAllPlaylists()) }
             .flowOn(AppDispatchers.Database)) { retainedPlaylists = it }
     }
@@ -512,32 +468,27 @@ class MusicRepository private constructor(
     }
 
     internal suspend fun savePortablePlaylist(playlist: com.example.data.importer.PortablePlaylist,
-        tracks: List<MusicTrack?>, dynamic: Boolean): Long {
+        tracks: List<MusicTrack?>): Long {
         val db = MusicDatabase.getDatabase(requireNotNull(context))
         val rows = withContext(AppDispatchers.CpuBounded) {
-            if (dynamic) emptyList() else playlist.tracks.mapIndexed { index, entry ->
+            playlist.tracks.mapIndexed { index, entry ->
                 TrackEntity.fromMusicTrack(tracks[index] ?: entry.pendingTrack())
             }
         }
-        val id = db.withTransaction {
-            val saved = musicDao.createPlaylistWithEntries(PlaylistEntity(title = playlist.title,
+        return db.withTransaction {
+            musicDao.createPlaylistWithEntries(PlaylistEntity(title = playlist.title,
                 description = playlist.description, coverUrl = playlist.artwork), rows)
-            if (dynamic) db.smartPlaylistDao().save(com.example.data.local.SmartPlaylistEntity(saved,
-                requireNotNull(playlist.rules).encode()))
-            saved
         }
-        if (dynamic) smartPlaylists?.requestRefresh()
-        return id
     }
 
     internal suspend fun retryPortableEntries(playlistId: Long, requested: List<MusicTrack>): Int {
         val app = requireNotNull(context)
         val db = MusicDatabase.getDatabase(app)
         val pending = requested.mapNotNull { track -> track.pendingPortableTrack()?.let { track to it } }
-        val items = com.example.data.importer.PortablePlaylist("Pending tracks", "", "", pending.map { it.second }, null)
+        val items = com.example.data.importer.PortablePlaylist("Pending tracks", "", "", pending.map { it.second })
         val resolved = items.resolve(app) { }
         return db.withTransaction {
-            if (!musicDao.playlistExists(playlistId) || musicDao.isSmartPlaylist(playlistId)) return@withTransaction 0
+            if (!musicDao.playlistExists(playlistId)) return@withTransaction 0
             val replacements = resolved.mapIndexedNotNull { index, match -> match?.let { pending[index].first to it } }
             val present = musicDao.playlistEntries(playlistId).associateBy { it.entryId }
             val valid = replacements.filter { (old, _) -> present[old.playlistEntryId]?.trackId == old.id }

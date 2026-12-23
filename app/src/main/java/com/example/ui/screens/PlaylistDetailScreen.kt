@@ -33,17 +33,14 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -141,14 +138,8 @@ fun PlaylistDetailScreen(
     onTrackInfo: ((MusicTrack) -> Unit)? = null,
     showHeaderArtwork: Boolean = true,
     blendTopArtworkEdge: Boolean = true,
-    onEditSmartRules: (() -> Unit)? = null,
-    onRefreshSmart: (() -> Unit)? = null,
     onSharePlaylist: (() -> Unit)? = null,
-    onRetryPending: ((List<MusicTrack>) -> Unit)? = null,
-    smartRefreshing: Boolean = false,
-    smartLastRefreshedAt: Long? = null,
-    smartError: String? = null,
-    onReshuffleSmart: (() -> Unit)? = null
+    onRetryPending: ((List<MusicTrack>) -> Unit)? = null
 ) {
     val playlist = playlistWithTracks.playlist
     val tracks = playlistWithTracks.musicTracks
@@ -462,20 +453,7 @@ fun PlaylistDetailScreen(
                                         onSharePlaylist?.let { SharePlaylistButton(it) }
                                         if (!readOnly) PlaylistTitleActions(
                                             onRename = { newTitleInput = playlist.title; showRenameDialog = true },
-                                            onDelete = { showDeletePlaylistDialog = true },
-                                            onEditSmartRules = onEditSmartRules,
-                                            onRefreshSmart = onRefreshSmart,
-                                            smartRefreshing = smartRefreshing,
-                                            onReshuffleSmart = onReshuffleSmart
-                                        )
-                                    }
-                                    if (onEditSmartRules != null) {
-                                        SmartPlaylistStatusLine(
-                                            refreshing = smartRefreshing,
-                                            lastRefreshedAt = smartLastRefreshedAt,
-                                            error = smartError,
-                                            surface = appColors.cardBackgroundElevated,
-                                            modifier = Modifier.padding(top = 4.dp)
+                                            onDelete = { showDeletePlaylistDialog = true }
                                         )
                                     }
                                     if (description.isNotBlank()) {
@@ -641,20 +619,7 @@ fun PlaylistDetailScreen(
                                             onSharePlaylist?.let { SharePlaylistButton(it) }
                                             if (!readOnly) PlaylistTitleActions(
                                                 onRename = { newTitleInput = playlist.title; showRenameDialog = true },
-                                                onDelete = { showDeletePlaylistDialog = true },
-                                                onEditSmartRules = onEditSmartRules,
-                                                onRefreshSmart = onRefreshSmart,
-                                                smartRefreshing = smartRefreshing,
-                                                onReshuffleSmart = onReshuffleSmart
-                                            )
-                                        }
-                                        if (onEditSmartRules != null) {
-                                            SmartPlaylistStatusLine(
-                                                refreshing = smartRefreshing,
-                                                lastRefreshedAt = smartLastRefreshedAt,
-                                                error = smartError,
-                                                surface = appColors.scaffoldBackground,
-                                                modifier = Modifier.padding(top = 2.dp)
+                                                onDelete = { showDeletePlaylistDialog = true }
                                             )
                                         }
                                         if (description.isNotBlank()) Text(description, color = appColors.textSecondary,
@@ -770,20 +735,7 @@ fun PlaylistDetailScreen(
                             onSharePlaylist?.let { SharePlaylistButton(it) }
                             if (!readOnly) PlaylistTitleActions(
                                 onRename = { newTitleInput = playlist.title; showRenameDialog = true },
-                                onDelete = { showDeletePlaylistDialog = true },
-                                onEditSmartRules = onEditSmartRules,
-                                onRefreshSmart = onRefreshSmart,
-                                smartRefreshing = smartRefreshing,
-                                onReshuffleSmart = onReshuffleSmart
-                            )
-                        }
-                        if (onEditSmartRules != null) {
-                            SmartPlaylistStatusLine(
-                                refreshing = smartRefreshing,
-                                lastRefreshedAt = smartLastRefreshedAt,
-                                error = smartError,
-                                surface = appColors.scaffoldBackground,
-                                modifier = Modifier.padding(top = 4.dp)
+                                onDelete = { showDeletePlaylistDialog = true }
                             )
                         }
                         if (description.isNotBlank()) {
@@ -889,102 +841,16 @@ private fun SharePlaylistButton(action: () -> Unit) {
 }
 
 @Composable
-private fun SmartPlaylistStatusLine(
-    refreshing: Boolean,
-    lastRefreshedAt: Long?,
-    error: String?,
-    surface: Color,
-    modifier: Modifier = Modifier
-) {
-    val appColors = LocalAppColors.current
-    val statusText = when {
-        refreshing -> "Auto-updating · Refreshing…"
-        !error.isNullOrBlank() -> "Auto-updating · $error"
-        lastRefreshedAt != null && lastRefreshedAt > 0L -> "Auto-updating · ${formatSmartRelativeTime(lastRefreshedAt)}"
-        else -> "Auto-updating"
-    }
-    Row(
-        modifier = modifier.testTag("smart_playlist_status"),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp)
-    ) {
-        if (refreshing) {
-            CircularProgressIndicator(
-                color = Color.White,
-                strokeWidth = 1.6.dp,
-                modifier = Modifier.size(12.dp).accentContentMask(surface)
-            )
-        } else {
-            Icon(
-                imageVector = Icons.Default.AutoAwesome,
-                contentDescription = null,
-                tint = if (!error.isNullOrBlank()) MaterialTheme.colorScheme.error else Color.White,
-                modifier = Modifier.size(12.dp).accentContentMask(surface, enabled = error.isNullOrBlank())
-            )
-        }
-        Text(
-            text = statusText,
-            color = if (!error.isNullOrBlank()) MaterialTheme.colorScheme.error else appColors.textMuted,
-            style = MaterialTheme.typography.labelSmall,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
-}
-
-private fun formatSmartRelativeTime(timestampMs: Long, nowMs: Long = System.currentTimeMillis()): String {
-    val diffSec = ((nowMs - timestampMs) / 1000L).coerceAtLeast(0L)
-    return when {
-        diffSec < 60L -> "Updated just now"
-        diffSec < 3600L -> "Updated ${diffSec / 60L}m ago"
-        diffSec < 86_400L -> "Updated ${diffSec / 3600L}h ago"
-        else -> "Updated ${diffSec / 86_400L}d ago"
-    }
-}
-
-@Composable
-private fun PlaylistTitleActions(
-    onRename: () -> Unit,
-    onDelete: () -> Unit,
-    onEditSmartRules: (() -> Unit)?,
-    onRefreshSmart: (() -> Unit)?,
-    smartRefreshing: Boolean = false,
-    onReshuffleSmart: (() -> Unit)? = null
-) {
+private fun PlaylistTitleActions(onRename: () -> Unit, onDelete: () -> Unit) {
     val appColors = LocalAppColors.current
     Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Box(Modifier.size(38.dp)
             .liquidGlassButton(appColors, shape = CircleShape, elevation = 3.dp)
-            .bouncyClickable(onClick = onEditSmartRules ?: onRename).testTag("edit_playlist_name_button"),
+            .bouncyClickable(onClick = onRename).testTag("edit_playlist_name_button"),
             contentAlignment = Alignment.Center) {
-            Icon(Icons.Default.Edit, if (onEditSmartRules == null) "Edit Playlist Name" else "Edit smart rules", tint = Color.White,
+            Icon(Icons.Default.Edit, "Edit Playlist Name", tint = Color.White,
                 modifier = Modifier.size(18.dp).accentContentMask(appColors.cardBackground))
-        }
-        onReshuffleSmart?.let { reshuffle ->
-            Box(Modifier.size(38.dp).liquidGlassButton(appColors, shape = CircleShape, elevation = 3.dp)
-                .bouncyClickable(enabled = !smartRefreshing, onClick = reshuffle).testTag("reshuffle_smart_playlist_button"),
-                contentAlignment = Alignment.Center) {
-                Icon(Icons.Default.Shuffle, "Shuffle smart playlist",
-                    tint = if (smartRefreshing) appColors.textMuted else Color.White,
-                    modifier = Modifier.size(18.dp).accentContentMask(appColors.cardBackground, enabled = !smartRefreshing))
-            }
-        }
-        onRefreshSmart?.let { refresh ->
-            Box(Modifier.size(38.dp).liquidGlassButton(appColors, shape = CircleShape, elevation = 3.dp)
-                .bouncyClickable(enabled = !smartRefreshing, onClick = refresh).testTag("refresh_smart_playlist_button"),
-                contentAlignment = Alignment.Center) {
-                if (smartRefreshing) {
-                    CircularProgressIndicator(
-                        color = Color.White,
-                        strokeWidth = 2.dp,
-                        modifier = Modifier.size(16.dp).accentContentMask(appColors.cardBackground)
-                    )
-                } else {
-                    Icon(Icons.Default.Refresh, "Refresh smart playlist", tint = Color.White,
-                        modifier = Modifier.size(18.dp).accentContentMask(appColors.cardBackground))
-                }
-            }
         }
         Box(Modifier.size(38.dp)
             .liquidGlassButton(appColors, shape = CircleShape, elevation = 3.dp)

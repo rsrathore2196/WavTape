@@ -6,7 +6,6 @@ import com.example.data.importer.portableM3u
 import com.example.data.local.PlaylistEntity
 import com.example.data.local.PlaylistTrackCrossRef
 import com.example.data.local.PlaylistWithTracks
-import com.example.data.local.SmartPreset
 import com.example.data.local.TrackEntity
 import org.junit.Assert.*
 import org.junit.Test
@@ -26,7 +25,7 @@ class PortablePlaylistTest {
             PlaylistTrackCrossRef(1, public.id, 2, 3)))
 
     @Test fun preservesMetadataAndDuplicateOccurrencesWithoutTransportData() {
-        val export = PortablePlaylist.from(playlist, SmartPreset.FORGOTTEN.rules, includeSnapshot = true)
+        val export = PortablePlaylist.from(playlist, includeSnapshot = true)
         val json = export.encode()
         assertEquals(export, PortablePlaylist.read(json.byteInputStream()))
         assertEquals(listOf("Sample", "Local cover", "Sample"), export.tracks.map { it.title })
@@ -35,9 +34,11 @@ class PortablePlaylistTest {
         assertTrue(export.readable().endsWith("Download WavTape:\nhttps://wavtape.pages.dev/"))
     }
 
-    @Test fun supportsRulesOnlyAndRejectsVersionsSizesAndPrivatePathMetadata() {
-        val export = PortablePlaylist.from(playlist, SmartPreset.RECENT.rules, includeSnapshot = false)
+    @Test fun ignoresLegacyRulesAndRejectsVersionsSizesAndPrivatePathMetadata() {
+        val export = PortablePlaylist.from(playlist, includeSnapshot = false)
         assertTrue(PortablePlaylist.read(export.encode().byteInputStream()).tracks.isEmpty())
+        val withLegacyRules = export.encode().dropLast(1) + ",\"rules\":{\"any\":false,\"sort\":\"TITLE\",\"limit\":100,\"conditions\":[]}}"
+        assertEquals(export.title, PortablePlaylist.read(withLegacyRules.byteInputStream()).title)
         assertThrows(IllegalArgumentException::class.java) {
             PortablePlaylist.read(export.encode().replace("\"version\":1", "\"version\":9").byteInputStream())
         }
@@ -60,14 +61,14 @@ class PortablePlaylistTest {
             audioUrl = "https://archive.org/download/collection/song.flac")
         val rows = listOf(archive, archive.copy(id = "ia_collection:private.flac",
             audioUrl = "https://archive.org/download/collection/private.flac?token=private"))
-        val imported = PortablePlaylist.from(PlaylistWithTracks(playlist.playlist, rows), null, true)
+        val imported = PortablePlaylist.from(PlaylistWithTracks(playlist.playlist, rows), true)
         assertEquals(listOf(archive.id, ""), PortablePlaylist.read(imported.encode().byteInputStream()).tracks.map { it.id })
-        val empty = PortablePlaylist.from(PlaylistWithTracks(playlist.playlist, emptyList()), null, true)
+        val empty = PortablePlaylist.from(PlaylistWithTracks(playlist.playlist, emptyList()), true)
         assertEquals(empty, PortablePlaylist.read(empty.encode().byteInputStream()))
     }
 
     @Test fun unavailableOccurrencesKeepTheirSlotsAndProgressCountsDuplicates() = kotlinx.coroutines.runBlocking<Unit> {
-        val rows = PortablePlaylist.from(playlist, null, true).tracks
+        val rows = PortablePlaylist.from(playlist, true).tracks
         val checked = mutableListOf<Int>()
         val result = PortablePlaylist.resolveOccurrences(rows, checked::add) {
             if (it.id == public.id) it.metadata() else null

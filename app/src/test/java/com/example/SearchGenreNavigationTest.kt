@@ -128,6 +128,8 @@ class SearchGenreNavigationTest {
         }
         // History is visible directly on the Search page without tapping the search bar.
         val list = compose.onNodeWithTag("search_screen").assertIsDisplayed()
+        compose.onNodeWithText("Recent Search").assertIsDisplayed()
+        compose.onNodeWithText("Recent searches").assertDoesNotExist()
         val filterBar = compose.onNodeWithTag("search_type_filters").fetchSemanticsNode().boundsInRoot
         val firstRow = compose.onNodeWithTag("recent_search_item_Album 1").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         assertTrue("History renders directly under search bar pills", firstRow.top >= filterBar.bottom)
@@ -214,6 +216,7 @@ class SearchGenreNavigationTest {
         // Tapping the top-right round button opens the dedicated Explore Genres page.
         compose.onNodeWithTag("open_explore_genres_button").assertIsDisplayed().performClick()
         compose.onNodeWithTag("explore_genres_page").assertIsDisplayed()
+        compose.onNodeWithTag("explore_genres_back_button").assertDoesNotExist()
         compose.onNodeWithTag("explore_genres_list").performScrollToNode(hasTestTag("explore_chip_${category.key}"))
         compose.onNodeWithTag("explore_chip_${category.key}").performClick()
         compose.onNodeWithTag("genre_results_page").assertExists()

@@ -1,13 +1,38 @@
 package com.example.data.local
 
 import android.content.Context
+import androidx.room.Dao
 import androidx.room.Database
+import androidx.room.Entity
+import androidx.room.ForeignKey
+import androidx.room.PrimaryKey
+import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.Upsert
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.example.performance.AppDispatchers
 import kotlinx.coroutines.asExecutor
+
+@Entity(
+    tableName = "smart_playlists",
+    foreignKeys = [ForeignKey(
+        entity = PlaylistEntity::class,
+        parentColumns = ["playlistId"],
+        childColumns = ["playlistId"],
+        onDelete = ForeignKey.CASCADE
+    )]
+)
+internal data class SmartPlaylistEntity(@PrimaryKey val playlistId: Long, val rules: String)
+
+@Dao
+internal interface SmartPlaylistDao {
+    @Query("SELECT rules FROM smart_playlists WHERE playlistId = :id")
+    suspend fun rule(id: Long): String?
+    @Upsert
+    suspend fun save(row: SmartPlaylistEntity)
+}
 
 @Database(
     entities = [TrackEntity::class, PlaylistEntity::class, PlaylistTrackCrossRef::class, ListeningEventEntity::class, ListeningTotal::class, ListeningCheckpoint::class, ListeningIdentityMigration::class, HomeInputRevision::class, ConnectedCollectionEntity::class, LocalAudioEntry::class, LocalAudioSource::class, LocalAudioCheckpoint::class, LocalAudioLocation::class, SmartPlaylistEntity::class],

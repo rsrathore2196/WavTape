@@ -221,10 +221,7 @@ internal fun MainNavigationScaffold(
     var trackToAddToPlaylist by remember { mutableStateOf<MusicTrack?>(null) }
     var catalogPlaylistTrack by remember { mutableStateOf<MusicTrack?>(null) }
     var newPlaylistTrack by remember { mutableStateOf<MusicTrack?>(null) }
-    var sharePlaylist by remember { mutableStateOf<Pair<com.example.data.local.PlaylistWithTracks, com.example.data.local.SmartRules?>?>(null) }
-    var createSmartPlaylist by remember { mutableStateOf(false) }
-    var editSmartPlaylist by remember { mutableStateOf<Pair<com.example.data.local.PlaylistEntity, com.example.data.local.SmartRules>?>(null) }
-    var smartEditorPreset by remember { mutableStateOf<Pair<String, com.example.data.local.SmartRules>?>(null) }
+    var sharePlaylist by remember { mutableStateOf<com.example.data.local.PlaylistWithTracks?>(null) }
     val searchVisible = selectedTabIndex == 1 && !isPlayerExpanded && catalogDetail == null && selectedPlaylistWithTracks == null
     LaunchedEffect(viewModel, messageLifecycle, searchVisible) {
         viewModel.catalogBrowser.setSearchActive(false)
@@ -470,10 +467,6 @@ internal fun MainNavigationScaffold(
                             2 -> {
                                 val favoriteCount by viewModel.favoriteTrackCount.collectAsStateWithLifecycle()
                                 val playlists by viewModel.playlists.collectAsStateWithLifecycle()
-                                val smartRulesFlow = remember(viewModel) { viewModel.observeAllSmartRules() }
-                                val smartRules by smartRulesFlow.collectAsStateWithLifecycle(initialValue = emptyMap())
-                                val playlistCountsFlow = remember(viewModel) { viewModel.observePlaylistTrackCounts() }
-                                val playlistCounts by playlistCountsFlow.collectAsStateWithLifecycle(initialValue = emptyMap())
                                 LibraryScreen(
                                     favoriteTracks = emptyList(),
                                     favoriteTracksState = viewModel.favoriteTracks,
@@ -489,9 +482,6 @@ internal fun MainNavigationScaffold(
                                     onToggleFavorite = { track -> viewModel.toggleLike(track) },
                                     onOpenPlaylist = { id -> viewModel.openPlaylist(id) },
                                     onCreatePlaylistClick = { createPlaylistFromPlayer = false },
-                                    onCreateSmartPlaylist = { createSmartPlaylist = true },
-                                    smartRules = smartRules,
-                                    playlistCounts = playlistCounts,
                                     onOpenArtist = { viewModel.catalogBrowser.open(com.example.data.repository.CatalogDestination.Artist(it)) },
                                     onImportPlaylistClick = { viewModel.openImportDialog() },
                                     pulseProfile = viewModel.userProfile,
@@ -563,11 +553,6 @@ internal fun MainNavigationScaffold(
                 ) {
                     currentPlaylist?.let { playlist ->
                         val playlistId = playlist.playlist.playlistId
-                        val ruleChanges = remember(playlistId) { viewModel.observeSmartRules(playlistId) }
-                        val smart by ruleChanges.collectAsStateWithLifecycle(initialValue = null)
-                        val smartStatusFlow = remember(viewModel) { viewModel.smartRefreshStatus }
-                        val smartStatus by (smartStatusFlow?.collectAsStateWithLifecycle()
-                            ?: remember { mutableStateOf(com.example.data.local.SmartRefreshStatus()) })
                         PlaylistDetailScreen(
                             playlistWithTracks = playlist,
                             currentPlayingTrackId = currentPlayingTrackId,
@@ -576,18 +561,10 @@ internal fun MainNavigationScaffold(
                             onToggleFavorite = { track -> viewModel.toggleLike(track) },
                             onDeletePlaylist = { viewModel.deletePlaylist(playlist.playlist.playlistId) },
                             onRemoveEntry = { track -> viewModel.removePlaylistEntry(playlist.playlist.playlistId, track) },
-                            menuMode = if (smart == null) TrackRowMenuMode.CUSTOM_PLAYLIST else TrackRowMenuMode.STANDARD,
-                            collectionLabel = if (smart == null) "PLAYLIST" else "SMART PLAYLIST",
-                            onSharePlaylist = { sharePlaylist = playlist to smart },
+                            menuMode = TrackRowMenuMode.CUSTOM_PLAYLIST,
+                            collectionLabel = "PLAYLIST",
+                            onSharePlaylist = { sharePlaylist = playlist },
                             onRetryPending = { viewModel.retryPortableEntries(playlistId, it) },
-                            emptyDescription = smart?.let { "No tracks match this playlist’s rules." },
-                            onEditSmartRules = smart?.let { rules -> { editSmartPlaylist = playlist.playlist to rules } },
-                            onRefreshSmart = smart?.let { { viewModel.refreshSmartPlaylist(playlistId) } },
-                            onReshuffleSmart = smart?.takeIf { it.sort == com.example.data.local.SmartSort.RANDOM }
-                                ?.let { { viewModel.refreshSmartPlaylist(playlistId, reshuffle = true) } },
-                            smartRefreshing = playlistId in smartStatus.refreshingIds,
-                            smartLastRefreshedAt = smartStatus.lastRefreshedAt[playlistId],
-                            smartError = smartStatus.errors[playlistId],
                             onRemoveTrack = { trackId ->
                                 viewModel.removeTrackFromPlaylist(playlist.playlist.playlistId, trackId)
                             },
@@ -630,8 +607,7 @@ internal fun MainNavigationScaffold(
                             onOpenGenre = viewModel::openGenre,
                             onOpenPlaylist = { viewModel.catalogBrowser.open(com.example.data.repository.CatalogDestination.Playlist(it)) },
                             onShuffleGenre = { genreName -> viewModel.shufflePlayCatalogGenre(genreName, detail) },
-                            isShufflingGenre = viewModel.isShufflingCatalogGenre.collectAsStateWithLifecycle().value,
-                            onCreateSmartPlaylist = { title, rules -> smartEditorPreset = title to rules }
+                            isShufflingGenre = viewModel.isShufflingCatalogGenre.collectAsStateWithLifecycle().value
                         )
                     }
                 }
@@ -893,28 +869,11 @@ internal fun MainNavigationScaffold(
             )
         }
 
-        sharePlaylist?.let { (playlist, rules) -> SharePlaylistDialog(playlist, rules) { sharePlaylist = null } }
+        sharePlaylist?.let { playlist -> SharePlaylistDialog(playlist) { sharePlaylist = null } }
         val portableImport by viewModel.portableImport.collectAsStateWithLifecycle()
         portableImport?.let { preview ->
             ImportPortablePlaylistDialog(preview.playlist, preview.progress, preview.error,
                 viewModel::closePortablePlaylist, viewModel::importPortablePlaylist)
-        }
-        if (createSmartPlaylist || editSmartPlaylist != null || smartEditorPreset != null) {
-            val edit = editSmartPlaylist
-            val preset = smartEditorPreset
-            val playlists by viewModel.playlists.collectAsStateWithLifecycle()
-            fun closeEditor() { createSmartPlaylist = false; editSmartPlaylist = null; smartEditorPreset = null }
-            SmartPlaylistEditor(
-                name = edit?.first?.title ?: preset?.first.orEmpty(),
-                initial = edit?.second ?: preset?.second,
-                availablePlaylists = playlists,
-                currentPlaylistId = edit?.first?.playlistId,
-                loadPreview = viewModel::previewSmartPlaylist,
-                close = ::closeEditor
-            ) { name, rules ->
-                viewModel.saveSmartPlaylist(edit?.first?.playlistId, name, rules)
-                closeEditor()
-            }
         }
 
         // CREATE PLAYLIST DIALOG

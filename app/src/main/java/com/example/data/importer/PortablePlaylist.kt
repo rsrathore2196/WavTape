@@ -5,7 +5,6 @@ import android.net.Uri
 import android.util.JsonReader
 import android.util.JsonToken
 import com.example.data.local.PlaylistWithTracks
-import com.example.data.local.SmartRules
 import com.example.data.model.MusicTrack
 import com.example.data.model.isLocalAudioFile
 import com.example.data.remote.ArchiveFileKey
@@ -59,7 +58,7 @@ internal fun PortableTrack.pendingTrack(): MusicTrack =
     metadata().copy(id = "pending-playlist-${java.util.UUID.randomUUID()}:$id", source = PENDING_PLAYLIST_SOURCE)
 
 internal data class PortablePlaylist(val title: String, val description: String, val artwork: String,
-    val tracks: List<PortableTrack>, val rules: SmartRules?) {
+    val tracks: List<PortableTrack>) {
     init {
         require(title.isNotBlank() && tracks.size <= MAX_TRACKS)
     }
@@ -70,7 +69,7 @@ internal data class PortablePlaylist(val title: String, val description: String,
             JSONObject().put("id", track.id).put("title", track.title).put("artist", track.artist)
                 .put("album", track.album).put("durationMs", track.duration).put("isrc", track.isrc)
                 .put("artwork", track.artwork)
-        })).apply { rules?.let { put("rules", JSONObject(it.encode())) } }.toString().also {
+        })).toString().also {
             require(it.toByteArray().size <= MAX_FILE_BYTES) { "Playlist file is larger than 2 MiB" }
         }
 
@@ -148,7 +147,7 @@ internal data class PortablePlaylist(val title: String, val description: String,
         catch (_: Exception) { null }
     }
 
-        fun from(playlist: PlaylistWithTracks, rules: SmartRules?, includeSnapshot: Boolean): PortablePlaylist {
+        fun from(playlist: PlaylistWithTracks, includeSnapshot: Boolean = true): PortablePlaylist {
             val original = playlist.displayTracks
             require(!includeSnapshot || original.size <= MAX_TRACKS) { "Playlist files support up to 1,000 tracks" }
             val tracks = if (!includeSnapshot) emptyList() else original.map { track ->
@@ -160,10 +159,8 @@ internal data class PortablePlaylist(val title: String, val description: String,
                     track.durationMs.coerceIn(0, 86_400_000), RecordingIdentity.isrc(track.isrc).orEmpty(),
                     if (local) "" else portableCover(track.coverUrl))
             }
-            val safeRules = rules?.let { SmartRules.decode(it.encode()) }
-                ?.also { ruleSet -> require(ruleSet.conditions.none { privateReference.containsMatchIn(it.value) }) }
             return PortablePlaylist(clean(playlist.playlist.title, 240).ifBlank { "WavTape playlist" },
-                clean(playlist.playlist.description, 1000), portableCover(playlist.playlist.coverUrl), tracks, safeRules)
+                clean(playlist.playlist.description, 1000), portableCover(playlist.playlist.coverUrl), tracks)
         }
 
         fun read(input: InputStream): PortablePlaylist {
@@ -185,9 +182,6 @@ internal data class PortablePlaylist(val title: String, val description: String,
                 require(value.length <= max && !privateReference.containsMatchIn(value))
                 return clean(value, max)
             }
-            val rules = root.optJSONObject("rules")?.let { requireNotNull(SmartRules.decode(it.toString())) }
-            require(!root.has("rules") || rules != null)
-            require(rules?.conditions?.none { privateReference.containsMatchIn(it.value) } != false)
             val tracks = List(rows.length()) { index ->
                 val track = rows.getJSONObject(index)
                 require(track.keys().asSequence().all { it in setOf("id", "title", "artist", "album", "durationMs", "isrc", "artwork") })
@@ -206,7 +200,7 @@ internal data class PortablePlaylist(val title: String, val description: String,
                     duration, RecordingIdentity.isrc(track.optString("isrc")).orEmpty(), portableCover(track.optString("artwork")))
             }
             return PortablePlaylist(root.display("title", 240), root.display("description", 1_000),
-                portableCover(root.optString("artwork")), tracks, rules)
+                portableCover(root.optString("artwork")), tracks)
         }
     }
 }

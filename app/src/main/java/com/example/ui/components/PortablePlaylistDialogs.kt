@@ -29,7 +29,6 @@ import com.example.data.importer.PortablePlaylist
 import com.example.data.importer.WAVTAPE_PLAYLIST_MIME
 import com.example.data.importer.portableM3u
 import com.example.data.local.PlaylistWithTracks
-import com.example.data.local.SmartRules
 import com.example.performance.AppDispatchers
 import com.example.ui.theme.LocalAppColors
 import kotlinx.coroutines.CancellationException
@@ -38,11 +37,10 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 @Composable
-internal fun SharePlaylistDialog(playlist: PlaylistWithTracks, rules: SmartRules?, dismiss: () -> Unit) {
+internal fun SharePlaylistDialog(playlist: PlaylistWithTracks, dismiss: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val colors = LocalAppColors.current
-    var includeSnapshot by remember { mutableStateOf(true) }
     var sharing by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
@@ -53,7 +51,7 @@ internal fun SharePlaylistDialog(playlist: PlaylistWithTracks, rules: SmartRules
         scope.launch {
             try {
                 val intent = withContext(AppDispatchers.Io) {
-                    val portable = PortablePlaylist.from(playlist, rules, includeSnapshot || extension != "wavtape")
+                    val portable = PortablePlaylist.from(playlist, includeSnapshot = true)
                     val content = when (extension) {
                         "wavtape" -> portable.encode()
                         "m3u8" -> requireNotNull(portableM3u(playlist.musicTracks)) { "No compatible public audio links to export." }
@@ -90,10 +88,6 @@ internal fun SharePlaylistDialog(playlist: PlaylistWithTracks, rules: SmartRules
         text = {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Text(playlist.playlist.title)
-                if (rules != null) Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(includeSnapshot, { includeSnapshot = it })
-                    Text("Include current tracks in the WavTape file")
-                }
                 TextButton({ share("wavtape", WAVTAPE_PLAYLIST_MIME) }, enabled = !sharing) { Text("WavTape playlist file") }
                 TextButton({ share("m3u8", "application/vnd.apple.mpegurl") }, enabled = !sharing && playlist.musicTracks.isNotEmpty()) {
                     Text("M3U8 · public audio links")
@@ -111,10 +105,9 @@ internal fun ImportPortablePlaylistDialog(
     progress: Int?,
     error: String?,
     dismiss: () -> Unit,
-    accept: (Boolean) -> Unit
+    accept: () -> Unit
 ) {
     val colors = LocalAppColors.current
-    var dynamic by remember(playlist) { mutableStateOf(playlist.rules != null) }
     AlertDialog(onDismissRequest = dismiss, containerColor = colors.scaffoldBackground,
         shape = RoundedCornerShape(24.dp), title = { Text("Import Playlist") },
         text = {
@@ -123,10 +116,6 @@ internal fun ImportPortablePlaylistDialog(
                 Text(playlist.title)
                 Text("${playlist.tracks.size} tracks")
                 if (playlist.description.isNotBlank()) Text(playlist.description)
-                if (playlist.rules != null) Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(dynamic, { dynamic = it }, enabled = progress == null)
-                    Text("Import as a smart playlist")
-                }
                 if (progress != null) Text("Checked $progress of ${playlist.tracks.size} tracks")
                 else playlist.tracks.take(10).forEach { track ->
                     Text(listOf(track.title, track.artist).filter(String::isNotEmpty).joinToString(" — "))
@@ -135,7 +124,7 @@ internal fun ImportPortablePlaylistDialog(
             }
         },
         confirmButton = {
-            TextButton({ accept(dynamic) }, enabled = progress == null) { Text("Import") }
+            TextButton(accept, enabled = progress == null) { Text("Import") }
         },
         dismissButton = { TextButton(dismiss) { Text("Cancel") } })
 }
