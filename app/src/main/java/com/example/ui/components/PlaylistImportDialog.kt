@@ -202,7 +202,9 @@ fun PlaylistImportDialog(
                             }
 
                         if (onOpenPortableFile != null && state.step == PlaylistImportStep.Idle) {
-                            androidx.compose.material3.TextButton(onClick = onOpenPortableFile) { Text("Open file") }
+                            androidx.compose.material3.TextButton(onClick = onOpenPortableFile) {
+                                Text("Open file", style = accentTextStyle())
+                            }
                         }
                         IconButton(
                             onClick = onDismiss,
