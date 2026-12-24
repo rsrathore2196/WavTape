@@ -169,8 +169,6 @@ Listen together in real time with friends across multiple devices. Create a priv
 | **Independent Track Resolution** | Only sanitized track metadata is exchanged—never audio URLs, local file paths, cookies, or provider credentials. Each device independently resolves the track through its own configured WavTape playback sources. |
 | **Reconnection & Recovery** | Automatic WebSocket reconnection with exponential backoff, sequence-based event replay (`lastSeq`), token refresh, and REST state reconciliation keep sessions intact across brief drops and serverless connection rollovers. |
 
-**Backend Architecture:** WavTape Jam connects to the lightweight [WavTape-Jam-Backend](https://github.com/rsrathore2196/WavTape-Jam-Backend) deployed on **Vercel** (`https://wavtape-jam-backend.vercel.app`) with **Upstash Redis** for ephemeral room state, event replay, shared queues, chat history, and WebSocket pub/sub coordination. No server secrets or privileged credentials are embedded in the Android app.
-
 **Known Limitations:**
 - **Local-only tracks cannot be shared:** Audio files stored locally on a device (including local DSD/audio recordings) are detected before sharing and blocked with a clear notice so private file paths or URIs are never transmitted and local/room playback do not silently diverge.
 - **Provider & regional availability:** Because every participant resolves tracks independently, a song that is unavailable in a listener’s region or provider will be reported as unavailable for that listener.
