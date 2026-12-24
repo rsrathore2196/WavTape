@@ -11,6 +11,7 @@ import com.example.ui.theme.brandGradient
 import com.example.ui.theme.brandGradientMask
 import com.example.ui.theme.accentBrush
 import com.example.ui.theme.clearGlassSurfaces
+import com.example.ui.theme.popupOutline
 import com.example.R
 import com.example.ui.components.AppSlider
 
@@ -680,53 +681,145 @@ fun OtherSettingsPage(
     }
 
     if (showHighPerformanceConfirmation) {
+        val confirmBody = "WavTape will request your selected display refresh rate and disable Android's frame-rate power-saving balance where supported. Higher refresh rates can increase battery use, heat and CPU/GPU load. Android may still reduce the rate for thermal, battery or system limits."
+        val onDismissConfirm = { showHighPerformanceConfirmation = false }
+        val onConfirmEnable = {
+            showHighPerformanceConfirmation = false
+            OtherSettingsPreferences.setHighPerformanceEnabled(context, true)
+        }
         if (landscape) {
+            val landscapeShape = RoundedCornerShape(26.dp)
             com.example.ui.util.LandscapeSettingsDialog(
-                onDismissRequest = { showHighPerformanceConfirmation = false },
+                onDismissRequest = onDismissConfirm,
+                modifier = Modifier.testTag("high_performance_dialog"),
                 maxWidth = 540.dp,
-                containerColor = LocalAppColors.current.scaffoldBackground,
+                shape = landscapeShape,
+                containerColor = appColors.scaffoldBackground,
+                border = appColors.popupOutline(),
+                title = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        SettingsOptionIcon(Icons.Default.Speed, useAccentGradient = true)
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                "Enable High Performance?",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 18.sp,
+                                color = appColors.textPrimary
+                            )
+                            Text(
+                                "Display refresh rate & frame pacing",
+                                style = accentTextStyle(appColors.scaffoldBackground, MaterialTheme.typography.labelSmall)
+                            )
+                        }
+                    }
+                },
+                actions = {
+                    TextButton(
+                        onClick = onDismissConfirm,
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("high_performance_cancel_button")
+                    ) {
+                        Text(
+                            stringResource(R.string.action_cancel),
+                            color = appColors.textSecondary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    AccentButton(
+                        onClick = onConfirmEnable,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = appColors.primaryAccent,
+                            contentColor = appColors.onPrimaryAccent
+                        ),
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("high_performance_enable_button")
+                    ) {
+                        Text("Enable", fontWeight = FontWeight.Bold)
+                    }
+                }
+            ) {
+                SettingsGlassInset(
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        confirmBody,
+                        fontSize = 13.sp,
+                        color = appColors.textSecondary,
+                        lineHeight = 19.sp,
+                        modifier = Modifier.padding(14.dp)
+                    )
+                }
+            }
+        } else {
+            val dialogShape = RoundedCornerShape(28.dp)
+            AlertDialog(
+                onDismissRequest = onDismissConfirm,
+                modifier = Modifier
+                    .border(appColors.popupOutline(), dialogShape)
+                    .testTag("high_performance_dialog"),
+                shape = dialogShape,
+                tonalElevation = 0.dp,
+                containerColor = appColors.scaffoldBackground,
+                titleContentColor = appColors.textPrimary,
+                textContentColor = appColors.textSecondary,
+                icon = {
+                    SettingsOptionIcon(Icons.Default.Speed, size = 40.dp, useAccentGradient = true)
+                },
                 title = {
                     Text(
                         "Enable High Performance?",
                         fontWeight = FontWeight.Bold,
-                        fontSize = 17.sp,
+                        fontSize = 20.sp,
                         color = appColors.textPrimary
                     )
                 },
-                actions = {
-                    TextButton(onClick = { showHighPerformanceConfirmation = false }) {
-                        Text(stringResource(R.string.action_cancel), style = accentTextStyle())
-                    }
-                    TextButton(onClick = {
-                        showHighPerformanceConfirmation = false
-                        OtherSettingsPreferences.setHighPerformanceEnabled(context, true)
-                    }) { Text("Enable", style = accentTextStyle()) }
-                }
-            ) {
-                Text(
-                    "WavTape will request your selected display refresh rate and disable Android's frame-rate power-saving balance where supported. Higher refresh rates can increase battery use, heat and CPU/GPU load. Android may still reduce the rate for thermal, battery or system limits.",
-                    fontSize = 13.sp,
-                    color = appColors.textSecondary,
-                    lineHeight = 18.sp
-                )
-            }
-        } else {
-            AlertDialog(
-                tonalElevation = 0.dp,
-                containerColor = LocalAppColors.current.scaffoldBackground,
-                onDismissRequest = { showHighPerformanceConfirmation = false },
-                title = { Text("Enable High Performance?") },
                 text = {
-                    Text("WavTape will request your selected display refresh rate and disable Android's frame-rate power-saving balance where supported. Higher refresh rates can increase battery use, heat and CPU/GPU load. Android may still reduce the rate for thermal, battery or system limits.")
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            "Display refresh rate & frame pacing",
+                            style = accentTextStyle(appColors.scaffoldBackground, MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold))
+                        )
+                        SettingsGlassInset(
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                confirmBody,
+                                fontSize = 13.sp,
+                                color = appColors.textSecondary,
+                                lineHeight = 19.sp,
+                                modifier = Modifier.padding(14.dp)
+                            )
+                        }
+                    }
                 },
                 confirmButton = {
-                    TextButton(onClick = {
-                        showHighPerformanceConfirmation = false
-                        OtherSettingsPreferences.setHighPerformanceEnabled(context, true)
-                    }) { Text("Enable", style = accentTextStyle()) }
+                    AccentButton(
+                        onClick = onConfirmEnable,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = appColors.primaryAccent,
+                            contentColor = appColors.onPrimaryAccent
+                        ),
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("high_performance_enable_button")
+                    ) {
+                        Text("Enable", fontWeight = FontWeight.Bold)
+                    }
                 },
                 dismissButton = {
-                    TextButton(onClick = { showHighPerformanceConfirmation = false }) { Text(stringResource(R.string.action_cancel), style = accentTextStyle()) }
+                    TextButton(
+                        onClick = onDismissConfirm,
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("high_performance_cancel_button")
+                    ) {
+                        Text(
+                            stringResource(R.string.action_cancel),
+                            color = appColors.textSecondary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
             )
         }
