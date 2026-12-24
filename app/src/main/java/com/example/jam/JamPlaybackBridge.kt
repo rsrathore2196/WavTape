@@ -21,6 +21,8 @@ interface JamLocalCommandListener {
  */
 interface JamPlaybackBridge {
     fun setLocalCommandListener(listener: JamLocalCommandListener?)
+    fun captureOriginalSessionForJam() {}
+    fun restoreOriginalSessionAfterJam() {}
     fun playResolvedTrackForJam(
         track: MusicTrack,
         positionMs: Long,

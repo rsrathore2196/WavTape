@@ -2,6 +2,7 @@ package com.example.jam
 
 import android.content.Context
 import com.example.data.model.MusicTrack
+import com.example.data.model.isLocalAudioFile
 import com.example.data.repository.MusicRepository
 import com.example.performance.AppDispatchers
 import kotlinx.coroutines.CancellationException
@@ -36,7 +37,7 @@ class JamManager internal constructor(
     private val clockSync: JamClockSync = JamClockSync(),
     private val nowMs: () -> Long = System::currentTimeMillis,
     private val searchTracks: (suspend (String) -> List<MusicTrack>)? = null
-) : JamLocalCommandListener {
+) : JamLocalCommandListener, JamMediaSessionCommandHandler {
 
     constructor(
         context: Context,
@@ -181,8 +182,12 @@ class JamManager internal constructor(
                     )
                 }
                 if (snapshot.status == JamRoomStatus.ACTIVE) {
+                    syncMediaSessionGate()
                     connectWebSocket()
                     applyServerPlayback(snapshot.playback, forceTrackReload = true)
+                } else {
+                    playbackBridge.setLocalCommandListener(null)
+                    JamMediaSessionGate.clear()
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -390,6 +395,7 @@ class JamManager internal constructor(
                 localResolutionReason = null
             )
         }
+        syncMediaSessionGate()
         connectWebSocket()
         if (response.room.playback.track != null) {
             applyServerPlayback(response.room.playback, forceTrackReload = true)
@@ -471,7 +477,6 @@ class JamManager internal constructor(
         lastResolvedTrackId = null
         lastResolvedDescriptorId = null
         wsClient.disconnect()
-        playbackBridge.setLocalCommandListener(null)
         if (clearStored) {
             credentials = null
             lastAppliedSeq = 0
@@ -479,7 +484,12 @@ class JamManager internal constructor(
             pendingBackwardTrackId = null
             lastFailureReconcileAtMs = 0L
             synchronized(roomTrackHistoryLock) { roomTrackHistory.clear() }
+            JamMediaSessionGate.clear()
+            playbackBridge.setLocalCommandListener(null)
+            playbackBridge.restoreOriginalSessionAfterJam()
             scope.launch { sessionStore?.clearSession() }
+        } else {
+            syncMediaSessionGate()
         }
         clockSync.reset()
         _uiState.update { it.copy(socketState = JamSocketState.DISCONNECTED) }
@@ -584,8 +594,16 @@ class JamManager internal constructor(
         sendPlayOrResume(track, positionMs)
     }
 
+    private fun rejectIfLocalOnlyTrack(track: MusicTrack): Boolean {
+        if (!track.isLocalAudioFile()) return false
+        val title = track.cleanTitle.ifBlank { track.title.ifBlank { "This track" } }
+        postNotice("\"$title\" is a local file on your device and cannot be shared in a Jam session.")
+        return true
+    }
+
     private fun sendPlayOrResume(track: MusicTrack? = null, positionMs: Long? = null): Boolean {
         val room = _uiState.value.room ?: return false
+        if (track != null && rejectIfLocalOnlyTrack(track)) return false
         if (!_uiState.value.canControlPlayback) {
             postNotice("Only the host or co-host can control playback in Host Only mode.")
             return false
@@ -651,11 +669,16 @@ class JamManager internal constructor(
     }
 
     fun playTrackInRoom(track: MusicTrack, autoPlay: Boolean = true, positionMs: Long = 0L) {
+        if (rejectIfLocalOnlyTrack(track)) return
         sendChangeTrack(JamTrackMapper.fromMusicTrack(track), autoPlay, positionMs)
     }
 
     private fun sendChangeTrack(descriptor: JamTrackDescriptor, autoPlay: Boolean, positionMs: Long): Boolean {
         val room = _uiState.value.room ?: return false
+        if (descriptor.localOnly == true) {
+            postNotice("\"${descriptor.title}\" is a local file on your device and cannot be shared in a Jam session.")
+            return false
+        }
         if (!_uiState.value.canControlPlayback) {
             postNotice("Only the host or co-host can change tracks in Host Only mode.")
             return false
@@ -678,6 +701,7 @@ class JamManager internal constructor(
             postNotice("Play a track first to share it with the room.")
             return
         }
+        if (rejectIfLocalOnlyTrack(current)) return
         playTrackInRoom(current, autoPlay = true, positionMs = playbackBridge.currentPositionMs())
     }
 
@@ -737,6 +761,7 @@ class JamManager internal constructor(
 
     fun addTrackToQueue(track: MusicTrack, playNext: Boolean = false) {
         val room = _uiState.value.room ?: return
+        if (rejectIfLocalOnlyTrack(track)) return
         if (!_uiState.value.canAddToQueue) {
             postNotice("Queue editing is restricted to host & co-hosts in Host Only mode.")
             return
@@ -766,6 +791,7 @@ class JamManager internal constructor(
             postNotice("No track is currently playing.")
             return
         }
+        if (rejectIfLocalOnlyTrack(track)) return
         addTrackToQueue(track, playNext)
     }
 
@@ -886,6 +912,7 @@ class JamManager internal constructor(
 
     override fun onLocalTrackSelected(track: MusicTrack) {
         if (!_uiState.value.inRoom) return
+        if (rejectIfLocalOnlyTrack(track)) return
         if (!_uiState.value.canControlPlayback) {
             postNotice("Only the host or co-host can change tracks in Host Only mode.")
             return
@@ -896,6 +923,78 @@ class JamManager internal constructor(
             lastLoadedTrackId = track.id
             lastResolvedTrackId = track.id
         }
+    }
+
+    // ---- MediaSession Command Hooks (Notifications, Lock Screen, Headset, Android Auto) ----
+
+    override fun onMediaPlay(positionMs: Long) {
+        if (!_uiState.value.inRoom) return
+        if (!_uiState.value.canControlPlayback) {
+            onMediaPermissionBlocked("control playback")
+            return
+        }
+        sendPlayOrResume(positionMs = positionMs)
+    }
+
+    override fun onMediaPause(positionMs: Long) {
+        if (!_uiState.value.inRoom) return
+        if (!_uiState.value.canControlPlayback) {
+            onMediaPermissionBlocked("control playback")
+            return
+        }
+        sendPause(positionMs = positionMs)
+    }
+
+    override fun onMediaTogglePlayPause(isCurrentlyPlaying: Boolean, positionMs: Long) {
+        if (!_uiState.value.inRoom) return
+        if (!_uiState.value.canControlPlayback) {
+            onMediaPermissionBlocked("control playback")
+            return
+        }
+        if (isCurrentlyPlaying) sendPause(positionMs = positionMs)
+        else sendPlayOrResume(positionMs = positionMs)
+    }
+
+    override fun onMediaSeekTo(positionMs: Long) {
+        if (!_uiState.value.inRoom) return
+        if (!_uiState.value.canControlPlayback) {
+            onMediaPermissionBlocked("seek")
+            return
+        }
+        sendSeek(positionMs)
+    }
+
+    override fun onMediaSkipNext() {
+        if (!_uiState.value.inRoom) return
+        if (!_uiState.value.canControlPlayback) {
+            onMediaPermissionBlocked("skip")
+            return
+        }
+        skipNext()
+    }
+
+    override fun onMediaSkipPrevious(currentPositionMs: Long) {
+        if (!_uiState.value.inRoom) return
+        if (!_uiState.value.canControlPlayback) {
+            onMediaPermissionBlocked("control playback")
+            return
+        }
+        skipPrevious(currentPositionMs)
+    }
+
+    override fun onMediaPermissionBlocked(actionLabel: String) {
+        if (!_uiState.value.inRoom) return
+        postNotice("Only the host or co-host can $actionLabel in Host Only mode.")
+    }
+
+    private fun syncMediaSessionGate() {
+        val state = _uiState.value
+        val active = state.inRoom && credentials != null
+        JamMediaSessionGate.updateState(
+            active = active,
+            canControl = state.canControlPlayback,
+            handler = if (active) this else null
+        )
     }
 
     override fun onLocalTrackEnded(trackId: String) {
@@ -974,6 +1073,7 @@ class JamManager internal constructor(
                         errorCode = null
                     )
                 }
+                syncMediaSessionGate()
                 msg.replay?.let { replay ->
                     if (replay.gapDetected) {
                         requestSync()
@@ -1221,6 +1321,7 @@ class JamManager internal constructor(
                     val self = updatedList.firstOrNull { it.id == state.selfParticipant?.id } ?: state.selfParticipant
                     state.copy(room = updatedRoom, selfParticipant = self)
                 }
+                syncMediaSessionGate()
                 if (newHostId != null && newHostId == credentials?.participantId && hostTransferred) {
                     credentials = credentials?.copy(role = JamRole.HOST)
                     credentials?.let { creds -> scope.launch { sessionStore?.saveSession(creds) } }
@@ -1266,6 +1367,7 @@ class JamManager internal constructor(
                     val self = updated.firstOrNull { it.id == state.selfParticipant?.id } ?: state.selfParticipant
                     state.copy(room = updatedRoom, selfParticipant = self)
                 }
+                syncMediaSessionGate()
                 val selfRole = _uiState.value.selfParticipant?.role
                 if (selfRole != null && credentials != null && credentials?.role != selfRole) {
                     credentials = credentials?.copy(role = selfRole)
@@ -1301,6 +1403,7 @@ class JamManager internal constructor(
                     val room = state.room ?: return@update state
                     state.copy(room = room.copy(mode = mode, requireInvite = requireInvite))
                 }
+                syncMediaSessionGate()
                 if (!isReplay) {
                     val label = if (mode == JamRoomMode.COLLABORATIVE) "Collaborative" else "Host Only"
                     postNotice("Room mode changed to $label.")
@@ -1428,6 +1531,7 @@ class JamManager internal constructor(
         if (playback.status == JamPlaybackStatus.PLAYING && scheduledServerMs != null && scheduledServerMs > serverNow + 25L) {
             val waitMs = (clockSync.localTimeForServerMs(scheduledServerMs) - nowMs()).coerceIn(0L, 5_000L)
             if (trackLoadedNow && resolvedTrack != null) {
+                playbackBridge.captureOriginalSessionForJam()
                 playbackBridge.playResolvedTrackForJam(
                     track = resolvedTrack,
                     positionMs = playback.positionMs,
@@ -1446,6 +1550,7 @@ class JamManager internal constructor(
 
         val shouldPlay = playback.status == JamPlaybackStatus.PLAYING
         if (trackLoadedNow && resolvedTrack != null) {
+            playbackBridge.captureOriginalSessionForJam()
             playbackBridge.playResolvedTrackForJam(
                 track = resolvedTrack,
                 positionMs = targetPos,
@@ -1792,6 +1897,7 @@ class JamManager internal constructor(
                 selfParticipant = self ?: state.selfParticipant
             )
         }
+        syncMediaSessionGate()
         recordTrackTransition(previousTrack, snapshot.playback.track)
     }
 

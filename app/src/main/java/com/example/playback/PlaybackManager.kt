@@ -151,6 +151,33 @@ class PlaybackManager(
 
     @Volatile private var jamCommandListener: com.example.jam.JamLocalCommandListener? = null
     @Volatile private var isApplyingJamCommand: Boolean = false
+    @Volatile private var savedPreJamSession: SavedPreJamSession? = null
+    @Volatile private var jamTookOverPlayback: Boolean = false
+
+    private data class SavedPreJamSession(
+        val items: List<MediaItem>,
+        val tracks: List<MusicTrack>,
+        val currentIndex: Int,
+        val positionMs: Long,
+        val wasPlaying: Boolean,
+        val repeatMode: Int,
+        val shuffleModeEnabled: Boolean,
+        val playbackSpeed: Float,
+        val isExplicitPlaylist: Boolean,
+        val isInfiniteRadio: Boolean,
+        val collectionContinuation: CollectionPlaybackContinuation?,
+        val pendingCollectionRadio: List<MusicTrack>,
+        val collectionRadioStarted: Boolean,
+        val artistRadio: ArtistRadio?,
+        val artistRadioCursor: ArtistRadioCursor,
+        val moodRadio: MoodRadio?,
+        val playbackHistory: List<MusicTrack>,
+        val pendingRestoredSession: PlaybackSessionStore.Snapshot?,
+        val lastRequestedQueueIdentity: String?,
+        val lastRequestedCollection: List<MusicTrack>?,
+        val selectionContext: List<MusicTrack>,
+        val hadActiveQueue: Boolean
+    )
 
     private val scope = CoroutineScope(AppDispatchers.Main + SupervisorJob())
     private val recommendationPreferences = (context.applicationContext as? com.example.XtremeMusicApp)
@@ -3014,8 +3041,236 @@ class PlaybackManager(
 
     // ---- JamPlaybackBridge (reuses the single existing ExoPlayer / MediaController) ----
 
+    private fun uiRepeatMode(repeatMode: Int): RepeatMode = when (repeatMode) {
+        Player.REPEAT_MODE_ONE -> RepeatMode.ONE
+        Player.REPEAT_MODE_ALL -> RepeatMode.ALL
+        else -> RepeatMode.OFF
+    }
+
+    private fun sendJamApplyCommand(player: MediaController, args: Bundle) {
+        player.sendCustomCommand(SessionCommand(MusicService.COMMAND_JAM_APPLY, Bundle.EMPTY), args)
+    }
+
     override fun setLocalCommandListener(listener: com.example.jam.JamLocalCommandListener?) {
         jamCommandListener = listener
+    }
+
+    override fun captureOriginalSessionForJam() {
+        val capture: () -> Unit = {
+            if (savedPreJamSession == null) {
+                val player = controller?.takeIf { it.isConnected && controllerReady.isCompleted }
+                val ui = _uiState.value
+                val timeline = player?.currentTimeline
+                val items: List<MediaItem>
+                val tracks: List<MusicTrack>
+                val currentIndex: Int
+                val positionMs: Long
+                val wasPlaying: Boolean
+                val repeatMode: Int
+                val shuffleModeEnabled: Boolean
+                val playbackSpeed: Float
+
+                if (player != null && timeline != null && !timeline.isEmpty) {
+                    val window = androidx.media3.common.Timeline.Window()
+                    items = List(timeline.windowCount) { index ->
+                        timeline.getWindow(index, window).mediaItem
+                    }
+                    val known = activeQueue.associateBy { it.queueIdentity }
+                    tracks = items.map { item ->
+                        known[item.queueIdentity]?.takeIf { it.id == item.mediaId } ?: controllerTrack(item)
+                    }
+                    currentIndex = player.currentMediaItemIndex.coerceIn(0, (tracks.size - 1).coerceAtLeast(0))
+                    positionMs = currentPlaybackPositionMs.coerceAtLeast(0L)
+                    wasPlaying = player.isPlaying || player.playWhenReady
+                    repeatMode = player.repeatMode
+                    shuffleModeEnabled = player.shuffleModeEnabled
+                    playbackSpeed = player.playbackParameters.speed.takeIf { it.isFinite() && it > 0f } ?: 1f
+                } else {
+                    val restored = pendingRestoredSession
+                    tracks = activeQueue.toList().ifEmpty {
+                        restored?.items?.map(::controllerTrack).orEmpty()
+                    }
+                    items = if (restored != null && restored.items.size == tracks.size) {
+                        restored.items
+                    } else {
+                        tracks.map { it.toMediaItem(ui.selectedQuality, playbackMode = PlaybackMode.BEST_QUALITY) }
+                    }
+                    currentIndex = ui.currentIndex.coerceIn(0, (tracks.size - 1).coerceAtLeast(0))
+                    positionMs = currentPlaybackPositionMs.coerceAtLeast(0L)
+                    wasPlaying = ui.isPlaying
+                    repeatMode = when (ui.repeatMode) {
+                        RepeatMode.ONE -> Player.REPEAT_MODE_ONE
+                        RepeatMode.ALL -> Player.REPEAT_MODE_ALL
+                        RepeatMode.OFF -> Player.REPEAT_MODE_OFF
+                    }
+                    shuffleModeEnabled = ui.isShuffle
+                    playbackSpeed = 1f
+                }
+
+                savedPreJamSession = SavedPreJamSession(
+                    items = items,
+                    tracks = tracks,
+                    currentIndex = currentIndex,
+                    positionMs = positionMs,
+                    wasPlaying = wasPlaying,
+                    repeatMode = repeatMode,
+                    shuffleModeEnabled = shuffleModeEnabled,
+                    playbackSpeed = playbackSpeed,
+                    isExplicitPlaylist = isCurrentSessionExplicitPlaylist,
+                    isInfiniteRadio = ui.isInfiniteRadio,
+                    collectionContinuation = collectionContinuation,
+                    pendingCollectionRadio = pendingCollectionRadio.toList(),
+                    collectionRadioStarted = collectionRadioStarted,
+                    artistRadio = artistRadio,
+                    artistRadioCursor = artistRadioCursor,
+                    moodRadio = moodRadio,
+                    playbackHistory = playbackHistory.toList(),
+                    pendingRestoredSession = pendingRestoredSession,
+                    lastRequestedQueueIdentity = lastRequestedQueueIdentity,
+                    lastRequestedCollection = lastRequestedCollection?.toList(),
+                    selectionContext = selectionContext.toList(),
+                    hadActiveQueue = tracks.isNotEmpty()
+                )
+            }
+        }
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) capture()
+        else scope.launch { capture() }
+    }
+
+    override fun restoreOriginalSessionAfterJam() {
+        val restore: () -> Unit = {
+            val snapshot = savedPreJamSession
+            savedPreJamSession = null
+            val tookOver = jamTookOverPlayback
+            jamTookOverPlayback = false
+            com.example.jam.JamMediaSessionGate.setTakenOverPlayback(false)
+            if (tookOver && snapshot != null) {
+                val restoreGeneration = selectionGeneration
+                val player = controller?.takeIf { it.isConnected && controllerReady.isCompleted }
+                applySavedPreJamSessionMetadata(snapshot)
+                if (player != null) {
+                    applySavedPreJamSessionToPlayer(player, snapshot)
+                } else {
+                    ensureMediaControllerConnected(guardSelection = false) { connected ->
+                        if (selectionGeneration == restoreGeneration && savedPreJamSession == null) {
+                            applySavedPreJamSessionToPlayer(connected, snapshot)
+                        }
+                    }
+                }
+            }
+        }
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) restore()
+        else scope.launch { restore() }
+    }
+
+    private fun applySavedPreJamSessionMetadata(snapshot: SavedPreJamSession) {
+        isApplyingJamCommand = true
+        try {
+            cancelLosslessUpgrade()
+            cancelRecoveryForTransport()
+            activeSearchPlayJob?.cancel()
+            playResolutionJob?.cancel()
+            youtubeQualityJob?.cancel()
+            pendingSelectionId = null
+
+            isCurrentSessionExplicitPlaylist = snapshot.isExplicitPlaylist
+            collectionContinuation = snapshot.collectionContinuation
+            pendingCollectionRadio = snapshot.pendingCollectionRadio
+            collectionRadioStarted = snapshot.collectionRadioStarted
+            artistRadio = snapshot.artistRadio
+            artistRadioCursor = snapshot.artistRadioCursor
+            moodRadio = snapshot.moodRadio
+            playbackHistory.clear()
+            playbackHistory.addAll(snapshot.playbackHistory)
+            pendingRestoredSession = snapshot.pendingRestoredSession
+            lastRequestedQueueIdentity = snapshot.lastRequestedQueueIdentity
+            lastRequestedCollection = snapshot.lastRequestedCollection
+            selectionContext = snapshot.selectionContext
+
+            if (!snapshot.hadActiveQueue || snapshot.tracks.isEmpty()) {
+                activeQueue = mutableStateListOf()
+                positionClock.sample(0L, false)
+                _playbackPosition.value = 0L
+                _bufferedPosition.value = 0L
+                _trackDuration.value = 0L
+                _uiState.update {
+                    it.copy(
+                        currentTrack = null,
+                        queue = emptyList(),
+                        currentIndex = 0,
+                        isPlaying = false,
+                        isLoading = false,
+                        isInfiniteRadio = false,
+                        isShuffle = snapshot.shuffleModeEnabled,
+                        repeatMode = uiRepeatMode(snapshot.repeatMode),
+                        currentPositionMs = 0L,
+                        bufferedPositionMs = 0L,
+                        durationMs = 0L,
+                        errorMessage = null
+                    )
+                }
+            } else {
+                val safeIndex = snapshot.currentIndex.coerceIn(0, snapshot.tracks.lastIndex)
+                val safePos = snapshot.positionMs.coerceAtLeast(0L)
+                val current = snapshot.tracks[safeIndex]
+                activeQueue = snapshot.tracks.toMutableStateList()
+                positionClock.sample(safePos, snapshot.wasPlaying, snapshot.playbackSpeed)
+                _playbackPosition.value = safePos
+                _trackDuration.value = current.durationMs
+                _uiState.update {
+                    it.copy(
+                        currentTrack = current,
+                        queue = queueSnapshot(),
+                        currentIndex = safeIndex,
+                        isPlaying = snapshot.wasPlaying,
+                        isLoading = false,
+                        isFavorite = current.isLiked,
+                        isShuffle = snapshot.shuffleModeEnabled,
+                        repeatMode = uiRepeatMode(snapshot.repeatMode),
+                        isInfiniteRadio = snapshot.isInfiniteRadio,
+                        currentPositionMs = safePos,
+                        durationMs = current.durationMs,
+                        qualityBadge = current.qualityBadge.ifBlank { it.selectedQuality.badge },
+                        errorMessage = null
+                    )
+                }
+            }
+        } finally {
+            isApplyingJamCommand = false
+        }
+    }
+
+    private fun applySavedPreJamSessionToPlayer(player: MediaController, snapshot: SavedPreJamSession) {
+        isApplyingJamCommand = true
+        try {
+            if (!snapshot.hadActiveQueue || snapshot.items.isEmpty()) {
+                sendJamApplyCommand(player, Bundle().apply {
+                    putString("action", "clear_jam")
+                })
+            } else {
+                val safeIndex = snapshot.currentIndex.coerceIn(0, snapshot.items.lastIndex)
+                val safePos = snapshot.positionMs.coerceAtLeast(0L)
+                com.example.jam.JamMediaSessionGate.stageBatch(
+                    com.example.jam.JamPendingPlayerBatch(
+                        items = snapshot.items,
+                        startIndex = safeIndex,
+                        startPositionMs = safePos,
+                        playImmediately = snapshot.wasPlaying,
+                        playbackRate = snapshot.playbackSpeed,
+                        repeatMode = snapshot.repeatMode,
+                        shuffleModeEnabled = snapshot.shuffleModeEnabled,
+                        isRestore = true
+                    )
+                )
+                sendJamApplyCommand(player, Bundle().apply {
+                    putString("action", "apply_batch")
+                })
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Pre-Jam session restore failed: ${e.message}")
+        } finally {
+            isApplyingJamCommand = false
+        }
     }
 
     override fun playResolvedTrackForJam(
@@ -3027,12 +3282,16 @@ class PlaybackManager(
         val apply: () -> Unit = {
             val player = controller
             if (player == null || !player.isConnected || !controllerReady.isCompleted) {
+                captureOriginalSessionForJam()
                 ensureMediaControllerConnected {
                     playResolvedTrackForJam(track, positionMs, playImmediately, playbackRate)
                 }
             } else {
                 isApplyingJamCommand = true
                 try {
+                    captureOriginalSessionForJam()
+                    jamTookOverPlayback = true
+                    com.example.jam.JamMediaSessionGate.setTakenOverPlayback(true)
                     val safePos = positionMs.coerceAtLeast(0L)
                     val safeRate = playbackRate.coerceIn(0.5f, 2.0f)
                     cancelLosslessUpgrade()
@@ -3047,10 +3306,19 @@ class PlaybackManager(
                     val targetQuality = _uiState.value.selectedQuality
                     val item = track.toMediaItem(targetQuality, playbackMode = PlaybackMode.BEST_QUALITY)
                     activeQueue = mutableStateListOf(track)
-                    player.setMediaItems(listOf(item), 0, safePos)
-                    player.playbackParameters = androidx.media3.common.PlaybackParameters(safeRate)
-                    player.prepare()
-                    if (playImmediately) player.play() else player.pause()
+                    com.example.jam.JamMediaSessionGate.stageBatch(
+                        com.example.jam.JamPendingPlayerBatch(
+                            items = listOf(item),
+                            startIndex = 0,
+                            startPositionMs = safePos,
+                            playImmediately = playImmediately,
+                            playbackRate = safeRate,
+                            isRestore = false
+                        )
+                    )
+                    sendJamApplyCommand(player, Bundle().apply {
+                        putString("action", "apply_batch")
+                    })
                     positionClock.sample(safePos, playImmediately, safeRate)
                     _playbackPosition.value = safePos
                     if (track.durationMs > 0L) _trackDuration.value = track.durationMs
@@ -3083,23 +3351,19 @@ class PlaybackManager(
             if (player != null && player.isConnected && controllerReady.isCompleted) {
                 isApplyingJamCommand = true
                 try {
-                    if (playbackRate != null) {
-                        val safeRate = playbackRate.coerceIn(0.5f, 2.0f)
-                        if (kotlin.math.abs(player.playbackParameters.speed - safeRate) > 0.01f) {
-                            player.playbackParameters = androidx.media3.common.PlaybackParameters(safeRate)
-                        }
+                    val args = Bundle().apply {
+                        putString("action", "set_playing")
+                        putBoolean("playing", playing)
+                        if (positionMs != null) putLong("position_ms", positionMs.coerceAtLeast(0L))
+                        if (playbackRate != null) putFloat("playback_rate", playbackRate.coerceIn(0.5f, 2.0f))
                     }
+                    sendJamApplyCommand(player, args)
                     if (positionMs != null) {
                         val safePos = positionMs.coerceAtLeast(0L)
-                        player.seekTo(safePos)
-                        positionClock.sample(safePos, playing, player.playbackParameters.speed)
+                        val speed = playbackRate?.coerceIn(0.5f, 2.0f) ?: player.playbackParameters.speed
+                        positionClock.sample(safePos, playing, speed)
                         _playbackPosition.value = safePos
                         _uiState.update { it.copy(currentPositionMs = safePos) }
-                    }
-                    if (playing) {
-                        resumeCurrentPlayback(player)
-                    } else if (player.isPlaying || player.playWhenReady) {
-                        player.pause()
                     }
                 } catch (e: Exception) {
                     Log.w(TAG, "Jam play/pause sync failed: ${e.message}")
@@ -3119,7 +3383,10 @@ class PlaybackManager(
                 isApplyingJamCommand = true
                 try {
                     val safePos = positionMs.coerceAtLeast(0L)
-                    player.seekTo(safePos)
+                    sendJamApplyCommand(player, Bundle().apply {
+                        putString("action", "seek")
+                        putLong("position_ms", safePos)
+                    })
                     positionClock.sample(safePos, player.isPlaying, player.playbackParameters.speed)
                     _playbackPosition.value = safePos
                     _uiState.update { it.copy(currentPositionMs = safePos) }
@@ -3140,7 +3407,10 @@ class PlaybackManager(
             if (player != null && player.isConnected && controllerReady.isCompleted) {
                 val safeSpeed = speed.coerceIn(0.5f, 2.0f)
                 if (kotlin.math.abs(player.playbackParameters.speed - safeSpeed) > 0.01f) {
-                    player.playbackParameters = androidx.media3.common.PlaybackParameters(safeSpeed)
+                    sendJamApplyCommand(player, Bundle().apply {
+                        putString("action", "set_speed")
+                        putFloat("playback_rate", safeSpeed)
+                    })
                 }
             }
         }
