@@ -21,13 +21,21 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Forum
+import androidx.compose.material.icons.rounded.GroupAdd
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.MailOutline
+import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -43,6 +51,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
@@ -127,23 +136,6 @@ internal fun WavTapeJamPage(
         contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 160.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Overview header text matching sub-settings pages
-        item("intro") {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = "Listen Together",
-                    color = appColors.textPrimary,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "Manage your Jam room, synchronized playback, shared queue, participants, and chat from one place.",
-                    color = appColors.textSecondary,
-                    style = MaterialTheme.typography.bodyMedium
-                )
-            }
-        }
-
         if (state.statusNotice != null || state.errorMessage != null) {
             item("banners") {
                 JamNoticeBanners(
@@ -158,6 +150,7 @@ internal fun WavTapeJamPage(
         // 1. Status & Connection Card
         item("connection_status") {
             JamSettingsCard(
+                icon = Icons.Rounded.Wifi,
                 title = "Status & Connection",
                 subtitle = if (room != null) "Live session details and recovery" else "Not currently in a room"
             ) {
@@ -166,20 +159,6 @@ internal fun WavTapeJamPage(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(appColors.accentBrush(alpha = if (room != null) 0.24f else 0.14f, over = appColors.scaffoldBackground)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Groups,
-                            contentDescription = null,
-                            tint = appColors.primaryAccent,
-                            modifier = Modifier.size(21.dp)
-                        )
-                    }
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             text = when {
@@ -300,6 +279,11 @@ internal fun WavTapeJamPage(
         if (room == null) {
             item("lobby_or_state") {
                 JamSettingsCard(
+                    icon = when {
+                        state.isRoomClosed || state.isKicked -> Icons.Rounded.LinkOff
+                        state.invitePreview != null -> Icons.Rounded.MailOutline
+                        else -> Icons.Rounded.GroupAdd
+                    },
                     title = when {
                         state.isRoomClosed || state.isKicked -> "Session Ended"
                         state.invitePreview != null -> "Room Invitation"
@@ -345,6 +329,7 @@ internal fun WavTapeJamPage(
             // 2. Synchronized Playback Card
             item("playback") {
                 JamSettingsCard(
+                    icon = Icons.Rounded.PlayCircle,
                     title = "Synchronized Playback",
                     subtitle = if (state.canControlPlayback) "Control playback for everyone in this room"
                     else "Playback is currently managed by the host & co-hosts"
@@ -367,6 +352,7 @@ internal fun WavTapeJamPage(
                     JamRole.PARTICIPANT -> "Listener"
                 }
                 JamSettingsCard(
+                    icon = Icons.Rounded.AdminPanelSettings,
                     title = "Room Mode & Permissions",
                     subtitle = "Your role: $roleLabel"
                 ) {
@@ -460,6 +446,7 @@ internal fun WavTapeJamPage(
             // 4. Participants & Roles Card
             item("participants") {
                 JamSettingsCard(
+                    icon = Icons.Rounded.Groups,
                     title = "Participants (${room.participantCount}/${room.maxParticipants})",
                     subtitle = if (state.isHost) "Promote co-hosts, transfer host, or remove listeners" else "Everyone currently connected"
                 ) {
@@ -481,6 +468,7 @@ internal fun WavTapeJamPage(
             // 5. Shared Queue Card
             item("queue") {
                 JamSettingsCard(
+                    icon = Icons.AutoMirrored.Rounded.QueueMusic,
                     title = if (room.queue.items.isNotEmpty()) "Shared Queue (${room.queue.items.size})" else "Shared Queue",
                     subtitle = if (state.canAddToQueue) "Search and manage upcoming tracks for the room" else "View upcoming tracks in this room"
                 ) {
@@ -498,6 +486,7 @@ internal fun WavTapeJamPage(
             // 6. Room Chat Card
             item("chat") {
                 JamSettingsCard(
+                    icon = Icons.Rounded.Forum,
                     title = if (state.chatMessages.isNotEmpty()) "Room Chat (${state.chatMessages.size})" else "Room Chat",
                     subtitle = "Real-time messages with everyone in this Jam"
                 ) {
@@ -541,6 +530,7 @@ internal fun WavTapeJamPage(
 
 @Composable
 private fun JamSettingsCard(
+    icon: ImageVector,
     title: String,
     subtitle: String,
     content: @Composable ColumnScope.() -> Unit
@@ -553,18 +543,22 @@ private fun JamSettingsCard(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                text = title,
-                color = appColors.textPrimary,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Bold
-            )
-            Text(
-                text = subtitle,
-                color = appColors.textMuted,
-                fontSize = 12.sp
-            )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            SettingsOptionIcon(icon, useAccentGradient = true)
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = title,
+                    color = appColors.textPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = subtitle,
+                    color = appColors.textMuted,
+                    fontSize = 12.sp
+                )
+            }
         }
         content()
     }
