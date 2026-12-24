@@ -57,7 +57,9 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -176,13 +178,13 @@ internal fun JamDialogHost(
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .widthIn(max = if (landscape) 720.dp else 500.dp)
-                        .heightIn(min = 320.dp, max = if (landscape) 540.dp else 720.dp)
+                        .widthIn(max = if (landscape) 700.dp else 460.dp)
+                        .heightIn(min = 280.dp, max = if (landscape) 520.dp else 690.dp)
                         .testTag("jam_dialog_surface"),
                     shape = RoundedCornerShape(24.dp),
                     color = if (appColors.isAmoled) Color.Black else appColors.scaffoldBackground,
                     border = appColors.popupOutline(),
-                    shadowElevation = 14.dp
+                    shadowElevation = 16.dp
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
                         JamDialogTopChrome(
@@ -192,72 +194,13 @@ internal fun JamDialogHost(
                             onShareInvite = { room -> shareJamInvite(context, room) }
                         )
 
-                        // Transient notice banner
-                        state.statusNotice?.let { notice ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 6.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(appColors.accentBrush(alpha = 0.16f, over = appColors.cardBackground))
-                                    .border(BorderStroke(1.dp, appColors.accentBrush(alpha = 0.35f)), RoundedCornerShape(12.dp))
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = notice,
-                                    color = appColors.textPrimary,
-                                    fontSize = 12.sp,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = "Dismiss",
-                                    tint = appColors.textMuted,
-                                    modifier = Modifier
-                                        .size(18.dp)
-                                        .clip(CircleShape)
-                                        .clickable { manager.dismissNotice() }
-                                )
-                            }
-                        }
-
-                        // Error banner
-                        state.errorMessage?.let { errMsg ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 6.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(Color(0xFFDC2626).copy(alpha = 0.14f))
-                                    .border(BorderStroke(1.dp, Color(0xFFEF4444).copy(alpha = 0.45f)), RoundedCornerShape(12.dp))
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.WarningAmber,
-                                    contentDescription = null,
-                                    tint = Color(0xFFEF4444),
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    text = errMsg,
-                                    color = appColors.textPrimary,
-                                    fontSize = 12.sp,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = "Dismiss error",
-                                    tint = appColors.textMuted,
-                                    modifier = Modifier
-                                        .size(18.dp)
-                                        .clip(CircleShape)
-                                        .clickable { manager.clearError() }
-                                )
-                            }
-                        }
+                        JamNoticeBanners(
+                            statusNotice = state.statusNotice,
+                            errorMessage = state.errorMessage,
+                            onDismissNotice = manager::dismissNotice,
+                            onDismissError = manager::clearError,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+                        )
 
                         when {
                             state.isRoomClosed || state.isKicked -> {
@@ -309,33 +252,135 @@ internal fun JamDialogHost(
             }
 
             if (showCloseConfirm) {
-                AlertDialog(
-                    onDismissRequest = { showCloseConfirm = false },
-                    containerColor = if (appColors.isAmoled) Color.Black else appColors.cardBackground,
-                    title = { Text("Close Jam room?", color = appColors.textPrimary, fontWeight = FontWeight.Bold) },
-                    text = {
-                        Text(
-                            "Everyone in this Jam will be disconnected and the room code will stop working.",
-                            color = appColors.textSecondary
-                        )
-                    },
-                    confirmButton = {
-                        TextButton(onClick = {
-                            showCloseConfirm = false
-                            manager.closeRoom()
-                        }) {
-                            Text("Close Room", color = Color(0xFFEF4444), fontWeight = FontWeight.SemiBold)
-                        }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = { showCloseConfirm = false }) {
-                            Text("Cancel", color = appColors.textSecondary)
-                        }
+                JamCloseRoomConfirmDialog(
+                    onDismiss = { showCloseConfirm = false },
+                    onConfirmClose = {
+                        showCloseConfirm = false
+                        manager.closeRoom()
                     }
                 )
             }
         }
     }
+}
+
+@Composable
+internal fun JamNoticeBanners(
+    statusNotice: String?,
+    errorMessage: String?,
+    onDismissNotice: () -> Unit,
+    onDismissError: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val appColors = LocalAppColors.current
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        statusNotice?.let { notice ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(appColors.accentBrush(alpha = 0.14f, over = appColors.cardBackground))
+                    .border(BorderStroke(1.dp, appColors.accentBrush(alpha = 0.35f)), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = notice,
+                    color = appColors.textPrimary,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(Modifier.width(6.dp))
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "Dismiss",
+                    tint = appColors.textMuted,
+                    modifier = Modifier
+                        .size(18.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onDismissNotice)
+                )
+            }
+        }
+        errorMessage?.let { errMsg ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0xFFDC2626).copy(alpha = 0.14f))
+                    .border(BorderStroke(1.dp, Color(0xFFEF4444).copy(alpha = 0.45f)), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.WarningAmber,
+                    contentDescription = null,
+                    tint = Color(0xFFEF4444),
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = errMsg,
+                    color = appColors.textPrimary,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(Modifier.width(6.dp))
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "Dismiss error",
+                    tint = appColors.textMuted,
+                    modifier = Modifier
+                        .size(18.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onDismissError)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun JamCloseRoomConfirmDialog(
+    onDismiss: () -> Unit,
+    onConfirmClose: () -> Unit
+) {
+    val appColors = LocalAppColors.current
+    val shape = RoundedCornerShape(22.dp)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = shape,
+        containerColor = if (appColors.isAmoled) Color.Black else appColors.cardBackground,
+        modifier = Modifier.border(appColors.popupOutline(), shape),
+        title = {
+            Text(
+                "Close Jam room?",
+                color = appColors.textPrimary,
+                fontWeight = FontWeight.Bold,
+                fontSize = 18.sp
+            )
+        },
+        text = {
+            Text(
+                "Everyone in this Jam will be disconnected and the room code will stop working.",
+                color = appColors.textSecondary,
+                fontSize = 13.sp,
+                lineHeight = 18.sp
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = onConfirmClose) {
+                Text("Close Room", color = Color(0xFFEF4444), fontWeight = FontWeight.SemiBold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = appColors.textSecondary)
+            }
+        }
+    )
 }
 
 @Composable
@@ -351,12 +396,12 @@ private fun JamDialogTopChrome(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 18.dp, end = 10.dp, top = 14.dp, bottom = 10.dp),
+            .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             modifier = Modifier
-                .size(36.dp)
+                .size(34.dp)
                 .clip(CircleShape)
                 .background(appColors.accentBrush()),
             contentAlignment = Alignment.Center
@@ -365,41 +410,45 @@ private fun JamDialogTopChrome(
                 imageVector = Icons.Rounded.Groups,
                 contentDescription = null,
                 tint = appColors.onAccentGradient,
-                modifier = Modifier.size(20.dp)
+                modifier = Modifier.size(19.dp)
             )
         }
-        Spacer(Modifier.width(12.dp))
+        Spacer(Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = if (room != null) stringResource(R.string.jam_title) else stringResource(R.string.jam_listen_together),
                 color = appColors.textPrimary,
-                fontSize = 17.sp,
+                fontSize = 16.sp,
                 fontWeight = FontWeight.Bold,
-                maxLines = 1
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
             if (room != null) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     JamConnectionBadge(state.socketState)
                     Text(
-                        text = "${room.participantCount}/${room.maxParticipants}",
+                        text = "• ${room.participantCount}/${room.maxParticipants}",
                         color = appColors.textMuted,
                         fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1
                     )
                     Text(
-                        text = if (room.mode == JamRoomMode.COLLABORATIVE) "Collaborative" else "Host Only",
+                        text = if (room.mode == JamRoomMode.COLLABORATIVE) "• Collab" else "• Host Only",
                         color = appColors.textMuted,
-                        fontSize = 11.sp
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             } else {
                 Text(
                     text = stringResource(R.string.jam_subtitle),
                     color = appColors.textMuted,
-                    fontSize = 12.sp,
+                    fontSize = 11.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -410,7 +459,7 @@ private fun JamDialogTopChrome(
                 modifier = Modifier
                     .clip(RoundedCornerShape(10.dp))
                     .background(appColors.cardBackground)
-                    .border(BorderStroke(1.dp, appColors.accentBrush(alpha = 0.4f)), RoundedCornerShape(10.dp))
+                    .border(BorderStroke(1.dp, appColors.accentBrush(alpha = 0.45f)), RoundedCornerShape(10.dp))
                     .bouncyClickable { onCopyCode(room.code) }
                     .padding(horizontal = 8.dp, vertical = 5.dp)
                     .testTag("jam_room_code_badge"),
@@ -422,44 +471,44 @@ private fun JamDialogTopChrome(
                     color = appColors.textPrimary,
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 12.sp
+                    fontSize = 11.sp
                 )
                 Icon(
                     imageVector = Icons.Rounded.ContentCopy,
                     contentDescription = "Copy room code",
-                    tint = appColors.textMuted,
-                    modifier = Modifier.size(13.dp)
+                    tint = appColors.primaryAccent,
+                    modifier = Modifier.size(12.dp)
                 )
             }
             IconButton(
                 onClick = { onShareInvite(room) },
-                modifier = Modifier.size(36.dp).testTag("jam_share_button")
+                modifier = Modifier.size(34.dp).testTag("jam_share_button")
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Share,
                     contentDescription = "Share invite",
                     tint = appColors.textPrimary,
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(17.dp)
                 )
             }
         }
         IconButton(
             onClick = onDismiss,
-            modifier = Modifier.size(36.dp).testTag("jam_close_dialog_button")
+            modifier = Modifier.size(34.dp).testTag("jam_close_dialog_button")
         ) {
             Icon(
                 imageVector = Icons.Rounded.Close,
                 contentDescription = "Close",
                 tint = appColors.textMuted,
-                modifier = Modifier.size(20.dp)
+                modifier = Modifier.size(19.dp)
             )
         }
     }
-    HorizontalDivider(color = appColors.cardBorder.copy(alpha = 0.6f))
+    HorizontalDivider(color = appColors.cardBorder.copy(alpha = 0.55f))
 }
 
 @Composable
-private fun JamConnectionBadge(socketState: JamSocketState) {
+internal fun JamConnectionBadge(socketState: JamSocketState) {
     val (label, dotColor) = when (socketState) {
         JamSocketState.CONNECTED -> "Synced" to Color(0xFF22C55E)
         JamSocketState.CONNECTING -> "Connecting…" to Color(0xFFF59E0B)
@@ -470,16 +519,17 @@ private fun JamConnectionBadge(socketState: JamSocketState) {
     }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(dotColor))
-        Text(text = label, color = dotColor, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+        Text(text = label, color = dotColor, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }
 
 @Composable
-private fun JamLobbyView(
+internal fun JamLobbyView(
     initialName: String,
     isLoading: Boolean,
     onCreateRoom: (String, JamRoomMode, Boolean) -> Unit,
-    onJoinRoom: (String, String) -> Unit
+    onJoinRoom: (String, String) -> Unit,
+    scrollable: Boolean = true
 ) {
     val appColors = LocalAppColors.current
     var displayName by remember(initialName) { mutableStateOf(initialName.ifBlank { "" }) }
@@ -490,9 +540,9 @@ private fun JamLobbyView(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .verticalScroll(rememberScrollState())
-            .padding(18.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .then(if (scrollable) Modifier.verticalScroll(rememberScrollState()).padding(16.dp) else Modifier)
+            .testTag("jam_lobby_view"),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         OutlinedTextField(
             value = displayName,
@@ -511,7 +561,7 @@ private fun JamLobbyView(
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(18.dp))
                 .background(appColors.cardBackground)
-                .border(BorderStroke(1.dp, appColors.cardBorder.copy(alpha = 0.7f)), RoundedCornerShape(18.dp))
+                .border(BorderStroke(1.dp, appColors.accentBrush(alpha = 0.28f)), RoundedCornerShape(18.dp))
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -558,7 +608,7 @@ private fun JamLobbyView(
                 onClick = { onCreateRoom(displayName, mode, requireInvite) },
                 enabled = !isLoading && displayName.isNotBlank(),
                 shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth().height(46.dp).testTag("jam_create_room_button")
+                modifier = Modifier.fillMaxWidth().height(44.dp).testTag("jam_create_room_button")
             ) {
                 if (isLoading) {
                     CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = appColors.onAccentGradient)
@@ -574,7 +624,7 @@ private fun JamLobbyView(
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(18.dp))
                 .background(appColors.cardBackground)
-                .border(BorderStroke(1.dp, appColors.cardBorder.copy(alpha = 0.7f)), RoundedCornerShape(18.dp))
+                .border(BorderStroke(1.dp, appColors.cardBorder.copy(alpha = 0.75f)), RoundedCornerShape(18.dp))
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -615,12 +665,12 @@ private fun JamLobbyView(
                 enabled = canJoin,
                 shape = RoundedCornerShape(14.dp),
                 border = BorderStroke(1.2.dp, appColors.accentBrush(alpha = if (canJoin) 0.75f else 0.25f)),
-                modifier = Modifier.fillMaxWidth().height(46.dp).testTag("jam_join_room_button")
+                modifier = Modifier.fillMaxWidth().height(44.dp).testTag("jam_join_room_button")
             ) {
                 Text(
                     "Join Jam",
                     color = if (canJoin) appColors.textPrimary else appColors.textMuted,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.SemiBold,
                     fontSize = 14.sp
                 )
             }
@@ -629,7 +679,7 @@ private fun JamLobbyView(
 }
 
 @Composable
-private fun JamInvitePreviewView(
+internal fun JamInvitePreviewView(
     preview: JamInvitePreview,
     initialName: String,
     isLoading: Boolean,
@@ -641,7 +691,7 @@ private fun JamInvitePreviewView(
     val blocked = preview.status == JamRoomStatus.CLOSED || preview.isFull
 
     Column(
-        modifier = Modifier.fillMaxWidth().padding(20.dp),
+        modifier = Modifier.fillMaxWidth().padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text("You're invited to a Jam", color = appColors.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
@@ -650,7 +700,7 @@ private fun JamInvitePreviewView(
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(16.dp))
                 .background(appColors.cardBackground)
-                .border(BorderStroke(1.dp, appColors.cardBorder), RoundedCornerShape(16.dp))
+                .border(BorderStroke(1.dp, appColors.accentBrush(alpha = 0.35f)), RoundedCornerShape(16.dp))
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
@@ -688,6 +738,7 @@ private fun JamInvitePreviewView(
             OutlinedButton(
                 onClick = onCancel,
                 shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, appColors.cardBorder),
                 modifier = Modifier.weight(1f).height(44.dp)
             ) { Text("Back", color = appColors.textSecondary) }
             if (!blocked) {
@@ -706,25 +757,31 @@ private fun JamInvitePreviewView(
 }
 
 @Composable
-private fun JamClosedView(
+internal fun JamClosedView(
     title: String,
     message: String,
     onBackToLobby: () -> Unit,
-    onCloseSheet: () -> Unit
+    onCloseSheet: (() -> Unit)? = null
 ) {
     val appColors = LocalAppColors.current
     Column(
-        modifier = Modifier.fillMaxWidth().padding(28.dp),
+        modifier = Modifier.fillMaxWidth().padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Icon(Icons.Rounded.Groups, contentDescription = null, tint = appColors.textMuted, modifier = Modifier.size(44.dp))
+        Icon(Icons.Rounded.Groups, contentDescription = null, tint = appColors.primaryAccent.copy(alpha = 0.75f), modifier = Modifier.size(42.dp))
         Text(title, color = appColors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
         Text(message, color = appColors.textSecondary, fontSize = 13.sp)
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(4.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            OutlinedButton(onClick = onCloseSheet, shape = RoundedCornerShape(12.dp)) {
-                Text("Dismiss", color = appColors.textSecondary)
+            if (onCloseSheet != null) {
+                OutlinedButton(
+                    onClick = onCloseSheet,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, appColors.cardBorder)
+                ) {
+                    Text("Dismiss", color = appColors.textSecondary)
+                }
             }
             AccentButton(onClick = onBackToLobby, shape = RoundedCornerShape(12.dp)) {
                 Text("Start / Join Another", fontWeight = FontWeight.SemiBold)
@@ -834,11 +891,12 @@ private fun JamActiveRoomView(
 }
 
 @Composable
-private fun JamSessionTab(
+internal fun JamSessionTab(
     state: JamUiState,
     room: JamRoomSnapshot,
     currentLocalTrack: MusicTrack?,
-    manager: JamManager
+    manager: JamManager,
+    scrollable: Boolean = true
 ) {
     val appColors = LocalAppColors.current
     val playback = room.playback
@@ -864,8 +922,7 @@ private fun JamSessionTab(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 18.dp, vertical = 8.dp),
+            .then(if (scrollable) Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp) else Modifier),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -876,11 +933,12 @@ private fun JamSessionTab(
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(18.dp))
                     .background(appColors.cardBackground)
-                    .padding(vertical = 28.dp, horizontal = 18.dp),
+                    .border(BorderStroke(1.dp, appColors.cardBorder.copy(alpha = 0.65f)), RoundedCornerShape(18.dp))
+                    .padding(vertical = 24.dp, horizontal = 18.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = appColors.textMuted, modifier = Modifier.size(40.dp))
+                Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = appColors.primaryAccent.copy(alpha = 0.7f), modifier = Modifier.size(36.dp))
                 Text("Nothing playing in this Jam yet", color = appColors.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
                 Text(
                     if (state.canControlPlayback) "Share your current song or add tracks from Queue."
@@ -895,13 +953,13 @@ private fun JamSessionTab(
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(18.dp))
                     .background(appColors.cardBackground)
-                    .border(BorderStroke(1.dp, appColors.cardBorder.copy(alpha = 0.7f)), RoundedCornerShape(18.dp))
+                    .border(BorderStroke(1.dp, appColors.accentBrush(alpha = 0.25f)), RoundedCornerShape(18.dp))
                     .padding(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
                     modifier = Modifier
-                        .size(72.dp)
+                        .size(68.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .background(appColors.accentBrush(alpha = 0.2f, over = appColors.scaffoldBackground)),
                     contentAlignment = Alignment.Center
@@ -917,7 +975,7 @@ private fun JamSessionTab(
                         Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = appColors.textMuted, modifier = Modifier.size(28.dp))
                     }
                 }
-                Spacer(Modifier.width(14.dp))
+                Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         text = track.title,
@@ -1013,9 +1071,26 @@ private fun JamSessionTab(
 
             // Transport Controls
             Row(
-                horizontalArrangement = Arrangement.spacedBy(20.dp),
+                horizontalArrangement = Arrangement.spacedBy(18.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(appColors.cardBackground)
+                        .border(BorderStroke(1.dp, appColors.cardBorder), CircleShape)
+                        .bouncyClickable(enabled = state.canControlPlayback) { manager.skipPrevious(livePosMs) }
+                        .testTag("jam_previous_button"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.SkipPrevious,
+                        contentDescription = "Previous track",
+                        tint = if (state.canControlPlayback) appColors.textPrimary else appColors.textMuted,
+                        modifier = Modifier.size(23.dp)
+                    )
+                }
                 Box(
                     modifier = Modifier
                         .size(56.dp)
@@ -1037,7 +1112,7 @@ private fun JamSessionTab(
                 }
                 Box(
                     modifier = Modifier
-                        .size(46.dp)
+                        .size(44.dp)
                         .clip(CircleShape)
                         .background(appColors.cardBackground)
                         .border(BorderStroke(1.dp, appColors.cardBorder), CircleShape)
@@ -1049,7 +1124,7 @@ private fun JamSessionTab(
                         imageVector = Icons.Rounded.SkipNext,
                         contentDescription = "Skip next",
                         tint = if (state.canControlPlayback) appColors.textPrimary else appColors.textMuted,
-                        modifier = Modifier.size(24.dp)
+                        modifier = Modifier.size(23.dp)
                     )
                 }
             }
@@ -1072,7 +1147,7 @@ private fun JamSessionTab(
                 border = BorderStroke(1.dp, appColors.accentBrush(alpha = 0.55f)),
                 modifier = Modifier.fillMaxWidth().testTag("jam_share_current_track_button")
             ) {
-                Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = appColors.textPrimary, modifier = Modifier.size(16.dp))
+                Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = appColors.primaryAccent, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(8.dp))
                 Text(
                     "Play \"${currentLocalTrack.cleanTitle}\" in Jam",
@@ -1083,23 +1158,25 @@ private fun JamSessionTab(
                 )
             }
         }
-        Spacer(Modifier.height(6.dp))
+        if (scrollable) Spacer(Modifier.height(6.dp))
     }
 }
 
 @Composable
-private fun JamQueueTab(
+internal fun JamQueueTab(
     state: JamUiState,
     room: JamRoomSnapshot,
     currentLocalTrack: MusicTrack?,
-    manager: JamManager
+    manager: JamManager,
+    horizontalPaddingDp: androidx.compose.ui.unit.Dp = 16.dp,
+    listModifier: Modifier = Modifier.heightIn(max = 360.dp)
 ) {
     val appColors = LocalAppColors.current
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp)
+            .padding(horizontal = horizontalPaddingDp)
     ) {
         if (state.canAddToQueue) {
             Row(
@@ -1140,7 +1217,7 @@ private fun JamQueueTab(
         }
 
         LazyColumn(
-            modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp),
+            modifier = Modifier.fillMaxWidth().then(listModifier),
             contentPadding = PaddingValues(bottom = 14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -1312,10 +1389,12 @@ private fun JamQueueRow(
 }
 
 @Composable
-private fun JamChatTab(
+internal fun JamChatTab(
     messages: List<JamChatMessage>,
     selfParticipantId: String?,
-    onSendMessage: (String) -> Unit
+    onSendMessage: (String) -> Unit,
+    horizontalPaddingDp: androidx.compose.ui.unit.Dp = 16.dp,
+    listModifier: Modifier = Modifier.heightIn(min = 180.dp, max = 330.dp)
 ) {
     val appColors = LocalAppColors.current
     var draft by remember { mutableStateOf("") }
@@ -1327,10 +1406,10 @@ private fun JamChatTab(
         }
     }
 
-    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = horizontalPaddingDp)) {
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 180.dp, max = 330.dp),
+            modifier = Modifier.fillMaxWidth().then(listModifier),
             contentPadding = PaddingValues(vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -1447,7 +1526,7 @@ private fun JamChatBubble(message: JamChatMessage, isSelf: Boolean) {
 }
 
 @Composable
-private fun JamPeopleAndSettingsTab(
+internal fun JamPeopleAndSettingsTab(
     state: JamUiState,
     room: JamRoomSnapshot,
     manager: JamManager,
@@ -1521,32 +1600,53 @@ private fun JamPeopleAndSettingsTab(
             OutlinedButton(
                 onClick = onCopyCode,
                 shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, appColors.accentBrush(alpha = 0.45f)),
                 modifier = Modifier.weight(1f)
             ) {
-                Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
+                Icon(Icons.Rounded.ContentCopy, contentDescription = null, tint = appColors.primaryAccent, modifier = Modifier.size(15.dp))
                 Spacer(Modifier.width(6.dp))
-                Text(room.code, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+                Text(room.code, color = appColors.textPrimary, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
             }
             OutlinedButton(
                 onClick = onShareInvite,
                 shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, appColors.cardBorder),
                 modifier = Modifier.weight(1f)
             ) {
-                Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(15.dp))
+                Icon(Icons.Rounded.Share, contentDescription = null, tint = appColors.textPrimary, modifier = Modifier.size(15.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("Invite", fontSize = 12.sp)
+                Text("Invite", color = appColors.textPrimary, fontSize = 12.sp)
             }
+        }
+
+        OutlinedButton(
+            onClick = {
+                if (state.socketState == JamSocketState.CONNECTED) manager.resyncNow()
+                else manager.reconnectNow()
+            },
+            shape = RoundedCornerShape(12.dp),
+            border = BorderStroke(1.dp, appColors.cardBorder),
+            modifier = Modifier.fillMaxWidth().testTag("jam_resync_button")
+        ) {
+            Icon(Icons.Rounded.Sync, contentDescription = null, tint = appColors.primaryAccent, modifier = Modifier.size(15.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(
+                if (state.socketState == JamSocketState.CONNECTED) "Resync Playback" else "Reconnect",
+                color = appColors.textPrimary,
+                fontSize = 12.sp
+            )
         }
 
         if (state.canRotateInvite) {
             OutlinedButton(
                 onClick = manager::rotateInvite,
                 shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, appColors.cardBorder),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(15.dp))
+                Icon(Icons.Rounded.Refresh, contentDescription = null, tint = appColors.textPrimary, modifier = Modifier.size(15.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("Rotate Invite Link", fontSize = 12.sp)
+                Text("Rotate Invite Link", color = appColors.textPrimary, fontSize = 12.sp)
             }
         }
 
@@ -1554,6 +1654,7 @@ private fun JamPeopleAndSettingsTab(
             OutlinedButton(
                 onClick = manager::leaveRoom,
                 shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, appColors.cardBorder),
                 modifier = Modifier.weight(1f).testTag("jam_leave_room_button")
             ) {
                 Text("Leave Jam", color = appColors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
@@ -1574,7 +1675,7 @@ private fun JamPeopleAndSettingsTab(
 }
 
 @Composable
-private fun JamParticipantRow(
+internal fun JamParticipantRow(
     participant: JamParticipant,
     isSelf: Boolean,
     actorRole: JamRole,
@@ -1707,7 +1808,7 @@ private fun JamParticipantRow(
 }
 
 @Composable
-private fun JamModeChip(
+internal fun JamModeChip(
     label: String,
     selected: Boolean,
     onClick: () -> Unit,
@@ -1737,7 +1838,7 @@ private fun JamModeChip(
 }
 
 @Composable
-private fun jamTextFieldColors() = OutlinedTextFieldDefaults.colors(
+internal fun jamTextFieldColors() = OutlinedTextFieldDefaults.colors(
     focusedBorderColor = LocalAppColors.current.primaryAccent,
     unfocusedBorderColor = LocalAppColors.current.cardBorder,
     focusedTextColor = LocalAppColors.current.textPrimary,
@@ -1747,20 +1848,20 @@ private fun jamTextFieldColors() = OutlinedTextFieldDefaults.colors(
     cursorColor = LocalAppColors.current.primaryAccent
 )
 
-private fun formatJamDuration(ms: Long): String {
+internal fun formatJamDuration(ms: Long): String {
     val totalSeconds = (ms.coerceAtLeast(0L) / 1000L)
     val minutes = totalSeconds / 60L
     val seconds = totalSeconds % 60L
     return String.format(Locale.US, "%d:%02d", minutes, seconds)
 }
 
-private fun copyToClipboard(context: Context, label: String, text: String) {
+internal fun copyToClipboard(context: Context, label: String, text: String) {
     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
     cm.setPrimaryClip(ClipData.newPlainText(label, text))
     Toast.makeText(context, "Copied $text", Toast.LENGTH_SHORT).show()
 }
 
-private fun shareJamInvite(context: Context, room: JamRoomSnapshot) {
+internal fun shareJamInvite(context: Context, room: JamRoomSnapshot) {
     val inviteUrl = JamTrackMapper.buildInviteShareUrl(room.inviteId)
     val message = "Join my WavTape Jam!\nRoom code: ${room.code}\nInvite link: $inviteUrl"
     val intent = Intent(Intent.ACTION_SEND).apply {

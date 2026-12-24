@@ -138,6 +138,29 @@ class JamManager internal constructor(
         }
     }
 
+    fun reconnectNow() {
+        if (credentials == null || !_uiState.value.inRoom) return
+        intentionallyDisconnected = false
+        val socketState = _uiState.value.socketState
+        if (socketState == JamSocketState.CONNECTED) {
+            sendClockPing()
+            requestSync()
+        } else {
+            _uiState.update { it.copy(socketState = JamSocketState.RECONNECTING) }
+            scheduleReconnect(immediate = true)
+        }
+    }
+
+    fun resyncNow() {
+        if (credentials == null || !_uiState.value.inRoom) return
+        if (_uiState.value.socketState == JamSocketState.CONNECTED) {
+            sendClockPing()
+            requestSync()
+        } else {
+            reconnectNow()
+        }
+    }
+
     fun ensureSessionRestored() {
         if (restoredOnce) return
         restoredOnce = true

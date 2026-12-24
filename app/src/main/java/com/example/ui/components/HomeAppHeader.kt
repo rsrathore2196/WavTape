@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.AbsoluteRoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
@@ -72,9 +73,15 @@ internal fun TabHeaderScaffold(
 }
 
 @Composable
-internal fun HomeAppHeader(onOpenSettings: (() -> Unit)?, modifier: Modifier = Modifier, headerTag: String = "home_fixed_header") {
+internal fun HomeAppHeader(
+    onOpenSettings: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+    headerTag: String = "home_fixed_header",
+    onOpenJam: (() -> Unit)? = null,
+    isJamActive: Boolean = false
+) {
     GlassHeaderSurface(modifier, headerTag) {
-        HomeHeaderContent(onOpenSettings)
+        HomeHeaderContent(onOpenSettings, onOpenJam, isJamActive)
     }
 }
 
@@ -110,7 +117,11 @@ private fun GlassHeaderSurface(modifier: Modifier = Modifier, headerTag: String,
 }
 
 @Composable
-private fun HomeHeaderContent(onOpenSettings: (() -> Unit)?) {
+private fun HomeHeaderContent(
+    onOpenSettings: (() -> Unit)?,
+    onOpenJam: (() -> Unit)?,
+    isJamActive: Boolean
+) {
     val colors = LocalAppColors.current
     val gradient = rememberBrandGradient(if (colors.isDark) TabHeaderBaseColor else TabHeaderLightBaseColor)
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -141,13 +152,30 @@ private fun HomeHeaderContent(onOpenSettings: (() -> Unit)?) {
                 gradient = gradient
             )
         }
-        HomeHeaderAction(Icons.Outlined.Settings, stringResource(R.string.nav_settings), "top_settings_button") { onOpenSettings?.invoke() }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (onOpenJam != null) {
+                HomeHeaderAction(
+                    icon = Icons.Rounded.Groups,
+                    label = stringResource(R.string.jam_title),
+                    tag = "top_jam_button",
+                    showActiveDot = isJamActive
+                ) { onOpenJam() }
+            }
+            HomeHeaderAction(Icons.Outlined.Settings, stringResource(R.string.nav_settings), "top_settings_button") { onOpenSettings?.invoke() }
+        }
     }
 }
 
 @Composable
-private fun HomeHeaderAction(icon: ImageVector, label: String, tag: String, onClick: () -> Unit) {
+private fun HomeHeaderAction(
+    icon: ImageVector,
+    label: String,
+    tag: String,
+    showActiveDot: Boolean = false,
+    onClick: () -> Unit
+) {
     val colors = LocalAppColors.current
+    val baseColor = if (colors.isDark) TabHeaderBaseColor else TabHeaderLightBaseColor
     Box(
         Modifier
             .size(48.dp)
@@ -168,6 +196,18 @@ private fun HomeHeaderAction(icon: ImageVector, label: String, tag: String, onCl
                 label,
                 tint = Color.White,
                 modifier = Modifier.size(21.dp).accentContentMask(colors.cardBackground)
+            )
+        }
+        if (showActiveDot) {
+            Box(
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 4.dp, end = 4.dp)
+                    .size(10.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFF22C55E))
+                    .border(1.5.dp, baseColor, CircleShape)
+                    .testTag("${tag}_active_dot")
             )
         }
     }

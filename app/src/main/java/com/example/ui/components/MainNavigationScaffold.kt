@@ -414,6 +414,11 @@ internal fun MainNavigationScaffold(
                                 onShuffleQuickPicks = viewModel::playPlaylistTrack,
                                 onToggleFavorite = onHomeToggleFavorite,
                                 onOpenSettings = onHomeOpenSettings,
+                                onOpenJam = {
+                                    (context.applicationContext as? com.example.XtremeMusicApp)?.jamManager?.setSheetOpen(true)
+                                },
+                                isJamActive = (context.applicationContext as? com.example.XtremeMusicApp)
+                                    ?.jamManager?.uiState?.collectAsStateWithLifecycle()?.value?.inRoom == true,
                                 onPlayInfiniteRadio = onHomePlayInfiniteRadio,
                                 onPlayArtistRadio = viewModel::playArtistRadio,
                                 onPlayMoodRadio = viewModel::playMoodRadio,
@@ -491,12 +496,7 @@ internal fun MainNavigationScaffold(
                                     onSavePulsePlaylist = viewModel::savePulsePlaylist,
                                     onPlayLocal = viewModel::playPlaylistTrack,
                                     onQueueLocal = viewModel::addLocalAudioToQueue,
-                                    onAddLocalToPlaylist = viewModel::addTrackToPlaylist,
-                                    onOpenJam = {
-                                        (context.applicationContext as? com.example.XtremeMusicApp)?.jamManager?.setSheetOpen(true)
-                                    },
-                                    isJamActive = (context.applicationContext as? com.example.XtremeMusicApp)
-                                        ?.jamManager?.uiState?.collectAsStateWithLifecycle()?.value?.inRoom == true
+                                    onAddLocalToPlaylist = viewModel::addTrackToPlaylist
                                 )
                             }
                             3 -> {
@@ -509,6 +509,7 @@ internal fun MainNavigationScaffold(
                                     isDarkMode = isDarkMode,
                                     themeMode = themeSelection.mode,
                                     userProfile = userProfile,
+                                    currentLocalTrack = navigationPlayer.value.currentTrack,
                                     isDynamicGlassEnabled = dynamicGlassRequested,
                                     onToggleDynamicGlass = { viewModel.setDynamicGlassEnabled(it) },
                                     liquidGlassProfile = liquidGlassProfileSetting,

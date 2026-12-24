@@ -60,7 +60,6 @@ import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Sync
-import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -180,9 +179,7 @@ internal fun LibraryScreen(
     onSavePulsePlaylist: (suspend (String, String, List<MusicTrack>) -> Long)? = null,
     onPlayLocal: (MusicTrack, List<MusicTrack>) -> Unit = onTrackClick,
     onQueueLocal: (MusicTrack, Boolean) -> Unit = { _, _ -> },
-    onAddLocalToPlaylist: (Long, MusicTrack) -> Unit = { _, _ -> },
-    onOpenJam: (() -> Unit)? = null,
-    isJamActive: Boolean = false
+    onAddLocalToPlaylist: (Long, MusicTrack) -> Unit = { _, _ -> }
 ) {
     val localLibraryState = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     var selectedTab by androidx.compose.runtime.saveable.rememberSaveable { mutableIntStateOf(0) }
@@ -338,39 +335,9 @@ internal fun LibraryScreen(
         topBar {
             if (selectedTab == 0) {
                 val foreground = androidx.compose.material3.LocalContentColor.current
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (onOpenJam != null) {
-                        Box(modifier = Modifier.size(46.dp)) {
-                            IconButton(
-                                onClick = onOpenJam,
-                                modifier = Modifier
-                                    .size(46.dp)
-                                    .clip(CircleShape)
-                                    .background(foreground.copy(alpha = .12f))
-                                    .testTag("open_jam_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Groups,
-                                    contentDescription = stringResource(R.string.jam_title),
-                                    tint = foreground,
-                                    modifier = Modifier.size(23.dp)
-                                )
-                            }
-                            if (isJamActive) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(10.dp)
-                                        .align(Alignment.TopEnd)
-                                        .clip(CircleShape)
-                                        .background(Color(0xFF22C55E))
-                                )
-                            }
-                        }
-                    }
-                    IconButton(onClick = onCreatePlaylistClick, modifier = Modifier.size(46.dp).clip(CircleShape)
-                        .background(foreground.copy(alpha = .12f)).testTag("create_playlist_button")) {
-                        Icon(Icons.Default.Add, stringResource(R.string.create_playlist), tint = foreground, modifier = Modifier.size(26.dp))
-                    }
+                IconButton(onClick = onCreatePlaylistClick, modifier = Modifier.size(46.dp).clip(CircleShape)
+                    .background(foreground.copy(alpha = .12f)).testTag("create_playlist_button")) {
+                    Icon(Icons.Default.Add, stringResource(R.string.create_playlist), tint = foreground, modifier = Modifier.size(26.dp))
                 }
             }
         }

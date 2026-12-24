@@ -47,6 +47,7 @@ class HomeAppHeaderUiTest {
     private lateinit var list: LazyListState
     private lateinit var scope: CoroutineScope
     private var settingsOpened = 0
+    private var jamOpened = 0
     private lateinit var renderedPalette: AppThemeColors
     private var refreshes = 0
     private var refreshing by mutableStateOf(false)
@@ -72,6 +73,7 @@ class HomeAppHeaderUiTest {
                                 MusicTrack("song$it", "Song $it", "Artist", "Album", 180_000, "", ""))) },
                             onTrackClick = { _, _ -> }, onToggleFavorite = {},
                             onOpenSettings = { settingsOpened++ },
+                            onOpenJam = { jamOpened++ },
                             isRefreshing = refreshing,
                             onRefresh = { refreshes++; refreshing = true })
                     }
@@ -81,11 +83,15 @@ class HomeAppHeaderUiTest {
     }
 
 
-    @Test fun homeHeaderKeepsSettingsAsItsOnlyAction() {
+    @Test fun homeHeaderShowsMatchingJamAndSettingsActions() {
         show()
         compose.onNodeWithTag("top_assistant_button").assertDoesNotExist()
-        compose.onAllNodes(hasClickAction() and hasAnyAncestor(hasTestTag("home_fixed_header"))).assertCountEquals(1)
-        compose.onNodeWithTag("top_settings_button").assertWidthIsEqualTo(48.dp).performClick()
+        compose.onAllNodes(hasClickAction() and hasAnyAncestor(hasTestTag("home_fixed_header"))).assertCountEquals(2)
+        compose.onNodeWithTag("top_jam_button").assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp).performClick()
+        compose.onNodeWithTag("top_settings_button").assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp).performClick()
+        compose.onNodeWithTag("top_jam_button_surface", useUnmergedTree = true).assertWidthIsEqualTo(40.dp).assertHeightIsEqualTo(40.dp)
+        compose.onNodeWithTag("top_settings_button_surface", useUnmergedTree = true).assertWidthIsEqualTo(40.dp).assertHeightIsEqualTo(40.dp)
+        assertEquals(1, jamOpened)
         assertEquals(1, settingsOpened)
     }
 

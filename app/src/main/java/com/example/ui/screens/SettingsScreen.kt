@@ -97,6 +97,7 @@ import com.example.ui.screens.settings.ProfileRecommendationsPage
 import com.example.ui.screens.settings.SettingsCategory
 import com.example.ui.screens.settings.SettingsCategoryCardGroup
 import com.example.ui.screens.settings.ThemesAppUiPage
+import com.example.ui.screens.settings.WavTapeJamPage
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.XtremeLightBlue
 import com.example.ui.theme.settingsCanvas
@@ -108,6 +109,7 @@ internal fun SettingsScreen(
     isDarkMode: Boolean,
     themeMode: AppThemeMode,
     userProfile: UserProfile?,
+    currentLocalTrack: com.example.data.model.MusicTrack? = null,
     onUpdateProfile: (UserProfile) -> Unit = {},
     onSelectThemeMode: (AppThemeMode) -> Unit,
     onToggleDarkMode: () -> Unit,
@@ -197,7 +199,11 @@ internal fun SettingsScreen(
         SettingsTopBar(
             selectedCategory = if (isViewingProfileDetail) null else selectedCategory,
             subPageTitle = if (isViewingProfileDetail) "Profile" else subPageTitle,
-            subPageSubtitle = if (isViewingProfileDetail) "Account attributes & languages" else subPageSubtitle,
+            subPageSubtitle = when {
+                isViewingProfileDetail -> "Account attributes & languages"
+                selectedCategory == SettingsCategory.WAVTAPE_JAM && subPageSubtitle == null -> "Listen Together · Rooms · Sync"
+                else -> subPageSubtitle
+            },
             isDarkMode = isDarkMode,
             landscape = landscape,
             modifier = if (isViewingProfileDetail || selectedCategory != null)
@@ -263,6 +269,10 @@ internal fun SettingsScreen(
                         } else {
                             // Sub-Page for the selected category
                             when (category) {
+                                SettingsCategory.WAVTAPE_JAM -> WavTapeJamPage(
+                                    defaultDisplayName = userProfile?.name.orEmpty(),
+                                    currentLocalTrack = currentLocalTrack
+                                )
                                 SettingsCategory.ACCOUNTS_CONNECTIONS -> com.example.ui.screens.settings.AccountsConnectionsPage()
                                 SettingsCategory.DOWNLOADS -> com.example.ui.screens.settings.DownloadsPage()
                                 SettingsCategory.THEMES_APP_UI -> {
@@ -421,6 +431,7 @@ private fun SettingsOverviewList(
     val categories: @Composable (List<SettingsCategory>) -> Unit = {
         SettingsCategoryCardGroup(it, isDarkMode, onCategoryClick)
     }
+    val jam = listOf(SettingsCategory.WAVTAPE_JAM)
     val appearance = listOf(SettingsCategory.ACCOUNTS_CONNECTIONS, SettingsCategory.THEMES_APP_UI)
     val playback = listOf(SettingsCategory.MUSIC_PLAYBACK, SettingsCategory.OTHER_SETTINGS)
     val storage = listOf(SettingsCategory.DOWNLOADS, SettingsCategory.BACKUP_RESTORE, SettingsCategory.ABOUT)
@@ -432,6 +443,7 @@ private fun SettingsOverviewList(
         val split = landscape && maxWidth >= 548.dp && LocalDensity.current.fontScale <= 1.25f
         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
             profile()
+            categories(jam)
             if (split) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(16.dp)) {

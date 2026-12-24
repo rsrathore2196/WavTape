@@ -12,6 +12,7 @@ import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.ManageAccounts
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.example.BuildConfig
 
@@ -25,6 +26,12 @@ enum class SettingsCategory(
     val icon: ImageVector,
     val tag: String
 ) {
+    WAVTAPE_JAM(
+        title = "WavTape Jam",
+        rawSubtitle = "Listen Together · Rooms · Sync",
+        icon = Icons.Rounded.Groups,
+        tag = "settings_cat_jam"
+    ),
     ACCOUNTS_CONNECTIONS(
         title = "Accounts & Connections",
         rawSubtitle = "YouTube Music · Last.fm · Spotify",
@@ -75,6 +82,7 @@ enum class SettingsCategory(
 
 @androidx.compose.runtime.Composable
 internal fun SettingsCategory.localizedTitle(): String = stringResource(when (this) {
+    SettingsCategory.WAVTAPE_JAM -> R.string.jam_title
     SettingsCategory.ACCOUNTS_CONNECTIONS -> R.string.settings_accounts
     SettingsCategory.THEMES_APP_UI -> R.string.settings_appearance
     SettingsCategory.MUSIC_PLAYBACK -> R.string.settings_playback
