@@ -294,6 +294,370 @@ class JamApiAndManagerTest {
         assertFalse(manager.uiState.value.inRoom)
     }
 
+    @Test
+    fun hostOnlyParticipantCannotTriggerPlaybackCommandsAndNoticeIsShown() = runTest {
+        val fakeBridge = FakeJamPlaybackBridge()
+        val ws = RecordingJamWebSocketClient()
+        val resolver = object : JamTrackResolver {
+            override suspend fun resolve(descriptor: JamTrackDescriptor): JamTrackResolutionResult =
+                JamTrackResolutionResult.Failed(JamTrackResolutionStatus.UNAVAILABLE, "unused")
+        }
+        val manager = JamManager(
+            apiClient = JamApiClient("https://example.com", fakeClient { 404 to "{}" }),
+            wsClient = ws,
+            sessionStore = null,
+            trackResolver = resolver,
+            playbackBridge = fakeBridge,
+            repository = null,
+            scope = backgroundScope,
+            clockSync = JamClockSync { 5_000L },
+            nowMs = { 5_000L }
+        )
+
+        val listenerParticipant = JSONObject()
+            .put("id", "p_listener").put("displayName", "Listener").put("role", "participant")
+            .put("joinedAt", 2000L).put("lastSeenAt", 2000L).put("connectionState", "online")
+        val room = roomJson(mode = "host_only", seq = 1).apply {
+            getJSONArray("participants").put(listenerParticipant)
+            put("participantCount", 2)
+        }
+        manager.handleInbound(
+            JamWsInbound.Welcome(
+                serverTimeMs = 5_000L,
+                participant = JamJson.parseParticipant(listenerParticipant),
+                room = JamJson.parseRoomSnapshot(room),
+                chatHistory = emptyList(),
+                replay = null,
+                recommendedHeartbeatIntervalMs = 60_000L,
+                recommendedSyncCheckIntervalMs = 60_000L,
+                reconnectBaseMs = 1_000L,
+                reconnectMaxMs = 5_000L,
+                connectionDeadlineMs = null
+            )
+        )
+        ws.sentFrames.clear()
+
+        val track = MusicTrack("yt_abcdefghijk", "Blocked Song", "Artist", "Album", 180_000L, "", "https://stream")
+        manager.onLocalPlayPause(true, 12_000L)
+        assertTrue(ws.sentFrames.isEmpty())
+        assertTrue(manager.uiState.value.statusNotice.orEmpty().contains("Host Only"))
+
+        manager.dismissNotice()
+        manager.onLocalSeek(45_000L)
+        assertTrue(ws.sentFrames.isEmpty())
+        assertTrue(manager.uiState.value.statusNotice.orEmpty().contains("Host Only"))
+
+        manager.dismissNotice()
+        manager.onLocalSkipNext()
+        assertTrue(ws.sentFrames.isEmpty())
+        assertTrue(manager.uiState.value.statusNotice.orEmpty().contains("Host Only"))
+
+        manager.dismissNotice()
+        manager.onLocalSkipPrevious(30_000L)
+        assertTrue(ws.sentFrames.isEmpty())
+        assertTrue(manager.uiState.value.statusNotice.orEmpty().contains("Host Only"))
+
+        manager.dismissNotice()
+        manager.onLocalTrackSelected(track)
+        assertTrue(ws.sentFrames.isEmpty())
+        assertTrue(manager.uiState.value.statusNotice.orEmpty().contains("Host Only"))
+
+        // Close room cleanly
+        manager.handleInbound(JamWsInbound.Closed(JamWebSocketClient.CLOSE_ROOM_CLOSED, "room_closed", false))
+    }
+
+    @Test
+    fun failedWebSocketCommandsNotifyAndDoNotSilentlyVanishOrReplayDuplicates() = runTest {
+        val fakeBridge = FakeJamPlaybackBridge()
+        val ws = RecordingJamWebSocketClient(shouldSucceed = false)
+        var now = 10_000L
+        var reconcileRequests = 0
+        val api = JamApiClient(
+            baseUrl = "https://example.com",
+            httpClient = fakeClient { req ->
+                when {
+                    req.method == "POST" && req.url.encodedPath == "/api/jam/rooms" -> {
+                        201 to JSONObject()
+                            .put("v", 1)
+                            .put("room", roomJson(seq = 1))
+                            .put("participant", roomJson().getJSONArray("participants").getJSONObject(0))
+                            .put("token", "wtj1.test.token")
+                            .put("tokenExpiresAt", now + 600_000L)
+                            .put("websocketPath", "/api/jam/websocket")
+                            .toString()
+                    }
+                    req.method == "GET" && req.url.encodedPath == "/api/jam/rooms/AB7K9P/state" -> {
+                        reconcileRequests++
+                        200 to JSONObject()
+                            .put("v", 1)
+                            .put("room", roomJson(seq = 2))
+                            .put("participant", roomJson().getJSONArray("participants").getJSONObject(0))
+                            .put("chatHistory", JSONArray())
+                            .toString()
+                    }
+                    else -> 404 to "{}"
+                }
+            }
+        )
+        val resolver = object : JamTrackResolver {
+            override suspend fun resolve(descriptor: JamTrackDescriptor): JamTrackResolutionResult =
+                JamTrackResolutionResult.Failed(JamTrackResolutionStatus.UNAVAILABLE, "unused")
+        }
+        val manager = JamManager(
+            apiClient = api,
+            wsClient = ws,
+            sessionStore = null,
+            trackResolver = resolver,
+            playbackBridge = fakeBridge,
+            repository = null,
+            scope = backgroundScope,
+            clockSync = JamClockSync { now },
+            nowMs = { now }
+        )
+
+        manager.createRoom("Host User")
+        testScheduler.runCurrent()
+        val createDeadline = System.currentTimeMillis() + 3_000L
+        while (!manager.uiState.value.inRoom && System.currentTimeMillis() < createDeadline) {
+            Thread.sleep(10L)
+            testScheduler.runCurrent()
+        }
+        assertTrue("Expected room creation to complete", manager.uiState.value.inRoom)
+        val host = roomJson().getJSONArray("participants").getJSONObject(0)
+        val track = MusicTrack("yt_abcdefghijk", "Test Song", "Artist", "Album", 180_000L, "", "https://stream")
+        manager.handleInbound(
+            JamWsInbound.Welcome(
+                serverTimeMs = now,
+                participant = JamJson.parseParticipant(host),
+                room = JamJson.parseRoomSnapshot(roomJson(seq = 1)),
+                chatHistory = emptyList(),
+                replay = null,
+                recommendedHeartbeatIntervalMs = 60_000L,
+                recommendedSyncCheckIntervalMs = 60_000L,
+                reconnectBaseMs = 1_000L,
+                reconnectMaxMs = 5_000L,
+                connectionDeadlineMs = null
+            )
+        )
+        ws.sentFrames.clear()
+
+        // Playback, queue, and chat commands must report failure instead of silently dropping.
+        manager.pause(5_000L)
+        assertTrue(manager.uiState.value.statusNotice.orEmpty().contains("pause command"))
+        assertEquals(JamSocketState.RECONNECTING, manager.uiState.value.socketState)
+        assertTrue(ws.sentFrames.last().optString("clientCommandId").startsWith("cmd_"))
+        assertTrue(ws.sentFrames.last().has("expectedRevision"))
+
+        manager.dismissNotice()
+        manager.addTrackToQueue(track)
+        assertTrue(manager.uiState.value.statusNotice.orEmpty().contains("queue update"))
+        assertEquals("queue_add", ws.sentFrames.last().getString("type"))
+        assertTrue(ws.sentFrames.last().has("expectedRevision"))
+
+        manager.dismissNotice()
+        manager.sendChatMessage("Hello offline")
+        assertTrue(manager.uiState.value.statusNotice.orEmpty().contains("chat message"))
+        assertEquals("chat_send", ws.sentFrames.last().getString("type"))
+
+        // Failed onLocalTrackSelected must not throw or leave room silently altered.
+        manager.dismissNotice()
+        manager.onLocalTrackSelected(track)
+        assertTrue(manager.uiState.value.statusNotice.orEmpty().contains("track change"))
+
+        // REST reconciliation must have run to resync room state after WS send failure.
+        val reconcileDeadline = System.currentTimeMillis() + 3_000L
+        while (reconcileRequests < 1 && System.currentTimeMillis() < reconcileDeadline) {
+            Thread.sleep(10L)
+            testScheduler.runCurrent()
+        }
+        assertTrue("Expected debounced REST state reconciliation after WS failure", reconcileRequests >= 1)
+
+        // Simulate reconnection: NO stale mutating commands are automatically replayed!
+        val countBeforeReconnect = ws.sentFrames.size
+        ws.shouldSucceed = true
+        manager.handleInbound(
+            JamWsInbound.Welcome(
+                serverTimeMs = now + 1_000L,
+                participant = JamJson.parseParticipant(host),
+                room = JamJson.parseRoomSnapshot(roomJson(seq = 2)),
+                chatHistory = emptyList(),
+                replay = null,
+                recommendedHeartbeatIntervalMs = 60_000L,
+                recommendedSyncCheckIntervalMs = 60_000L,
+                reconnectBaseMs = 1_000L,
+                reconnectMaxMs = 5_000L,
+                connectionDeadlineMs = null
+            )
+        )
+        val replayedMutating = ws.sentFrames.drop(countBeforeReconnect).filter {
+            it.optString("type") in setOf("playback_pause", "playback_change_track", "queue_add", "chat_send")
+        }
+        assertTrue("Stale failed commands must never auto-replay after reconnect", replayedMutating.isEmpty())
+
+        manager.handleInbound(JamWsInbound.Closed(JamWebSocketClient.CLOSE_ROOM_CLOSED, "room_closed", false))
+    }
+
+    @Test
+    fun previousTrackControlFollowsSharedHistoryAndPreservesHistoryOnSendFailure() = runTest {
+        val fakeBridge = FakeJamPlaybackBridge()
+        val ws = RecordingJamWebSocketClient(shouldSucceed = true)
+        var now = 20_000L
+        val trackA = JamTrackDescriptor("yt_trackA11111", "youtube_music", "trackA11111", title = "Song A", artists = listOf("Artist A"), durationMs = 180_000L)
+        val trackB = JamTrackDescriptor("yt_trackB22222", "youtube_music", "trackB22222", title = "Song B", artists = listOf("Artist B"), durationMs = 200_000L)
+        val resolver = object : JamTrackResolver {
+            override suspend fun resolve(descriptor: JamTrackDescriptor): JamTrackResolutionResult =
+                JamTrackResolutionResult.Resolved(
+                    MusicTrack(descriptor.trackId, descriptor.title, descriptor.artistDisplay, "", descriptor.durationMs ?: 0L, "", "https://stream")
+                )
+        }
+        val manager = JamManager(
+            apiClient = JamApiClient("https://example.com", fakeClient { 404 to "{}" }),
+            wsClient = ws,
+            sessionStore = null,
+            trackResolver = resolver,
+            playbackBridge = fakeBridge,
+            repository = null,
+            scope = backgroundScope,
+            clockSync = JamClockSync { now },
+            nowMs = { now }
+        )
+
+        val host = roomJson().getJSONArray("participants").getJSONObject(0)
+        val roomWithA = roomJson(seq = 1).apply {
+            put(
+                "playback",
+                JSONObject()
+                    .put("status", "playing")
+                    .put("track", JamJson.encodeTrack(trackA))
+                    .put("positionMs", 0L)
+                    .put("positionAnchorServerMs", now)
+                    .put("scheduledStartServerMs", JSONObject.NULL)
+                    .put("playbackRate", 1.0)
+                    .put("revision", 1)
+            )
+        }
+        manager.handleInbound(
+            JamWsInbound.Welcome(
+                serverTimeMs = now,
+                participant = JamJson.parseParticipant(host),
+                room = JamJson.parseRoomSnapshot(roomWithA),
+                chatHistory = emptyList(),
+                replay = null,
+                recommendedHeartbeatIntervalMs = 60_000L,
+                recommendedSyncCheckIntervalMs = 60_000L,
+                reconnectBaseMs = 1_000L,
+                reconnectMaxMs = 5_000L,
+                connectionDeadlineMs = null
+            )
+        )
+        // Transition A -> B so Song A enters roomTrackHistory
+        val pbB = JSONObject()
+            .put("status", "playing")
+            .put("track", JamJson.encodeTrack(trackB))
+            .put("positionMs", 0L)
+            .put("positionAnchorServerMs", now)
+            .put("scheduledStartServerMs", JSONObject.NULL)
+            .put("playbackRate", 1.0)
+            .put("revision", 2)
+        manager.handleInbound(
+            JamWsInbound.Event(
+                JamEventEnvelope(seq = 2, version = 2, type = "playback_state", roomCode = "AB7K9P", serverTimeMs = now, payload = JSONObject().put("playback", pbB))
+            )
+        )
+        testScheduler.runCurrent()
+        ws.sentFrames.clear()
+
+        // 1. First press mid-song restarts current track via playback_seek(0)
+        manager.onLocalSkipPrevious(currentPositionMs = 15_000L)
+        assertEquals("playback_seek", ws.sentFrames.last().getString("type"))
+        assertEquals(0L, ws.sentFrames.last().getLong("positionMs"))
+        assertEquals(2, ws.sentFrames.last().getInt("expectedRevision"))
+
+        // 2. Quick second press when WS fails must NOT lose Song A from history
+        now += 1_000L
+        ws.shouldSucceed = false
+        manager.onLocalSkipPrevious(currentPositionMs = 500L)
+        assertEquals("playback_change_track", ws.sentFrames.last().getString("type"))
+        assertEquals("yt_trackA11111", ws.sentFrames.last().getJSONObject("track").getString("trackId"))
+        assertTrue(manager.uiState.value.statusNotice.orEmpty().contains("track change"))
+
+        // 3. Retrying near start after WS recovers sends Song A again and echoes without ping-pong
+        ws.shouldSucceed = true
+        manager.onLocalSkipPrevious(currentPositionMs = 500L)
+        val prevFrame = ws.sentFrames.last()
+        assertEquals("playback_change_track", prevFrame.getString("type"))
+        assertEquals("yt_trackA11111", prevFrame.getJSONObject("track").getString("trackId"))
+        assertTrue(prevFrame.getBoolean("autoPlay"))
+        assertEquals(0L, prevFrame.getLong("positionMs"))
+        assertEquals(2, prevFrame.getInt("expectedRevision"))
+
+        val pbBackToA = JSONObject()
+            .put("status", "playing")
+            .put("track", JamJson.encodeTrack(trackA))
+            .put("positionMs", 0L)
+            .put("positionAnchorServerMs", now)
+            .put("scheduledStartServerMs", JSONObject.NULL)
+            .put("playbackRate", 1.0)
+            .put("revision", 3)
+        manager.handleInbound(
+            JamWsInbound.Event(
+                JamEventEnvelope(seq = 3, version = 3, type = "playback_state", roomCode = "AB7K9P", serverTimeMs = now, payload = JSONObject().put("playback", pbBackToA))
+            )
+        )
+        testScheduler.runCurrent()
+
+        // 4. With history now empty (no ping-pong push of Song B), near-start previous seeks to 0
+        now += 5_000L
+        manager.onLocalSkipPrevious(currentPositionMs = 500L)
+        assertEquals("playback_seek", ws.sentFrames.last().getString("type"))
+        assertEquals(0L, ws.sentFrames.last().getLong("positionMs"))
+        assertEquals(3, ws.sentFrames.last().getInt("expectedRevision"))
+
+        manager.handleInbound(JamWsInbound.Closed(JamWebSocketClient.CLOSE_ROOM_CLOSED, "room_closed", false))
+    }
+
+    @Test
+    fun playbackManagerRoutesAllLocalControlsToJamBeforeMutatingLocalState() {
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        val pm = com.example.playback.PlaybackManager(context, repository = null)
+        val events = mutableListOf<String>()
+        pm.setLocalCommandListener(object : JamLocalCommandListener {
+            override fun onLocalPlayPause(willPlay: Boolean, positionMs: Long) { events += "playPause:$willPlay" }
+            override fun onLocalSeek(positionMs: Long) { events += "seek:$positionMs" }
+            override fun onLocalSkipNext() { events += "next" }
+            override fun onLocalSkipPrevious(currentPositionMs: Long) { events += "previous" }
+            override fun onLocalTrackSelected(track: MusicTrack) { events += "track:${track.id}" }
+            override fun onLocalTrackEnded(trackId: String) { events += "ended:$trackId" }
+        })
+
+        val track = MusicTrack("yt_abcdefghijk", "Local Tap", "Artist", "Album", 180_000L, "", "https://stream")
+        pm.playPause()
+        pm.seekTo(42_000L)
+        pm.skipNext()
+        pm.skipPrevious()
+        pm.playTrack(track)
+
+        assertEquals(
+            listOf("playPause:true", "seek:42000", "next", "previous", "track:yt_abcdefghijk"),
+            events
+        )
+        assertNull("Jam intercept must not mutate local currentTrack", pm.uiState.value.currentTrack)
+        assertEquals(0L, pm.uiState.value.currentPositionMs)
+        pm.setLocalCommandListener(null)
+    }
+
+    private class RecordingJamWebSocketClient(
+        var shouldSucceed: Boolean = true
+    ) : JamWebSocketClient() {
+        val sentFrames = mutableListOf<JSONObject>()
+        override fun connect(url: String, token: String, lastSeq: Int?, onMessage: (JamWsInbound) -> Unit) = Unit
+        override fun send(frame: JSONObject): Boolean {
+            sentFrames += JSONObject(frame.toString())
+            return shouldSucceed
+        }
+        override fun disconnect(code: Int, reason: String) = Unit
+    }
+
     private class FakeJamPlaybackBridge : JamPlaybackBridge {
         var listener: JamLocalCommandListener? = null
         var loadedTrack: MusicTrack? = null

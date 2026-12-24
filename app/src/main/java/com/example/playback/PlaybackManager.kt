@@ -2024,6 +2024,11 @@ class PlaybackManager(
             }
             return
         }
+        val jamListener = jamCommandListener
+        if (jamListener != null && !isApplyingJamCommand) {
+            jamListener.onLocalTrackSelected(track)
+            return
+        }
         val now = android.os.SystemClock.elapsedRealtime()
         val sinceLastRequest = now - lastPlayRequestTimeMs
         val currentTrack = _uiState.value.currentTrack
@@ -2079,9 +2084,6 @@ class PlaybackManager(
         if (artistRadio == station && moodRadio == mood) cancelQueueRefill() else updateRadioStation(station, mood)
         val generation = beginSelection(track)
         val startupTrace = selectionStartupTrace
-        if (!isApplyingJamCommand) {
-            jamCommandListener?.onLocalTrackSelected(track)
-        }
         pendingPolicyRestart = {
             playTrack(track, queue, isExplicitPlaylist, isInfiniteRadio, collectionLoader, preserveQueue, artistRadioName,
                 artistRadioShuffle, mood, tryNextMoodTrack)
@@ -2499,6 +2501,11 @@ class PlaybackManager(
     }
 
     fun playPause() {
+        val jamListener = jamCommandListener
+        if (jamListener != null && !isApplyingJamCommand) {
+            jamListener.onLocalPlayPause(!_uiState.value.isPlaying, currentPlaybackPositionMs)
+            return
+        }
         val player = controller
         if (player == null || !player.isConnected || !controllerReady.isCompleted) {
             ensureMediaControllerConnected { playPause() }
@@ -2517,15 +2524,10 @@ class PlaybackManager(
         }
 
         try {
-            val willPlay = !player.isPlaying
-            val pos = currentPlaybackPositionMs
             if (player.isPlaying) {
                 player.pause()
             } else {
                 resumeCurrentPlayback(player)
-            }
-            if (!isApplyingJamCommand) {
-                jamCommandListener?.onLocalPlayPause(willPlay, pos)
             }
         } catch (e: Exception) {
             Log.e(TAG, "Error toggling play/pause: ${e.message}", e)
@@ -2533,6 +2535,11 @@ class PlaybackManager(
     }
 
     fun seekTo(positionMs: Long) {
+        val jamListener = jamCommandListener
+        if (jamListener != null && !isApplyingJamCommand) {
+            jamListener.onLocalSeek(positionMs)
+            return
+        }
         val player = controller
         if (player == null || !player.isConnected || !controllerReady.isCompleted) {
             ensureMediaControllerConnected { seekTo(positionMs) }
@@ -2545,9 +2552,6 @@ class PlaybackManager(
             positionClock.sample(positionMs, controller?.isPlaying == true, controller?.playbackParameters?.speed ?: 1f)
             _playbackPosition.value = positionMs
             _uiState.update { it.copy(currentPositionMs = positionMs) }
-            if (!isApplyingJamCommand) {
-                jamCommandListener?.onLocalSeek(positionMs)
-            }
         } catch (e: Exception) {
             Log.e(TAG, "Error seeking to $positionMs: ${e.message}", e)
         }
@@ -2666,6 +2670,11 @@ class PlaybackManager(
     }
 
     fun skipPrevious() {
+        val jamListener = jamCommandListener
+        if (jamListener != null && !isApplyingJamCommand) {
+            jamListener.onLocalSkipPrevious(currentPlaybackPositionMs)
+            return
+        }
         val player = controller
         if (player == null || !player.isConnected || !controllerReady.isCompleted) {
             ensureMediaControllerConnected { skipPrevious() }

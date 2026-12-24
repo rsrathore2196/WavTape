@@ -69,7 +69,7 @@ internal sealed interface JamWsInbound {
  * Always authenticates using the first-frame `auth` message (never `?token=` in the URL),
  * enabling atomic `lastSeq` event replay on reconnect.
  */
-internal class JamWebSocketClient(
+internal open class JamWebSocketClient(
     private val httpClient: OkHttpClient = defaultWebSocketHttpClient()
 ) {
     private val lock = Any()
@@ -78,7 +78,7 @@ internal class JamWebSocketClient(
     @Volatile
     private var connectionToken: Long = 0L
 
-    fun connect(
+    open fun connect(
         url: String,
         token: String,
         lastSeq: Int?,
@@ -147,7 +147,7 @@ internal class JamWebSocketClient(
         }
     }
 
-    fun send(frame: JSONObject): Boolean {
+    open fun send(frame: JSONObject): Boolean {
         val current = synchronized(lock) { socket } ?: return false
         if (!frame.has("v")) {
             frame.put("v", JamConfig.PROTOCOL_VERSION)
@@ -155,7 +155,7 @@ internal class JamWebSocketClient(
         return runCatching { current.send(frame.toString()) }.getOrDefault(false)
     }
 
-    fun disconnect(code: Int = 1000, reason: String = "client_close") {
+    open fun disconnect(code: Int = 1000, reason: String = "client_close") {
         val existing = synchronized(lock) {
             ++connectionToken
             val s = socket

@@ -94,6 +94,14 @@ class JamManager internal constructor(
     private var restoredOnce = false
 
     private var lastLoadedTrackId: String? = null
+    private val roomTrackHistoryLock = Any()
+    private val roomTrackHistory = ArrayDeque<JamTrackDescriptor>()
+    @Volatile
+    private var lastPreviousPressAtMs: Long = 0L
+    @Volatile
+    private var pendingBackwardTrackId: String? = null
+    @Volatile
+    private var lastFailureReconcileAtMs: Long = 0L
 
     fun setSheetOpen(open: Boolean) {
         _uiState.update {
@@ -343,6 +351,10 @@ class JamManager internal constructor(
         tokenRefreshAttemptedOnAuthError = false
         reconnectAttempt = 0
         lastAppliedSeq = response.room.seq
+        lastPreviousPressAtMs = 0L
+        pendingBackwardTrackId = null
+        lastFailureReconcileAtMs = 0L
+        synchronized(roomTrackHistoryLock) { roomTrackHistory.clear() }
         clockSync.reset()
         clockSync.seedServerTime(response.room.serverTimeMs)
         val creds = JamSessionCredentials(
@@ -463,6 +475,10 @@ class JamManager internal constructor(
         if (clearStored) {
             credentials = null
             lastAppliedSeq = 0
+            lastPreviousPressAtMs = 0L
+            pendingBackwardTrackId = null
+            lastFailureReconcileAtMs = 0L
+            synchronized(roomTrackHistoryLock) { roomTrackHistory.clear() }
             scope.launch { sessionStore?.clearSession() }
         }
         clockSync.reset()
@@ -474,19 +490,23 @@ class JamManager internal constructor(
     fun setRoomMode(mode: JamRoomMode, requireInvite: Boolean? = null) {
         val creds = credentials ?: return
         if (!_uiState.value.isHost) return
+        val commandId = newCommandId()
         val frame = JSONObject().apply {
             put("type", "room_set_mode")
             put("mode", mode.wireValue)
             if (requireInvite != null) put("requireInvite", requireInvite)
-            put("clientCommandId", newCommandId())
+            put("clientCommandId", commandId)
         }
         if (!wsClient.send(frame)) {
+            pendingCommandIds.remove(commandId)
             scope.launch {
                 try {
                     val room = apiClient.setRoomMode(creds.roomCode, creds.token, mode, requireInvite)
                     applyRoomSnapshot(room)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
                 } catch (err: JamApiException) {
-                    postError(err.error)
+                    handleRestCommandFailure(err, "room mode update")
                 }
             }
         }
@@ -505,7 +525,7 @@ class JamManager internal constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: JamApiException) {
-                postError(err.error)
+                handleRestCommandFailure(err, "invite rotation")
             }
         }
     }
@@ -513,19 +533,23 @@ class JamManager internal constructor(
     fun setParticipantRole(targetParticipantId: String, role: JamRole) {
         val creds = credentials ?: return
         if (!_uiState.value.isHost) return
+        val commandId = newCommandId()
         val frame = JSONObject().apply {
             put("type", "participant_set_role")
             put("targetParticipantId", targetParticipantId)
             put("role", role.wireValue)
-            put("clientCommandId", newCommandId())
+            put("clientCommandId", commandId)
         }
         if (!wsClient.send(frame)) {
+            pendingCommandIds.remove(commandId)
             scope.launch {
                 try {
                     val room = apiClient.setParticipantRole(creds.roomCode, creds.token, targetParticipantId, role)
                     applyRoomSnapshot(room)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
                 } catch (err: JamApiException) {
-                    postError(err.error)
+                    handleRestCommandFailure(err, "role update")
                 }
             }
         }
@@ -533,18 +557,22 @@ class JamManager internal constructor(
 
     fun kickParticipant(targetParticipantId: String) {
         val creds = credentials ?: return
+        val commandId = newCommandId()
         val frame = JSONObject().apply {
             put("type", "participant_kick")
             put("targetParticipantId", targetParticipantId)
-            put("clientCommandId", newCommandId())
+            put("clientCommandId", commandId)
         }
         if (!wsClient.send(frame)) {
+            pendingCommandIds.remove(commandId)
             scope.launch {
                 try {
                     val room = apiClient.kickParticipant(creds.roomCode, creds.token, targetParticipantId)
                     applyRoomSnapshot(room)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
                 } catch (err: JamApiException) {
-                    postError(err.error)
+                    handleRestCommandFailure(err, "participant removal")
                 }
             }
         }
@@ -553,36 +581,46 @@ class JamManager internal constructor(
     // ---- Playback Controls ----
 
     fun playOrResume(track: MusicTrack? = null, positionMs: Long? = null) {
-        val room = _uiState.value.room ?: return
+        sendPlayOrResume(track, positionMs)
+    }
+
+    private fun sendPlayOrResume(track: MusicTrack? = null, positionMs: Long? = null): Boolean {
+        val room = _uiState.value.room ?: return false
         if (!_uiState.value.canControlPlayback) {
             postNotice("Only the host or co-host can control playback in Host Only mode.")
-            return
+            return false
         }
+        val commandId = newCommandId()
         val frame = JSONObject().apply {
             put("type", "playback_play")
             if (track != null) put("track", JamJson.encodeTrack(JamTrackMapper.fromMusicTrack(track)))
             if (positionMs != null) put("positionMs", positionMs.coerceAtLeast(0L))
             put("scheduleLeadMs", JamConfig.DEFAULT_SCHEDULE_LEAD_MS)
             put("expectedRevision", room.playback.revision)
-            put("clientCommandId", newCommandId())
+            put("clientCommandId", commandId)
         }
-        wsClient.send(frame)
+        return sendCommandOrFail(frame, commandId, "play command")
     }
 
     fun pause(positionMs: Long? = null) {
-        val room = _uiState.value.room ?: return
+        sendPause(positionMs)
+    }
+
+    private fun sendPause(positionMs: Long? = null): Boolean {
+        val room = _uiState.value.room ?: return false
         if (!_uiState.value.canControlPlayback) {
             postNotice("Only the host or co-host can control playback in Host Only mode.")
-            return
+            return false
         }
         val pos = positionMs ?: playbackBridge.currentPositionMs()
+        val commandId = newCommandId()
         val frame = JSONObject().apply {
             put("type", "playback_pause")
             put("positionMs", pos.coerceAtLeast(0L))
             put("expectedRevision", room.playback.revision)
-            put("clientCommandId", newCommandId())
+            put("clientCommandId", commandId)
         }
-        wsClient.send(frame)
+        return sendCommandOrFail(frame, commandId, "pause command")
     }
 
     fun togglePlayPause() {
@@ -592,28 +630,37 @@ class JamManager internal constructor(
     }
 
     fun seekTo(positionMs: Long) {
-        val room = _uiState.value.room ?: return
+        sendSeek(positionMs)
+    }
+
+    private fun sendSeek(positionMs: Long): Boolean {
+        val room = _uiState.value.room ?: return false
         if (!_uiState.value.canControlPlayback) {
             postNotice("Only the host or co-host can seek in Host Only mode.")
-            return
+            return false
         }
+        val commandId = newCommandId()
         val frame = JSONObject().apply {
             put("type", "playback_seek")
             put("positionMs", positionMs.coerceAtLeast(0L))
             put("scheduleLeadMs", JamConfig.DEFAULT_SCHEDULE_LEAD_MS)
             put("expectedRevision", room.playback.revision)
-            put("clientCommandId", newCommandId())
+            put("clientCommandId", commandId)
         }
-        wsClient.send(frame)
+        return sendCommandOrFail(frame, commandId, "seek command")
     }
 
     fun playTrackInRoom(track: MusicTrack, autoPlay: Boolean = true, positionMs: Long = 0L) {
-        val room = _uiState.value.room ?: return
+        sendChangeTrack(JamTrackMapper.fromMusicTrack(track), autoPlay, positionMs)
+    }
+
+    private fun sendChangeTrack(descriptor: JamTrackDescriptor, autoPlay: Boolean, positionMs: Long): Boolean {
+        val room = _uiState.value.room ?: return false
         if (!_uiState.value.canControlPlayback) {
             postNotice("Only the host or co-host can change tracks in Host Only mode.")
-            return
+            return false
         }
-        val descriptor = JamTrackMapper.fromMusicTrack(track)
+        val commandId = newCommandId()
         val frame = JSONObject().apply {
             put("type", "playback_change_track")
             put("track", JamJson.encodeTrack(descriptor))
@@ -621,9 +668,9 @@ class JamManager internal constructor(
             put("positionMs", positionMs.coerceAtLeast(0L))
             put("scheduleLeadMs", JamConfig.DEFAULT_SCHEDULE_LEAD_MS)
             put("expectedRevision", room.playback.revision)
-            put("clientCommandId", newCommandId())
+            put("clientCommandId", commandId)
         }
-        wsClient.send(frame)
+        return sendCommandOrFail(frame, commandId, "track change")
     }
 
     fun shareCurrentLocalTrack() {
@@ -640,13 +687,50 @@ class JamManager internal constructor(
             postNotice("Only the host or co-host can skip in Host Only mode.")
             return
         }
+        val commandId = newCommandId()
         val frame = JSONObject().apply {
             put("type", "playback_skip")
             put("expectedQueueRevision", room.queue.revision)
             put("expectedPlaybackRevision", room.playback.revision)
-            put("clientCommandId", newCommandId())
+            put("clientCommandId", commandId)
         }
-        wsClient.send(frame)
+        sendCommandOrFail(frame, commandId, "skip command")
+    }
+
+    fun skipPrevious(currentPositionMs: Long = playbackBridge.currentPositionMs()) {
+        val room = _uiState.value.room ?: return
+        if (!_uiState.value.canControlPlayback) {
+            postNotice("Only the host or co-host can control playback in Host Only mode.")
+            return
+        }
+        val now = nowMs()
+        val isQuickSecondPress = (now - lastPreviousPressAtMs) < 3_000L
+        val isNearStart = currentPositionMs <= 2_500L
+
+        if (!isQuickSecondPress && !isNearStart) {
+            if (sendSeek(0L)) {
+                lastPreviousPressAtMs = now
+            }
+            return
+        }
+
+        lastPreviousPressAtMs = 0L
+        val previous = synchronized(roomTrackHistoryLock) { roomTrackHistory.lastOrNull() }
+        if (previous != null) {
+            val autoPlay = room.playback.status == JamPlaybackStatus.PLAYING
+            pendingBackwardTrackId = previous.trackId
+            if (sendChangeTrack(previous, autoPlay = autoPlay, positionMs = 0L)) {
+                synchronized(roomTrackHistoryLock) {
+                    if (roomTrackHistory.lastOrNull()?.trackId == previous.trackId) {
+                        roomTrackHistory.removeLast()
+                    }
+                }
+            } else {
+                pendingBackwardTrackId = null
+            }
+        } else {
+            sendSeek(0L)
+        }
     }
 
     // ---- Shared Queue ----
@@ -667,13 +751,14 @@ class JamManager internal constructor(
             postNotice("'${descriptor.title}' is already in the shared queue.")
             return
         }
+        val commandId = newCommandId()
         val frame = JSONObject().apply {
             put("type", if (playNext) "queue_play_next" else "queue_add")
             put("track", JamJson.encodeTrack(descriptor))
             put("expectedRevision", room.queue.revision)
-            put("clientCommandId", newCommandId())
+            put("clientCommandId", commandId)
         }
-        wsClient.send(frame)
+        sendCommandOrFail(frame, commandId, "queue update")
     }
 
     fun addCurrentTrackToQueue(playNext: Boolean = false) {
@@ -687,38 +772,41 @@ class JamManager internal constructor(
     fun removeQueueItem(itemId: String) {
         val room = _uiState.value.room ?: return
         if (!_uiState.value.canManageQueue) return
+        val commandId = newCommandId()
         val frame = JSONObject().apply {
             put("type", "queue_remove")
             put("itemId", itemId)
             put("expectedRevision", room.queue.revision)
-            put("clientCommandId", newCommandId())
+            put("clientCommandId", commandId)
         }
-        wsClient.send(frame)
+        sendCommandOrFail(frame, commandId, "queue removal")
     }
 
     fun reorderQueueItem(itemId: String, toIndex: Int) {
         val room = _uiState.value.room ?: return
         if (!_uiState.value.canManageQueue) return
         val clamped = toIndex.coerceIn(0, (room.queue.items.size - 1).coerceAtLeast(0))
+        val commandId = newCommandId()
         val frame = JSONObject().apply {
             put("type", "queue_reorder")
             put("itemId", itemId)
             put("toIndex", clamped)
             put("expectedRevision", room.queue.revision)
-            put("clientCommandId", newCommandId())
+            put("clientCommandId", commandId)
         }
-        wsClient.send(frame)
+        sendCommandOrFail(frame, commandId, "queue reorder")
     }
 
     fun clearQueue() {
         val room = _uiState.value.room ?: return
         if (!_uiState.value.canClearQueue) return
+        val commandId = newCommandId()
         val frame = JSONObject().apply {
             put("type", "queue_clear")
             put("expectedRevision", room.queue.revision)
-            put("clientCommandId", newCommandId())
+            put("clientCommandId", commandId)
         }
-        wsClient.send(frame)
+        sendCommandOrFail(frame, commandId, "queue clear")
     }
 
     fun updateQueueSearchQuery(query: String) {
@@ -749,43 +837,64 @@ class JamManager internal constructor(
     fun sendChatMessage(rawText: String) {
         val text = rawText.trim().take(JamConfig.MAX_CHAT_LENGTH)
         if (text.isEmpty() || credentials == null) return
+        val commandId = newCommandId()
         val frame = JSONObject().apply {
             put("type", "chat_send")
             put("text", text)
-            put("clientCommandId", newCommandId())
+            put("clientCommandId", commandId)
         }
-        if (!wsClient.send(frame)) {
-            postNotice("Reconnecting… your message wasn't sent yet.")
-        }
+        sendCommandOrFail(frame, commandId, "chat message")
     }
 
     // ---- Local Playback Listener Hooks (Echo-Suppressed) ----
 
     override fun onLocalPlayPause(willPlay: Boolean, positionMs: Long) {
-        if (!_uiState.value.inRoom || !_uiState.value.canControlPlayback) return
-        if (willPlay) playOrResume(positionMs = positionMs) else pause(positionMs = positionMs)
+        if (!_uiState.value.inRoom) return
+        if (!_uiState.value.canControlPlayback) {
+            postNotice("Only the host or co-host can control playback in Host Only mode.")
+            return
+        }
+        if (willPlay) sendPlayOrResume(positionMs = positionMs) else sendPause(positionMs = positionMs)
     }
 
     override fun onLocalSeek(positionMs: Long) {
-        if (!_uiState.value.inRoom || !_uiState.value.canControlPlayback) return
-        seekTo(positionMs)
+        if (!_uiState.value.inRoom) return
+        if (!_uiState.value.canControlPlayback) {
+            postNotice("Only the host or co-host can seek in Host Only mode.")
+            return
+        }
+        sendSeek(positionMs)
     }
 
     override fun onLocalSkipNext() {
-        if (!_uiState.value.inRoom || !_uiState.value.canControlPlayback) return
+        if (!_uiState.value.inRoom) return
+        if (!_uiState.value.canControlPlayback) {
+            postNotice("Only the host or co-host can skip in Host Only mode.")
+            return
+        }
         skipNext()
+    }
+
+    override fun onLocalSkipPrevious(currentPositionMs: Long) {
+        if (!_uiState.value.inRoom) return
+        if (!_uiState.value.canControlPlayback) {
+            postNotice("Only the host or co-host can control playback in Host Only mode.")
+            return
+        }
+        skipPrevious(currentPositionMs)
     }
 
     override fun onLocalTrackSelected(track: MusicTrack) {
         if (!_uiState.value.inRoom) return
-        if (_uiState.value.canControlPlayback) {
-            val descriptor = JamTrackMapper.fromMusicTrack(track)
-            if (descriptor.localOnly != true) {
-                lastResolvedDescriptorId = descriptor.trackId
-                lastLoadedTrackId = track.id
-                lastResolvedTrackId = track.id
-            }
-            playTrackInRoom(track, autoPlay = true, positionMs = 0L)
+        if (!_uiState.value.canControlPlayback) {
+            postNotice("Only the host or co-host can change tracks in Host Only mode.")
+            return
+        }
+        val descriptor = JamTrackMapper.fromMusicTrack(track)
+        if (sendChangeTrack(descriptor, autoPlay = true, positionMs = 0L) && descriptor.localOnly != true) {
+            lastResolvedDescriptorId = descriptor.trackId
+            lastLoadedTrackId = track.id
+            lastResolvedTrackId = track.id
         }
     }
 
@@ -794,13 +903,14 @@ class JamManager internal constructor(
         if (!_uiState.value.canControlPlayback) return
         val activeDescriptorId = room.playback.track?.trackId ?: return
         if (lastLoadedTrackId != null && trackId != lastLoadedTrackId && trackId != activeDescriptorId) return
+        val commandId = newCommandId()
         val frame = JSONObject().apply {
             put("type", "playback_track_ended")
             put("trackId", activeDescriptorId)
             put("expectedRevision", room.playback.revision)
-            put("clientCommandId", newCommandId())
+            put("clientCommandId", commandId)
         }
-        wsClient.send(frame)
+        sendCommandOrFail(frame, commandId, "track advance")
     }
 
     fun projectedPositionMs(): Long {
@@ -1384,7 +1494,7 @@ class JamManager internal constructor(
             put("status", status.wireValue)
             if (!reason.isNullOrBlank()) put("reason", reason.take(160))
         }
-        wsClient.send(frame)
+        sendBackgroundFrame(frame)
     }
 
     // ---- Background Timers, Reconnect & Token Refresh ----
@@ -1394,7 +1504,7 @@ class JamManager internal constructor(
         heartbeatJob = scope.launch {
             while (!intentionallyDisconnected) {
                 delay(heartbeatIntervalMs)
-                wsClient.send(JSONObject().put("type", "heartbeat"))
+                sendBackgroundFrame(JSONObject().put("type", "heartbeat"))
             }
         }
         clockSyncJob = scope.launch {
@@ -1417,7 +1527,7 @@ class JamManager internal constructor(
                     put("clientTimeMs", nowMs())
                     if (clockSync.rttMs > 0L) put("rttMs", clockSync.rttMs)
                 }
-                wsClient.send(frame)
+                sendBackgroundFrame(frame)
             }
         }
     }
@@ -1429,7 +1539,7 @@ class JamManager internal constructor(
     }
 
     private fun sendClockPing() {
-        wsClient.send(JSONObject().apply {
+        sendBackgroundFrame(JSONObject().apply {
             put("type", "clock_ping")
             put("clientSentMs", nowMs())
         })
@@ -1439,10 +1549,145 @@ class JamManager internal constructor(
         val now = nowMs()
         if (now - lastSyncRequestAtMs < 1_000L) return
         lastSyncRequestAtMs = now
-        wsClient.send(JSONObject().apply {
+        val sent = sendBackgroundFrame(JSONObject().apply {
             put("type", "sync_request")
             if (lastAppliedSeq > 0) put("lastSeq", lastAppliedSeq)
         })
+        if (!sent) {
+            reconcileRoomStateAfterSendFailure()
+        }
+    }
+
+    private fun sendCommandOrFail(
+        frame: JSONObject,
+        commandId: String,
+        actionLabel: String,
+        reconcileOnFailure: Boolean = true
+    ): Boolean {
+        val sent = wsClient.send(frame)
+        if (!sent) {
+            pendingCommandIds.remove(commandId)
+            val currentSocketState = _uiState.value.socketState
+            val message = when (currentSocketState) {
+                JamSocketState.CONNECTING, JamSocketState.RECONNECTING ->
+                    "Reconnecting to Jam — $actionLabel was not applied."
+                else ->
+                    "Not connected to Jam — $actionLabel was not sent."
+            }
+            postNotice(message)
+            ensureReconnectIfDisconnected()
+            if (reconcileOnFailure) {
+                reconcileRoomStateAfterSendFailure()
+            }
+        }
+        return sent
+    }
+
+    private fun sendBackgroundFrame(frame: JSONObject): Boolean {
+        val sent = wsClient.send(frame)
+        if (!sent) {
+            ensureReconnectIfDisconnected()
+        }
+        return sent
+    }
+
+    private fun ensureReconnectIfDisconnected() {
+        if (intentionallyDisconnected || credentials == null) return
+        val currentState = _uiState.value.socketState
+        if (currentState != JamSocketState.CONNECTING && currentState != JamSocketState.RECONNECTING) {
+            _uiState.update { it.copy(socketState = JamSocketState.RECONNECTING) }
+            scheduleReconnect()
+        }
+    }
+
+    private fun reconcileRoomStateAfterSendFailure() {
+        val creds = credentials ?: return
+        if (intentionallyDisconnected) return
+        val now = nowMs()
+        if (now - lastFailureReconcileAtMs < 2_000L) return
+        lastFailureReconcileAtMs = now
+        scope.launch {
+            try {
+                val (snapshot, self, replayAndChat) = apiClient.getRoomState(
+                    roomCode = creds.roomCode,
+                    token = creds.token,
+                    sinceSeq = lastAppliedSeq.takeIf { it > 0 },
+                    includeChat = true
+                )
+                applyRoomSnapshot(snapshot)
+                _uiState.update { state ->
+                    state.copy(
+                        selfParticipant = self,
+                        chatMessages = mergeChatMessages(state.chatMessages, replayAndChat.second),
+                        lastSyncedAtMs = nowMs()
+                    )
+                }
+                applyServerPlayback(snapshot.playback, forceTrackReload = false)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (err: JamApiException) {
+                when (err.code) {
+                    "TOKEN_EXPIRED", "UNAUTHORIZED" -> attemptTokenRefreshAndReconnect()
+                    "ROOM_CLOSED" -> {
+                        intentionallyDisconnected = true
+                        teardownConnectionOnly(clearStored = true)
+                        _uiState.update {
+                            it.copy(
+                                isRoomClosed = true,
+                                roomClosedReason = "This Jam room has been closed.",
+                                socketState = JamSocketState.CLOSED
+                            )
+                        }
+                    }
+                    "TOKEN_REVOKED" -> {
+                        intentionallyDisconnected = true
+                        teardownConnectionOnly(clearStored = true)
+                        _uiState.update {
+                            it.copy(
+                                isKicked = true,
+                                roomClosedReason = "Your access to this room was revoked.",
+                                socketState = JamSocketState.CLOSED
+                            )
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+                // Transient offline failure while reconciling; WebSocket reconnect handles recovery.
+            }
+        }
+    }
+
+    private fun handleRestCommandFailure(err: JamApiException, actionLabel: String) {
+        when (err.code) {
+            "TOKEN_EXPIRED", "UNAUTHORIZED" -> attemptTokenRefreshAndReconnect()
+            "ROOM_CLOSED" -> {
+                intentionallyDisconnected = true
+                teardownConnectionOnly(clearStored = true)
+                _uiState.update {
+                    it.copy(
+                        isRoomClosed = true,
+                        roomClosedReason = "This Jam room has been closed.",
+                        socketState = JamSocketState.CLOSED
+                    )
+                }
+            }
+            "TOKEN_REVOKED" -> {
+                intentionallyDisconnected = true
+                teardownConnectionOnly(clearStored = true)
+                _uiState.update {
+                    it.copy(
+                        isKicked = true,
+                        roomClosedReason = "Your access to this room was revoked.",
+                        socketState = JamSocketState.CLOSED
+                    )
+                }
+            }
+            "VERSION_CONFLICT", "QUEUE_CONFLICT" -> {
+                postNotice("Room updated — refreshing state before retrying $actionLabel.")
+                reconcileRoomStateAfterSendFailure()
+            }
+            else -> postError(err.error)
+        }
     }
 
     private fun scheduleReconnect(immediate: Boolean = false, customDelayMs: Long? = null) {
@@ -1539,19 +1784,45 @@ class JamManager internal constructor(
             credentials = credentials?.copy(role = self.role, inviteId = snapshot.inviteId)
             credentials?.let { creds -> scope.launch { sessionStore?.saveSession(creds) } }
         }
+        var previousTrack: JamTrackDescriptor? = null
         _uiState.update { state ->
+            previousTrack = state.room?.playback?.track
             state.copy(
                 room = snapshot,
                 selfParticipant = self ?: state.selfParticipant
             )
         }
+        recordTrackTransition(previousTrack, snapshot.playback.track)
+    }
+
+    private fun recordTrackTransition(previous: JamTrackDescriptor?, next: JamTrackDescriptor?) {
+        if (next == null || previous == null || previous.trackId == next.trackId) return
+        if (pendingBackwardTrackId == next.trackId) {
+            pendingBackwardTrackId = null
+            return
+        }
+        synchronized(roomTrackHistoryLock) {
+            if (roomTrackHistory.lastOrNull()?.trackId != previous.trackId) {
+                roomTrackHistory.addLast(previous)
+                while (roomTrackHistory.size > MAX_ROOM_TRACK_HISTORY) {
+                    roomTrackHistory.removeFirst()
+                }
+            }
+        }
     }
 
     private fun updateRoomPlayback(playback: JamPlaybackState) {
+        var previousTrack: JamTrackDescriptor? = null
+        var updated = false
         _uiState.update { state ->
             val room = state.room ?: return@update state
             if (playback.revision < room.playback.revision) return@update state
+            previousTrack = room.playback.track
+            updated = true
             state.copy(room = room.copy(playback = playback))
+        }
+        if (updated) {
+            recordTrackTransition(previousTrack, playback.track)
         }
     }
 
@@ -1587,6 +1858,7 @@ class JamManager internal constructor(
     }
 
     companion object {
+        private const val MAX_ROOM_TRACK_HISTORY = 30
         private val TERMINAL_SESSION_ERRORS = setOf(
             "UNAUTHORIZED",
             "TOKEN_EXPIRED",

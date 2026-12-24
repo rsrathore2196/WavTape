@@ -10,6 +10,7 @@ interface JamLocalCommandListener {
     fun onLocalPlayPause(willPlay: Boolean, positionMs: Long)
     fun onLocalSeek(positionMs: Long)
     fun onLocalSkipNext()
+    fun onLocalSkipPrevious(currentPositionMs: Long)
     fun onLocalTrackSelected(track: MusicTrack)
     fun onLocalTrackEnded(trackId: String)
 }
