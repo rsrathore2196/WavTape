@@ -551,6 +551,335 @@ class JamReliabilityAndSessionTest {
         assertNull(JamMediaSessionGate.takePendingBatch())
     }
 
+    @Test
+    fun guardingPlayerBlocksAllDirectExoPlayerMutationsInHostOnlyAndRoutesPermittedCommands() {
+        val stateNotifications = mutableListOf<String>()
+        JamMediaSessionGate.setStateChangeListener { stateNotifications += "changed:${JamMediaSessionGate.isActive}:${JamMediaSessionGate.canControlPlayback}" }
+        try {
+            val mutations = mutableListOf<String>()
+            val volumeCalls = mutableListOf<String>()
+            val rawPlayer = recordingPlayer(
+                mutations = mutations,
+                volumeCalls = volumeCalls,
+                currentPositionMs = 20_000L,
+                currentMediaItemIndex = 0,
+                seekForwardIncrementMs = 10_000L,
+                seekBackIncrementMs = 5_000L
+            )
+            val guarded = com.example.jam.JamGuardingPlayer(rawPlayer)
+            val item = MediaItem.Builder().setMediaId("yt_sample1").build()
+
+            // 1. Inactive Jam: all playback controls pass straight through to raw player.
+            guarded.play()
+            guarded.pause()
+            guarded.setPlayWhenReady(true)
+            guarded.stop()
+            guarded.prepare()
+            guarded.seekTo(12_000L)
+            guarded.seekToNext()
+            guarded.seekToPrevious()
+            guarded.setRepeatMode(androidx.media3.common.Player.REPEAT_MODE_ALL)
+            guarded.setShuffleModeEnabled(true)
+            guarded.setPlaybackParameters(androidx.media3.common.PlaybackParameters(1.25f))
+            guarded.setPlaybackSpeed(1.5f)
+            guarded.setMediaItem(item)
+            guarded.clearMediaItems()
+            assertTrue("Inactive Jam should pass play/pause/seek/repeat/shuffle/speed/queue to player", mutations.size >= 14)
+            mutations.clear()
+
+            // 2. Active Jam, HOST_ONLY guest: 0 mutations reach ExoPlayer; all transport/queue/mode/speed commands blocked.
+            val handlerCalls = mutableListOf<String>()
+            val handler = object : JamMediaSessionCommandHandler {
+                override fun onMediaPlay(positionMs: Long) { handlerCalls += "play:$positionMs" }
+                override fun onMediaPause(positionMs: Long) { handlerCalls += "pause:$positionMs" }
+                override fun onMediaTogglePlayPause(isCurrentlyPlaying: Boolean, positionMs: Long) { handlerCalls += "toggle:$isCurrentlyPlaying:$positionMs" }
+                override fun onMediaSeekTo(positionMs: Long) { handlerCalls += "seek:$positionMs" }
+                override fun onMediaSkipNext() { handlerCalls += "next" }
+                override fun onMediaSkipPrevious(currentPositionMs: Long) { handlerCalls += "prev:$currentPositionMs" }
+                override fun onMediaPermissionBlocked(actionLabel: String) { handlerCalls += "blocked:$actionLabel" }
+                override fun onMediaUnsupportedInJam(actionLabel: String) { handlerCalls += "unsupported:$actionLabel" }
+            }
+            JamMediaSessionGate.updateState(active = true, canControl = false, handler = handler)
+            assertEquals(listOf("changed:true:false"), stateNotifications)
+
+            // Same state update must NOT emit duplicate notification.
+            JamMediaSessionGate.updateState(active = true, canControl = false, handler = handler)
+            assertEquals(1, stateNotifications.size)
+
+            guarded.play()
+            guarded.pause()
+            guarded.setPlayWhenReady(true)
+            guarded.setPlayWhenReady(false)
+            guarded.stop()
+            guarded.prepare()
+            guarded.seekTo(30_000L)
+            guarded.seekTo(1, 30_000L)
+            guarded.seekToDefaultPosition()
+            guarded.seekToDefaultPosition(1)
+            guarded.seekForward()
+            guarded.seekBack()
+            guarded.seekToNext()
+            guarded.seekToNextMediaItem()
+            guarded.seekToPrevious()
+            guarded.seekToPreviousMediaItem()
+            guarded.setRepeatMode(androidx.media3.common.Player.REPEAT_MODE_ONE)
+            guarded.setShuffleModeEnabled(true)
+            guarded.setPlaybackParameters(androidx.media3.common.PlaybackParameters(1.5f))
+            guarded.setPlaybackSpeed(1.5f)
+            guarded.setMediaItem(item)
+            guarded.setMediaItems(mutableListOf(item))
+            guarded.addMediaItem(item)
+            guarded.addMediaItems(mutableListOf(item))
+            guarded.replaceMediaItem(0, item)
+            guarded.removeMediaItem(0)
+            guarded.moveMediaItem(0, 0)
+            guarded.clearMediaItems()
+
+            assertTrue("Unauthorized guest must never mutate ExoPlayer: $mutations", mutations.isEmpty())
+            assertTrue("All blocked commands must notify handler", handlerCalls.all { it.startsWith("blocked:") })
+            assertEquals(28, handlerCalls.size)
+
+            // Volume controls remain fully functional in HOST_ONLY guest mode.
+            guarded.volume = 0.5f
+            @Suppress("DEPRECATION")
+            guarded.increaseDeviceVolume()
+            @Suppress("DEPRECATION")
+            guarded.decreaseDeviceVolume()
+            guarded.setDeviceVolume(5, 0)
+            guarded.setDeviceMuted(true, 0)
+            assertEquals(5, volumeCalls.size)
+
+            // Session-level command evaluation & available command filtering.
+            val allCommands = androidx.media3.session.MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS
+            val guestFiltered = JamMediaSessionGate.filterPlayerCommands(allCommands)
+            assertFalse(guestFiltered.contains(androidx.media3.common.Player.COMMAND_PLAY_PAUSE))
+            assertFalse(guestFiltered.contains(androidx.media3.common.Player.COMMAND_STOP))
+            assertFalse(guestFiltered.contains(androidx.media3.common.Player.COMMAND_PREPARE))
+            assertFalse(guestFiltered.contains(androidx.media3.common.Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM))
+            assertFalse(guestFiltered.contains(androidx.media3.common.Player.COMMAND_SEEK_TO_NEXT))
+            assertFalse(guestFiltered.contains(androidx.media3.common.Player.COMMAND_SEEK_TO_PREVIOUS))
+            assertFalse(guestFiltered.contains(androidx.media3.common.Player.COMMAND_SET_REPEAT_MODE))
+            assertFalse(guestFiltered.contains(androidx.media3.common.Player.COMMAND_SET_SHUFFLE_MODE))
+            assertFalse(guestFiltered.contains(androidx.media3.common.Player.COMMAND_SET_SPEED_AND_PITCH))
+            assertFalse(guestFiltered.contains(androidx.media3.common.Player.COMMAND_SET_MEDIA_ITEM))
+            assertFalse(guestFiltered.contains(androidx.media3.common.Player.COMMAND_CHANGE_MEDIA_ITEMS))
+            assertTrue(guestFiltered.contains(androidx.media3.common.Player.COMMAND_GET_VOLUME))
+            assertTrue(guestFiltered.contains(androidx.media3.common.Player.COMMAND_SET_VOLUME))
+            assertTrue(guestFiltered.contains(androidx.media3.common.Player.COMMAND_ADJUST_DEVICE_VOLUME))
+            assertTrue(guestFiltered.contains(androidx.media3.common.Player.COMMAND_GET_CURRENT_MEDIA_ITEM))
+
+            assertEquals(
+                JamPlayerCommandOutcome.DENY_PERMISSION,
+                JamMediaSessionGate.evaluatePlayerCommand(androidx.media3.common.Player.COMMAND_PLAY_PAUSE)
+            )
+            assertEquals(
+                JamPlayerCommandOutcome.DENY_PERMISSION,
+                JamMediaSessionGate.evaluatePlayerCommand(androidx.media3.common.Player.COMMAND_SET_REPEAT_MODE)
+            )
+            assertEquals(
+                JamPlayerCommandOutcome.ALLOW_DIRECT,
+                JamMediaSessionGate.evaluatePlayerCommand(androidx.media3.common.Player.COMMAND_SET_VOLUME)
+            )
+
+            // 3. Authorized host/co-host/collaborator: transport routes to JamManager with 0 direct ExoPlayer mutations;
+            //    direct repeat/shuffle/speed/queue mutations remain blocked with unsupported notice.
+            handlerCalls.clear()
+            JamMediaSessionGate.updateState(active = true, canControl = true, handler = handler)
+            assertEquals(listOf("changed:true:false", "changed:true:true"), stateNotifications)
+
+            val hostFiltered = JamMediaSessionGate.filterPlayerCommands(allCommands)
+            assertTrue(hostFiltered.contains(androidx.media3.common.Player.COMMAND_PLAY_PAUSE))
+            assertTrue(hostFiltered.contains(androidx.media3.common.Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM))
+            assertFalse(hostFiltered.contains(androidx.media3.common.Player.COMMAND_SET_REPEAT_MODE))
+            assertFalse(hostFiltered.contains(androidx.media3.common.Player.COMMAND_SET_SHUFFLE_MODE))
+            assertFalse(hostFiltered.contains(androidx.media3.common.Player.COMMAND_SET_SPEED_AND_PITCH))
+            assertFalse(hostFiltered.contains(androidx.media3.common.Player.COMMAND_SET_MEDIA_ITEM))
+            assertFalse(hostFiltered.contains(androidx.media3.common.Player.COMMAND_CHANGE_MEDIA_ITEMS))
+
+            assertEquals(
+                JamPlayerCommandOutcome.ROUTE_VIA_FORWARDING_PLAYER,
+                JamMediaSessionGate.evaluatePlayerCommand(androidx.media3.common.Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
+            )
+            assertEquals(
+                JamPlayerCommandOutcome.DENY_UNSUPPORTED_IN_JAM,
+                JamMediaSessionGate.evaluatePlayerCommand(androidx.media3.common.Player.COMMAND_SET_SHUFFLE_MODE)
+            )
+
+            guarded.play()
+            guarded.pause()
+            guarded.seekTo(45_000L)
+            guarded.seekForward()
+            guarded.seekBack()
+            guarded.seekToNext()
+            guarded.seekToPrevious()
+            guarded.prepare()
+            guarded.setRepeatMode(androidx.media3.common.Player.REPEAT_MODE_ALL)
+            guarded.setShuffleModeEnabled(true)
+            guarded.setPlaybackSpeed(1.25f)
+            guarded.setMediaItem(item)
+
+            assertTrue("Authorized MediaSession commands must route via Jam, never mutate ExoPlayer: $mutations", mutations.isEmpty())
+            assertEquals(
+                listOf(
+                    "play:20000",
+                    "pause:20000",
+                    "seek:45000",
+                    "seek:30000",
+                    "seek:15000",
+                    "next",
+                    "prev:20000",
+                    "unsupported:change repeat mode",
+                    "unsupported:change shuffle mode",
+                    "unsupported:change playback speed",
+                    "unsupported:change tracks or modify the queue"
+                ),
+                handlerCalls
+            )
+
+            // 4. Clearing Jam restores full direct commands and emits state change.
+            JamMediaSessionGate.clear()
+            assertEquals(listOf("changed:true:false", "changed:true:true", "changed:false:true"), stateNotifications)
+            assertEquals(
+                JamPlayerCommandOutcome.ALLOW_DIRECT,
+                JamMediaSessionGate.evaluatePlayerCommand(androidx.media3.common.Player.COMMAND_SET_REPEAT_MODE)
+            )
+            assertEquals(allCommands, JamMediaSessionGate.filterPlayerCommands(allCommands))
+        } finally {
+            JamMediaSessionGate.setStateChangeListener(null)
+        }
+    }
+
+    @Test
+    fun coHostRoleRetainsPlaybackControlInHostOnlyAndLosesItWhenDemoted() = runTest {
+        val api = JamApiClient(
+            baseUrl = "https://wavtape-jam-backend.vercel.app",
+            httpClient = fakeClient { req ->
+                when {
+                    req.method == "POST" && req.url.encodedPath == "/api/jam/rooms/AB7K9P/join" ->
+                        200 to authPayload(role = "co_host", mode = "host_only", selfId = "p_cohost")
+                    else -> 404 to "{}"
+                }
+            }
+        )
+        val ws = RecordingJamWs()
+        val bridge = SessionTrackingBridge(emptyList(), 0, 0L)
+        val resolver = object : JamTrackResolver {
+            override suspend fun resolve(descriptor: JamTrackDescriptor): JamTrackResolutionResult =
+                JamTrackResolutionResult.Resolved(onlineTrack(descriptor.trackId, descriptor.title))
+        }
+        val manager = JamManager(
+            apiClient = api,
+            wsClient = ws,
+            sessionStore = null,
+            trackResolver = resolver,
+            playbackBridge = bridge,
+            repository = null,
+            scope = backgroundScope,
+            clockSync = JamClockSync { 1_000L },
+            nowMs = { 1_000L }
+        )
+
+        manager.joinRoomByCode("AB7K9P", "CoHost")
+        awaitUntil(testScheduler) { manager.uiState.value.inRoom }
+
+        assertTrue(JamMediaSessionGate.isActive)
+        assertTrue(JamMediaSessionGate.canControlPlayback)
+        assertEquals(
+            JamPlayerCommandOutcome.ROUTE_VIA_FORWARDING_PLAYER,
+            JamMediaSessionGate.evaluatePlayerCommand(androidx.media3.common.Player.COMMAND_PLAY_PAUSE)
+        )
+
+        // Co-host can issue authoritative playback commands via MediaSession gate.
+        JamMediaSessionGate.dispatchSeekTo(33_000L)
+        assertEquals("playback_seek", ws.sentFrames.last().getString("type"))
+        assertEquals(33_000L, ws.sentFrames.last().getLong("positionMs"))
+        val countBeforeDemotion = ws.sentFrames.size
+
+        // Demoting co-host to participant immediately revokes MediaSession control in HOST_ONLY mode.
+        manager.handleInbound(
+            JamWsInbound.Event(
+                JamEventEnvelope(
+                    seq = 2,
+                    version = 2,
+                    type = "participant_role_changed",
+                    roomCode = "AB7K9P",
+                    serverTimeMs = 2_000L,
+                    payload = JSONObject()
+                        .put("targetParticipantId", "p_cohost")
+                        .put("role", "participant")
+                        .put("hostId", "p_host")
+                )
+            )
+        )
+        testScheduler.runCurrent()
+
+        assertFalse(JamMediaSessionGate.canControlPlayback)
+        assertEquals(
+            JamPlayerCommandOutcome.DENY_PERMISSION,
+            JamMediaSessionGate.evaluatePlayerCommand(androidx.media3.common.Player.COMMAND_PLAY_PAUSE)
+        )
+        JamMediaSessionGate.dispatchPlay(33_000L)
+        assertEquals(countBeforeDemotion, ws.sentFrames.size)
+
+        manager.handleInbound(JamWsInbound.Closed(JamWebSocketClient.CLOSE_ROOM_CLOSED, "closed", false))
+    }
+
+    private fun recordingPlayer(
+        mutations: MutableList<String>,
+        volumeCalls: MutableList<String>,
+        currentPositionMs: Long,
+        currentMediaItemIndex: Int,
+        seekForwardIncrementMs: Long,
+        seekBackIncrementMs: Long
+    ): androidx.media3.common.Player {
+        val playbackMutationMethods = setOf(
+            "play", "pause", "setPlayWhenReady", "stop", "prepare",
+            "seekTo", "seekToDefaultPosition", "seekForward", "seekBack",
+            "seekToNext", "seekToNextMediaItem", "seekToPrevious", "seekToPreviousMediaItem",
+            "setRepeatMode", "setShuffleModeEnabled", "setPlaybackParameters", "setPlaybackSpeed",
+            "setMediaItem", "setMediaItems", "addMediaItem", "addMediaItems",
+            "replaceMediaItem", "replaceMediaItems", "removeMediaItem", "removeMediaItems",
+            "moveMediaItem", "moveMediaItems", "clearMediaItems"
+        )
+        val volumeMethods = setOf(
+            "setVolume", "increaseDeviceVolume", "decreaseDeviceVolume", "setDeviceVolume", "setDeviceMuted"
+        )
+        return java.lang.reflect.Proxy.newProxyInstance(
+            androidx.media3.common.Player::class.java.classLoader,
+            arrayOf(androidx.media3.common.Player::class.java)
+        ) { _, method, args ->
+            when (method.name) {
+                "getCurrentPosition" -> currentPositionMs
+                "getCurrentMediaItemIndex" -> currentMediaItemIndex
+                "getSeekForwardIncrement" -> seekForwardIncrementMs
+                "getSeekBackIncrement" -> seekBackIncrementMs
+                "getAvailableCommands" -> androidx.media3.session.MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS
+                "getPlaybackParameters" -> androidx.media3.common.PlaybackParameters.DEFAULT
+                "getVolume" -> 1f
+                "getDeviceVolume" -> 5
+                "isPlaying" -> true
+                "getPlayWhenReady" -> true
+                "isCommandAvailable" -> true
+                in playbackMutationMethods -> {
+                    mutations += method.name
+                    null
+                }
+                in volumeMethods -> {
+                    volumeCalls += method.name
+                    null
+                }
+                else -> when (method.returnType) {
+                    Boolean::class.javaPrimitiveType -> false
+                    Int::class.javaPrimitiveType -> 0
+                    Long::class.javaPrimitiveType -> 0L
+                    Float::class.javaPrimitiveType -> 0f
+                    Double::class.javaPrimitiveType -> 0.0
+                    else -> if (method.name == "toString") "RecordingPlayer" else null
+                }
+            }
+        } as androidx.media3.common.Player
+    }
+
     private class RecordingJamWs : JamWebSocketClient() {
         val sentFrames = mutableListOf<JSONObject>()
         override fun connect(url: String, token: String, lastSeq: Int?, onMessage: (JamWsInbound) -> Unit) = Unit

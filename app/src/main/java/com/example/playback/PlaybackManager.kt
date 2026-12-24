@@ -3152,7 +3152,10 @@ class PlaybackManager(
                     applySavedPreJamSessionToPlayer(player, snapshot)
                 } else {
                     ensureMediaControllerConnected(guardSelection = false) { connected ->
-                        if (selectionGeneration == restoreGeneration && savedPreJamSession == null) {
+                        if (selectionGeneration == restoreGeneration &&
+                            savedPreJamSession == null &&
+                            !com.example.jam.JamMediaSessionGate.isActive
+                        ) {
                             applySavedPreJamSessionToPlayer(connected, snapshot)
                         }
                     }

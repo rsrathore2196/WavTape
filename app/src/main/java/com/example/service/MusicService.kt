@@ -1593,7 +1593,7 @@ class MusicService : MediaLibraryService() {
         )
 
         // 5. MediaLibrarySession Setup for Phone, Tablet, and Android Auto Head Units
-        mediaLibrarySession = MediaLibrarySession.Builder(this, JamGuardingForwardingPlayer(player), CustomMediaLibrarySessionCallback())
+        mediaLibrarySession = MediaLibrarySession.Builder(this, com.example.jam.JamGuardingPlayer(player), CustomMediaLibrarySessionCallback())
             .setSessionActivity(pendingIntent)
             .setBitmapLoader(SessionArtworkLoader(this, serviceScope, trackForMetadata = { metadata ->
                 if (android.os.Looper.myLooper() == player.applicationLooper && metadata == player.mediaMetadata)
@@ -1602,6 +1602,10 @@ class MusicService : MediaLibraryService() {
             }))
             .build()
         val library = requireNotNull(mediaLibrarySession)
+        val mainHandler = android.os.Handler(player.applicationLooper)
+        com.example.jam.JamMediaSessionGate.setStateChangeListener {
+            mainHandler.post { refreshConnectedControllerCommands() }
+        }
         serviceScope.launch {
             com.example.playback.WavTapeConnect.sdk.collect { sdk ->
                 if (sdk != null && castTransfer == null) {
@@ -1613,6 +1617,19 @@ class MusicService : MediaLibraryService() {
             }
         }
         _liveSession.value = true
+    }
+
+    private fun refreshConnectedControllerCommands() {
+        val session = mediaLibrarySession ?: return
+        for (controller in session.connectedControllers) {
+            val fromApp = controller.uid == applicationInfo.uid
+            val trusted = controller.isTrusted
+            session.setAvailableCommands(
+                controller,
+                librarySessionCommands(fromApp, trusted),
+                allowedPlayerCommands(fromApp, trusted)
+            )
+        }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? {
@@ -1696,6 +1713,7 @@ class MusicService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
+        com.example.jam.JamMediaSessionGate.setStateChangeListener(null)
         com.example.playback.AdaptiveAudioInput.select(null, null)
         exoPlayer?.currentMediaItem?.mediaId?.let { app.repository.cancelLosslessDiscovery(it, archiveSelectionVersion) }
         PlaybackDiagnostics.markStartup(audioStartupTrace, StartupStage.CANCELLED)
@@ -1726,165 +1744,6 @@ class MusicService : MediaLibraryService() {
         com.example.playback.AudioSignalPath.reset()
         YouTubeAudioStreamService.releaseResources()
         super.onDestroy()
-    }
-
-    private inner class JamGuardingForwardingPlayer(delegate: Player) :
-        androidx.media3.common.ForwardingPlayer(delegate) {
-
-        private fun gateOrRun(actionLabel: String, onAllowed: () -> Unit, onInactive: () -> Unit) {
-            when (com.example.jam.JamMediaSessionGate.evaluateTransportCommand()) {
-                com.example.jam.JamSessionDecision.ALLOW -> onInactive()
-                com.example.jam.JamSessionDecision.DENY_HOST_ONLY ->
-                    com.example.jam.JamMediaSessionGate.notifyPermissionBlocked(actionLabel)
-                com.example.jam.JamSessionDecision.ROUTED_TO_JAM -> onAllowed()
-            }
-        }
-
-        private fun blockQueueMutationDuringJam(onInactive: () -> Unit) {
-            when (com.example.jam.JamMediaSessionGate.evaluateTransportCommand()) {
-                com.example.jam.JamSessionDecision.ALLOW -> onInactive()
-                com.example.jam.JamSessionDecision.DENY_HOST_ONLY ->
-                    com.example.jam.JamMediaSessionGate.notifyPermissionBlocked("change tracks")
-                com.example.jam.JamSessionDecision.ROUTED_TO_JAM ->
-                    com.example.jam.JamMediaSessionGate.notifyPermissionBlocked("replace the queue directly")
-            }
-        }
-
-        override fun play() = gateOrRun(
-            "control playback",
-            onAllowed = { com.example.jam.JamMediaSessionGate.dispatchPlay(wrappedPlayer.currentPosition) },
-            onInactive = { super.play() }
-        )
-
-        override fun pause() = gateOrRun(
-            "control playback",
-            onAllowed = { com.example.jam.JamMediaSessionGate.dispatchPause(wrappedPlayer.currentPosition) },
-            onInactive = { super.pause() }
-        )
-
-        override fun setPlayWhenReady(playWhenReady: Boolean) = gateOrRun(
-            "control playback",
-            onAllowed = {
-                if (playWhenReady) com.example.jam.JamMediaSessionGate.dispatchPlay(wrappedPlayer.currentPosition)
-                else com.example.jam.JamMediaSessionGate.dispatchPause(wrappedPlayer.currentPosition)
-            },
-            onInactive = { super.setPlayWhenReady(playWhenReady) }
-        )
-
-        override fun stop() = gateOrRun(
-            "control playback",
-            onAllowed = { com.example.jam.JamMediaSessionGate.dispatchPause(wrappedPlayer.currentPosition) },
-            onInactive = { super.stop() }
-        )
-
-        override fun seekTo(positionMs: Long) = gateOrRun(
-            "seek",
-            onAllowed = { com.example.jam.JamMediaSessionGate.dispatchSeekTo(positionMs) },
-            onInactive = { super.seekTo(positionMs) }
-        )
-
-        override fun seekTo(mediaItemIndex: Int, positionMs: Long) = gateOrRun(
-            "seek",
-            onAllowed = {
-                if (mediaItemIndex == wrappedPlayer.currentMediaItemIndex) {
-                    com.example.jam.JamMediaSessionGate.dispatchSeekTo(positionMs)
-                } else {
-                    com.example.jam.JamMediaSessionGate.notifyPermissionBlocked("change tracks")
-                }
-            },
-            onInactive = { super.seekTo(mediaItemIndex, positionMs) }
-        )
-
-        override fun seekToDefaultPosition() = gateOrRun(
-            "seek",
-            onAllowed = { com.example.jam.JamMediaSessionGate.dispatchSeekTo(0L) },
-            onInactive = { super.seekToDefaultPosition() }
-        )
-
-        override fun seekToDefaultPosition(mediaItemIndex: Int) = gateOrRun(
-            "seek",
-            onAllowed = {
-                if (mediaItemIndex == wrappedPlayer.currentMediaItemIndex) {
-                    com.example.jam.JamMediaSessionGate.dispatchSeekTo(0L)
-                } else {
-                    com.example.jam.JamMediaSessionGate.notifyPermissionBlocked("change tracks")
-                }
-            },
-            onInactive = { super.seekToDefaultPosition(mediaItemIndex) }
-        )
-
-        override fun seekForward() = gateOrRun(
-            "seek",
-            onAllowed = {
-                val target = (wrappedPlayer.currentPosition + wrappedPlayer.seekForwardIncrement).coerceAtLeast(0L)
-                com.example.jam.JamMediaSessionGate.dispatchSeekTo(target)
-            },
-            onInactive = { super.seekForward() }
-        )
-
-        override fun seekBack() = gateOrRun(
-            "seek",
-            onAllowed = {
-                val target = (wrappedPlayer.currentPosition - wrappedPlayer.seekBackIncrement).coerceAtLeast(0L)
-                com.example.jam.JamMediaSessionGate.dispatchSeekTo(target)
-            },
-            onInactive = { super.seekBack() }
-        )
-
-        override fun seekToNext() = gateOrRun(
-            "skip",
-            onAllowed = { com.example.jam.JamMediaSessionGate.dispatchSkipNext() },
-            onInactive = { super.seekToNext() }
-        )
-
-        override fun seekToNextMediaItem() = gateOrRun(
-            "skip",
-            onAllowed = { com.example.jam.JamMediaSessionGate.dispatchSkipNext() },
-            onInactive = { super.seekToNextMediaItem() }
-        )
-
-        override fun seekToPrevious() = gateOrRun(
-            "control playback",
-            onAllowed = { com.example.jam.JamMediaSessionGate.dispatchSkipPrevious(wrappedPlayer.currentPosition) },
-            onInactive = { super.seekToPrevious() }
-        )
-
-        override fun seekToPreviousMediaItem() = gateOrRun(
-            "control playback",
-            onAllowed = { com.example.jam.JamMediaSessionGate.dispatchSkipPrevious(wrappedPlayer.currentPosition) },
-            onInactive = { super.seekToPreviousMediaItem() }
-        )
-
-        override fun setMediaItem(mediaItem: MediaItem) = blockQueueMutationDuringJam { super.setMediaItem(mediaItem) }
-        override fun setMediaItem(mediaItem: MediaItem, startPositionMs: Long) =
-            blockQueueMutationDuringJam { super.setMediaItem(mediaItem, startPositionMs) }
-        override fun setMediaItem(mediaItem: MediaItem, resetPosition: Boolean) =
-            blockQueueMutationDuringJam { super.setMediaItem(mediaItem, resetPosition) }
-        override fun setMediaItems(mediaItems: MutableList<MediaItem>) =
-            blockQueueMutationDuringJam { super.setMediaItems(mediaItems) }
-        override fun setMediaItems(mediaItems: MutableList<MediaItem>, resetPosition: Boolean) =
-            blockQueueMutationDuringJam { super.setMediaItems(mediaItems, resetPosition) }
-        override fun setMediaItems(mediaItems: MutableList<MediaItem>, startIndex: Int, startPositionMs: Long) =
-            blockQueueMutationDuringJam { super.setMediaItems(mediaItems, startIndex, startPositionMs) }
-        override fun addMediaItem(mediaItem: MediaItem) = blockQueueMutationDuringJam { super.addMediaItem(mediaItem) }
-        override fun addMediaItem(index: Int, mediaItem: MediaItem) =
-            blockQueueMutationDuringJam { super.addMediaItem(index, mediaItem) }
-        override fun addMediaItems(mediaItems: MutableList<MediaItem>) =
-            blockQueueMutationDuringJam { super.addMediaItems(mediaItems) }
-        override fun addMediaItems(index: Int, mediaItems: MutableList<MediaItem>) =
-            blockQueueMutationDuringJam { super.addMediaItems(index, mediaItems) }
-        override fun replaceMediaItem(index: Int, mediaItem: MediaItem) =
-            blockQueueMutationDuringJam { super.replaceMediaItem(index, mediaItem) }
-        override fun replaceMediaItems(fromIndex: Int, toIndex: Int, mediaItems: MutableList<MediaItem>) =
-            blockQueueMutationDuringJam { super.replaceMediaItems(fromIndex, toIndex, mediaItems) }
-        override fun removeMediaItem(index: Int) = blockQueueMutationDuringJam { super.removeMediaItem(index) }
-        override fun removeMediaItems(fromIndex: Int, toIndex: Int) =
-            blockQueueMutationDuringJam { super.removeMediaItems(fromIndex, toIndex) }
-        override fun moveMediaItem(currentIndex: Int, newIndex: Int) =
-            blockQueueMutationDuringJam { super.moveMediaItem(currentIndex, newIndex) }
-        override fun moveMediaItems(fromIndex: Int, toIndex: Int, newIndex: Int) =
-            blockQueueMutationDuringJam { super.moveMediaItems(fromIndex, toIndex, newIndex) }
-        override fun clearMediaItems() = blockQueueMutationDuringJam { super.clearMediaItems() }
     }
 
     private inner class CustomMediaLibrarySessionCallback : MediaLibrarySession.Callback {
@@ -1919,9 +1778,35 @@ class MusicService : MediaLibraryService() {
             val trusted = controller.isTrusted
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailableSessionCommands(librarySessionCommands(fromApp, trusted))
-                .setAvailablePlayerCommands(if (fromApp || trusted) MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS
-                    else externalPlaybackCommands)
+                .setAvailablePlayerCommands(allowedPlayerCommands(fromApp, trusted))
                 .build()
+        }
+
+        @Suppress("OVERRIDE_DEPRECATION")
+        override fun onPlayerCommandRequest(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            playerCommand: @Player.Command Int
+        ): Int {
+            // Validate actual Jam room role & mode for every controller regardless of trust or UID.
+            // Authoritative remote Jam updates execute via COMMAND_JAM_APPLY on raw ExoPlayer.
+            return when (com.example.jam.JamMediaSessionGate.evaluatePlayerCommand(playerCommand)) {
+                com.example.jam.JamPlayerCommandOutcome.ALLOW_DIRECT,
+                com.example.jam.JamPlayerCommandOutcome.ROUTE_VIA_FORWARDING_PLAYER ->
+                    SessionResult.RESULT_SUCCESS
+                com.example.jam.JamPlayerCommandOutcome.DENY_PERMISSION -> {
+                    com.example.jam.JamMediaSessionGate.notifyPermissionBlocked(
+                        com.example.jam.JamMediaSessionGate.playerCommandActionLabel(playerCommand)
+                    )
+                    SessionError.ERROR_PERMISSION_DENIED
+                }
+                com.example.jam.JamPlayerCommandOutcome.DENY_UNSUPPORTED_IN_JAM -> {
+                    com.example.jam.JamMediaSessionGate.notifyUnsupportedInJam(
+                        com.example.jam.JamMediaSessionGate.playerCommandActionLabel(playerCommand)
+                    )
+                    SessionError.ERROR_PERMISSION_DENIED
+                }
+            }
         }
 
         override fun onPlaybackResumption(
@@ -2301,6 +2186,26 @@ class MusicService : MediaLibraryService() {
             }
         }
 
+        override fun onSetMediaItems(
+            mediaSession: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            mediaItems: MutableList<MediaItem>,
+            startIndex: Int,
+            startPositionMs: Long
+        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+            if (com.example.jam.JamMediaSessionGate.isActive) {
+                val message = if (!com.example.jam.JamMediaSessionGate.canControlPlayback) {
+                    com.example.jam.JamMediaSessionGate.notifyPermissionBlocked("change tracks or modify the queue")
+                    "Only the host or co-host can change tracks in Host Only mode."
+                } else {
+                    com.example.jam.JamMediaSessionGate.notifyUnsupportedInJam("change tracks or modify the queue")
+                    "Use WavTape Jam controls to change or queue tracks during a Jam session."
+                }
+                return Futures.immediateFailedFuture(IllegalStateException(message))
+            }
+            return super.onSetMediaItems(mediaSession, controller, mediaItems, startIndex, startPositionMs)
+        }
+
         override fun onAddMediaItems(
             mediaSession: MediaSession,
             controller: MediaSession.ControllerInfo,
@@ -2316,10 +2221,10 @@ class MusicService : MediaLibraryService() {
             }
             if (com.example.jam.JamMediaSessionGate.isActive) {
                 val message = if (!com.example.jam.JamMediaSessionGate.canControlPlayback) {
-                    com.example.jam.JamMediaSessionGate.notifyPermissionBlocked("change tracks")
+                    com.example.jam.JamMediaSessionGate.notifyPermissionBlocked("change tracks or modify the queue")
                     "Only the host or co-host can change tracks in Host Only mode."
                 } else {
-                    com.example.jam.JamMediaSessionGate.notifyPermissionBlocked("replace the queue directly")
+                    com.example.jam.JamMediaSessionGate.notifyUnsupportedInJam("change tracks or modify the queue")
                     "Use WavTape Jam controls to change or queue tracks during a Jam session."
                 }
                 return Futures.immediateFailedFuture(IllegalStateException(message))
@@ -2427,6 +2332,15 @@ class MusicService : MediaLibraryService() {
             fromApp -> appLibraryCommands
             trustedController -> libraryCommands
             else -> MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
+        }
+
+        internal fun allowedPlayerCommands(fromApp: Boolean, trustedController: Boolean): Player.Commands {
+            val base = if (fromApp || trustedController) {
+                MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS
+            } else {
+                externalPlaybackCommands
+            }
+            return com.example.jam.JamMediaSessionGate.filterPlayerCommands(base)
         }
 
         // Remote controllers browse our catalog. Only an app-owned item may

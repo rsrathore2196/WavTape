@@ -987,6 +987,16 @@ class JamManager internal constructor(
         postNotice("Only the host or co-host can $actionLabel in Host Only mode.")
     }
 
+    override fun onMediaUnsupportedInJam(actionLabel: String) {
+        if (!_uiState.value.inRoom) return
+        val message = if (actionLabel.contains("track", ignoreCase = true) || actionLabel.contains("queue", ignoreCase = true)) {
+            "Use WavTape Jam controls to $actionLabel during a Jam session."
+        } else {
+            "Cannot $actionLabel directly during an active Jam session."
+        }
+        postNotice(message)
+    }
+
     private fun syncMediaSessionGate() {
         val state = _uiState.value
         val active = state.inRoom && credentials != null
