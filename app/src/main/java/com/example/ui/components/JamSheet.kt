@@ -773,18 +773,43 @@ internal fun JamClosedView(
         Text(title, color = appColors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
         Text(message, color = appColors.textSecondary, fontSize = 13.sp)
         Spacer(Modifier.height(4.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             if (onCloseSheet != null) {
                 OutlinedButton(
                     onClick = onCloseSheet,
                     shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, appColors.cardBorder)
+                    border = BorderStroke(1.dp, appColors.cardBorder),
+                    contentPadding = PaddingValues(horizontal = 8.dp),
+                    modifier = Modifier.weight(1f).height(44.dp)
                 ) {
-                    Text("Dismiss", color = appColors.textSecondary)
+                    Text(
+                        text = "Dismiss",
+                        color = appColors.textSecondary,
+                        fontSize = 13.sp,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
-            AccentButton(onClick = onBackToLobby, shape = RoundedCornerShape(12.dp)) {
-                Text("Start / Join Another", fontWeight = FontWeight.SemiBold)
+            AccentButton(
+                onClick = onBackToLobby,
+                shape = RoundedCornerShape(12.dp),
+                contentPadding = PaddingValues(horizontal = 8.dp),
+                modifier = Modifier.weight(1f).height(44.dp)
+            ) {
+                Text(
+                    text = "Start / Join",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }

@@ -754,7 +754,7 @@ class PlaybackManager(
                     LosslessDiagnostics.record(original.id, LosslessDiagnostics.Reason.POLICY_SOURCE_UNAVAILABLE, "source-policy")
                 if (losslessFallback?.requestEpoch == epoch) restoreLosslessFallback(player, original)
                 else if (failedUrl != null || !policyAllows(original, policy)) {
-                    player.pause(); player.stop()
+                    stopPlayerInternally(player)
                     showPlaybackFailure((error as? TrackUnavailableException)?.message
                         ?: "This recording is unavailable at the selected streaming quality.")
                 }
@@ -803,9 +803,7 @@ class PlaybackManager(
                         controller = connected
                         if (pendingSelectionId != null) {
                             pendingRestoredSession = null
-                            connected.pause()
-                            connected.stop()
-                            connected.clearMediaItems()
+                            clearPlayerSelectionInternally(connected)
                         } else if (connected.mediaItemCount == 0) {
                             sessionRestored.await()
                             hydrateRestoredSession(connected, connection)
@@ -845,10 +843,11 @@ class PlaybackManager(
     }
 
     private suspend fun hydrateRestoredSession(player: MediaController, connection: Long) {
+        if (isJamPlaybackGuardActive()) return
         val saved = pendingRestoredSession ?: return
         val generation = selectionGeneration
         withContext(AppDispatchers.Io) { NetworkQualityMonitor.getInstance(context).snapshot() }
-        while (connection == connectionGeneration && controller === player && pendingSelectionId == null && player.mediaItemCount == 0) {
+        while (connection == connectionGeneration && controller === player && pendingSelectionId == null && player.mediaItemCount == 0 && !isJamPlaybackGuardActive()) {
             val revision = queueRevision
             val quality = _uiState.value.selectedQuality
             val tracks = queueSnapshot()
@@ -864,7 +863,8 @@ class PlaybackManager(
                 }
                 saved.copy(items = items).queueForRestore() to tracks.toMutableStateList()
             }
-            if (connection != connectionGeneration || controller !== player || selectionGeneration != generation || pendingSelectionId != null || player.mediaItemCount > 0) return
+            if (connection != connectionGeneration || controller !== player || selectionGeneration != generation ||
+                pendingSelectionId != null || player.mediaItemCount > 0 || isJamPlaybackGuardActive()) return
             // A settings/favorite edit during hydration must not be lost or apply the old bitrate.
             if (revision != queueRevision || quality != _uiState.value.selectedQuality) continue
             pendingRestoredSession = null
@@ -1141,7 +1141,7 @@ class PlaybackManager(
             }
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (!pendingSelectionMatches(player.currentMediaItem)) {
-                    if (isPlaying) player.pause()
+                    if (isPlaying) pausePlayerInternally(player)
                     return
                 }
                 if (isPlaying) autoplaySuppressedBySleepTimer = false
@@ -1556,7 +1556,7 @@ class PlaybackManager(
             failedUri.getQueryParameter("itag") == null
         val token = recoveryGuard.claim(current.id, initialSelection = initialTransportSelection)
         if (repo == null || token == null) {
-            if (fromWatchdog) { player.pause(); player.stop() }
+            if (fromWatchdog) stopPlayerInternally(player)
             showPlaybackFailure("Unable to play '${current.title}'. Please try again.")
             return
         }
@@ -1623,7 +1623,7 @@ class PlaybackManager(
                         transport = null
                         continue
                     }
-                    if (fromWatchdog) { player.pause(); player.stop() }
+                    if (fromWatchdog) stopPlayerInternally(player)
                     showPlaybackFailure(e.message ?: "Unable to resolve a playable stream.")
                     return@launch
                 }
@@ -1923,7 +1923,7 @@ class PlaybackManager(
             qualityBadge = fallback.original.qualityBadge, isLossless = fallback.original.isLossless,
             source = fallback.original.source)
         if (!fallback.originalUsable || !policyAllows(original, NetworkQualityMonitor.getInstance(context).sourcePolicy.value)) {
-            player.pause(); player.stop()
+            stopPlayerInternally(player)
             showPlaybackFailure("No verified source is available at the selected streaming quality.")
             return true
         }
@@ -1952,7 +1952,10 @@ class PlaybackManager(
     }
 
     /** Own the requested identity before native callbacks or asynchronous lookup can run. */
-    private fun beginSelection(track: MusicTrack): Long {
+    private fun beginSelection(track: MusicTrack): Long =
+        beginSelectionInternal(track, clearPlayer = true)
+
+    private fun beginSelectionInternal(track: MusicTrack, clearPlayer: Boolean): Long {
         PlaybackDiagnostics.markStartup(selectionStartupTrace, PlaybackDiagnostics.StartupStage.CANCELLED)
         selectionStartupTrace = PlaybackDiagnostics.beginStartup(track.id)
         losslessDiscoveryKey = null
@@ -1989,12 +1992,12 @@ class PlaybackManager(
             nextRecommendedTrack = null, infiniteAutoplayTracks = emptyList(), errorMessage = null) }
         // stop() retains the old media items. Removing them prevents a resume or a
         // deferred completion callback from replaying the previous song during lookup.
-        try {
-            controller?.pause()
-            controller?.stop()
-            controller?.clearMediaItems()
-        } catch (e: Exception) {
-            Log.w(TAG, "Could not clear the previous playback selection: ${e.message}")
+        if (clearPlayer) {
+            try {
+                controller?.let(::clearPlayerSelectionInternally)
+            } catch (e: Exception) {
+                Log.w(TAG, "Could not clear the previous playback selection: ${e.message}")
+            }
         }
         // The controller may already be awaiting the passive restore when this
         // tap arrives. That work yields to playback/gestures and must not hold
@@ -3051,6 +3054,36 @@ class PlaybackManager(
         player.sendCustomCommand(SessionCommand(MusicService.COMMAND_JAM_APPLY, Bundle.EMPTY), args)
     }
 
+    private fun isJamPlaybackGuardActive(): Boolean =
+        isApplyingJamCommand || jamCommandListener != null || com.example.jam.JamMediaSessionGate.isActive
+
+    private fun pausePlayerInternally(player: MediaController) {
+        if (isJamPlaybackGuardActive()) {
+            sendJamApplyCommand(player, Bundle().apply { putString("action", "pause_internal") })
+        } else {
+            player.pause()
+        }
+    }
+
+    private fun stopPlayerInternally(player: MediaController) {
+        if (isJamPlaybackGuardActive()) {
+            sendJamApplyCommand(player, Bundle().apply { putString("action", "stop_internal") })
+        } else {
+            player.pause()
+            player.stop()
+        }
+    }
+
+    private fun clearPlayerSelectionInternally(player: MediaController) {
+        if (isJamPlaybackGuardActive()) {
+            sendJamApplyCommand(player, Bundle().apply { putString("action", "clear_internal") })
+        } else {
+            player.pause()
+            player.stop()
+            player.clearMediaItems()
+        }
+    }
+
     override fun setLocalCommandListener(listener: com.example.jam.JamLocalCommandListener?) {
         jamCommandListener = listener
     }
@@ -3304,10 +3337,10 @@ class PlaybackManager(
                     youtubeQualityJob?.cancel()
                     isCurrentSessionExplicitPlaylist = true
                     updateRadioStation(null, null)
-                    beginSelection(track)
-                    pendingSelectionId = null
                     val targetQuality = _uiState.value.selectedQuality
                     val item = track.toMediaItem(targetQuality, playbackMode = PlaybackMode.BEST_QUALITY)
+                    beginSelectionInternal(track, clearPlayer = false)
+                    pendingSelectionId = null
                     activeQueue = mutableStateListOf(track)
                     com.example.jam.JamMediaSessionGate.stageBatch(
                         com.example.jam.JamPendingPlayerBatch(

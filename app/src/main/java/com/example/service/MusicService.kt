@@ -2148,6 +2148,22 @@ class MusicService : MediaLibraryService() {
                         player.clearMediaItems()
                     }
 
+                    "pause_internal" -> {
+                        player.pause()
+                    }
+
+                    "stop_internal" -> {
+                        player.pause()
+                        player.stop()
+                    }
+
+                    "clear_internal" -> {
+                        queueGeneration++
+                        player.pause()
+                        player.stop()
+                        player.clearMediaItems()
+                    }
+
                     "set_playing" -> {
                         if (args.containsKey("playback_rate")) {
                             val safeRate = args.getFloat("playback_rate", 1f).coerceIn(0.5f, 2.0f)
