@@ -189,4 +189,104 @@ class ConnectedLibraryImportTest {
         assertEquals(listOf("a"), queue(id))
         assertNull(dao.importedPlaylistId("spotify", "account", "remote"))
     }
+
+    @Test fun appendPlaylistTrackPreventsSameTrackTwiceButAllowsDifferentPlaylists() = runBlocking {
+        val original = track("yt_dup1").copy(title = "Night Drive", artist = "Artist", isrc = "USABC2400100")
+        val p1 = dao.insertPlaylist(PlaylistEntity(title = "First"))
+        val p2 = dao.insertPlaylist(PlaylistEntity(title = "Second"))
+
+        assertEquals(PlaylistAddResult.ADDED, dao.appendPlaylistTrack(p1, TrackEntity.fromMusicTrack(original)))
+        val firstEntries = dao.playlistEntries(p1)
+        assertEquals(1, firstEntries.size)
+
+        // Adding same track again to p1 must return ALREADY_EXISTS and leave entries/order/entryId intact.
+        assertEquals(PlaylistAddResult.ALREADY_EXISTS, dao.appendPlaylistTrack(p1, TrackEntity.fromMusicTrack(original.copy(title = "Changed"))))
+        assertEquals(firstEntries, dao.playlistEntries(p1))
+        assertEquals("Night Drive", dao.getTrackById("yt_dup1")?.title)
+
+        // Adding same track to a DIFFERENT playlist must succeed.
+        assertEquals(PlaylistAddResult.ADDED, dao.appendPlaylistTrack(p2, TrackEntity.fromMusicTrack(original)))
+        assertEquals(listOf("yt_dup1"), queue(p2))
+    }
+
+    @Test fun appendPlaylistTrackHandlesConcurrentRapidAddsAtomically() = runBlocking {
+        val song = track("yt_race1").copy(title = "Rapid Tap", artist = "Artist", isrc = "USABC2400101")
+        val playlistId = dao.insertPlaylist(PlaylistEntity(title = "Race Test"))
+
+        val results = coroutineScope {
+            (1..8).map {
+                async(Dispatchers.Default) {
+                    dao.appendPlaylistTrack(playlistId, TrackEntity.fromMusicTrack(song))
+                }
+            }.awaitAll()
+        }
+
+        assertEquals(1, results.count { it == PlaylistAddResult.ADDED })
+        assertEquals(7, results.count { it == PlaylistAddResult.ALREADY_EXISTS })
+        assertEquals(listOf("yt_race1"), queue(playlistId))
+    }
+
+    @Test fun appendPlaylistTrackDeduplicatesCrossProviderRecordingsAndKeepsVersionsAndMetadata() = runBlocking {
+        val studio = track("saavn_orig").copy(
+            title = "Echoes",
+            artist = "Singer",
+            isrc = "USABC2400102",
+            isLiked = true,
+            isCached = true
+        )
+        val savedStudio = TrackEntity.fromMusicTrack(studio).copy(lastPlayedAt = 999L, addedAt = 111L)
+        val p1 = dao.createPlaylistWithEntries(PlaylistEntity(title = "Versions"), listOf(savedStudio))
+        val originalEntries = dao.playlistEntries(p1)
+
+        val ytAlias = studio.copy(id = "yt_echoes_copy", source = "YouTube Music", isLiked = false, isCached = false)
+        assertEquals(PlaylistAddResult.ALREADY_EXISTS, dao.appendPlaylistTrack(p1, TrackEntity.fromMusicTrack(ytAlias)))
+        assertEquals(originalEntries, dao.playlistEntries(p1))
+        assertEquals(savedStudio, dao.getTrackById(studio.id))
+        assertNull(dao.getTrackById(ytAlias.id))
+
+        val remix = ytAlias.copy(id = "yt_echoes_remix", title = "Echoes (Remix)", isrc = "USABC2400103")
+        val slowed = ytAlias.copy(id = "yt_echoes_slowed", title = "Echoes (Slowed + Reverb)", isrc = "USABC2400104")
+        val live = ytAlias.copy(id = "yt_echoes_live", title = "Echoes (Live)", isrc = "USABC2400105")
+        val cover = ytAlias.copy(id = "yt_echoes_cover", artist = "Cover Artist", isrc = "USABC2400106")
+
+        assertEquals(PlaylistAddResult.ADDED, dao.appendPlaylistTrack(p1, TrackEntity.fromMusicTrack(remix)))
+        assertEquals(PlaylistAddResult.ADDED, dao.appendPlaylistTrack(p1, TrackEntity.fromMusicTrack(slowed)))
+        assertEquals(PlaylistAddResult.ADDED, dao.appendPlaylistTrack(p1, TrackEntity.fromMusicTrack(live)))
+        assertEquals(PlaylistAddResult.ADDED, dao.appendPlaylistTrack(p1, TrackEntity.fromMusicTrack(cover)))
+        assertEquals(listOf(studio.id, remix.id, slowed.id, live.id, cover.id), queue(p1))
+        assertEquals(originalEntries, dao.playlistEntries(p1).take(1))
+    }
+
+    @Test fun repositoryAddTrackToPlaylistReturnsDuplicateStatus() = runBlocking {
+        val repo = com.example.data.repository.MusicRepository(dao)
+        val song = track("yt_repo_dup").copy(title = "Repo Song", artist = "Artist", isrc = "USABC2400107")
+        val p1 = repo.createPlaylist("Repo Playlist", "")
+        assertEquals(PlaylistAddResult.ADDED, repo.addTrackToPlaylist(p1, song))
+        assertEquals(PlaylistAddResult.ALREADY_EXISTS, repo.addTrackToPlaylist(p1, song))
+        assertEquals(listOf("yt_repo_dup"), queue(p1))
+    }
+
+    @Test fun directMergeFavoritesAndMergePlaylistEntriesDeduplicateAcrossProviders() = runBlocking {
+        val existingFav = TrackEntity.fromMusicTrack(
+            track("saavn_fav").copy(title = "Favorite", artist = "Singer", isrc = "USABC2400108", isLiked = true)
+        ).copy(isCached = true, coverUrl = "file:///cached/cover.jpg", audioUrl = "file:///cached/audio.mp3")
+        dao.insertOrUpdateTrack(existingFav)
+        val p1 = dao.createPlaylistWithEntries(PlaylistEntity(title = "Direct Merge"), listOf(existingFav))
+        val initialEntries = dao.playlistEntries(p1)
+
+        val alias = TrackEntity.fromMusicTrack(
+            track("yt_fav_alias").copy(title = "Favorite", artist = "Singer", isrc = "USABC2400108", source = "YouTube Music")
+        )
+        val fresh = TrackEntity.fromMusicTrack(
+            track("yt_fav_new").copy(title = "Brand New", artist = "Singer", isrc = "USABC2400109", source = "YouTube Music")
+        )
+
+        dao.mergeFavorites(listOf(alias, fresh, fresh))
+        assertEquals(setOf(existingFav.id, fresh.id), dao.getAllFavoriteTracksSync().map { it.id }.toSet())
+        assertEquals(existingFav, dao.getTrackById(existingFav.id))
+
+        dao.mergePlaylistEntries(p1, listOf(alias, fresh, fresh))
+        assertEquals(listOf(existingFav.id, fresh.id), queue(p1))
+        assertEquals(initialEntries, dao.playlistEntries(p1).take(1))
+    }
 }

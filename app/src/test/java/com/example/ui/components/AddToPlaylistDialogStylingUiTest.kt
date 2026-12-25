@@ -111,6 +111,24 @@ class AddToPlaylistDialogStylingUiTest {
             "Normal AddToPlaylistDialog must draw themed gradient outline around popup (isDark=${themeColors.isDark}, border=$leftBorderPixel, interior=$interiorPixel, diff=$diff)",
             diff > 0.08f
         )
+
+        val createBitmap = captureNodeBitmap("create_new_playlist_button")
+        val createLeft = Color(createBitmap.getPixel(4.coerceAtMost(createBitmap.width - 1), createBitmap.height / 2))
+        val createRight = Color(createBitmap.getPixel((createBitmap.width - 5).coerceAtLeast(0), createBitmap.height / 2))
+        val createDiff = colorDistance(createLeft, createRight)
+        assertTrue(
+            "Create New Playlist button must use gradient accent fill (isDark=${themeColors.isDark}, left=$createLeft, right=$createRight, diff=$createDiff)",
+            createDiff > 0.15f
+        )
+
+        val tileBitmap = captureNodeBitmap("playlist_picker_tile_1")
+        val tileLeftBorder = Color(tileBitmap.getPixel(1.coerceAtMost(tileBitmap.width - 1), tileBitmap.height / 2))
+        val tileRightBorder = Color(tileBitmap.getPixel((tileBitmap.width - 2).coerceAtLeast(0), tileBitmap.height / 2))
+        val tileBorderDiff = colorDistance(tileLeftBorder, tileRightBorder)
+        assertTrue(
+            "Normal playlist tile must use themed gradient accent border, not neutral white glass (isDark=${themeColors.isDark}, left=$tileLeftBorder, right=$tileRightBorder, diff=$tileBorderDiff)",
+            tileBorderDiff > 0.06f
+        )
     }
 
     @Test

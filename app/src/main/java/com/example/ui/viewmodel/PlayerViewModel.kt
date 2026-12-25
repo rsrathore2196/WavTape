@@ -1700,7 +1700,10 @@ class PlayerViewModel(
 
     fun addTrackToPlaylist(playlistId: Long, track: MusicTrack) {
         libraryCommand("add song to playlist") {
-            withContext(AppDispatchers.Io) { repository.addTrackToPlaylist(playlistId, track) }
+            val result = withContext(AppDispatchers.Io) { repository.addTrackToPlaylist(playlistId, track) }
+            if (result == com.example.data.local.PlaylistAddResult.ALREADY_EXISTS) {
+                _libraryMessages.emit("Already in this playlist")
+            }
         }
     }
 

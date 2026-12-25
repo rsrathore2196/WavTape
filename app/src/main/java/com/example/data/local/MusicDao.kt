@@ -9,6 +9,11 @@ import kotlinx.coroutines.flow.Flow
 
 data class ArtistTrackCredits(val id: String, val artist: String, val singers: String, val writer: String, val primaryArtists: String, val artistCredits: String = "[]")
 
+enum class PlaylistAddResult {
+    ADDED,
+    ALREADY_EXISTS
+}
+
 @Dao
 interface MusicDao {
     @Query("SELECT playlistId FROM connected_collections WHERE provider = :provider AND accountId = :accountId AND remoteId = :remoteId")
@@ -110,8 +115,13 @@ interface MusicDao {
 
     @Transaction
     suspend fun mergeFavorites(tracks: List<TrackEntity>) {
-        mergeTracksMetadata(keepLocalImportMetadata(tracks))
-        tracks.map { it.id }.distinct().chunked(900).forEach { markTracksFavorite(it) }
+        val favorites = getAllFavoriteTracksSync().map(TrackEntity::toMusicTrack)
+        val newIds = com.example.data.importer.newImportedTracks(favorites, tracks.map(TrackEntity::toMusicTrack))
+            .mapTo(mutableSetOf()) { it.id }
+        val rows = tracks.distinctBy { it.id }.filter { it.id in newIds }
+        if (rows.isEmpty()) return
+        mergeTracksMetadata(keepLocalImportMetadata(rows))
+        rows.map { it.id }.chunked(900).forEach { markTracksFavorite(it) }
     }
 
     private suspend fun keepLocalImportMetadata(tracks: List<TrackEntity>): List<TrackEntity> {
@@ -179,13 +189,15 @@ interface MusicDao {
     @Transaction
     suspend fun mergePlaylistEntries(playlistId: Long, tracks: List<TrackEntity>) {
         check(playlistExists(playlistId)) { "Playlist no longer exists" }
-        mergeTracksMetadata(tracks)
-        val present = playlistEntries(playlistId).mapTo(mutableSetOf()) { it.trackId }
+        val existing = playlistTracks(playlistId).map(TrackEntity::toMusicTrack)
+        val newIds = com.example.data.importer.newImportedTracks(existing, tracks.map(TrackEntity::toMusicTrack))
+            .mapTo(mutableSetOf()) { it.id }
+        val rows = tracks.distinctBy { it.id }.filter { it.id in newIds }
+        if (rows.isEmpty()) return
+        mergeTracksMetadata(rows)
         var order = nextPlaylistOrder(playlistId)
-        val additions = tracks.mapNotNull { track ->
-            if (present.add(track.id)) PlaylistTrackCrossRef(playlistId, track.id, order++) else null
-        }
-        if (additions.isNotEmpty()) insertPlaylistTrackRefs(additions)
+        val additions = rows.map { track -> PlaylistTrackCrossRef(playlistId, track.id, order++) }
+        insertPlaylistTrackRefs(additions)
     }
 
     @Transaction
@@ -198,7 +210,7 @@ interface MusicDao {
             .mapTo(mutableSetOf()) { it.id }
         val rows = keepLocalImportMetadata(tracks.distinctBy { it.id }.filter { it.id in newIds })
         val localId = if (target == null) createPlaylistWithEntries(playlist, rows) else {
-            mergePlaylistEntries(target.playlistId, rows)
+            if (rows.isNotEmpty()) mergePlaylistEntries(target.playlistId, rows)
             target.playlistId
         }
         return com.example.data.importer.SavedPlaylistImport(localId, rows.size)
@@ -219,10 +231,14 @@ interface MusicDao {
     }
 
     @Transaction
-    suspend fun appendPlaylistTrack(playlistId: Long, track: TrackEntity) {
+    suspend fun appendPlaylistTrack(playlistId: Long, track: TrackEntity): PlaylistAddResult {
         check(playlistExists(playlistId)) { "Playlist no longer exists" }
+        val existing = playlistTracks(playlistId).map(TrackEntity::toMusicTrack)
+        val additions = com.example.data.importer.newImportedTracks(existing, listOf(track.toMusicTrack()))
+        if (additions.isEmpty()) return PlaylistAddResult.ALREADY_EXISTS
         mergeTrackMetadata(track)
         insertPlaylistTrackRef(PlaylistTrackCrossRef(playlistId, track.id, nextPlaylistOrder(playlistId)))
+        return PlaylistAddResult.ADDED
     }
 
     @Query("DELETE FROM playlist_track_cross_ref WHERE playlistId = :playlistId AND trackId = :trackId")

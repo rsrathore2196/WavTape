@@ -519,7 +519,7 @@ class MusicRepository private constructor(
     suspend fun renamePlaylist(playlistId: Long, newTitle: String) =
         musicDao.updatePlaylistTitle(playlistId, newTitle.trim())
 
-    suspend fun addTrackToPlaylist(playlistId: Long, track: MusicTrack) =
+    suspend fun addTrackToPlaylist(playlistId: Long, track: MusicTrack): com.example.data.local.PlaylistAddResult =
         musicDao.appendPlaylistTrack(playlistId, TrackEntity.fromMusicTrack(track))
 
     suspend fun removePlaylistEntry(playlistId: Long, entryId: Long) {
