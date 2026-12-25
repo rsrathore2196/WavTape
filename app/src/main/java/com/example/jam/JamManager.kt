@@ -68,6 +68,14 @@ class JamManager internal constructor(
     @Volatile
     private var resolvingDescriptorId: String? = null
     @Volatile
+    private var pendingDescriptorId: String? = null
+    @Volatile
+    private var pendingTrackId: String? = null
+    @Volatile
+    private var pendingAppliedPlayback: JamPlaybackState? = null
+    @Volatile
+    private var lastLoadedDescriptorId: String? = null
+    @Volatile
     private var lastAppliedPlayback: JamPlaybackState? = null
     @Volatile
     private var appInForeground: Boolean = true
@@ -99,6 +107,7 @@ class JamManager internal constructor(
     private var queueSearchJob: Job? = null
     private var restoredOnce = false
 
+    @Volatile
     private var lastLoadedTrackId: String? = null
     private val roomTrackHistoryLock = Any()
     private val roomTrackHistory = ArrayDeque<JamTrackDescriptor>()
@@ -388,6 +397,10 @@ class JamManager internal constructor(
         pendingBackwardTrackId = null
         lastFailureReconcileAtMs = 0L
         lastLoadedTrackId = null
+        lastLoadedDescriptorId = null
+        pendingDescriptorId = null
+        pendingTrackId = null
+        pendingAppliedPlayback = null
         lastResolvedTrackId = null
         lastResolvedDescriptorId = null
         resolvingDescriptorId = null
@@ -507,6 +520,10 @@ class JamManager internal constructor(
         queueSearchJob?.cancel(); queueSearchJob = null
         pendingCommandIds.clear()
         lastLoadedTrackId = null
+        lastLoadedDescriptorId = null
+        pendingDescriptorId = null
+        pendingTrackId = null
+        pendingAppliedPlayback = null
         lastResolvedTrackId = null
         lastResolvedDescriptorId = null
         resolvingDescriptorId = null
@@ -956,14 +973,59 @@ class JamManager internal constructor(
         sendChangeTrack(descriptor, autoPlay = true, positionMs = 0L)
     }
 
+    override fun onLocalPlaybackLoaded(trackId: String) {
+        if (!_uiState.value.inRoom) return
+        val currentDescriptorId = _uiState.value.room?.playback?.track?.trackId
+        val matchesPending = pendingTrackId == trackId && pendingDescriptorId != null &&
+            currentDescriptorId == pendingDescriptorId
+        if (matchesPending) {
+            val descriptorId = pendingDescriptorId!!
+            lastLoadedTrackId = trackId
+            lastLoadedDescriptorId = descriptorId
+            pendingTrackId = null
+            pendingDescriptorId = null
+            lastAppliedPlayback = pendingAppliedPlayback ?: lastAppliedPlayback
+            pendingAppliedPlayback = null
+            _uiState.update {
+                it.copy(
+                    isResolvingTrack = false,
+                    localResolutionStatus = JamTrackResolutionStatus.RESOLVED,
+                    localResolutionReason = null
+                )
+            }
+            reportResolution(descriptorId, JamTrackResolutionStatus.RESOLVED, null)
+            return
+        }
+        // Idempotent confirmation for the currently loaded track; ignore stale callbacks.
+        if (lastLoadedTrackId == trackId && lastLoadedDescriptorId != null &&
+            currentDescriptorId == lastLoadedDescriptorId
+        ) {
+            return
+        }
+    }
+
     override fun onLocalPlaybackApplyFailed(trackId: String?, reason: String) {
         if (!_uiState.value.inRoom) return
         val activeTrack = _uiState.value.room?.playback?.track
-        val isTrackLoadFailure = trackId != null && (lastLoadedTrackId == trackId || lastResolvedTrackId == trackId)
+        val matchesPending = trackId != null && pendingTrackId == trackId
+        val matchesLoaded = trackId != null && lastLoadedTrackId == trackId
+        val matchesUnconfirmedResolved = trackId != null &&
+            pendingTrackId == null &&
+            lastLoadedTrackId == null &&
+            lastResolvedTrackId == trackId
+        val isTrackLoadFailure = matchesPending || matchesLoaded || matchesUnconfirmedResolved
+        val isStaleTrackFailure = trackId != null && !isTrackLoadFailure &&
+            (pendingTrackId != null || lastLoadedTrackId != null)
+        if (isStaleTrackFailure) return
+
         if (isTrackLoadFailure) {
             scheduledPlaybackJob?.cancel()
             scheduledPlaybackJob = null
+            pendingTrackId = null
+            pendingDescriptorId = null
+            pendingAppliedPlayback = null
             lastLoadedTrackId = null
+            lastLoadedDescriptorId = null
             lastResolvedTrackId = null
             lastResolvedDescriptorId = null
             lastAppliedPlayback = null
@@ -1550,6 +1612,10 @@ class JamManager internal constructor(
             lastResolvedDescriptorId = null
             resolvingDescriptorId = null
             lastResolvedTrackId = null
+            pendingDescriptorId = null
+            pendingTrackId = null
+            pendingAppliedPlayback = null
+            lastLoadedDescriptorId = null
             lastLoadedTrackId = null
             lastAppliedPlayback = playback
             _uiState.update { it.copy(isResolvingTrack = false, localResolutionStatus = null, localResolutionReason = null) }
@@ -1564,9 +1630,22 @@ class JamManager internal constructor(
             return
         }
 
-        val alreadyLoadedSame = track.trackId == lastResolvedDescriptorId &&
+        val alreadyLoadedSame = track.trackId == lastLoadedDescriptorId &&
             lastLoadedTrackId != null &&
-            playbackBridge.currentTrackId() == lastLoadedTrackId
+            playbackBridge.confirmedLoadedTrackId() == lastLoadedTrackId
+
+        val pendingId = pendingTrackId
+        val alreadyPendingSame = track.trackId == pendingDescriptorId &&
+            pendingId != null &&
+            playbackBridge.isTrackPendingForJam(pendingId)
+
+        if (!forceTrackReload && alreadyPendingSame) {
+            pendingAppliedPlayback = playback
+            if (playback.status == JamPlaybackStatus.PAUSED) {
+                playbackBridge.setPlayingForJam(false, positionMs = null, playbackRate = playback.playbackRate)
+            }
+            return
+        }
 
         val needsTrackLoad = forceTrackReload || !alreadyLoadedSame
 
@@ -1591,17 +1670,21 @@ class JamManager internal constructor(
             when (result) {
                 is JamTrackResolutionResult.Resolved -> {
                     lastResolvedTrackId = result.track.id
-                    lastLoadedTrackId = result.track.id
+                    pendingDescriptorId = track.trackId
+                    pendingTrackId = result.track.id
+                    lastLoadedDescriptorId = null
+                    lastLoadedTrackId = null
+                    lastAppliedPlayback = null
                     _uiState.update {
                         it.copy(
                             isResolvingTrack = false,
-                            localResolutionStatus = JamTrackResolutionStatus.RESOLVED,
+                            localResolutionStatus = null,
                             localResolutionReason = null
                         )
                     }
-                    reportResolution(track.trackId, JamTrackResolutionStatus.RESOLVED, null)
                     // Use the latest playback state in case play/pause/seek arrived while resolving!
                     val latestPlayback = _uiState.value.room?.playback?.takeIf { it.track?.trackId == track.trackId } ?: playback
+                    pendingAppliedPlayback = latestPlayback
                     applyTimingAndState(
                         playback = latestPlayback,
                         trackLoadedNow = true,
@@ -1612,6 +1695,10 @@ class JamManager internal constructor(
 
                 is JamTrackResolutionResult.Failed -> {
                     lastResolvedTrackId = null
+                    pendingDescriptorId = null
+                    pendingTrackId = null
+                    pendingAppliedPlayback = null
+                    lastLoadedDescriptorId = null
                     lastLoadedTrackId = null
                     lastAppliedPlayback = null
                     _uiState.update {
@@ -1641,8 +1728,8 @@ class JamManager internal constructor(
 
         if (shouldPlay && scheduledServerMs != null && scheduledServerMs > serverNow + 25L) {
             val waitMs = (clockSync.localTimeForServerMs(scheduledServerMs) - nowMs()).coerceIn(0L, 5_000L)
-            lastAppliedPlayback = playback
             if (trackLoadedNow && resolvedTrack != null) {
+                pendingAppliedPlayback = playback
                 playbackBridge.captureOriginalSessionForJam()
                 playbackBridge.playResolvedTrackForJam(
                     track = resolvedTrack,
@@ -1652,8 +1739,10 @@ class JamManager internal constructor(
                     playbackMode = playbackMode
                 )
             } else if (!playbackBridge.isBuffering()) {
+                lastAppliedPlayback = playback
                 playbackBridge.setPlayingForJam(false, positionMs = playback.positionMs, playbackRate = playback.playbackRate)
             } else {
+                lastAppliedPlayback = playback
                 playbackBridge.setPlayingForJam(false, positionMs = null, playbackRate = playback.playbackRate)
             }
             scheduledPlaybackJob = scope.launch {
@@ -1664,7 +1753,7 @@ class JamManager internal constructor(
         }
 
         if (trackLoadedNow && resolvedTrack != null) {
-            lastAppliedPlayback = playback
+            pendingAppliedPlayback = playback
             playbackBridge.captureOriginalSessionForJam()
             playbackBridge.playResolvedTrackForJam(
                 track = resolvedTrack,
@@ -1763,7 +1852,12 @@ class JamManager internal constructor(
                 if (!appInForeground && room.playback.status != JamPlaybackStatus.PLAYING) continue
                 val frame = JSONObject().apply {
                     put("type", "sync_check")
-                    put("trackId", room.playback.track.trackId.takeIf { lastLoadedTrackId != null })
+                    put(
+                        "trackId",
+                        room.playback.track.trackId.takeIf {
+                            lastLoadedTrackId != null && lastLoadedDescriptorId == room.playback.track.trackId
+                        }
+                    )
                     put("positionMs", playbackBridge.currentPositionMs().coerceAtLeast(0L))
                     put("isPlaying", playbackBridge.isPlaying())
                     put("clientTimeMs", nowMs())
@@ -1856,6 +1950,9 @@ class JamManager internal constructor(
                     sinceSeq = lastAppliedSeq.takeIf { it > 0 },
                     includeChat = true
                 )
+                if (snapshot.seq < lastAppliedSeq) {
+                    return@launch
+                }
                 applyRoomSnapshot(snapshot)
                 _uiState.update { state ->
                     state.copy(

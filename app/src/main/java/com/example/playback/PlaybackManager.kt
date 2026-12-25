@@ -155,6 +155,9 @@ class PlaybackManager(
     @Volatile private var jamTookOverPlayback: Boolean = false
     @Volatile private var actualPlayerBuffering: Boolean = false
     @Volatile private var pendingJamBatchInFlight: Boolean = false
+    @Volatile private var pendingJamTrackId: String? = null
+    @Volatile private var pendingJamTrackGeneration: Long = 0L
+    @Volatile private var confirmedJamLoadedTrackId: String? = null
     private var jamPlaybackGeneration: Long = 0L
     private var pendingJamPlayback: PendingJamPlayback? = null
     private var jamConnectRetryJob: Job? = null
@@ -1200,8 +1203,22 @@ class PlaybackManager(
 
             override fun onPlaybackStateChanged(playbackState: Int) {
                 actualPlayerBuffering = playbackState == Player.STATE_BUFFERING
+                if (playbackState == Player.STATE_IDLE && confirmedJamLoadedTrackId != null) {
+                    confirmedJamLoadedTrackId = null
+                }
+                val activePendingJamId = pendingJamTrackId
+                if (playbackState == Player.STATE_READY &&
+                    !pendingJamBatchInFlight &&
+                    pendingJamPlayback == null &&
+                    activePendingJamId != null &&
+                    pendingJamTrackGeneration == jamPlaybackGeneration &&
+                    player.currentMediaItem?.mediaId == activePendingJamId
+                ) {
+                    confirmJamTrackLoaded(player, activePendingJamId, pendingJamTrackGeneration)
+                }
                 if (!pendingSelectionMatches(player.currentMediaItem)) return
-                val isLoading = playbackState == Player.STATE_BUFFERING
+                val isLoading = playbackState == Player.STATE_BUFFERING ||
+                    (pendingJamTrackId != null && pendingJamTrackGeneration == jamPlaybackGeneration)
                 if (playbackState == Player.STATE_READY) confirmLosslessActivation(player)
                 val duration = if (player.duration > 0) player.duration else _uiState.value.durationMs
                 _uiState.update {
@@ -1271,6 +1288,9 @@ class PlaybackManager(
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                if (confirmedJamLoadedTrackId != null && mediaItem?.mediaId != confirmedJamLoadedTrackId) {
+                    confirmedJamLoadedTrackId = null
+                }
                 if (mediaItem != null) {
                     val trackId = mediaItem.mediaId
                     val nativeItem = player.currentMediaItem
@@ -1762,8 +1782,26 @@ class PlaybackManager(
     }
 
     private fun showPlaybackFailure(message: String) {
+        val activeJamPending = pendingJamTrackId
+        val activeJamLoaded = confirmedJamLoadedTrackId
+        val notifyJamFailure = jamCommandListener != null && (activeJamPending != null || activeJamLoaded != null)
+        val failedTrackId = activeJamPending ?: activeJamLoaded
+        if (notifyJamFailure) {
+            jamPlaybackGeneration++
+            jamConnectRetryJob?.cancel()
+            jamConnectRetryJob = null
+            pendingJamPlayback = null
+            pendingJamBatchInFlight = false
+            pendingJamTrackId = null
+            pendingJamTrackGeneration = 0L
+            confirmedJamLoadedTrackId = null
+            actualPlayerBuffering = false
+        }
         pendingSelectionId = null
         _uiState.update { it.copy(isLoading = false, isPlaying = false, errorMessage = message) }
+        if (notifyJamFailure) {
+            jamCommandListener?.onLocalPlaybackApplyFailed(failedTrackId, message)
+        }
     }
 
     internal fun reportPlaybackLookupFailure(message: String) {
@@ -2953,6 +2991,9 @@ class PlaybackManager(
         jamConnectRetryJob = null
         pendingJamPlayback = null
         pendingJamBatchInFlight = false
+        pendingJamTrackId = null
+        pendingJamTrackGeneration = 0L
+        confirmedJamLoadedTrackId = null
         actualPlayerBuffering = false
         pendingSelectionId = null
         _uiState.update { it.copy(isLoading = false, isPlaying = false) }
@@ -3227,6 +3268,9 @@ class PlaybackManager(
             jamConnectRetryJob = null
             pendingJamPlayback = null
             pendingJamBatchInFlight = false
+            pendingJamTrackId = null
+            pendingJamTrackGeneration = 0L
+            confirmedJamLoadedTrackId = null
             actualPlayerBuffering = false
             val snapshot = savedPreJamSession
             savedPreJamSession = null
@@ -3387,10 +3431,41 @@ class PlaybackManager(
         }
     }
 
+    private fun confirmJamTrackLoaded(player: MediaController, trackId: String, generation: Long) {
+        if (jamPlaybackGeneration != generation || pendingJamTrackId != trackId) return
+        if (!player.isConnected || player.currentMediaItem?.mediaId != trackId || player.playbackState != Player.STATE_READY) {
+            return
+        }
+        pendingJamTrackId = null
+        pendingJamTrackGeneration = 0L
+        pendingJamBatchInFlight = false
+        confirmedJamLoadedTrackId = trackId
+        actualPlayerBuffering = false
+        if (pendingSelectionId == trackId) pendingSelectionId = null
+        val pos = player.currentPosition.coerceAtLeast(0L)
+        val playingNow = player.isPlaying
+        positionClock.sample(pos, playingNow, player.playbackParameters.speed)
+        _uiState.update {
+            it.copy(
+                isLoading = false,
+                isPlaying = playingNow,
+                errorMessage = null
+            )
+        }
+        jamCommandListener?.onLocalPlaybackLoaded(trackId)
+    }
+
     private fun handleJamTrackApplyFailure(trackId: String, generation: Long, reason: String) {
         if (jamPlaybackGeneration != generation) return
         pendingJamPlayback = null
         pendingJamBatchInFlight = false
+        if (pendingJamTrackId == trackId) {
+            pendingJamTrackId = null
+            pendingJamTrackGeneration = 0L
+        }
+        if (confirmedJamLoadedTrackId == trackId) {
+            confirmedJamLoadedTrackId = null
+        }
         actualPlayerBuffering = false
         if (pendingSelectionId == trackId) pendingSelectionId = null
         _uiState.update {
@@ -3515,20 +3590,20 @@ class PlaybackManager(
                 if (jamPlaybackGeneration != request.generation) return@sendJamApplyCommand
                 pendingJamBatchInFlight = false
                 if (result != null && result.resultCode == androidx.media3.session.SessionResult.RESULT_SUCCESS) {
-                    val readyNow = player.isConnected && player.playbackState == Player.STATE_READY
-                    val bufferingNow = player.isConnected && player.playbackState == Player.STATE_BUFFERING
+                    val matchesItem = player.isConnected && player.currentMediaItem?.mediaId == request.track.id
+                    val readyNow = matchesItem && player.playbackState == Player.STATE_READY
+                    val bufferingNow = matchesItem && player.playbackState == Player.STATE_BUFFERING
                     actualPlayerBuffering = bufferingNow
-                    if (readyNow && pendingSelectionId == request.track.id) {
-                        pendingSelectionId = null
-                    }
-                    val playingNow = readyNow && player.isPlaying
-                    positionClock.sample(safePos, playingNow, safeRate)
-                    _uiState.update {
-                        it.copy(
-                            isLoading = !readyNow,
-                            isPlaying = playingNow,
-                            errorMessage = null
-                        )
+                    if (readyNow) {
+                        confirmJamTrackLoaded(player, request.track.id, request.generation)
+                    } else {
+                        _uiState.update {
+                            it.copy(
+                                isLoading = true,
+                                isPlaying = false,
+                                errorMessage = null
+                            )
+                        }
                     }
                 } else {
                     com.example.jam.JamMediaSessionGate.clearPendingBatchIfMatches(batch)
@@ -3575,6 +3650,9 @@ class PlaybackManager(
             jamTookOverPlayback = true
             com.example.jam.JamMediaSessionGate.setTakenOverPlayback(true)
             val generation = ++jamPlaybackGeneration
+            confirmedJamLoadedTrackId = null
+            pendingJamTrackId = track.id
+            pendingJamTrackGeneration = generation
             val request = PendingJamPlayback(
                 track = track,
                 positionMs = positionMs.coerceAtLeast(0L),
@@ -3598,7 +3676,16 @@ class PlaybackManager(
     override fun setPlayingForJam(playing: Boolean, positionMs: Long?, playbackRate: Float?) {
         val apply: () -> Unit = {
             val player = controller
-            if (player != null && player.isConnected && controllerReady.isCompleted) {
+            if (player == null || !player.isConnected || !controllerReady.isCompleted) {
+                val pending = pendingJamPlayback
+                if (pending != null && pending.generation == jamPlaybackGeneration) {
+                    pendingJamPlayback = pending.copy(
+                        playImmediately = playing,
+                        positionMs = positionMs?.coerceAtLeast(0L) ?: pending.positionMs,
+                        playbackRate = playbackRate?.coerceIn(0.5f, 2.0f) ?: pending.playbackRate
+                    )
+                }
+            } else {
                 isApplyingJamCommand = true
                 try {
                     val args = Bundle().apply {
@@ -3698,12 +3785,34 @@ class PlaybackManager(
 
     override fun currentTrack(): MusicTrack? = _uiState.value.currentTrack
 
-    override fun currentTrackId(): String? = _uiState.value.currentTrack?.id
+    override fun currentTrackId(): String? = confirmedLoadedTrackId()
+
+    override fun confirmedLoadedTrackId(): String? {
+        val loaded = confirmedJamLoadedTrackId ?: return null
+        val player = controller ?: return null
+        if (android.os.Looper.myLooper() != player.applicationLooper) {
+            return loaded.takeIf { pendingJamTrackId == null }
+        }
+        if (!player.isConnected ||
+            player.currentMediaItem?.mediaId != loaded ||
+            player.playbackState == Player.STATE_IDLE
+        ) {
+            return null
+        }
+        return loaded
+    }
+
+    override fun isTrackPendingForJam(trackId: String): Boolean =
+        pendingJamTrackId == trackId && pendingJamTrackGeneration == jamPlaybackGeneration
 
     override fun isPlaying(): Boolean = _uiState.value.isPlaying
 
     override fun isBuffering(): Boolean =
-        actualPlayerBuffering || pendingJamPlayback != null || pendingJamBatchInFlight || _uiState.value.isLoading
+        actualPlayerBuffering ||
+            pendingJamPlayback != null ||
+            pendingJamBatchInFlight ||
+            pendingJamTrackId != null ||
+            _uiState.value.isLoading
 
     override fun currentPositionMs(): Long = currentPlaybackPositionMs
 }

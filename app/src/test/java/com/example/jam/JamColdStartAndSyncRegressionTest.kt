@@ -250,15 +250,58 @@ class JamColdStartAndSyncRegressionTest {
         awaitMain { bridge.loadCount == 1 }
         assertEquals(1, resolveCalls.get())
         assertEquals(PlaybackMode.FAST_START, bridge.lastPlaybackMode)
-        assertEquals(JamTrackResolutionStatus.RESOLVED, manager.uiState.value.localResolutionStatus)
+        // Resolver success alone must NOT mark the track as locally loaded or report RESOLVED.
+        assertNull("Pending track must not report RESOLVED before Media3 confirmation", manager.uiState.value.localResolutionStatus)
+        assertNull("Pending track must not count as confirmed loaded", bridge.confirmedLoadedTrackId())
+        assertTrue("Track must remain pending until confirmed", bridge.isTrackPendingForJam(selected.id))
+        assertFalse(
+            "Must not report track_resolution=resolved before player confirmation",
+            ws.sentFrames.any { it.optString("type") == "track_resolution" && it.optString("status") == "resolved" }
+        )
 
-        // Duplicate Event with exact same revision/track must NOT re-resolve or reload/restart.
+        // Duplicate Event while PENDING must NOT re-resolve, reload, or emit extra play/seek commands.
+        bridge.setPlayingCalls = 0
+        val dupEvent = JamWsInbound.Event(
+            JamEventEnvelope(
+                seq = 3,
+                version = 3,
+                type = "playback_state",
+                roomCode = "AB7K9P",
+                serverTimeMs = now,
+                actorId = "p_host",
+                clientCommandId = sentCmdId,
+                payload = JSONObject().put(
+                    "playback",
+                    roomJson(seq = 3, revision = 1, status = "playing", playbackTrack = pbJson, positionMs = 0L, anchorMs = now)
+                        .getJSONObject("playback")
+                        .put("lastCommandId", sentCmdId)
+                        .put("updatedAt", now + 25L)
+                )
+            )
+        )
+        manager.handleInbound(dupEvent)
+        mainDispatcher.scheduler.runCurrent()
+        assertEquals("Duplicate event while pending must not re-resolve", 1, resolveCalls.get())
+        assertEquals("Duplicate event while pending must not reload track", 1, bridge.loadCount)
+        assertEquals("Duplicate event while pending must not issue extra play/seek command", 0, bridge.setPlayingCalls)
+
+        // Actual Media3 STATE_READY confirmation transitions Pending -> Loaded and reports RESOLVED.
+        bridge.confirmLoaded(selected.id)
+        assertEquals(JamTrackResolutionStatus.RESOLVED, manager.uiState.value.localResolutionStatus)
+        assertEquals(selected.id, bridge.confirmedLoadedTrackId())
+        assertFalse(bridge.isTrackPendingForJam(selected.id))
+        assertTrue(
+            "Confirmed load must report track_resolution=resolved",
+            ws.sentFrames.any { it.optString("type") == "track_resolution" && it.optString("status") == "resolved" && it.optString("trackId") == selected.id }
+        )
+
+        // Duplicate Event after LOADED must NOT re-resolve, reload, or restart.
         bridge.setPlayingCalls = 0
         manager.handleInbound(
             JamWsInbound.Event(
                 JamEventEnvelope(
-                    seq = 3,
-                    version = 3,
+                    seq = 4,
+                    version = 4,
                     type = "playback_state",
                     roomCode = "AB7K9P",
                     serverTimeMs = now,
@@ -266,10 +309,10 @@ class JamColdStartAndSyncRegressionTest {
                     clientCommandId = sentCmdId,
                     payload = JSONObject().put(
                         "playback",
-                        roomJson(seq = 3, revision = 1, status = "playing", playbackTrack = pbJson, positionMs = 0L, anchorMs = now)
+                        roomJson(seq = 4, revision = 1, status = "playing", playbackTrack = pbJson, positionMs = 0L, anchorMs = now)
                             .getJSONObject("playback")
                             .put("lastCommandId", sentCmdId)
-                            .put("updatedAt", now + 25L)
+                            .put("updatedAt", now + 50L)
                     )
                 )
             )
@@ -326,6 +369,7 @@ class JamColdStartAndSyncRegressionTest {
         )
         awaitMain { bridge.loadCount == 1 }
         assertEquals(PlaybackMode.FAST_START, bridge.lastPlaybackMode)
+        bridge.confirmLoaded(song.id)
 
         // While buffering, DriftCorrection must NOT seek, change speed, or toggle play state.
         bridge.buffering = true
@@ -517,6 +561,9 @@ class JamColdStartAndSyncRegressionTest {
             mainDispatcher.scheduler.runCurrent()
 
             assertEquals("Mini player track must appear immediately during cold start", song.id, pm.uiState.value.currentTrack?.id)
+            assertNull("Optimistic mini-player track must not count as confirmed loaded", pm.confirmedLoadedTrackId())
+            assertNull("currentTrackId() must not expose optimistic track before Media3 confirmation", pm.currentTrackId())
+            assertTrue("Cold-start request must remain pending while connecting", pm.isTrackPendingForJam(song.id))
             assertTrue("Mini player must show loading state while connecting", pm.uiState.value.isLoading)
             assertFalse("Must not report false playing state before Media3 starts", pm.uiState.value.isPlaying)
             assertTrue("isBuffering() must reflect pending Jam connect/prep", pm.isBuffering())
@@ -539,9 +586,238 @@ class JamColdStartAndSyncRegressionTest {
 
             pm.release()
             assertNull("release() must clear pendingJamPlayback", field(pm, "pendingJamPlayback").get(pm))
+            assertFalse("release() must clear pending track flag", pm.isTrackPendingForJam(song.id))
             assertFalse("release() must clear buffering state", pm.isBuffering())
         } finally {
             pm.release()
+        }
+    }
+
+    @Test
+    fun failedPendingLoadClearsStateAllowsRetryAndIgnoresStaleCallbacks() = runBlocking {
+        val bridge = RecordingBridge()
+        val ws = RecordingWs()
+        val now = 20_000L
+        val t1 = track("yt_retry00001", "Retry Track")
+        val t2 = track("yt_newer00002", "Newer Track")
+        val pb1Json = JamJson.encodeTrack(JamTrackMapper.fromMusicTrack(t1))
+        val pb2Json = JamJson.encodeTrack(JamTrackMapper.fromMusicTrack(t2))
+        val tracksById = mapOf(t1.id to t1, t2.id to t2)
+        val manager = JamManager(
+            apiClient = authClient(),
+            wsClient = ws,
+            sessionStore = null,
+            trackResolver = object : JamTrackResolver {
+                override suspend fun resolve(descriptor: JamTrackDescriptor): JamTrackResolutionResult {
+                    val found = tracksById[descriptor.trackId]
+                        ?: return JamTrackResolutionResult.Failed(JamTrackResolutionStatus.UNAVAILABLE, "Missing")
+                    return JamTrackResolutionResult.Resolved(found, PlaybackMode.FAST_START)
+                }
+            },
+            playbackBridge = bridge,
+            repository = null,
+            scope = kotlinx.coroutines.CoroutineScope(mainDispatcher),
+            clockSync = JamClockSync { now },
+            nowMs = { now }
+        )
+
+        manager.createRoom("Host")
+        awaitMain { manager.uiState.value.inRoom }
+        manager.handleInbound(
+            JamWsInbound.Welcome(
+                serverTimeMs = now,
+                participant = manager.uiState.value.selfParticipant!!,
+                room = manager.uiState.value.room!!,
+                chatHistory = emptyList(),
+                replay = null,
+                recommendedHeartbeatIntervalMs = 60_000L,
+                recommendedSyncCheckIntervalMs = 60_000L,
+                reconnectBaseMs = 1_000L,
+                reconnectMaxMs = 5_000L,
+                connectionDeadlineMs = null
+            )
+        )
+
+        // Start t1 -> pending, NOT loaded.
+        manager.handleInbound(
+            JamWsInbound.Event(
+                JamEventEnvelope(
+                    seq = 2,
+                    version = 2,
+                    type = "playback_state",
+                    roomCode = "AB7K9P",
+                    serverTimeMs = now,
+                    actorId = "p_host",
+                    payload = JSONObject().put(
+                        "playback",
+                        roomJson(seq = 2, revision = 1, status = "playing", playbackTrack = pb1Json, positionMs = 0L, anchorMs = now)
+                            .getJSONObject("playback")
+                    )
+                )
+            )
+        )
+        awaitMain { bridge.loadCount == 1 }
+        assertNull(manager.uiState.value.localResolutionStatus)
+        assertNull(bridge.confirmedLoadedTrackId())
+
+        // Application fails -> clears pending/loaded state and reports ERROR.
+        bridge.failApply(t1.id, "Couldn't apply batch")
+        assertEquals(JamTrackResolutionStatus.ERROR, manager.uiState.value.localResolutionStatus)
+        assertNull(bridge.confirmedLoadedTrackId())
+        assertFalse(bridge.isTrackPendingForJam(t1.id))
+
+        // Retrying the SAME track (same revision) must NOT be suppressed.
+        manager.handleInbound(
+            JamWsInbound.Event(
+                JamEventEnvelope(
+                    seq = 3,
+                    version = 3,
+                    type = "playback_state",
+                    roomCode = "AB7K9P",
+                    serverTimeMs = now,
+                    actorId = "p_host",
+                    payload = JSONObject().put(
+                        "playback",
+                        roomJson(seq = 3, revision = 1, status = "playing", playbackTrack = pb1Json, positionMs = 0L, anchorMs = now)
+                            .getJSONObject("playback")
+                    )
+                )
+            )
+        )
+        awaitMain { bridge.loadCount == 2 }
+        assertNull("Retry must start fresh in pending state", manager.uiState.value.localResolutionStatus)
+        assertTrue(bridge.isTrackPendingForJam(t1.id))
+
+        // Switch to newer track t2 -> stale callbacks for t1 must NOT mark t2 loaded or clear t2.
+        manager.handleInbound(
+            JamWsInbound.Event(
+                JamEventEnvelope(
+                    seq = 4,
+                    version = 4,
+                    type = "playback_state",
+                    roomCode = "AB7K9P",
+                    serverTimeMs = now,
+                    actorId = "p_host",
+                    payload = JSONObject().put(
+                        "playback",
+                        roomJson(seq = 4, revision = 2, status = "playing", playbackTrack = pb2Json, positionMs = 0L, anchorMs = now)
+                            .getJSONObject("playback")
+                    )
+                )
+            )
+        )
+        awaitMain { bridge.loadCount == 3 }
+        manager.onLocalPlaybackLoaded(t1.id)
+        manager.onLocalPlaybackApplyFailed(t1.id, "stale failure")
+        assertNull("Stale t1 callbacks must not change t2 pending status", manager.uiState.value.localResolutionStatus)
+        assertTrue(bridge.isTrackPendingForJam(t2.id))
+
+        // Confirming t2 transitions t2 cleanly to RESOLVED.
+        bridge.confirmLoaded(t2.id)
+        assertEquals(JamTrackResolutionStatus.RESOLVED, manager.uiState.value.localResolutionStatus)
+        assertEquals(t2.id, bridge.confirmedLoadedTrackId())
+    }
+
+    @Test
+    fun playbackManagerStaysPendingUntilStateReadyForMatchingItemAndDropsStaleBatchCallback() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val native = ExoPlayer.Builder(app).build()
+        val guarding = JamGuardingPlayer(native)
+        val pendingFutures = mutableListOf<com.google.common.util.concurrent.SettableFuture<SessionResult>>()
+
+        val session = MediaSession.Builder(app, guarding)
+            .setCallback(object : MediaSession.Callback {
+                override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
+                    val cmds = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
+                        .buildUpon()
+                        .add(SessionCommand(MusicService.COMMAND_JAM_APPLY, Bundle.EMPTY))
+                        .build()
+                    return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                        .setAvailableSessionCommands(cmds)
+                        .setAvailablePlayerCommands(MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS)
+                        .build()
+                }
+
+                override fun onCustomCommand(
+                    session: MediaSession,
+                    controller: MediaSession.ControllerInfo,
+                    customCommand: SessionCommand,
+                    args: Bundle
+                ): ListenableFuture<SessionResult> {
+                    if (customCommand.customAction != MusicService.COMMAND_JAM_APPLY) {
+                        return Futures.immediateFuture(SessionResult(SessionError.ERROR_NOT_SUPPORTED))
+                    }
+                    JamMediaSessionGate.takePendingBatch()
+                    val future = com.google.common.util.concurrent.SettableFuture.create<SessionResult>()
+                    pendingFutures += future
+                    return future
+                }
+            })
+            .build()
+
+        val controllerFuture = MediaController.Builder(app, session.token).buildAsync()
+        val controller = awaitFuture(controllerFuture)
+        val pm = PlaybackManager(app, repository = null)
+        val loadedCallbacks = mutableListOf<String>()
+        val failedCallbacks = mutableListOf<Pair<String?, String>>()
+
+        try {
+            pm.setLocalCommandListener(object : JamLocalCommandListener {
+                override fun onLocalPlayPause(willPlay: Boolean, positionMs: Long) = Unit
+                override fun onLocalSeek(positionMs: Long) = Unit
+                override fun onLocalSkipNext() = Unit
+                override fun onLocalSkipPrevious(currentPositionMs: Long) = Unit
+                override fun onLocalTrackSelected(track: MusicTrack) = Unit
+                override fun onLocalTrackEnded(trackId: String) = Unit
+                override fun onLocalPlaybackLoaded(trackId: String) {
+                    loadedCallbacks += trackId
+                }
+                override fun onLocalPlaybackApplyFailed(trackId: String?, reason: String) {
+                    failedCallbacks += trackId to reason
+                }
+            })
+            JamMediaSessionGate.updateState(active = true, canControl = true, handler = null)
+            field(pm, "controller").set(pm, controller)
+            val ready = CompletableDeferred<MediaController>().apply { complete(controller) }
+            field(pm, "controllerReady").set(pm, ready)
+
+            val t1 = track("yt_old000001", "Old Jam Track")
+            val t2 = track("yt_new000002", "New Jam Track")
+
+            pm.playResolvedTrackForJam(t1, positionMs = 0L, playImmediately = true, playbackRate = 1f, playbackMode = PlaybackMode.FAST_START)
+            awaitMain { pendingFutures.size == 1 }
+            assertTrue(pm.isTrackPendingForJam(t1.id))
+            assertNull(pm.confirmedLoadedTrackId())
+
+            // Supersede t1 with t2 before t1's apply_batch callback completes.
+            pm.playResolvedTrackForJam(t2, positionMs = 0L, playImmediately = true, playbackRate = 1f, playbackMode = PlaybackMode.FAST_START)
+            awaitMain { pendingFutures.size == 2 }
+            assertTrue(pm.isTrackPendingForJam(t2.id))
+            assertFalse(pm.isTrackPendingForJam(t1.id))
+
+            // Stale t1 callback must be dropped completely (even on failure).
+            pendingFutures[0].set(SessionResult(SessionError.ERROR_INVALID_STATE))
+            mainDispatcher.scheduler.runCurrent()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue("Stale t1 failure must not invoke failure callback", failedCallbacks.isEmpty())
+            assertTrue("t2 must remain pending after stale t1 callback", pm.isTrackPendingForJam(t2.id))
+            assertEquals(t2.id, pm.uiState.value.currentTrack?.id)
+
+            // RESULT_SUCCESS while Media3 is NOT STATE_READY for t2 must keep t2 pending (not loaded).
+            pendingFutures[1].set(SessionResult(SessionResult.RESULT_SUCCESS))
+            mainDispatcher.scheduler.runCurrent()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue("Must remain pending until Media3 reaches STATE_READY for t2", pm.isTrackPendingForJam(t2.id))
+            assertNull("Must not confirm loaded without STATE_READY + matching item", pm.confirmedLoadedTrackId())
+            assertNull(pm.currentTrackId())
+            assertTrue(pm.uiState.value.isLoading)
+            assertTrue(loadedCallbacks.isEmpty())
+        } finally {
+            JamMediaSessionGate.clear()
+            pm.release()
+            MediaController.releaseFuture(controllerFuture)
+            session.release()
+            native.release()
         }
     }
 
@@ -564,6 +840,7 @@ class JamColdStartAndSyncRegressionTest {
     }
 
     private class RecordingBridge : JamPlaybackBridge {
+        var listener: JamLocalCommandListener? = null
         var loadCount = 0
         var setPlayingCalls = 0
         var seekCalls = 0
@@ -572,9 +849,13 @@ class JamColdStartAndSyncRegressionTest {
         var playing = false
         var currentPos = 0L
         var loadedTrack: MusicTrack? = null
+        var pendingTrackId: String? = null
+        var confirmedTrackId: String? = null
         var lastPlaybackMode: PlaybackMode? = null
 
-        override fun setLocalCommandListener(listener: JamLocalCommandListener?) = Unit
+        override fun setLocalCommandListener(listener: JamLocalCommandListener?) {
+            this.listener = listener
+        }
         override fun playResolvedTrackForJam(track: MusicTrack, positionMs: Long, playImmediately: Boolean, playbackRate: Float) {
             playResolvedTrackForJam(track, positionMs, playImmediately, playbackRate, PlaybackMode.BEST_QUALITY)
         }
@@ -587,9 +868,21 @@ class JamColdStartAndSyncRegressionTest {
         ) {
             loadCount++
             loadedTrack = track
+            pendingTrackId = track.id
+            confirmedTrackId = null
             currentPos = positionMs
             playing = playImmediately
             lastPlaybackMode = playbackMode
+        }
+        fun confirmLoaded(trackId: String) {
+            if (pendingTrackId == trackId) pendingTrackId = null
+            confirmedTrackId = trackId
+            listener?.onLocalPlaybackLoaded(trackId)
+        }
+        fun failApply(trackId: String, reason: String) {
+            if (pendingTrackId == trackId) pendingTrackId = null
+            if (confirmedTrackId == trackId) confirmedTrackId = null
+            listener?.onLocalPlaybackApplyFailed(trackId, reason)
         }
         override fun setPlayingForJam(playing: Boolean, positionMs: Long?, playbackRate: Float?) {
             setPlayingCalls++
@@ -604,7 +897,9 @@ class JamColdStartAndSyncRegressionTest {
             speedCalls++
         }
         override fun currentTrack(): MusicTrack? = loadedTrack
-        override fun currentTrackId(): String? = loadedTrack?.id
+        override fun currentTrackId(): String? = confirmedTrackId
+        override fun confirmedLoadedTrackId(): String? = confirmedTrackId
+        override fun isTrackPendingForJam(trackId: String): Boolean = pendingTrackId == trackId
         override fun isPlaying(): Boolean = playing
         override fun isBuffering(): Boolean = buffering
         override fun currentPositionMs(): Long = currentPos

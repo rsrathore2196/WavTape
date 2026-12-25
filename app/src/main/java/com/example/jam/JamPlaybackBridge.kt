@@ -14,6 +14,7 @@ interface JamLocalCommandListener {
     fun onLocalSkipPrevious(currentPositionMs: Long)
     fun onLocalTrackSelected(track: MusicTrack)
     fun onLocalTrackEnded(trackId: String)
+    fun onLocalPlaybackLoaded(trackId: String) {}
     fun onLocalPlaybackApplyFailed(trackId: String?, reason: String) {}
 }
 
@@ -45,6 +46,8 @@ interface JamPlaybackBridge {
     fun setPlaybackSpeedForJam(speed: Float)
     fun currentTrack(): MusicTrack?
     fun currentTrackId(): String?
+    fun confirmedLoadedTrackId(): String? = null
+    fun isTrackPendingForJam(trackId: String): Boolean = false
     fun isPlaying(): Boolean
     fun isBuffering(): Boolean
     fun currentPositionMs(): Long
