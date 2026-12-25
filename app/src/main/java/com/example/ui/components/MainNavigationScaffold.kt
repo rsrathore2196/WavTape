@@ -370,6 +370,7 @@ internal fun MainNavigationScaffold(
         LocalCollectionPlayback provides collectionPlaybackActions,
         LocalCollectionMenuActions provides collectionMenuActions,
         LocalTrackMenuActions provides trackMenuActions,
+        LocalTrackFavoriteToggle provides { viewModel.toggleLike(it) },
         LocalOpenTrackInfo provides { track, playlistTitle -> viewModel.openTrackInfo(track, playlistTitle) },
         LocalDynamicGlassEnabled provides isDynamicGlassEnabled,
         LocalLiquidGlassProfile provides effectiveGlassProfile,

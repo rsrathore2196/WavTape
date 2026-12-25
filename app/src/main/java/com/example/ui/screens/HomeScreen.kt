@@ -37,10 +37,12 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -68,7 +70,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Equalizer
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import com.example.ui.components.CollectionActionMenuPopup
+import com.example.ui.components.TrackActionMenuPopup
 import com.example.ui.components.xtremeLiquidGlassBackground
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -566,7 +573,7 @@ fun HomeScreenContent(
                         Spacer(modifier = Modifier.height(10.dp))
 
                         RecentTrackGrid(pillsTracks, 2, currentPlayingId, cardBorderColor,
-                            textPrimaryColor, textMutedColor, onTrackClick, playingId)
+                            textPrimaryColor, textMutedColor, onTrackClick, playingId, onToggleFavorite)
                     }
                 }
             }
@@ -586,7 +593,8 @@ fun HomeScreenContent(
                     }
                     SectionCardLayout(state = section, tracksPrepared = true,
                         currentPlayingId = currentPlayingId, playingId = playingId, cardBg = cardBg, cardBorderColor = cardBorderColor,
-                        textPrimaryColor = textPrimaryColor, textMutedColor = textMutedColor, onTrackClick = onTrackClick)
+                        textPrimaryColor = textPrimaryColor, textMutedColor = textMutedColor, onTrackClick = onTrackClick,
+                        onToggleFavorite = onToggleFavorite)
                 }
             }
 
@@ -652,6 +660,7 @@ fun HomeScreenContent(
                                 currentPlayingId = currentPlayingId, playingId = playingId, cardBg = cardBg, cardBorderColor = cardBorderColor,
                                 textPrimaryColor = textPrimaryColor, textMutedColor = textMutedColor, onTrackClick = onTrackClick,
                                 onShuffleQuickPicks = onShuffleQuickPicks,
+                                onToggleFavorite = onToggleFavorite,
                                 shelfItems = shelf?.items.orEmpty(), onOpenCatalog = onOpenCatalog,
                                 nativeKind = remember(shelf) { shelf?.nativeKind() ?: NativeShelfKind.STANDARD },
                                 resolveSongCovers = resolveSongCovers,
@@ -770,7 +779,7 @@ private fun LandscapeHomeOverview(seed: MusicTrack?, currentPlayingId: String?, 
                 HomeShelfSubtitle(stringResource(R.string.home_recently_played_subtitle), colors.textMuted)
                 Spacer(Modifier.height(10.dp))
                 RecentTrackGrid(visibleRecents, 2, currentPlayingId, colors.cardBorder,
-                    colors.textPrimary, colors.textMuted, onTrackClick)
+                    colors.textPrimary, colors.textMuted, onTrackClick, onToggleFavorite = null)
             }
         }
     }
@@ -832,7 +841,8 @@ private fun RecentTrackGrid(
     foreground: Color,
     muted: Color,
     play: (MusicTrack, List<MusicTrack>) -> Unit,
-    playingId: (() -> String?)? = null
+    playingId: (() -> String?)? = null,
+    onToggleFavorite: ((MusicTrack) -> Unit)? = null
 ) {
     val columnsGap = Arrangement.spacedBy(8.dp)
     val rowCount = (tracks.size + columns - 1) / columns
@@ -842,7 +852,14 @@ private fun RecentTrackGrid(
                 repeat(columns) { column ->
                     val track = tracks.getOrNull(row * columns + column)
                     if (track == null) Spacer(Modifier.weight(1f)) else HomeShelfTrackRow(
-                        track, isHomeTrackSelected(track.id, playing, playingId), artworkPlaceholder, foreground, muted, Modifier.weight(1f)
+                        track = track,
+                        isPlaying = isHomeTrackSelected(track.id, playing, playingId),
+                        artworkPlaceholder = artworkPlaceholder,
+                        textPrimaryColor = foreground,
+                        textMutedColor = muted,
+                        modifier = Modifier.weight(1f),
+                        showMenuButton = true,
+                        onToggleFavorite = onToggleFavorite
                     ) { play(track, tracks) }
                 }
             }
@@ -882,7 +899,8 @@ fun SectionCardLayout(
     resolveSongCovers: Boolean = false,
     artworkContext: String = "",
     playingId: (() -> String?)? = null,
-    onShuffleQuickPicks: (MusicTrack, List<MusicTrack>) -> Unit = onTrackClick
+    onShuffleQuickPicks: (MusicTrack, List<MusicTrack>) -> Unit = onTrackClick,
+    onToggleFavorite: ((MusicTrack) -> Unit)? = null
 ) {
     // If no verified tracks and not loading, completely hide the entire shelf
     if (!state.isLoading && state.tracks.isEmpty() && shelfItems.isEmpty()) {
@@ -967,10 +985,10 @@ fun SectionCardLayout(
             SectionShimmerRow(contentInset = contentInset)
         } else if (quickPicks) {
             QuickPicksRow(safeTracks, shelfListState, currentPlayingId, cardBorderColor,
-                textPrimaryColor, textMutedColor, contentInset, onTrackClick, playingId)
+                textPrimaryColor, textMutedColor, contentInset, onTrackClick, playingId, onToggleFavorite)
         } else if (nativeKind == NativeShelfKind.MUSIC_VIDEOS) {
             NativeMusicVideoRow(remember(shelfItems) { shelfItems.filterIsInstance<ServerHomeItem.Song>() }, safeTracks, shelfListState, currentPlayingId,
-                cardBg, cardBorderColor, textPrimaryColor, textMutedColor, contentInset, onTrackClick, playingId)
+                cardBg, cardBorderColor, textPrimaryColor, textMutedColor, contentInset, onTrackClick, playingId, onToggleFavorite)
         } else if (state.tracks.isNotEmpty() || shelfItems.isNotEmpty()) {
             LazyRow(
                 state = shelfListState,
@@ -985,7 +1003,7 @@ fun SectionCardLayout(
                                     item.track, item.squareSongThumbnail, artworkContext, landscapeThumbnail = item.landscapeThumbnail) else null
                                 ShelfTrackCard(item.track, isHomeTrackSelected(item.track.id, currentPlayingId, playingId),
                                     cardBg, cardBorderColor, textPrimaryColor, textMutedColor, cover,
-                                    landscapeCard = resolveSongCovers) { onTrackClick(item.track, safeTracks) }
+                                    landscapeCard = resolveSongCovers, onToggleFavorite = onToggleFavorite) { onTrackClick(item.track, safeTracks) }
                             }
                             is ServerHomeItem.Album -> ShelfContentCard(item.album.title,
                                 item.subtitle.ifBlank { item.album.artists.joinToString { it.name } },
@@ -1013,6 +1031,7 @@ fun SectionCardLayout(
                             textMutedColor = textMutedColor,
                             artworkRequest = if (resolveSongCovers) com.example.ui.util.rememberNativeSongArtworkRequest(track, "", artworkContext) else null,
                             landscapeCard = resolveSongCovers,
+                            onToggleFavorite = onToggleFavorite,
                             onClick = { onTrackClick(track, safeTracks) }
                         )
                     }
@@ -1022,6 +1041,7 @@ fun SectionCardLayout(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun HomeShelfTrackRow(
     track: MusicTrack,
@@ -1031,16 +1051,26 @@ internal fun HomeShelfTrackRow(
     textMutedColor: Color,
     modifier: Modifier = Modifier,
     quickPick: Boolean = false,
+    showMenuButton: Boolean = false,
+    onToggleFavorite: ((MusicTrack) -> Unit)? = null,
     onClick: () -> Unit
 ) {
     val playingAccent = if (isPlaying) rememberAccentLabel() else null
     val scrollTitle = !quickPick && LocalVisualEffectsActive.current
+    val haptic = LocalHapticFeedback.current
+    var menuOpen by remember(track.id) { mutableStateOf(false) }
 
     Row(
         modifier = modifier
             .height(HomeShelfTrackHeight)
-            .clickable(onClick = onClick)
-            .padding(end = 8.dp)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    menuOpen = true
+                }
+            )
+            .padding(end = if (showMenuButton && !quickPick) 0.dp else 8.dp)
             .testTag("habit_pill_${track.id}"),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -1102,6 +1132,30 @@ internal fun HomeShelfTrackRow(
                 overflow = TextOverflow.Ellipsis
             )
         }
+
+        if (showMenuButton) {
+            IconButton(
+                onClick = { menuOpen = true },
+                modifier = Modifier
+                    .size(if (quickPick) 32.dp else 28.dp)
+                    .testTag("home_track_menu_${track.id}")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.MoreVert,
+                    contentDescription = "Track options for ${track.title}",
+                    tint = textMutedColor,
+                    modifier = Modifier.size(if (quickPick) 18.dp else 16.dp)
+                )
+            }
+        }
+    }
+
+    if (menuOpen) {
+        TrackActionMenuPopup(
+            track = track,
+            onDismiss = { menuOpen = false },
+            onToggleFavorite = onToggleFavorite
+        )
     }
 }
 
@@ -1153,6 +1207,7 @@ fun ShelfTrackCard(
     artworkRequest: coil.request.ImageRequest? = null,
     landscapeCard: Boolean = false,
     modifier: Modifier = Modifier,
+    onToggleFavorite: ((MusicTrack) -> Unit)? = null,
     onClick: () -> Unit
 ) {
     val title = homeTrackTitle(track)
@@ -1163,27 +1218,42 @@ fun ShelfTrackCard(
         artworkContentScale = artworkRequest?.let { com.example.ui.util.nativeSongArtworkContentScale(it) } ?: ContentScale.Crop,
         landscapeCard = landscapeCard,
         modifier = modifier,
+        track = track,
+        onToggleFavorite = onToggleFavorite,
         onClick = onClick)
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun ShelfContentCard(title: String, subtitle: String, artwork: coil.request.ImageRequest, isPlaying: Boolean,
     cardBg: Color, cardBorderColor: Color, textPrimaryColor: Color, textMutedColor: Color,
     artworkDescription: String = title, artworkContentScale: ContentScale = ContentScale.Crop,
     landscapeCard: Boolean = false, modifier: Modifier = Modifier,
-    playTarget: CollectionPlaybackTarget? = null, onClick: () -> Unit) {
+    playTarget: CollectionPlaybackTarget? = null,
+    track: MusicTrack? = null,
+    onToggleFavorite: ((MusicTrack) -> Unit)? = null,
+    onClick: () -> Unit) {
     val appColors = LocalAppColors.current
     val playingAccent = if (isPlaying) rememberAccentLabel() else null
     val artworkWidth = if (landscapeCard) 224.dp else HomeSquareCardSize
     val artworkHeight = if (landscapeCard) 126.dp else HomeSquareCardSize
     val displayTitle = localizedCatalogText(title)
     val displayArtworkDescription = if (artworkDescription == title) displayTitle else localizedCatalogText(artworkDescription)
+    val haptic = LocalHapticFeedback.current
+    val supportsMenu = track != null || playTarget != null
+    var menuOpen by remember(track?.id, playTarget?.key, title) { mutableStateOf(false) }
+    val openMenu: (() -> Unit)? = if (supportsMenu) {
+        {
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            menuOpen = true
+        }
+    } else null
 
     Column(
         modifier = modifier
             .width(artworkWidth)
             .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
+            .combinedClickable(onClick = onClick, onLongClick = openMenu)
     ) {
         Box(
             modifier = Modifier
@@ -1231,10 +1301,11 @@ internal fun ShelfContentCard(title: String, subtitle: String, artwork: coil.req
             style = if (playingAccent == null) LocalTextStyle.current else LocalTextStyle.current.copy(brush = playingAccent.brush()),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.clickable(
+            modifier = Modifier.combinedClickable(
                 interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
                 indication = null,
-                onClick = onClick
+                onClick = onClick,
+                onLongClick = openMenu
             )
         )
         Spacer(modifier = Modifier.height(2.dp))
@@ -1245,6 +1316,24 @@ internal fun ShelfContentCard(title: String, subtitle: String, artwork: coil.req
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
+    }
+
+    if (menuOpen) {
+        if (track != null) {
+            TrackActionMenuPopup(
+                track = track,
+                onDismiss = { menuOpen = false },
+                onToggleFavorite = onToggleFavorite
+            )
+        } else if (playTarget != null) {
+            CollectionActionMenuPopup(
+                title = title,
+                subtitle = subtitle,
+                artwork = artwork,
+                target = playTarget,
+                onDismiss = { menuOpen = false }
+            )
+        }
     }
 }
 

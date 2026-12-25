@@ -63,5 +63,8 @@ class AssistantSettingsUiTest {
         compose.onNodeWithTag("connection_card_wavtapeai").performClick()
         compose.onNodeWithTag("assistant_key").assertExists()
         compose.onNodeWithTag("assistant_legal_links").assertExists()
+        val notice = context.getString(com.example.R.string.assistant_connection_notice)
+        org.junit.Assert.assertTrue("Expected compact 2-3 line notice, was ${notice.length} chars", notice.length <= 180)
+        compose.onNodeWithText(notice).assertExists()
     }
 }

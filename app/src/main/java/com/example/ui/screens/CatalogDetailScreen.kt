@@ -17,9 +17,11 @@ import com.example.ui.util.landscapeSafeHorizontalPadding
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.LazyColumn
@@ -38,7 +40,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -51,6 +55,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import com.example.data.model.MusicTrack
 import com.example.data.model.CollectionPlaybackTarget
+import com.example.ui.components.CollectionActionMenuPopup
 import com.example.ui.components.CollectionTargetPlayButton
 import com.example.data.repository.CatalogDestination
 import com.example.data.repository.CatalogAlbum
@@ -63,6 +68,7 @@ import com.example.playback.PlayerUiState
 import com.example.ui.components.ArtistPortrait
 import com.example.ui.components.playerArtworkEdgeBlend
 import com.example.ui.components.headerArtworkEdgeBlend
+import com.example.ui.components.TrackActionMenuPopup
 import com.example.ui.components.TrackListItem
 import com.example.ui.components.TrackOverflowMenuButton
 import com.example.ui.components.TrackRowMenuMode
@@ -88,6 +94,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** Shared artist/album destination using the existing track rows, typography and theme. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun CatalogDetailScreen(state: CatalogDetailState, player: PlayerUiState, onBack: () -> Unit,
     onMore: () -> Unit, onPlay: (MusicTrack, List<MusicTrack>) -> Unit, onFavorite: (MusicTrack) -> Unit,
@@ -348,15 +355,39 @@ fun CatalogDetailScreen(state: CatalogDetailState, player: PlayerUiState, onBack
                     fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp))
                 LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     items(section.albums, key = { it.id }, contentType = { "artist_release" }) { album ->
-                        Column(Modifier.width(136.dp).clickable { onOpenAlbum(album) }.testTag("artist_release_${album.id}")) {
+                        val haptic = LocalHapticFeedback.current
+                        var menuOpen by remember(album.id) { mutableStateOf(false) }
+                        val target = remember(album) { CollectionPlaybackTarget.Catalog(CatalogDestination.Album(album)) }
+                        val artRequest = rememberOptimizedImageRequest(album.image, targetSize = 600)
+                        Column(
+                            Modifier
+                                .width(136.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .combinedClickable(
+                                    onClick = { onOpenAlbum(album) },
+                                    onLongClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        menuOpen = true
+                                    }
+                                )
+                                .testTag("artist_release_${album.id}")
+                        ) {
                             Box(Modifier.size(136.dp).clip(RoundedCornerShape(18.dp))) {
-                                AsyncImage(rememberOptimizedImageRequest(album.image, targetSize = 600), album.title,
+                                AsyncImage(artRequest, album.title,
                                     contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                                CollectionTargetPlayButton(album.title, CollectionPlaybackTarget.Catalog(CatalogDestination.Album(album)),
-                                    Modifier.align(Alignment.BottomEnd))
+                                CollectionTargetPlayButton(album.title, target, Modifier.align(Alignment.BottomEnd))
                             }
                             Text(localizedCatalogText(album.title), color = colors.textPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.padding(top = 8.dp))
+                        }
+                        if (menuOpen) {
+                            CollectionActionMenuPopup(
+                                title = album.title,
+                                subtitle = album.artists.joinToString { it.name }.ifBlank { album.year.ifBlank { "Album" } },
+                                artwork = artRequest,
+                                target = target,
+                                onDismiss = { menuOpen = false }
+                            )
                         }
                     }
                 }
@@ -377,12 +408,18 @@ fun CatalogDetailScreen(state: CatalogDetailState, player: PlayerUiState, onBack
         }
         val isAlbumPage = state.destination is CatalogDestination.Album
         items(state.tracks, key = { it.id }, contentType = { "track" }) { song ->
+            val haptic = LocalHapticFeedback.current
+            var menuOpen by remember(song.id) { mutableStateOf(false) }
             TrackListItem(
                 track = song,
                 gradientPlayingAccent = true,
                 isPlaying = player.currentTrack?.id == song.id && player.isPlaying,
                 isLoading = player.currentTrack?.id == song.id && player.isLoading,
                 onClick = { onPlay(song, state.tracks) },
+                onLongClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    menuOpen = true
+                },
                 onToggleFavorite = if (isAlbumPage) null else ({ onFavorite(song) }),
                 trailingContent = if (isAlbumPage) {
                     {
@@ -398,6 +435,14 @@ fun CatalogDetailScreen(state: CatalogDetailState, player: PlayerUiState, onBack
                     .then(if (state.destination is CatalogDestination.Artist) Modifier.landscapeSafeHorizontalPadding(landscape) else Modifier)
                     .padding(horizontal = 20.dp, vertical = 4.dp)
             )
+            if (menuOpen) {
+                TrackActionMenuPopup(
+                    track = song,
+                    onDismiss = { menuOpen = false },
+                    onToggleFavorite = onFavorite,
+                    downloadStore = downloadStore
+                )
+            }
         }
         if (state.loading) item("loading") { Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) {
             CircularProgressIndicator(Modifier.size(24.dp).accentContentMask(), color = Color.White)
@@ -952,6 +997,7 @@ private fun LandscapeAlbumDetailLayout(
 }
 
 /** Adaptive landscape-only Artist page: sleek hero banner with inline actions, split stats/about, safe shelves, and 2-column tracks on wide displays. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun LandscapeArtistDetailLayout(
     destinationArtist: CatalogArtist,
@@ -1245,22 +1291,33 @@ private fun LandscapeArtistDetailLayout(
                                     horizontalArrangement = Arrangement.spacedBy(14.dp)
                                 ) {
                                     items(section.albums, key = { it.id }, contentType = { "artist_release" }) { album ->
+                                        val haptic = LocalHapticFeedback.current
+                                        var menuOpen by remember(album.id) { mutableStateOf(false) }
+                                        val target = remember(album) { CollectionPlaybackTarget.Catalog(CatalogDestination.Album(album)) }
+                                        val artRequest = rememberOptimizedImageRequest(album.image, targetSize = 600)
                                         Column(
                                             Modifier
                                                 .width(releaseCardSize)
-                                                .clickable { onOpenAlbum(album) }
+                                                .clip(RoundedCornerShape(18.dp))
+                                                .combinedClickable(
+                                                    onClick = { onOpenAlbum(album) },
+                                                    onLongClick = {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        menuOpen = true
+                                                    }
+                                                )
                                                 .testTag("artist_release_${album.id}")
                                         ) {
                                             Box(Modifier.size(releaseCardSize).clip(RoundedCornerShape(18.dp))) {
                                                 AsyncImage(
-                                                    rememberOptimizedImageRequest(album.image, targetSize = 600),
+                                                    artRequest,
                                                     album.title,
                                                     contentScale = ContentScale.Crop,
                                                     modifier = Modifier.fillMaxSize()
                                                 )
                                                 CollectionTargetPlayButton(
                                                     album.title,
-                                                    CollectionPlaybackTarget.Catalog(CatalogDestination.Album(album)),
+                                                    target,
                                                     Modifier.align(Alignment.BottomEnd)
                                                 )
                                             }
@@ -1270,6 +1327,15 @@ private fun LandscapeArtistDetailLayout(
                                                 maxLines = 2,
                                                 overflow = TextOverflow.Ellipsis,
                                                 modifier = Modifier.padding(top = 8.dp)
+                                            )
+                                        }
+                                        if (menuOpen) {
+                                            CollectionActionMenuPopup(
+                                                title = album.title,
+                                                subtitle = album.artists.joinToString { it.name }.ifBlank { album.year.ifBlank { "Album" } },
+                                                artwork = artRequest,
+                                                target = target,
+                                                onDismiss = { menuOpen = false }
                                             )
                                         }
                                     }
@@ -1357,15 +1423,28 @@ private fun LandscapeArtistDetailLayout(
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 pair.forEach { song ->
+                                    val haptic = LocalHapticFeedback.current
+                                    var menuOpen by remember(song.id) { mutableStateOf(false) }
                                     TrackListItem(
                                         track = song,
                                         gradientPlayingAccent = true,
                                         isPlaying = player.currentTrack?.id == song.id && player.isPlaying,
                                         isLoading = player.currentTrack?.id == song.id && player.isLoading,
                                         onClick = { onPlay(song, state.tracks) },
+                                        onLongClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            menuOpen = true
+                                        },
                                         onToggleFavorite = { onFavorite(song) },
                                         modifier = Modifier.weight(1f)
                                     )
+                                    if (menuOpen) {
+                                        TrackActionMenuPopup(
+                                            track = song,
+                                            onDismiss = { menuOpen = false },
+                                            onToggleFavorite = onFavorite
+                                        )
+                                    }
                                 }
                                 if (pair.size == 1) {
                                     Spacer(Modifier.weight(1f))
@@ -1376,15 +1455,28 @@ private fun LandscapeArtistDetailLayout(
                 } else {
                     items(state.tracks, key = { it.id }, contentType = { "track" }) { song ->
                         BoundedRow {
+                            val haptic = LocalHapticFeedback.current
+                            var menuOpen by remember(song.id) { mutableStateOf(false) }
                             TrackListItem(
                                 track = song,
                                 gradientPlayingAccent = true,
                                 isPlaying = player.currentTrack?.id == song.id && player.isPlaying,
                                 isLoading = player.currentTrack?.id == song.id && player.isLoading,
                                 onClick = { onPlay(song, state.tracks) },
+                                onLongClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    menuOpen = true
+                                },
                                 onToggleFavorite = { onFavorite(song) },
                                 modifier = Modifier.padding(horizontal = horizontalPad, vertical = 4.dp)
                             )
+                            if (menuOpen) {
+                                TrackActionMenuPopup(
+                                    track = song,
+                                    onDismiss = { menuOpen = false },
+                                    onToggleFavorite = onFavorite
+                                )
+                            }
                         }
                     }
                 }

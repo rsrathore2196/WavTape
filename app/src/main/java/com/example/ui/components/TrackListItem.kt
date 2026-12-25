@@ -9,8 +9,10 @@ import com.example.ui.util.localizedCatalogText
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -58,6 +60,7 @@ import com.example.ui.util.rememberOptimizedImageRequest
 /**
  * Standard reusable track item component used across Library, Search, and Playlist screens.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun TrackListItem(
     track: MusicTrack,
@@ -66,6 +69,7 @@ fun TrackListItem(
     isLoading: Boolean = false,
     showQualityBadge: Boolean = false,
     onClick: () -> Unit = {},
+    onLongClick: (() -> Unit)? = null,
     onToggleFavorite: (() -> Unit)? = null,
     onRemoveClick: (() -> Unit)? = null,
     onMoreClick: (() -> Unit)? = null,
@@ -101,7 +105,10 @@ fun TrackListItem(
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
             .then(rowBackground)
-            .clickable(onClick = onClick)
+            .then(
+                if (onLongClick != null) Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick)
+                else Modifier.clickable(onClick = onClick)
+            )
             .padding(horizontal = 10.dp, vertical = 8.dp)
             .testTag("track_item_${track.id}"),
         verticalAlignment = Alignment.CenterVertically

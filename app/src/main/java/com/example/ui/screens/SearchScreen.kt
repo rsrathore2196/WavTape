@@ -21,23 +21,16 @@ import com.example.ui.util.landscapeContentBounds
 
 import com.example.ui.components.VisibleCircularProgressIndicator
 import java.util.Locale
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.core.updateTransition
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -456,6 +449,7 @@ private fun GenreResultsPage(
                             textPrimaryColor = textPrimaryColor,
                             textMutedColor = textMutedColor,
                             modifier = Modifier.testTag("track_item_${track.id}"),
+                            onToggleFavorite = onFavorite,
                             onClick = { onPlay(track, tracks) }
                         )
                     }
@@ -582,6 +576,7 @@ private fun ExploreGenresPage(
     selectedExploreCategory: ExploreCategory?,
     onSelectCategory: ((ExploreCategory, Boolean) -> Unit)?,
     onSelectGenre: (String) -> Unit,
+    consumeTouches: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val appColors = LocalAppColors.current
@@ -593,13 +588,19 @@ private fun ExploreGenresPage(
         modifier = modifier
             .fillMaxSize()
             .background(appColors.scaffoldBackground)
-            .pointerInput(Unit) {
-                awaitPointerEventScope {
-                    while (true) {
-                        awaitPointerEvent().changes.forEach { it.consume() }
+            .then(
+                if (consumeTouches) {
+                    Modifier.pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                awaitPointerEvent().changes.forEach { it.consume() }
+                            }
+                        }
                     }
+                } else {
+                    Modifier
                 }
-            }
+            )
             .testTag("explore_genres_page"),
         header = {
             val subtitle = if (exploreItems.isNotEmpty()) {
@@ -1080,21 +1081,32 @@ fun SearchScreen(
     }
 
     val exploreTitle = stringResource(R.string.search_explore)
-    val searchBackdropScale by animateFloatAsState(
-        targetValue = if (exploreGenresOpen) 0.97f else 1f,
-        animationSpec = spring(
-            dampingRatio = 0.88f,
-            stiffness = Spring.StiffnessMediumLow
-        ),
-        label = "search_backdrop_scale"
-    )
+    val exploreTransition = updateTransition(targetState = exploreGenresOpen, label = "explore_genres_transition")
+    val exploreProgress = exploreTransition.animateFloat(
+        transitionSpec = {
+            if (targetState) {
+                tween(durationMillis = 280, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f))
+            } else {
+                tween(durationMillis = 220, easing = FastOutSlowInEasing)
+            }
+        },
+        label = "explore_genres_progress"
+    ) { open -> if (open) 1f else 0f }
+    val exploreTransitionRunning = exploreTransition.currentState != exploreTransition.targetState
+    DisposableEffect(exploreTransitionRunning) {
+        val lease = if (exploreTransitionRunning) com.example.performance.BackgroundWorkCoordinator.navigationBusy() else null
+        onDispose { lease?.close() }
+    }
     Box(modifier = modifier.fillMaxSize().background(appColors.scaffoldBackground)) {
     com.example.ui.components.TabHeaderScaffold(
         modifier = Modifier
             .fillMaxSize()
             .graphicsLayer {
-                scaleX = searchBackdropScale
-                scaleY = searchBackdropScale
+                val p = exploreProgress.value
+                scaleX = 1f - 0.035f * p
+                scaleY = 1f - 0.035f * p
+                alpha = 1f - 0.14f * p
+                compositingStrategy = if (exploreTransitionRunning) CompositingStrategy.Offscreen else CompositingStrategy.Auto
             }
             .background(appColors.scaffoldBackground),
         header = {
@@ -2072,33 +2084,7 @@ fun SearchScreen(
     }
     }
     }
-    AnimatedVisibility(
-        visible = exploreGenresOpen,
-        modifier = Modifier.fillMaxSize(),
-        enter = fadeIn(animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing)) +
-            scaleIn(
-                initialScale = 0.94f,
-                transformOrigin = TransformOrigin(0.92f, 0.06f),
-                animationSpec = spring(
-                    dampingRatio = 0.86f,
-                    stiffness = Spring.StiffnessMediumLow
-                )
-            ) +
-            slideInHorizontally(
-                initialOffsetX = { (it * 0.08f).toInt() },
-                animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
-            ),
-        exit = fadeOut(animationSpec = tween(durationMillis = 180, easing = FastOutLinearInEasing)) +
-            scaleOut(
-                targetScale = 0.95f,
-                transformOrigin = TransformOrigin(0.92f, 0.06f),
-                animationSpec = tween(durationMillis = 200, easing = FastOutLinearInEasing)
-            ) +
-            slideOutHorizontally(
-                targetOffsetX = { (it * 0.06f).toInt() },
-                animationSpec = tween(durationMillis = 200, easing = FastOutLinearInEasing)
-            )
-    ) {
+    if (exploreGenresOpen || exploreTransitionRunning) {
         ExploreGenresPage(
             exploreItems = exploreItems,
             exploreIndexReady = searchState.exploreIndexReady,
@@ -2106,7 +2092,19 @@ fun SearchScreen(
             selectedExploreCategory = searchState.selectedExploreCategory,
             onSelectCategory = onSelectExploreCategory,
             onSelectGenre = onSelectGenre,
-            modifier = Modifier.fillMaxSize()
+            consumeTouches = exploreGenresOpen,
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    val p = exploreProgress.value.coerceIn(0f, 1f)
+                    val inv = 1f - p
+                    alpha = p
+                    scaleX = 0.94f + 0.06f * p
+                    scaleY = 0.94f + 0.06f * p
+                    translationX = size.width * 0.06f * inv
+                    transformOrigin = TransformOrigin(0.92f, 0.06f)
+                    compositingStrategy = if (exploreTransitionRunning) CompositingStrategy.Offscreen else CompositingStrategy.Auto
+                }
         )
     }
 }

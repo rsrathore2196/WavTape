@@ -45,19 +45,19 @@ object RecentSearchPreferences {
             query = cleanQuery,
             timestampMs = if (entry.timestampMs > 0L) entry.timestampMs else System.currentTimeMillis()
         )
-        val key = normalized.dedupKey()
         val current = getRecentSearchEntries(context).toMutableList()
-        current.removeAll { it.dedupKey() == key }
-        current.add(0, normalized)
+        val existingMatch = current.firstOrNull { it.isSameRecentEntity(normalized) }
+        val merged = if (existingMatch != null) normalized.mergeWithPrevious(existingMatch) else normalized
+        current.removeAll { it.isSameRecentEntity(merged) }
+        current.add(0, merged)
         val bounded = current.take(MAX_RECENT_SEARCHES)
         saveEntries(context, bounded)
         return bounded
     }
 
     fun removeRecentEntry(context: Context, entry: RecentSearchEntry): List<RecentSearchEntry> {
-        val key = entry.dedupKey()
         val current = getRecentSearchEntries(context).toMutableList()
-        current.removeAll { it.dedupKey() == key }
+        current.removeAll { it.isSameRecentEntity(entry) }
         saveEntries(context, current)
         return current
     }
@@ -144,7 +144,7 @@ object RecentSearchPreferences {
                 timestampMs = obj.optLong("timestampMs", 0L),
                 recording = obj.optJSONArray("recording")?.let { RecommendationTrackCodec.decode(it, 1).singleOrNull() }
             )
-            if (seen.add(entry.dedupKey())) {
+            if (seen.add(entry.dedupKey()) && entries.none { it.isSameRecentEntity(entry) }) {
                 entries.add(entry)
             }
             if (entries.size >= MAX_RECENT_SEARCHES) break

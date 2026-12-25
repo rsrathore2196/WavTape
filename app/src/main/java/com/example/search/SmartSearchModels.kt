@@ -181,8 +181,63 @@ data class RecentSearchEntry(
 
     fun dedupKey(): String = when (type) {
         RecentSearchEntryType.QUERY -> "q:${CatalogNames.normalize(query).ifBlank { query.trim().lowercase() }}"
-        RecentSearchEntryType.TRACK -> searchTrackKey(entityId.ifBlank { CatalogNames.normalize(title) }, source)
-        else -> "${type.name}:$provider:${entityId.ifBlank { CatalogNames.normalize(title) }}"
+        RecentSearchEntryType.TRACK -> searchTrackKey(entityId.trim().ifBlank { CatalogNames.normalize(title) }, source)
+        RecentSearchEntryType.ARTIST -> {
+            val canonicalId = com.example.data.repository.CanonicalArtistIdentity.canonicalBrowseId(entityId.trim())
+            "${type.name}:$provider:${canonicalId.ifBlank { CatalogNames.normalize(title) }}"
+        }
+        else -> "${type.name}:$provider:${entityId.trim().ifBlank { CatalogNames.normalize(title) }}"
+    }
+
+    /**
+     * Checks whether two recent-search entries represent the same user-facing item,
+     * preventing duplicates when the same track, artist, album, or playlist is returned
+     * with a different browse/release ID or across YouTube Music and JioSaavn.
+     * Streaming addons remain distinct from catalog providers.
+     */
+    internal fun isSameRecentEntity(other: RecentSearchEntry): Boolean {
+        if (type != other.type) return false
+        if (dedupKey() == other.dedupKey()) return true
+        val normTitle = CatalogNames.normalize(title)
+        val otherNormTitle = CatalogNames.normalize(other.title)
+        if (normTitle.isBlank() || normTitle != otherNormTitle) return false
+        return when (type) {
+            RecentSearchEntryType.QUERY -> false
+            RecentSearchEntryType.ARTIST -> true
+            RecentSearchEntryType.ALBUM -> {
+                val normArtist = CatalogNames.normalize(artistName)
+                val otherNormArtist = CatalogNames.normalize(other.artistName)
+                normArtist.isBlank() || otherNormArtist.isBlank() || normArtist == otherNormArtist
+            }
+            RecentSearchEntryType.PLAYLIST -> {
+                provider == other.provider || entityId.isBlank() || other.entityId.isBlank()
+            }
+            RecentSearchEntryType.TRACK -> {
+                val p1 = trackProvider
+                val p2 = other.trackProvider
+                val mainstream1 = p1 == RecentTrackProvider.YOUTUBE_MUSIC || p1 == RecentTrackProvider.JIOSAAVN
+                val mainstream2 = p2 == RecentTrackProvider.YOUTUBE_MUSIC || p2 == RecentTrackProvider.JIOSAAVN
+                if (!mainstream1 || !mainstream2) return false
+                val normArtist = CatalogNames.normalize(artistName)
+                val otherNormArtist = CatalogNames.normalize(other.artistName)
+                normArtist == otherNormArtist
+            }
+        }
+    }
+
+    /** Keep the newest entry while preserving verified metadata/artwork from an earlier match. */
+    internal fun mergeWithPrevious(previous: RecentSearchEntry): RecentSearchEntry {
+        val keepArtistId = type == RecentSearchEntryType.ARTIST && entityId.isBlank() && previous.entityId.isNotBlank()
+        val mergedEntityId = if (keepArtistId) previous.entityId else entityId
+        return copy(
+            entityId = mergedEntityId,
+            provider = if (keepArtistId) previous.provider else provider,
+            artworkUrl = artworkUrl.ifBlank { previous.artworkUrl },
+            artistName = artistName.ifBlank { previous.artistName },
+            albumName = albumName.ifBlank { previous.albumName },
+            subtitle = subtitle.ifBlank { previous.subtitle },
+            durationMs = if (durationMs > 0L) durationMs else previous.durationMs
+        )
     }
 
     fun toTrackOrNull(): MusicTrack? = recording?.takeIf {

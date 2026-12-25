@@ -5,6 +5,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.snapping.SnapPosition
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.*
@@ -22,9 +23,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import android.content.res.Configuration
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -36,6 +39,7 @@ import coil.compose.AsyncImage
 import com.example.data.model.MusicTrack
 import com.example.data.model.ServerHomeItem
 import com.example.data.repository.CatalogNames
+import com.example.ui.components.TrackActionMenuPopup
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.util.localizedCatalogText
 import com.example.ui.util.rememberOptimizedImageRequest
@@ -53,8 +57,18 @@ internal val HomeShelfTrackHeight = 62.4.dp
 /** Four stacked songs per swipe, in server order. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal fun QuickPicksRow(tracks: List<MusicTrack>, state: LazyListState, playing: String?, artworkPlaceholder: Color,
-    foreground: Color, muted: Color, contentInset: Dp, play: (MusicTrack, List<MusicTrack>) -> Unit, playingId: (() -> String?)? = null) {
+internal fun QuickPicksRow(
+    tracks: List<MusicTrack>,
+    state: LazyListState,
+    playing: String?,
+    artworkPlaceholder: Color,
+    foreground: Color,
+    muted: Color,
+    contentInset: Dp,
+    play: (MusicTrack, List<MusicTrack>) -> Unit,
+    playingId: (() -> String?)? = null,
+    onToggleFavorite: ((MusicTrack) -> Unit)? = null
+) {
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val pages = remember(tracks) { tracks.take(QUICK_PICKS_TRACK_LIMIT).chunked(QUICK_PICKS_ROWS) }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -69,8 +83,17 @@ internal fun QuickPicksRow(tracks: List<MusicTrack>, state: LazyListState, playi
                 VisibleItemArtwork(state, page.first().id) {
                     Column(Modifier.width(pageWidth), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         page.forEach { track ->
-                            HomeShelfTrackRow(track, isHomeTrackSelected(track.id, playing, playingId), artworkPlaceholder, foreground, muted,
-                                modifier = Modifier.fillMaxWidth(), quickPick = true) { play(track, tracks) }
+                            HomeShelfTrackRow(
+                                track = track,
+                                isPlaying = isHomeTrackSelected(track.id, playing, playingId),
+                                artworkPlaceholder = artworkPlaceholder,
+                                textPrimaryColor = foreground,
+                                textMutedColor = muted,
+                                modifier = Modifier.fillMaxWidth(),
+                                quickPick = true,
+                                showMenuButton = true,
+                                onToggleFavorite = onToggleFavorite
+                            ) { play(track, tracks) }
                         }
                         repeat(QUICK_PICKS_ROWS - page.size) { Spacer(Modifier.height(HomeShelfTrackHeight)) }
                     }
@@ -80,11 +103,25 @@ internal fun QuickPicksRow(tracks: List<MusicTrack>, state: LazyListState, playi
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal fun NativeMusicVideoRow(items: List<ServerHomeItem.Song>, queue: List<MusicTrack>, state: LazyListState, playing: String?,
-    background: Color, border: Color, foreground: Color, muted: Color, contentInset: Dp,
-    play: (MusicTrack, List<MusicTrack>) -> Unit, playingId: (() -> String?)? = null) {
+internal fun NativeMusicVideoRow(
+    items: List<ServerHomeItem.Song>,
+    queue: List<MusicTrack>,
+    state: LazyListState,
+    playing: String?,
+    background: Color,
+    border: Color,
+    foreground: Color,
+    muted: Color,
+    contentInset: Dp,
+    play: (MusicTrack, List<MusicTrack>) -> Unit,
+    playingId: (() -> String?)? = null,
+    onToggleFavorite: ((MusicTrack) -> Unit)? = null
+) {
     val accent = LocalAppColors.current.primaryAccent
+    val haptic = LocalHapticFeedback.current
+    var menuTrack by remember { mutableStateOf<MusicTrack?>(null) }
     val pixels = with(LocalDensity.current) { IntSize(224.dp.roundToPx(), 126.dp.roundToPx()) }
     LazyRow(state = state, contentPadding = PaddingValues(horizontal = contentInset),
         horizontalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.testTag("native_music_video_row")) {
@@ -92,7 +129,18 @@ internal fun NativeMusicVideoRow(items: List<ServerHomeItem.Song>, queue: List<M
             val selected = isHomeTrackSelected(item.track.id, playing, playingId)
             val title = localizedCatalogText(homeTrackTitle(item.track))
             VisibleItemArtwork(state, item.key) {
-                Column(Modifier.width(224.dp).clickable { play(item.track, queue) }) {
+                Column(
+                    Modifier
+                        .width(224.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .combinedClickable(
+                            onClick = { play(item.track, queue) },
+                            onLongClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                menuTrack = item.track
+                            }
+                        )
+                ) {
                     Box(Modifier.size(224.dp, 126.dp).testTag("native_video_art_${item.track.id}").clip(RoundedCornerShape(14.dp)).background(background)
                         .border(BorderStroke(1.dp, if (selected) accent else border), RoundedCornerShape(14.dp))) {
                         AsyncImage(model = rememberOptimizedImageRequest(
@@ -112,5 +160,12 @@ internal fun NativeMusicVideoRow(items: List<ServerHomeItem.Song>, queue: List<M
                 }
             }
         }
+    }
+    menuTrack?.let { track ->
+        TrackActionMenuPopup(
+            track = track,
+            onDismiss = { menuTrack = null },
+            onToggleFavorite = onToggleFavorite
+        )
     }
 }

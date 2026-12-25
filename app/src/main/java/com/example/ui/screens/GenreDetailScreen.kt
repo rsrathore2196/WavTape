@@ -4,9 +4,11 @@ import com.example.ui.util.localizedCatalogText
 
 import android.content.res.Configuration
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -36,15 +38,20 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -57,7 +64,9 @@ import com.example.data.repository.CatalogAlbum
 import com.example.data.repository.CatalogDestination
 import com.example.data.repository.CatalogPlaylist
 import com.example.playback.PlayerUiState
+import com.example.ui.components.CollectionActionMenuPopup
 import com.example.ui.components.CollectionTargetPlayButton
+import com.example.ui.components.TrackActionMenuPopup
 import com.example.ui.components.TrackListItem
 import com.example.ui.components.TrackOverflowMenuButton
 import com.example.ui.components.TrackRowMenuMode
@@ -72,6 +81,7 @@ import com.example.ui.viewmodel.CatalogDetailState
 /**
  * Full-screen catalog page for a specific music genre, opened from Track Info or player Credits.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun GenreDetailScreen(
     genreName: String,
@@ -239,22 +249,33 @@ fun GenreDetailScreen(
                     horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     items(state.genrePlaylists, key = { "gp_${it.id}_${it.title}" }) { playlist ->
+                        val haptic = LocalHapticFeedback.current
+                        var menuOpen by remember(playlist.id) { mutableStateOf(false) }
+                        val target = remember(playlist) { CollectionPlaybackTarget.Catalog(CatalogDestination.Playlist(playlist)) }
+                        val artRequest = rememberOptimizedImageRequest(playlist.image, targetSize = 600)
                         Column(
                             Modifier
                                 .width(136.dp)
-                                .clickable { onOpenPlaylist(playlist) }
+                                .clip(RoundedCornerShape(18.dp))
+                                .combinedClickable(
+                                    onClick = { onOpenPlaylist(playlist) },
+                                    onLongClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        menuOpen = true
+                                    }
+                                )
                                 .testTag("genre_playlist_${playlist.id}")
                         ) {
                             Box(Modifier.size(136.dp).clip(RoundedCornerShape(18.dp))) {
                                 AsyncImage(
-                                    model = rememberOptimizedImageRequest(playlist.image, targetSize = 600),
+                                    model = artRequest,
                                     contentDescription = playlist.title,
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize()
                                 )
                                 CollectionTargetPlayButton(
                                     playlist.title,
-                                    CollectionPlaybackTarget.Catalog(CatalogDestination.Playlist(playlist)),
+                                    target,
                                     Modifier.align(Alignment.BottomEnd)
                                 )
                             }
@@ -264,6 +285,15 @@ fun GenreDetailScreen(
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.padding(top = 8.dp)
+                            )
+                        }
+                        if (menuOpen) {
+                            CollectionActionMenuPopup(
+                                title = playlist.title,
+                                subtitle = "Playlist",
+                                artwork = artRequest,
+                                target = target,
+                                onDismiss = { menuOpen = false }
                             )
                         }
                     }
@@ -285,22 +315,33 @@ fun GenreDetailScreen(
                     horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     items(state.genreAlbums, key = { "ga_${it.id}_${it.title}" }) { album ->
+                        val haptic = LocalHapticFeedback.current
+                        var menuOpen by remember(album.id) { mutableStateOf(false) }
+                        val target = remember(album) { CollectionPlaybackTarget.Catalog(CatalogDestination.Album(album)) }
+                        val artRequest = rememberOptimizedImageRequest(album.image, targetSize = 600)
                         Column(
                             Modifier
                                 .width(136.dp)
-                                .clickable { onOpenAlbum(album) }
+                                .clip(RoundedCornerShape(18.dp))
+                                .combinedClickable(
+                                    onClick = { onOpenAlbum(album) },
+                                    onLongClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        menuOpen = true
+                                    }
+                                )
                                 .testTag("genre_album_${album.id}")
                         ) {
                             Box(Modifier.size(136.dp).clip(RoundedCornerShape(18.dp))) {
                                 AsyncImage(
-                                    model = rememberOptimizedImageRequest(album.image, targetSize = 600),
+                                    model = artRequest,
                                     contentDescription = album.title,
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize()
                                 )
                                 CollectionTargetPlayButton(
                                     album.title,
-                                    CollectionPlaybackTarget.Catalog(CatalogDestination.Album(album)),
+                                    target,
                                     Modifier.align(Alignment.BottomEnd)
                                 )
                             }
@@ -310,6 +351,15 @@ fun GenreDetailScreen(
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.padding(top = 8.dp)
+                            )
+                        }
+                        if (menuOpen) {
+                            CollectionActionMenuPopup(
+                                title = album.title,
+                                subtitle = album.artists.joinToString { it.name }.ifBlank { "Album" },
+                                artwork = artRequest,
+                                target = target,
+                                onDismiss = { menuOpen = false }
                             )
                         }
                     }
@@ -328,12 +378,18 @@ fun GenreDetailScreen(
                 )
             }
             items(state.tracks, key = { "gt_${it.id}" }) { song ->
+                val haptic = LocalHapticFeedback.current
+                var menuOpen by remember(song.id) { mutableStateOf(false) }
                 TrackListItem(
                     track = song,
                     gradientPlayingAccent = true,
                     isPlaying = player.currentTrack?.id == song.id && player.isPlaying,
                     isLoading = player.currentTrack?.id == song.id && player.isLoading,
                     onClick = { onPlay(song, state.tracks) },
+                    onLongClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        menuOpen = true
+                    },
                     trailingContent = {
                         TrackOverflowMenuButton(
                             track = song,
@@ -343,6 +399,13 @@ fun GenreDetailScreen(
                     },
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
                 )
+                if (menuOpen) {
+                    TrackActionMenuPopup(
+                        track = song,
+                        onDismiss = { menuOpen = false },
+                        onToggleFavorite = onFavorite
+                    )
+                }
             }
         }
 
@@ -381,6 +444,7 @@ fun GenreDetailScreen(
 }
 
 /** Adaptive landscape-only Genre Detail layout: compact thematic banner, responsive shelves, and 2-column Top Songs grid. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun LandscapeGenreDetailLayout(
     genreName: String,
@@ -554,22 +618,33 @@ private fun LandscapeGenreDetailLayout(
                             horizontalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
                             items(state.genrePlaylists, key = { "gp_${it.id}_${it.title}" }) { playlist ->
+                                val haptic = LocalHapticFeedback.current
+                                var menuOpen by remember(playlist.id) { mutableStateOf(false) }
+                                val target = remember(playlist) { CollectionPlaybackTarget.Catalog(CatalogDestination.Playlist(playlist)) }
+                                val artRequest = rememberOptimizedImageRequest(playlist.image, targetSize = 600)
                                 Column(
                                     Modifier
                                         .width(shelfCardSize)
-                                        .clickable { onOpenPlaylist(playlist) }
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .combinedClickable(
+                                            onClick = { onOpenPlaylist(playlist) },
+                                            onLongClick = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                menuOpen = true
+                                            }
+                                        )
                                         .testTag("genre_playlist_${playlist.id}")
                                 ) {
                                     Box(Modifier.size(shelfCardSize).clip(RoundedCornerShape(18.dp))) {
                                         AsyncImage(
-                                            model = rememberOptimizedImageRequest(playlist.image, targetSize = 600),
+                                            model = artRequest,
                                             contentDescription = playlist.title,
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier.fillMaxSize()
                                         )
                                         CollectionTargetPlayButton(
                                             playlist.title,
-                                            CollectionPlaybackTarget.Catalog(CatalogDestination.Playlist(playlist)),
+                                            target,
                                             Modifier.align(Alignment.BottomEnd)
                                         )
                                     }
@@ -579,6 +654,15 @@ private fun LandscapeGenreDetailLayout(
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.padding(top = 8.dp)
+                                    )
+                                }
+                                if (menuOpen) {
+                                    CollectionActionMenuPopup(
+                                        title = playlist.title,
+                                        subtitle = "Playlist",
+                                        artwork = artRequest,
+                                        target = target,
+                                        onDismiss = { menuOpen = false }
                                     )
                                 }
                             }
@@ -600,22 +684,33 @@ private fun LandscapeGenreDetailLayout(
                             horizontalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
                             items(state.genreAlbums, key = { "ga_${it.id}_${it.title}" }) { album ->
+                                val haptic = LocalHapticFeedback.current
+                                var menuOpen by remember(album.id) { mutableStateOf(false) }
+                                val target = remember(album) { CollectionPlaybackTarget.Catalog(CatalogDestination.Album(album)) }
+                                val artRequest = rememberOptimizedImageRequest(album.image, targetSize = 600)
                                 Column(
                                     Modifier
                                         .width(shelfCardSize)
-                                        .clickable { onOpenAlbum(album) }
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .combinedClickable(
+                                            onClick = { onOpenAlbum(album) },
+                                            onLongClick = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                menuOpen = true
+                                            }
+                                        )
                                         .testTag("genre_album_${album.id}")
                                 ) {
                                     Box(Modifier.size(shelfCardSize).clip(RoundedCornerShape(18.dp))) {
                                         AsyncImage(
-                                            model = rememberOptimizedImageRequest(album.image, targetSize = 600),
+                                            model = artRequest,
                                             contentDescription = album.title,
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier.fillMaxSize()
                                         )
                                         CollectionTargetPlayButton(
                                             album.title,
-                                            CollectionPlaybackTarget.Catalog(CatalogDestination.Album(album)),
+                                            target,
                                             Modifier.align(Alignment.BottomEnd)
                                         )
                                     }
@@ -625,6 +720,15 @@ private fun LandscapeGenreDetailLayout(
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.padding(top = 8.dp)
+                                    )
+                                }
+                                if (menuOpen) {
+                                    CollectionActionMenuPopup(
+                                        title = album.title,
+                                        subtitle = album.artists.joinToString { it.name }.ifBlank { "Album" },
+                                        artwork = artRequest,
+                                        target = target,
+                                        onDismiss = { menuOpen = false }
                                     )
                                 }
                             }
@@ -664,12 +768,18 @@ private fun LandscapeGenreDetailLayout(
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 pair.forEach { song ->
+                                    val haptic = LocalHapticFeedback.current
+                                    var menuOpen by remember(song.id) { mutableStateOf(false) }
                                     TrackListItem(
                                         track = song,
                                         gradientPlayingAccent = true,
                                         isPlaying = player.currentTrack?.id == song.id && player.isPlaying,
                                         isLoading = player.currentTrack?.id == song.id && player.isLoading,
                                         onClick = { onPlay(song, state.tracks) },
+                                        onLongClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            menuOpen = true
+                                        },
                                         trailingContent = {
                                             TrackOverflowMenuButton(
                                                 track = song,
@@ -679,6 +789,13 @@ private fun LandscapeGenreDetailLayout(
                                         },
                                         modifier = Modifier.weight(1f)
                                     )
+                                    if (menuOpen) {
+                                        TrackActionMenuPopup(
+                                            track = song,
+                                            onDismiss = { menuOpen = false },
+                                            onToggleFavorite = onFavorite
+                                        )
+                                    }
                                 }
                                 if (pair.size == 1) {
                                     Spacer(Modifier.weight(1f))
@@ -687,12 +804,18 @@ private fun LandscapeGenreDetailLayout(
                         }
                     } else {
                         items(state.tracks, key = { "gt_${it.id}" }) { song ->
+                            val haptic = LocalHapticFeedback.current
+                            var menuOpen by remember(song.id) { mutableStateOf(false) }
                             TrackListItem(
                                 track = song,
                                 gradientPlayingAccent = true,
                                 isPlaying = player.currentTrack?.id == song.id && player.isPlaying,
                                 isLoading = player.currentTrack?.id == song.id && player.isLoading,
                                 onClick = { onPlay(song, state.tracks) },
+                                onLongClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    menuOpen = true
+                                },
                                 trailingContent = {
                                     TrackOverflowMenuButton(
                                         track = song,
@@ -702,6 +825,13 @@ private fun LandscapeGenreDetailLayout(
                                 },
                                 modifier = Modifier.padding(horizontal = horizontalPad, vertical = 4.dp)
                             )
+                            if (menuOpen) {
+                                TrackActionMenuPopup(
+                                    track = song,
+                                    onDismiss = { menuOpen = false },
+                                    onToggleFavorite = onFavorite
+                                )
+                            }
                         }
                     }
                 }
