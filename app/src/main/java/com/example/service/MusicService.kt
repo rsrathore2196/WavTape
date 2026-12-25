@@ -2120,7 +2120,7 @@ class MusicService : MediaLibraryService() {
                 when (args.getString("action")) {
                     "apply_batch" -> {
                         val batch = com.example.jam.JamMediaSessionGate.takePendingBatch()
-                            ?: return SessionResult(SessionResult.RESULT_SUCCESS)
+                            ?: return SessionResult(SessionError.ERROR_INVALID_STATE)
                         queueGeneration++
                         batch.repeatMode?.let { player.repeatMode = it }
                         batch.shuffleModeEnabled?.let { player.shuffleModeEnabled = it }

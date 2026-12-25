@@ -153,6 +153,21 @@ class PlaybackManager(
     @Volatile private var isApplyingJamCommand: Boolean = false
     @Volatile private var savedPreJamSession: SavedPreJamSession? = null
     @Volatile private var jamTookOverPlayback: Boolean = false
+    @Volatile private var actualPlayerBuffering: Boolean = false
+    @Volatile private var pendingJamBatchInFlight: Boolean = false
+    private var jamPlaybackGeneration: Long = 0L
+    private var pendingJamPlayback: PendingJamPlayback? = null
+    private var jamConnectRetryJob: Job? = null
+
+    private data class PendingJamPlayback(
+        val track: MusicTrack,
+        val positionMs: Long,
+        val playImmediately: Boolean,
+        val playbackRate: Float,
+        val playbackMode: PlaybackMode,
+        val generation: Long,
+        val attempts: Int = 0
+    )
 
     private data class SavedPreJamSession(
         val items: List<MediaItem>,
@@ -801,7 +816,9 @@ class PlaybackManager(
                             MediaController.releaseFuture(future); return@launch
                         }
                         controller = connected
-                        if (pendingSelectionId != null) {
+                        if (pendingJamPlayback != null) {
+                            pendingRestoredSession = null
+                        } else if (pendingSelectionId != null) {
                             pendingRestoredSession = null
                             clearPlayerSelectionInternally(connected)
                         } else if (connected.mediaItemCount == 0) {
@@ -829,7 +846,9 @@ class PlaybackManager(
                         controller = null
                         readiness.completeExceptionally(e)
                         Log.e(TAG, "Failed to initialize MediaController: ${e.message}", e)
-                        _uiState.update { it.copy(isLoading = false, errorMessage = "Player initialization failed") }
+                        if (pendingJamPlayback == null) {
+                            _uiState.update { it.copy(isLoading = false, errorMessage = "Player initialization failed") }
+                        }
                     } finally { connectionTrace.close() }
                 }
             }, MoreExecutors.directExecutor())
@@ -1092,6 +1111,7 @@ class PlaybackManager(
             return
         }
 
+        actualPlayerBuffering = player.playbackState == Player.STATE_BUFFERING
         if (pendingSelectionId == null) synchronizeControllerQueue(player)
         publishPlaybackModes(player)
         player.currentMediaItem?.takeIf { pendingSelectionId == null }?.let { item ->
@@ -1179,6 +1199,7 @@ class PlaybackManager(
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
+                actualPlayerBuffering = playbackState == Player.STATE_BUFFERING
                 if (!pendingSelectionMatches(player.currentMediaItem)) return
                 val isLoading = playbackState == Player.STATE_BUFFERING
                 if (playbackState == Player.STATE_READY) confirmLosslessActivation(player)
@@ -2533,7 +2554,11 @@ class PlaybackManager(
     fun playPause() {
         val jamListener = jamCommandListener
         if (jamListener != null && !isApplyingJamCommand) {
-            jamListener.onLocalPlayPause(!_uiState.value.isPlaying, currentPlaybackPositionMs)
+            val activePlayer = controller?.takeIf { it.isConnected }
+            val intendPause = _uiState.value.isPlaying ||
+                (pendingJamPlayback?.playImmediately == true) ||
+                (activePlayer?.playWhenReady == true && activePlayer.playbackState != Player.STATE_ENDED)
+            jamListener.onLocalPlayPause(!intendPause, currentPlaybackPositionMs)
             return
         }
         val player = controller
@@ -2923,7 +2948,14 @@ class PlaybackManager(
         PlaybackDiagnostics.markStartup(selectionStartupTrace, PlaybackDiagnostics.StartupStage.CANCELLED)
         cancelLosslessUpgrade()
         selectionGeneration++
+        jamPlaybackGeneration++
+        jamConnectRetryJob?.cancel()
+        jamConnectRetryJob = null
+        pendingJamPlayback = null
+        pendingJamBatchInFlight = false
+        actualPlayerBuffering = false
         pendingSelectionId = null
+        _uiState.update { it.copy(isLoading = false, isPlaying = false) }
         controllerReady.cancel()
         SleepTimerManager.removeExpirationListener(sleepExpirationListener)
         try {
@@ -3050,8 +3082,26 @@ class PlaybackManager(
         else -> RepeatMode.OFF
     }
 
-    private fun sendJamApplyCommand(player: MediaController, args: Bundle) {
-        player.sendCustomCommand(SessionCommand(MusicService.COMMAND_JAM_APPLY, Bundle.EMPTY), args)
+    private fun sendJamApplyCommand(
+        player: MediaController,
+        args: Bundle,
+        onResult: ((androidx.media3.session.SessionResult?) -> Unit)? = null
+    ) {
+        val action = args.getString("action").orEmpty()
+        val future = player.sendCustomCommand(SessionCommand(MusicService.COMMAND_JAM_APPLY, Bundle.EMPTY), args)
+        future.addListener({
+            val result = try {
+                future.get()
+            } catch (e: Exception) {
+                Log.w(TAG, "Jam command '$action' future failed: ${e.message}")
+                null
+            }
+            if (onResult != null) {
+                scope.launch { onResult(result) }
+            } else if (result == null || result.resultCode != androidx.media3.session.SessionResult.RESULT_SUCCESS) {
+                Log.w(TAG, "Jam command '$action' failed with code=${result?.resultCode}")
+            }
+        }, MoreExecutors.directExecutor())
     }
 
     private fun isJamPlaybackGuardActive(): Boolean =
@@ -3172,6 +3222,12 @@ class PlaybackManager(
 
     override fun restoreOriginalSessionAfterJam() {
         val restore: () -> Unit = {
+            jamPlaybackGeneration++
+            jamConnectRetryJob?.cancel()
+            jamConnectRetryJob = null
+            pendingJamPlayback = null
+            pendingJamBatchInFlight = false
+            actualPlayerBuffering = false
             val snapshot = savedPreJamSession
             savedPreJamSession = null
             val tookOver = jamTookOverPlayback
@@ -3309,72 +3365,230 @@ class PlaybackManager(
         }
     }
 
+    private fun publishAcceptedJamTrackState(track: MusicTrack, positionMs: Long) {
+        val safePos = positionMs.coerceAtLeast(0L)
+        activeQueue = mutableStateListOf(track)
+        positionClock.sample(safePos, false, 1f)
+        _playbackPosition.value = safePos
+        if (track.durationMs > 0L) _trackDuration.value = track.durationMs
+        _uiState.update {
+            it.copy(
+                currentTrack = track,
+                queue = queueSnapshot(),
+                currentIndex = 0,
+                isPlaying = false,
+                isLoading = true,
+                currentPositionMs = safePos,
+                durationMs = if (track.durationMs > 0L) track.durationMs else it.durationMs,
+                qualityBadge = track.qualityBadge.ifBlank { it.selectedQuality.badge },
+                isFavorite = track.isLiked,
+                errorMessage = null
+            )
+        }
+    }
+
+    private fun handleJamTrackApplyFailure(trackId: String, generation: Long, reason: String) {
+        if (jamPlaybackGeneration != generation) return
+        pendingJamPlayback = null
+        pendingJamBatchInFlight = false
+        actualPlayerBuffering = false
+        if (pendingSelectionId == trackId) pendingSelectionId = null
+        _uiState.update {
+            it.copy(
+                isLoading = false,
+                isPlaying = false,
+                errorMessage = reason
+            )
+        }
+        jamCommandListener?.onLocalPlaybackApplyFailed(trackId, reason)
+    }
+
+    private fun connectAndApplyPendingJamPlayback(request: PendingJamPlayback) {
+        jamConnectRetryJob?.cancel()
+        pendingJamPlayback = request
+        jamConnectRetryJob = scope.launch {
+            var attempt = request.attempts
+            while (attempt < MAX_JAM_CONNECT_ATTEMPTS &&
+                jamPlaybackGeneration == request.generation &&
+                pendingJamPlayback?.generation == request.generation
+            ) {
+                attempt++
+                pendingJamPlayback = request.copy(attempts = attempt)
+                val existing = controller
+                if (existing != null && existing.isConnected && controllerReady.isCompleted) {
+                    applyJamPlaybackToPlayer(existing, request.copy(attempts = attempt))
+                    return@launch
+                }
+                if (existing != null && !existing.isConnected) {
+                    existing.release()
+                    controller = null
+                    controllerFuture?.let(MediaController::releaseFuture)
+                    controllerFuture = null
+                }
+                initMediaController()
+                val connection = connectionGeneration
+                val readiness = controllerReady
+                val connected = try {
+                    withTimeoutOrNull(JAM_CONNECT_TIMEOUT_MS) { readiness.await() }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "Jam MediaController connect attempt $attempt failed: ${e.message}")
+                    null
+                }
+                if (jamPlaybackGeneration != request.generation || pendingJamPlayback?.generation != request.generation) {
+                    return@launch
+                }
+                if (connected != null && connected.isConnected && connection == connectionGeneration) {
+                    applyJamPlaybackToPlayer(connected, request.copy(attempts = attempt))
+                    return@launch
+                }
+                // Timed out or failed before readiness completed: clear stale future before retrying.
+                if (!readiness.isCompleted && connection == connectionGeneration) {
+                    controllerFuture?.let(MediaController::releaseFuture)
+                    controllerFuture = null
+                    controller = null
+                    readiness.completeExceptionally(java.io.IOException("Jam player connection timed out"))
+                }
+                if (attempt < MAX_JAM_CONNECT_ATTEMPTS) {
+                    delay(JAM_CONNECT_RETRY_DELAY_MS * attempt)
+                }
+            }
+            if (jamPlaybackGeneration == request.generation && pendingJamPlayback?.generation == request.generation) {
+                handleJamTrackApplyFailure(
+                    trackId = request.track.id,
+                    generation = request.generation,
+                    reason = "Unable to connect to the player for Jam playback. Please try again."
+                )
+            }
+        }
+    }
+
+    private fun applyJamPlaybackToPlayer(player: MediaController, request: PendingJamPlayback) {
+        if (jamPlaybackGeneration != request.generation) return
+        pendingJamPlayback = null
+        jamConnectRetryJob = null
+        isApplyingJamCommand = true
+        try {
+            val safePos = request.positionMs.coerceAtLeast(0L)
+            val safeRate = request.playbackRate.coerceIn(0.5f, 2.0f)
+            cancelLosslessUpgrade()
+            cancelRecoveryForTransport()
+            activeSearchPlayJob?.cancel()
+            playResolutionJob?.cancel()
+            youtubeQualityJob?.cancel()
+            isCurrentSessionExplicitPlaylist = true
+            updateRadioStation(null, null)
+            val targetQuality = _uiState.value.selectedQuality
+            val item = request.track.toMediaItem(targetQuality, playbackMode = request.playbackMode)
+            beginSelectionInternal(request.track, clearPlayer = false)
+            activeQueue = mutableStateListOf(request.track)
+            val batch = com.example.jam.JamPendingPlayerBatch(
+                items = listOf(item),
+                startIndex = 0,
+                startPositionMs = safePos,
+                playImmediately = request.playImmediately,
+                playbackRate = safeRate,
+                isRestore = false
+            )
+            com.example.jam.JamMediaSessionGate.stageBatch(batch)
+            pendingJamBatchInFlight = true
+            positionClock.sample(safePos, false, safeRate)
+            _playbackPosition.value = safePos
+            if (request.track.durationMs > 0L) _trackDuration.value = request.track.durationMs
+            _uiState.update {
+                it.copy(
+                    currentTrack = request.track,
+                    queue = queueSnapshot(),
+                    currentIndex = 0,
+                    isPlaying = false,
+                    isLoading = true,
+                    currentPositionMs = safePos,
+                    durationMs = if (request.track.durationMs > 0L) request.track.durationMs else it.durationMs,
+                    errorMessage = null
+                )
+            }
+            sendJamApplyCommand(
+                player = player,
+                args = Bundle().apply { putString("action", "apply_batch") }
+            ) { result ->
+                if (jamPlaybackGeneration != request.generation) return@sendJamApplyCommand
+                pendingJamBatchInFlight = false
+                if (result != null && result.resultCode == androidx.media3.session.SessionResult.RESULT_SUCCESS) {
+                    val readyNow = player.isConnected && player.playbackState == Player.STATE_READY
+                    val bufferingNow = player.isConnected && player.playbackState == Player.STATE_BUFFERING
+                    actualPlayerBuffering = bufferingNow
+                    if (readyNow && pendingSelectionId == request.track.id) {
+                        pendingSelectionId = null
+                    }
+                    val playingNow = readyNow && player.isPlaying
+                    positionClock.sample(safePos, playingNow, safeRate)
+                    _uiState.update {
+                        it.copy(
+                            isLoading = !readyNow,
+                            isPlaying = playingNow,
+                            errorMessage = null
+                        )
+                    }
+                } else {
+                    com.example.jam.JamMediaSessionGate.clearPendingBatchIfMatches(batch)
+                    val code = result?.resultCode
+                    Log.w(TAG, "Jam apply_batch failed with code=$code")
+                    handleJamTrackApplyFailure(
+                        trackId = request.track.id,
+                        generation = request.generation,
+                        reason = "Couldn't start this Jam track on your device. Resyncing…"
+                    )
+                }
+            }
+        } catch (e: Exception) {
+            pendingJamBatchInFlight = false
+            Log.w(TAG, "Jam playback load failed: ${e.message}")
+            handleJamTrackApplyFailure(
+                trackId = request.track.id,
+                generation = request.generation,
+                reason = "Couldn't start this Jam track on your device. Please try again."
+            )
+        } finally {
+            isApplyingJamCommand = false
+        }
+    }
+
     override fun playResolvedTrackForJam(
         track: MusicTrack,
         positionMs: Long,
         playImmediately: Boolean,
         playbackRate: Float
     ) {
+        playResolvedTrackForJam(track, positionMs, playImmediately, playbackRate, PlaybackMode.BEST_QUALITY)
+    }
+
+    override fun playResolvedTrackForJam(
+        track: MusicTrack,
+        positionMs: Long,
+        playImmediately: Boolean,
+        playbackRate: Float,
+        playbackMode: PlaybackMode
+    ) {
         val apply: () -> Unit = {
+            captureOriginalSessionForJam()
+            jamTookOverPlayback = true
+            com.example.jam.JamMediaSessionGate.setTakenOverPlayback(true)
+            val generation = ++jamPlaybackGeneration
+            val request = PendingJamPlayback(
+                track = track,
+                positionMs = positionMs.coerceAtLeast(0L),
+                playImmediately = playImmediately,
+                playbackRate = playbackRate.coerceIn(0.5f, 2.0f),
+                playbackMode = playbackMode,
+                generation = generation
+            )
+            publishAcceptedJamTrackState(track, request.positionMs)
             val player = controller
             if (player == null || !player.isConnected || !controllerReady.isCompleted) {
-                captureOriginalSessionForJam()
-                ensureMediaControllerConnected {
-                    playResolvedTrackForJam(track, positionMs, playImmediately, playbackRate)
-                }
+                connectAndApplyPendingJamPlayback(request)
             } else {
-                isApplyingJamCommand = true
-                try {
-                    captureOriginalSessionForJam()
-                    jamTookOverPlayback = true
-                    com.example.jam.JamMediaSessionGate.setTakenOverPlayback(true)
-                    val safePos = positionMs.coerceAtLeast(0L)
-                    val safeRate = playbackRate.coerceIn(0.5f, 2.0f)
-                    cancelLosslessUpgrade()
-                    cancelRecoveryForTransport()
-                    activeSearchPlayJob?.cancel()
-                    playResolutionJob?.cancel()
-                    youtubeQualityJob?.cancel()
-                    isCurrentSessionExplicitPlaylist = true
-                    updateRadioStation(null, null)
-                    val targetQuality = _uiState.value.selectedQuality
-                    val item = track.toMediaItem(targetQuality, playbackMode = PlaybackMode.BEST_QUALITY)
-                    beginSelectionInternal(track, clearPlayer = false)
-                    pendingSelectionId = null
-                    activeQueue = mutableStateListOf(track)
-                    com.example.jam.JamMediaSessionGate.stageBatch(
-                        com.example.jam.JamPendingPlayerBatch(
-                            items = listOf(item),
-                            startIndex = 0,
-                            startPositionMs = safePos,
-                            playImmediately = playImmediately,
-                            playbackRate = safeRate,
-                            isRestore = false
-                        )
-                    )
-                    sendJamApplyCommand(player, Bundle().apply {
-                        putString("action", "apply_batch")
-                    })
-                    positionClock.sample(safePos, playImmediately, safeRate)
-                    _playbackPosition.value = safePos
-                    if (track.durationMs > 0L) _trackDuration.value = track.durationMs
-                    _uiState.update {
-                        it.copy(
-                            currentTrack = track,
-                            queue = queueSnapshot(),
-                            currentIndex = 0,
-                            isPlaying = playImmediately,
-                            isLoading = !playImmediately && player.playbackState == Player.STATE_BUFFERING,
-                            currentPositionMs = safePos,
-                            durationMs = if (track.durationMs > 0L) track.durationMs else it.durationMs,
-                            errorMessage = null
-                        )
-                    }
-                } catch (e: Exception) {
-                    Log.w(TAG, "Jam playback load failed: ${e.message}")
-                } finally {
-                    isApplyingJamCommand = false
-                }
+                applyJamPlaybackToPlayer(player, request)
             }
         }
         if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) apply()
@@ -3393,7 +3607,15 @@ class PlaybackManager(
                         if (positionMs != null) putLong("position_ms", positionMs.coerceAtLeast(0L))
                         if (playbackRate != null) putFloat("playback_rate", playbackRate.coerceIn(0.5f, 2.0f))
                     }
-                    sendJamApplyCommand(player, args)
+                    sendJamApplyCommand(player, args) { result ->
+                        if (result == null || result.resultCode != androidx.media3.session.SessionResult.RESULT_SUCCESS) {
+                            Log.w(TAG, "Jam set_playing failed with code=${result?.resultCode}")
+                            jamCommandListener?.onLocalPlaybackApplyFailed(
+                                null,
+                                "Couldn't apply Jam playback update. Resyncing…"
+                            )
+                        }
+                    }
                     if (positionMs != null) {
                         val safePos = positionMs.coerceAtLeast(0L)
                         val speed = playbackRate?.coerceIn(0.5f, 2.0f) ?: player.playbackParameters.speed
@@ -3403,6 +3625,10 @@ class PlaybackManager(
                     }
                 } catch (e: Exception) {
                     Log.w(TAG, "Jam play/pause sync failed: ${e.message}")
+                    jamCommandListener?.onLocalPlaybackApplyFailed(
+                        null,
+                        "Couldn't apply Jam playback update. Resyncing…"
+                    )
                 } finally {
                     isApplyingJamCommand = false
                 }
@@ -3422,12 +3648,24 @@ class PlaybackManager(
                     sendJamApplyCommand(player, Bundle().apply {
                         putString("action", "seek")
                         putLong("position_ms", safePos)
-                    })
+                    }) { result ->
+                        if (result == null || result.resultCode != androidx.media3.session.SessionResult.RESULT_SUCCESS) {
+                            Log.w(TAG, "Jam seek failed with code=${result?.resultCode}")
+                            jamCommandListener?.onLocalPlaybackApplyFailed(
+                                null,
+                                "Couldn't apply Jam seek. Resyncing…"
+                            )
+                        }
+                    }
                     positionClock.sample(safePos, player.isPlaying, player.playbackParameters.speed)
                     _playbackPosition.value = safePos
                     _uiState.update { it.copy(currentPositionMs = safePos) }
                 } catch (e: Exception) {
                     Log.w(TAG, "Jam seek sync failed: ${e.message}")
+                    jamCommandListener?.onLocalPlaybackApplyFailed(
+                        null,
+                        "Couldn't apply Jam seek. Resyncing…"
+                    )
                 } finally {
                     isApplyingJamCommand = false
                 }
@@ -3446,7 +3684,11 @@ class PlaybackManager(
                     sendJamApplyCommand(player, Bundle().apply {
                         putString("action", "set_speed")
                         putFloat("playback_rate", safeSpeed)
-                    })
+                    }) { result ->
+                        if (result == null || result.resultCode != androidx.media3.session.SessionResult.RESULT_SUCCESS) {
+                            Log.w(TAG, "Jam set_speed failed with code=${result?.resultCode}")
+                        }
+                    }
                 }
             }
         }
@@ -3460,10 +3702,15 @@ class PlaybackManager(
 
     override fun isPlaying(): Boolean = _uiState.value.isPlaying
 
-    override fun isBuffering(): Boolean = _uiState.value.isLoading
+    override fun isBuffering(): Boolean =
+        actualPlayerBuffering || pendingJamPlayback != null || pendingJamBatchInFlight || _uiState.value.isLoading
 
     override fun currentPositionMs(): Long = currentPlaybackPositionMs
 }
+
+private const val MAX_JAM_CONNECT_ATTEMPTS = 3
+private const val JAM_CONNECT_TIMEOUT_MS = 8_000L
+private const val JAM_CONNECT_RETRY_DELAY_MS = 400L
 
 /** A completion for an old attempt can never wait on or adopt a new incomplete future. */
 internal fun <T> completedConnectionValue(expected: ListenableFuture<T>, current: ListenableFuture<T>?, ownsGeneration: Boolean): T? =

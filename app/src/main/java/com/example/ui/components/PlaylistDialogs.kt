@@ -372,32 +372,28 @@ fun AddToPlaylistDialog(
             ) {
                 val metrics = com.example.ui.util.rememberAdaptivePopupMetrics(maxWidth, maxHeight)
                 val compact = landscape || metrics.isCompact
-                Surface(
-                    shape = dialogShape,
-                    color = if (fromPlayer) playerPopupSurfaceColor() else appColors.scaffoldBackground,
-                    modifier = Modifier
-                        .testTag("add_to_playlist_popup")
-                        .widthIn(max = metrics.maxDialogWidth(if (landscape) 560.dp else 400.dp))
-                        .heightIn(max = if (landscape) maxHeight else metrics.maxDialogHeight(heightFraction = 0.84f))
-                        .then(
-                            if (landscape) {
-                                Modifier.pointerInput(Unit) { detectTapGestures { /* keep taps inside */ } }
-                            } else {
-                                Modifier
-                            }
+                val dialogModifier = Modifier
+                    .testTag("add_to_playlist_popup")
+                    .widthIn(max = metrics.maxDialogWidth(if (landscape) 560.dp else 400.dp))
+                    .heightIn(max = if (landscape) maxHeight else metrics.maxDialogHeight(heightFraction = 0.84f))
+                    .then(
+                        if (landscape) {
+                            Modifier.pointerInput(Unit) { detectTapGestures { /* keep taps inside */ } }
+                        } else {
+                            Modifier
+                        }
+                    )
+                    .fillMaxWidth()
+                    .then(
+                        if (landscape) Modifier
+                        else Modifier.shadow(
+                            elevation = 18.dp,
+                            shape = dialogShape,
+                            spotColor = Color.Black.copy(alpha = if (fromPlayer || appColors.isDark) 0.55f else 0.12f),
+                            ambientColor = Color.Transparent
                         )
-                        .fillMaxWidth()
-                        .then(
-                            if (landscape) Modifier
-                            else Modifier.shadow(
-                                elevation = 18.dp,
-                                shape = dialogShape,
-                                spotColor = Color.Black.copy(alpha = 0.55f),
-                                ambientColor = Color.Transparent
-                            )
-                        )
-                        .then(if (fromPlayer) Modifier.playerPopupGlass(dialogShape) else Modifier)
-                ) {
+                    )
+                val dialogBody: @Composable () -> Unit = {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -586,6 +582,22 @@ fun AddToPlaylistDialog(
                             }
                         }
                     }
+                }
+                if (fromPlayer) {
+                    Surface(
+                        shape = dialogShape,
+                        color = playerPopupSurfaceColor(),
+                        modifier = dialogModifier.playerPopupGlass(dialogShape),
+                        content = dialogBody
+                    )
+                } else {
+                    CanvasDialogSurface(
+                        shape = dialogShape,
+                        color = appColors.scaffoldBackground,
+                        border = appColors.popupOutline(),
+                        modifier = dialogModifier.clip(dialogShape),
+                        content = dialogBody
+                    )
                 }
             }
         }

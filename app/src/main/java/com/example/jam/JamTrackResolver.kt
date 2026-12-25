@@ -6,13 +6,17 @@ import com.example.data.repository.CatalogNames
 import com.example.data.repository.MusicRepository
 import com.example.data.repository.TrackUnavailableException
 import com.example.performance.AppDispatchers
+import com.example.playback.PlaybackMode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import kotlin.math.abs
 
 internal sealed interface JamTrackResolutionResult {
-    data class Resolved(val track: MusicTrack) : JamTrackResolutionResult
+    data class Resolved(
+        val track: MusicTrack,
+        val playbackMode: PlaybackMode = PlaybackMode.BEST_QUALITY
+    ) : JamTrackResolutionResult
     data class Failed(
         val status: JamTrackResolutionStatus,
         val reason: String
@@ -49,7 +53,7 @@ internal class DefaultJamTrackResolver(
                     try {
                         val started = repository.resolvePlaybackStart(directCandidate)
                         if (started.track.audioUrl.isNotBlank()) {
-                            return@withContext JamTrackResolutionResult.Resolved(started.track)
+                            return@withContext JamTrackResolutionResult.Resolved(started.track, started.mode)
                         }
                     } catch (cancelled: CancellationException) {
                         throw cancelled
@@ -87,7 +91,7 @@ internal class DefaultJamTrackResolver(
                         reason = "No playable stream available for '${descriptor.title}'."
                     )
                 }
-                JamTrackResolutionResult.Resolved(started.track)
+                JamTrackResolutionResult.Resolved(started.track, started.mode)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (unavail: TrackUnavailableException) {

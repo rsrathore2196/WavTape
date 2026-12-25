@@ -167,6 +167,9 @@ object JamMediaSessionGate {
 
     fun takePendingBatch(): JamPendingPlayerBatch? = pendingBatch.getAndSet(null)
 
+    fun clearPendingBatchIfMatches(expected: JamPendingPlayerBatch): Boolean =
+        pendingBatch.compareAndSet(expected, null)
+
     fun evaluateTransportCommand(): JamSessionDecision = when {
         !isActive -> JamSessionDecision.ALLOW
         !canControlPlayback -> JamSessionDecision.DENY_HOST_ONLY

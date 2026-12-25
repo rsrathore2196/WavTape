@@ -1,6 +1,7 @@
 package com.example.jam
 
 import com.example.data.model.MusicTrack
+import com.example.playback.PlaybackMode
 
 /**
  * Callback interface invoked by PlaybackManager when the local user performs a transport
@@ -13,6 +14,7 @@ interface JamLocalCommandListener {
     fun onLocalSkipPrevious(currentPositionMs: Long)
     fun onLocalTrackSelected(track: MusicTrack)
     fun onLocalTrackEnded(trackId: String)
+    fun onLocalPlaybackApplyFailed(trackId: String?, reason: String) {}
 }
 
 /**
@@ -29,6 +31,15 @@ interface JamPlaybackBridge {
         playImmediately: Boolean,
         playbackRate: Float = 1f
     )
+    fun playResolvedTrackForJam(
+        track: MusicTrack,
+        positionMs: Long,
+        playImmediately: Boolean,
+        playbackRate: Float = 1f,
+        playbackMode: PlaybackMode = PlaybackMode.BEST_QUALITY
+    ) {
+        playResolvedTrackForJam(track, positionMs, playImmediately, playbackRate)
+    }
     fun setPlayingForJam(playing: Boolean, positionMs: Long? = null, playbackRate: Float? = null)
     fun seekForJam(positionMs: Long)
     fun setPlaybackSpeedForJam(speed: Float)
