@@ -29,6 +29,7 @@ import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -59,6 +60,8 @@ import com.example.data.model.MusicTrack
 import com.example.ui.theme.CanvasDialogSurface
 import com.example.ui.theme.LiquidGlass
 import com.example.ui.theme.LocalAppColors
+import com.example.ui.theme.accentContentMask
+import com.example.ui.theme.accentTextStyle
 import com.example.ui.theme.popupOutline
 import com.example.ui.theme.clearGlassFrame
 import com.example.ui.theme.TextMuted
@@ -311,6 +314,19 @@ fun AddToPlaylistDialog(
             com.example.ui.util.ConfigureLandscapeDialogWindow(clearDimAndElevation = false, edgeToEdge = true)
         }
         PlayerPopupTheme(appColors) {
+            val accentSurface = appColors.scaffoldBackground
+            val subtitleStyle = if (fromPlayer) {
+                MaterialTheme.typography.bodySmall.copy(
+                    color = appColors.primaryAccent,
+                    fontWeight = FontWeight.Medium
+                )
+            } else {
+                accentTextStyle(
+                    surface = accentSurface,
+                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium)
+                )
+            }
+
             @Composable
             fun Modifier.pickerInset(shape: RoundedCornerShape, emphasized: Boolean = false): Modifier =
                 if (fromPlayer) playerPopupInsetGlass(shape, emphasized)
@@ -332,8 +348,11 @@ fun AddToPlaylistDialog(
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.QueueMusic,
                         contentDescription = null,
-                        tint = appColors.primaryAccent,
-                        modifier = Modifier.size(20.dp).playerPopupControlContrast()
+                        tint = if (fromPlayer) appColors.primaryAccent else Color.White,
+                        modifier = Modifier
+                            .size(20.dp)
+                            .accentContentMask(surface = accentSurface, enabled = !fromPlayer, colors = appColors)
+                            .playerPopupControlContrast()
                     )
                     Spacer(modifier = Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
@@ -417,10 +436,7 @@ fun AddToPlaylistDialog(
                                     Text(
                                         text = "\"${track.fullTitle}\" by ${track.artist}",
                                         modifier = Modifier.playerPopupControlContrast(),
-                                        style = MaterialTheme.typography.bodySmall.copy(
-                                            color = appColors.primaryAccent,
-                                            fontWeight = FontWeight.Medium
-                                        ),
+                                        style = subtitleStyle,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -439,16 +455,31 @@ fun AddToPlaylistDialog(
                                     Icon(
                                         imageVector = Icons.Default.Add,
                                         contentDescription = null,
-                                        tint = appColors.primaryAccent,
-                                        modifier = Modifier.size(18.dp).playerPopupControlContrast()
+                                        tint = if (fromPlayer) appColors.primaryAccent else Color.White,
+                                        modifier = Modifier
+                                            .size(18.dp)
+                                            .accentContentMask(surface = accentSurface, enabled = !fromPlayer, colors = appColors)
+                                            .playerPopupControlContrast()
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text(
                                         text = "Create New Playlist",
                                         modifier = Modifier.playerPopupControlContrast(),
-                                        color = appColors.primaryAccent,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 13.sp,
+                                        style = if (fromPlayer) {
+                                            LocalTextStyle.current.copy(
+                                                color = appColors.primaryAccent,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 13.sp
+                                            )
+                                        } else {
+                                            accentTextStyle(
+                                                surface = accentSurface,
+                                                style = LocalTextStyle.current.copy(
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 13.sp
+                                                )
+                                            )
+                                        },
                                         maxLines = 1
                                     )
                                 }
@@ -511,10 +542,7 @@ fun AddToPlaylistDialog(
                             Text(
                                 text = "\"${track.fullTitle}\" by ${track.artist}",
                                 modifier = Modifier.playerPopupControlContrast(),
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    color = appColors.primaryAccent,
-                                    fontWeight = FontWeight.Medium
-                                ),
+                                style = subtitleStyle,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -537,16 +565,31 @@ fun AddToPlaylistDialog(
                                 Icon(
                                     imageVector = Icons.Default.Add,
                                     contentDescription = null,
-                                    tint = appColors.primaryAccent,
-                                    modifier = Modifier.size(20.dp).playerPopupControlContrast()
+                                    tint = if (fromPlayer) appColors.primaryAccent else Color.White,
+                                    modifier = Modifier
+                                        .size(20.dp)
+                                        .accentContentMask(surface = accentSurface, enabled = !fromPlayer, colors = appColors)
+                                        .playerPopupControlContrast()
                                 )
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Text(
                                     text = "Create New Playlist",
                                     modifier = Modifier.playerPopupControlContrast(),
-                                    color = appColors.primaryAccent,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 14.sp
+                                    style = if (fromPlayer) {
+                                        LocalTextStyle.current.copy(
+                                            color = appColors.primaryAccent,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 14.sp
+                                        )
+                                    } else {
+                                        accentTextStyle(
+                                            surface = accentSurface,
+                                            style = LocalTextStyle.current.copy(
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 14.sp
+                                            )
+                                        )
+                                    }
                                 )
                             }
 
