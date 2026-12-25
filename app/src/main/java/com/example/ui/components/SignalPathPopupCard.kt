@@ -377,7 +377,7 @@ fun SignalPathPopupCard(state: SignalPathState, modifier: Modifier = Modifier, o
                         Icon(Icons.Rounded.Close, contentDescription = "Close audio pipeline", tint = Color.White, modifier = Modifier.size(16.dp).playerPopupControlContrast())
                     }
                 }
-                Box(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())
+                Box(Modifier.weight(1f, fill = false).then(if (landscape) Modifier else Modifier.heightIn(max = 420.dp)).verticalScroll(rememberScrollState())
                     .testTag("audio_pipeline_body")) {
                     Box(Modifier.fillMaxWidth().onGloballyPositioned { bodyCoordinates[0] = it }) {
                         Canvas(Modifier.matchParentSize().graphicsLayer {}) {

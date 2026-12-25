@@ -827,6 +827,23 @@ internal fun MainNavigationScaffold(
                             fromPlayer = true
                         )
                     }
+                },
+                jamContent = {
+                    if (isPlayerExpanded) {
+                        (context.applicationContext as? com.example.XtremeMusicApp)?.let { app ->
+                            val jamState by app.jamManager.uiState.collectAsStateWithLifecycle()
+                            if (jamState.isSheetOpen) {
+                                val profile by viewModel.userProfile.collectAsStateWithLifecycle()
+                                JamDialogHost(
+                                    state = jamState,
+                                    defaultDisplayName = profile.name,
+                                    currentLocalTrack = navigationPlayer.value.currentTrack,
+                                    manager = app.jamManager,
+                                    fromPlayer = true
+                                )
+                            }
+                        }
+                    }
                 }
             )
         }
@@ -909,16 +926,18 @@ internal fun MainNavigationScaffold(
         if (importDialogOpen) ImportDialogHost(viewModel, isDarkMode)
 
         // WAVTAPE JAM DIALOG (Listen Together)
-        (context.applicationContext as? com.example.XtremeMusicApp)?.let { app ->
-            val jamState by app.jamManager.uiState.collectAsStateWithLifecycle()
-            if (jamState.isSheetOpen) {
-                val profile by viewModel.userProfile.collectAsStateWithLifecycle()
-                JamDialogHost(
-                    state = jamState,
-                    defaultDisplayName = profile.name,
-                    currentLocalTrack = navigationPlayer.value.currentTrack,
-                    manager = app.jamManager
-                )
+        if (!isPlayerExpanded) {
+            (context.applicationContext as? com.example.XtremeMusicApp)?.let { app ->
+                val jamState by app.jamManager.uiState.collectAsStateWithLifecycle()
+                if (jamState.isSheetOpen) {
+                    val profile by viewModel.userProfile.collectAsStateWithLifecycle()
+                    JamDialogHost(
+                        state = jamState,
+                        defaultDisplayName = profile.name,
+                        currentLocalTrack = navigationPlayer.value.currentTrack,
+                        manager = app.jamManager
+                    )
+                }
             }
         }
 

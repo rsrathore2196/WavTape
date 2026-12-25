@@ -12,6 +12,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -80,7 +81,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -91,7 +94,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -148,15 +154,86 @@ private enum class JamTab(val label: String) {
     PEOPLE("People")
 }
 
+private val LocalJamFromPlayer = compositionLocalOf { false }
+private val LocalJamUsesLiveGlass = compositionLocalOf { false }
+
+@Composable
+private fun Modifier.jamInsetSurface(
+    shape: Shape,
+    emphasized: Boolean = false,
+    nonPlayerBorder: BorderStroke? = null
+): Modifier {
+    val appColors = LocalAppColors.current
+    val fromPlayer = LocalJamFromPlayer.current
+    val liveGlass = LocalJamUsesLiveGlass.current
+    return when {
+        fromPlayer && liveGlass -> this.playerPopupInsetGlass(shape, emphasized)
+        fromPlayer -> {
+            val fill = if (appColors.isDark) {
+                Color.White.copy(alpha = if (emphasized) 0.11f else 0.07f)
+            } else {
+                Color.Black.copy(alpha = if (emphasized) 0.07f else 0.04f)
+            }
+            val rim = if (appColors.isDark) {
+                Color.White.copy(alpha = if (emphasized) 0.24f else 0.14f)
+            } else {
+                Color.Black.copy(alpha = if (emphasized) 0.16f else 0.09f)
+            }
+            this.background(fill, shape).border(0.8.dp, rim, shape)
+        }
+        nonPlayerBorder != null -> this.background(appColors.cardBackground, shape).border(nonPlayerBorder, shape)
+        else -> this.background(appColors.cardBackground, shape)
+    }
+}
+
 @Composable
 internal fun JamDialogHost(
     state: JamUiState,
     defaultDisplayName: String,
     currentLocalTrack: MusicTrack?,
-    manager: JamManager
+    manager: JamManager,
+    fromPlayer: Boolean = false
 ) {
     if (!state.isSheetOpen) return
-    val appColors = LocalAppColors.current
+    val baseColors = LocalAppColors.current
+    val hasLiveGlass = fromPlayer && LocalDynamicGlassEnabled.current &&
+        (LocalPlayerPopupArtwork.current != null || LocalPlayerPopupBackdrop.current != null)
+    val popupColors = remember(baseColors, fromPlayer, hasLiveGlass) {
+        when {
+            fromPlayer && hasLiveGlass -> baseColors.copy(
+                scaffoldBackground = Color.Transparent,
+                cardBackground = Color.Transparent,
+                cardBackgroundElevated = Color.White.copy(alpha = 0.08f),
+                textPrimary = Color.White,
+                textSecondary = Color.White.copy(alpha = 0.88f),
+                textMuted = Color.White.copy(alpha = 0.72f),
+                cardBorder = Color.White.copy(alpha = 0.34f),
+                isAmoled = false
+            )
+            fromPlayer -> {
+                val frostedBase = if (baseColors.isDark) {
+                    Color(0xFF1A1E2A).copy(alpha = 0.90f)
+                } else {
+                    Color(0xFFF6F7FB).copy(alpha = 0.94f)
+                }
+                baseColors.copy(
+                    scaffoldBackground = frostedBase,
+                    cardBackground = if (baseColors.isDark) {
+                        Color.White.copy(alpha = 0.07f)
+                    } else {
+                        Color.Black.copy(alpha = 0.04f)
+                    },
+                    cardBackgroundElevated = if (baseColors.isDark) {
+                        Color(0xFF232838).copy(alpha = 0.92f)
+                    } else {
+                        Color.White.copy(alpha = 0.90f)
+                    },
+                    isAmoled = false
+                )
+            }
+            else -> baseColors
+        }
+    }
     val config = LocalConfiguration.current
     val landscape = config.orientation == Configuration.ORIENTATION_LANDSCAPE
     val context = LocalContext.current
@@ -169,11 +246,30 @@ internal fun JamDialogHost(
             decorFitsSystemWindows = false
         )
     ) {
-        androidx.compose.runtime.CompositionLocalProvider(LocalAppColors provides appColors) {
+        if (fromPlayer) {
+            KeepPlayerPopupWindowClear()
+        }
+        val dialogContent: @Composable () -> Unit = {
+            val appColors = LocalAppColors.current
+            val dialogShape = RoundedCornerShape(24.dp)
+            val scrimColor = when {
+                fromPlayer && hasLiveGlass -> Color.Transparent
+                fromPlayer -> Color.Black.copy(alpha = if (baseColors.isDark) 0.38f else 0.24f)
+                else -> Color.Black.copy(alpha = 0.56f)
+            }
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.56f))
+                    .background(scrimColor)
+                    .then(
+                        if (fromPlayer) {
+                            Modifier.pointerInput(Unit) {
+                                detectTapGestures { manager.setSheetOpen(false) }
+                            }
+                        } else {
+                            Modifier
+                        }
+                    )
                     .safeDrawingPadding()
                     .imePadding()
                     .padding(
@@ -188,18 +284,73 @@ internal fun JamDialogHost(
                     heightFraction = if (landscape) 0.94f else 0.88f,
                     preferredMax = if (landscape) 500.dp else 620.dp
                 )
+                val surfaceColor = when {
+                    fromPlayer && hasLiveGlass -> playerPopupSurfaceColor()
+                    fromPlayer -> popupColors.scaffoldBackground
+                    appColors.isAmoled -> Color.Black
+                    else -> appColors.scaffoldBackground
+                }
+                val surfaceBorder = when {
+                    fromPlayer && hasLiveGlass -> null
+                    fromPlayer -> BorderStroke(
+                        1.dp,
+                        if (baseColors.isDark) Color.White.copy(alpha = 0.26f)
+                        else Color.Black.copy(alpha = 0.14f)
+                    )
+                    else -> appColors.popupOutline()
+                }
+                val fallbackSheen = remember(baseColors.isDark, baseColors.primaryAccent) {
+                    if (baseColors.isDark) {
+                        Brush.verticalGradient(
+                            listOf(
+                                Color.White.copy(alpha = 0.10f),
+                                baseColors.primaryAccent.copy(alpha = 0.05f),
+                                Color.Transparent
+                            )
+                        )
+                    } else {
+                        Brush.verticalGradient(
+                            listOf(
+                                Color.White.copy(alpha = 0.55f),
+                                baseColors.primaryAccent.copy(alpha = 0.05f),
+                                Color.Transparent
+                            )
+                        )
+                    }
+                }
                 Surface(
                     modifier = Modifier
                         .widthIn(max = dialogMaxWidth)
                         .fillMaxWidth()
                         .heightIn(max = dialogMaxHeight)
+                        .then(
+                            if (fromPlayer) {
+                                Modifier.pointerInput(Unit) { detectTapGestures { /* Keep taps inside */ } }
+                            } else {
+                                Modifier
+                            }
+                        )
+                        .then(
+                            when {
+                                fromPlayer && hasLiveGlass -> Modifier.playerPopupGlass(dialogShape)
+                                fromPlayer -> Modifier.clip(dialogShape)
+                                else -> Modifier
+                            }
+                        )
                         .testTag("jam_dialog_surface"),
-                    shape = RoundedCornerShape(24.dp),
-                    color = if (appColors.isAmoled) Color.Black else appColors.scaffoldBackground,
-                    border = appColors.popupOutline(),
-                    shadowElevation = 16.dp
+                    shape = dialogShape,
+                    color = surfaceColor,
+                    border = surfaceBorder,
+                    shadowElevation = if (fromPlayer && hasLiveGlass) 0.dp else if (fromPlayer) 12.dp else 16.dp
                 ) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(
+                                if (fromPlayer && !hasLiveGlass) Modifier.background(fallbackSheen)
+                                else Modifier
+                            )
+                    ) {
                         JamDialogTopChrome(
                             state = state,
                             compact = metrics.isCompact,
@@ -281,6 +432,17 @@ internal fun JamDialogHost(
                         manager.closeRoom()
                     }
                 )
+            }
+        }
+        CompositionLocalProvider(
+            LocalAppColors provides popupColors,
+            LocalJamFromPlayer provides fromPlayer,
+            LocalJamUsesLiveGlass provides hasLiveGlass
+        ) {
+            if (fromPlayer) {
+                PlayerPopupTheme(popupColors, dialogContent)
+            } else {
+                dialogContent()
             }
         }
     }
@@ -374,7 +536,15 @@ internal fun JamCloseRoomConfirmDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         shape = shape,
-        containerColor = if (appColors.isAmoled) Color.Black else appColors.cardBackground,
+        containerColor = when {
+            LocalJamFromPlayer.current -> if (LocalJamUsesLiveGlass.current || appColors.isDark) {
+                Color(0xFF1F2433).copy(alpha = 0.94f)
+            } else {
+                Color(0xFFF6F7FB).copy(alpha = 0.96f)
+            }
+            appColors.isAmoled -> Color.Black
+            else -> appColors.cardBackground
+        },
         modifier = Modifier.border(appColors.popupOutline(), shape),
         title = {
             Text(
@@ -486,7 +656,7 @@ private fun JamDialogTopChrome(
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(10.dp))
-                    .background(appColors.cardBackground)
+                    .jamInsetSurface(RoundedCornerShape(10.dp), emphasized = true)
                     .border(BorderStroke(1.dp, appColors.accentBrush(alpha = 0.45f)), RoundedCornerShape(10.dp))
                     .bouncyClickable { onCopyCode(room.code) }
                     .padding(horizontal = 8.dp, vertical = 5.dp)
@@ -592,7 +762,7 @@ internal fun JamLobbyView(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(18.dp))
-                .background(appColors.cardBackground)
+                .jamInsetSurface(RoundedCornerShape(18.dp), emphasized = true)
                 .border(BorderStroke(1.dp, appColors.accentBrush(alpha = 0.28f)), RoundedCornerShape(18.dp))
                 .padding(cardPad),
             verticalArrangement = Arrangement.spacedBy(gap)
@@ -655,8 +825,10 @@ internal fun JamLobbyView(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(18.dp))
-                .background(appColors.cardBackground)
-                .border(BorderStroke(1.dp, appColors.cardBorder.copy(alpha = 0.75f)), RoundedCornerShape(18.dp))
+                .jamInsetSurface(
+                    RoundedCornerShape(18.dp),
+                    nonPlayerBorder = BorderStroke(1.dp, appColors.cardBorder.copy(alpha = 0.75f))
+                )
                 .padding(cardPad),
             verticalArrangement = Arrangement.spacedBy(gap)
         ) {
@@ -735,7 +907,7 @@ internal fun JamInvitePreviewView(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(16.dp))
-                .background(appColors.cardBackground)
+                .jamInsetSurface(RoundedCornerShape(16.dp), emphasized = true)
                 .border(BorderStroke(1.dp, appColors.accentBrush(alpha = 0.35f)), RoundedCornerShape(16.dp))
                 .padding(if (compact) 12.dp else 14.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -884,7 +1056,10 @@ private fun JamActiveRoomView(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = tabHorizontalPad, vertical = if (compact) 6.dp else 10.dp)
-                .clearGlassFrame(appColors, RoundedCornerShape(14.dp))
+                .then(
+                    if (LocalJamFromPlayer.current) Modifier.jamInsetSurface(RoundedCornerShape(14.dp))
+                    else Modifier.clearGlassFrame(appColors, RoundedCornerShape(14.dp))
+                )
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(4.dp),
@@ -1019,8 +1194,10 @@ internal fun JamSessionTab(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(18.dp))
-                    .background(appColors.cardBackground)
-                    .border(BorderStroke(1.dp, appColors.cardBorder.copy(alpha = 0.65f)), RoundedCornerShape(18.dp))
+                    .jamInsetSurface(
+                        RoundedCornerShape(18.dp),
+                        nonPlayerBorder = BorderStroke(1.dp, appColors.cardBorder.copy(alpha = 0.65f))
+                    )
                     .padding(vertical = if (compact) 16.dp else 24.dp, horizontal = if (compact) 14.dp else 18.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp)
@@ -1039,7 +1216,7 @@ internal fun JamSessionTab(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(18.dp))
-                    .background(appColors.cardBackground)
+                    .jamInsetSurface(RoundedCornerShape(18.dp), emphasized = true)
                     .border(BorderStroke(1.dp, appColors.accentBrush(alpha = 0.25f)), RoundedCornerShape(18.dp))
                     .padding(if (compact) 10.dp else 12.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -1167,8 +1344,11 @@ internal fun JamSessionTab(
                     modifier = Modifier
                         .size(secondaryBtnSize)
                         .clip(CircleShape)
-                        .background(appColors.cardBackground)
-                        .border(BorderStroke(1.dp, appColors.cardBorder), CircleShape)
+                        .jamInsetSurface(
+                            CircleShape,
+                            emphasized = true,
+                            nonPlayerBorder = BorderStroke(1.dp, appColors.cardBorder)
+                        )
                         .bouncyClickable(enabled = state.canControlPlayback) { manager.skipPrevious(livePosMs) }
                         .testTag("jam_previous_button"),
                     contentAlignment = Alignment.Center
@@ -1203,8 +1383,11 @@ internal fun JamSessionTab(
                     modifier = Modifier
                         .size(secondaryBtnSize)
                         .clip(CircleShape)
-                        .background(appColors.cardBackground)
-                        .border(BorderStroke(1.dp, appColors.cardBorder), CircleShape)
+                        .jamInsetSurface(
+                            CircleShape,
+                            emphasized = true,
+                            nonPlayerBorder = BorderStroke(1.dp, appColors.cardBorder)
+                        )
                         .bouncyClickable(enabled = state.canControlPlayback) { manager.skipNext() }
                         .testTag("jam_skip_button"),
                     contentAlignment = Alignment.Center
@@ -1397,7 +1580,7 @@ private fun JamSearchQueueResultRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .background(appColors.cardBackground)
+            .jamInsetSurface(RoundedCornerShape(12.dp))
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -1436,7 +1619,7 @@ private fun JamQueueRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .background(appColors.cardBackground)
+            .jamInsetSurface(RoundedCornerShape(14.dp))
             .padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -1544,7 +1727,7 @@ internal fun JamChatTab(
                     .clip(CircleShape)
                     .then(
                         if (canSend) Modifier.background(appColors.accentBrush())
-                        else Modifier.background(appColors.cardBackground)
+                        else Modifier.jamInsetSurface(CircleShape)
                     )
                     .bouncyClickable(enabled = canSend) {
                         onSendMessage(draft)
@@ -1603,7 +1786,7 @@ private fun JamChatBubble(message: JamChatMessage, isSelf: Boolean) {
                 .clip(RoundedCornerShape(14.dp))
                 .then(
                     if (isSelf) Modifier.background(appColors.accentBrush())
-                    else Modifier.background(appColors.cardBackground)
+                    else Modifier.jamInsetSurface(RoundedCornerShape(14.dp))
                 )
                 .padding(horizontal = 12.dp, vertical = 8.dp)
         ) {
@@ -1789,7 +1972,7 @@ internal fun JamParticipantRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .background(appColors.cardBackground)
+            .jamInsetSurface(RoundedCornerShape(14.dp))
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -1867,7 +2050,15 @@ internal fun JamParticipantRow(
                 DropdownMenu(
                     expanded = menuExpanded,
                     onDismissRequest = { menuExpanded = false },
-                    containerColor = if (appColors.isAmoled) Color.Black else appColors.cardBackground
+                    containerColor = when {
+                        LocalJamFromPlayer.current -> if (LocalJamUsesLiveGlass.current || appColors.isDark) {
+                            Color(0xFF1F2433).copy(alpha = 0.94f)
+                        } else {
+                            Color(0xFFF6F7FB).copy(alpha = 0.96f)
+                        }
+                        appColors.isAmoled -> Color.Black
+                        else -> appColors.cardBackground
+                    }
                 ) {
                     if (canSetRole) {
                         if (participant.role == JamRole.PARTICIPANT) {
@@ -1912,6 +2103,7 @@ internal fun JamModeChip(
             .clip(RoundedCornerShape(12.dp))
             .then(
                 if (selected) Modifier.background(appColors.accentBrush())
+                else if (LocalJamFromPlayer.current) Modifier.jamInsetSurface(RoundedCornerShape(12.dp))
                 else Modifier
                     .background(appColors.scaffoldBackground.copy(alpha = 0.6f))
                     .border(BorderStroke(1.dp, appColors.cardBorder), RoundedCornerShape(12.dp))

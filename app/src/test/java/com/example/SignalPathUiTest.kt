@@ -242,4 +242,41 @@ class SignalPathUiTest {
         compose.onNodeWithTag("pipeline_4_Device Name").performScrollTo().assertTextEquals("Device Name: —")
         compose.onNodeWithTag("pipeline_4_Route").performScrollTo().assertTextEquals("Route: —")
     }
+
+    @Test @Config(qualifiers = "w411dp-h915dp-port")
+    fun portraitPipelineBodyKeeps420DpMaxHeightAndFinalStageScrollable() {
+        AudioSignalPath.update {
+            playing().copy(
+                source = "Custom lossless server",
+                decoderName = "c2.android.flac.decoder",
+                decoderEncoding = C.ENCODING_PCM_FLOAT,
+                inputRateHz = 96_000,
+                outputRateHz = 96_000,
+                dspEncoding = C.ENCODING_PCM_FLOAT,
+                dspRateHz = 96_000,
+                outputEncoding = C.ENCODING_PCM_FLOAT,
+                appliedEqualizer = AudioEffectsState(isEnabled = true, selectedPreset = "Studio Master"),
+                appliedGainTenthsDb = -12,
+                appliedStereoWidthPercent = 112,
+                eqActive = true,
+                dspActive = true,
+                quality = StreamQualityBadge("FLAC", 2831, 96_000, 24, lossless = true, verified = true)
+            )
+        }
+        showBadge()
+        compose.onNodeWithText("Hi-Res Lossless").performClick()
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Audio Pipeline").assertIsDisplayed()
+        val closeBefore = compose.onNodeWithTag("pipeline_close").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val bodyBounds = compose.onNodeWithTag("audio_pipeline_body").getUnclippedBoundsInRoot()
+        val bodyHeightDp = bodyBounds.bottom - bodyBounds.top
+        assertTrue(
+            "Portrait audio pipeline body height $bodyHeightDp must stay <= 420.5.dp on a 915dp screen",
+            bodyHeightDp <= androidx.compose.ui.unit.Dp(420.5f)
+        )
+        compose.onNodeWithTag("pipeline_4_AudioTrack").performScrollTo().assertIsDisplayed()
+        val closeAfter = compose.onNodeWithTag("pipeline_close").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertEquals("Close button must stay anchored while scrolling", closeBefore, closeAfter)
+    }
 }
