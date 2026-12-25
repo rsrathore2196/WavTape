@@ -93,9 +93,9 @@ internal fun LyricsTranslationLanguagePopup(
         BoxWithConstraints(Modifier.fillMaxSize().then(boxSafeModifier).clickable(
             interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onDismissRequest),
             contentAlignment = Alignment.Center) {
-            val compact = maxHeight < 440.dp
+            val compact = maxHeight < 440.dp || maxWidth < 360.dp
             val wideLandscape = landscape && maxWidth >= 520.dp
-            val inset = if (compact || landscape) 12.dp else 20.dp
+            val inset = if (maxWidth < 360.dp) 10.dp else if (compact || landscape) 12.dp else 18.dp
 
             @Composable
             fun LanguageOptionRow(option: LyricsTranslationLanguages.Option, rowModifier: Modifier = Modifier) {
@@ -124,9 +124,13 @@ internal fun LyricsTranslationLanguagePopup(
             }
 
             Surface(
-                Modifier.widthIn(min = if (wideLandscape) 420.dp else 300.dp, max = if (wideLandscape) 580.dp else 380.dp)
-                    .fillMaxWidth(if (landscape) 0.92f else 0.88f)
-                    .padding(inset).heightIn(max = (maxHeight - inset * 2).coerceAtLeast(0.dp))
+                Modifier
+                    .then(
+                        if (wideLandscape) Modifier.widthIn(min = 420.dp, max = 580.dp)
+                        else Modifier.widthIn(max = (maxWidth - inset * 2).coerceAtLeast(220.dp).coerceAtMost(380.dp))
+                    )
+                    .fillMaxWidth(if (landscape) 0.92f else 0.90f)
+                    .padding(inset).heightIn(max = (maxHeight - inset * 2).coerceAtLeast(120.dp))
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
                 shape = RoundedCornerShape(26.dp),
                 color = panelColor,

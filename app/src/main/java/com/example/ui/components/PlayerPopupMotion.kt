@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Surface
@@ -285,7 +286,8 @@ internal fun PlayerOptionsDropdown(
     val landscape = config.orientation == Configuration.ORIENTATION_LANDSCAPE
     val margin = with(LocalDensity.current) { (if (landscape) 10.dp else 48.dp).roundToPx() }
     val horizontalMargin = with(LocalDensity.current) { (if (landscape) 16.dp else 0.dp).roundToPx() }
-    val maxPopupHeight = if (landscape) (config.screenHeightDp - 20).coerceAtLeast(160).dp else Dp.Unspecified
+    val maxPopupHeight = (config.screenHeightDp - if (landscape) 20 else 72).coerceAtLeast(160).dp
+    val maxPopupWidth = (config.screenWidthDp - 24).coerceAtLeast(180).dp
     val position = remember(margin, horizontalMargin) {
         PlayerOptionsPosition(margin, horizontalMargin) { pivot.value = it }
     }
@@ -298,7 +300,8 @@ internal fun PlayerOptionsDropdown(
         ClearLandscapePopupElevation()
         Surface(
             modifier = Modifier
-                .then(if (landscape) Modifier.heightIn(max = maxPopupHeight) else Modifier)
+                .widthIn(max = maxPopupWidth)
+                .heightIn(max = maxPopupHeight)
                 .graphicsLayer {
                     scaleX = scale.value
                     scaleY = scale.value
@@ -310,7 +313,7 @@ internal fun PlayerOptionsDropdown(
         ) {
             Column(
                 modifier = modifier
-                    .padding(vertical = if (landscape) 4.dp else 8.dp)
+                    .padding(vertical = if (landscape || config.screenHeightDp < 620) 4.dp else 8.dp)
                     .width(IntrinsicSize.Max)
                     .verticalScroll(scroll),
                 content = content

@@ -13,12 +13,15 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.AllInclusive
@@ -108,11 +111,15 @@ fun TrackActionSheet(
         modifier = Modifier.testTag("track_action_sheet_${track.id}")
     ) {
         com.example.ui.util.ConfigureLandscapeDialogWindow(clearDim = false, clearElevation = true, edgeToEdge = false)
+        val metrics = com.example.ui.util.rememberAdaptivePopupMetrics()
+        val compact = metrics.isCompact
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .heightIn(max = metrics.maxDialogHeight(heightFraction = 0.86f))
+                .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 8.dp)
+                .padding(horizontal = if (compact) 14.dp else 20.dp, vertical = if (compact) 4.dp else 8.dp)
         ) {
             // Track Preview Header with Liquid Glass Surface
             Surface(
@@ -124,12 +131,13 @@ fun TrackActionSheet(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(10.dp),
+                        .padding(if (compact) 8.dp else 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    val artSize = if (compact) 46.dp else 54.dp
                     Box(
                         modifier = Modifier
-                            .size(54.dp)
+                            .size(artSize)
                             .clip(RoundedCornerShape(10.dp))
                             .background(appColors.cardBorder)
                     ) {
@@ -137,18 +145,18 @@ fun TrackActionSheet(
                             model = rememberOptimizedImageRequest(track = track, targetSize = ImageConfig.LIST_ITEM_SIZE),
                             contentDescription = track.title,
                             contentScale = ContentScale.Crop,
-                            modifier = Modifier.size(54.dp)
+                            modifier = Modifier.size(artSize)
                         )
                     }
 
-                    Spacer(modifier = Modifier.width(12.dp))
+                    Spacer(modifier = Modifier.width(if (compact) 10.dp else 12.dp))
 
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = track.fullTitle,
                             color = appColors.textPrimary,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 15.sp,
+                            fontSize = if (compact) 14.sp else 15.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -156,12 +164,12 @@ fun TrackActionSheet(
                         Text(
                             text = "${track.artist}${if (track.album.isNotBlank()) " • " + track.album else ""}",
                             color = appColors.textSecondary,
-                            fontSize = 12.5.sp,
+                            fontSize = if (compact) 12.sp else 12.5.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         if (track.year.isNotBlank()) {
-                            Spacer(modifier = Modifier.height(4.dp))
+                            Spacer(modifier = Modifier.height(if (compact) 2.dp else 4.dp))
                             Text(
                                 text = track.year,
                                 fontSize = 11.sp,
@@ -186,7 +194,7 @@ fun TrackActionSheet(
                 }
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(if (compact) 10.dp else 14.dp))
 
             // Action List - Uniform Liquid Glass buttons adapting theme color, with descriptions removed
             ActionSheetItem(
@@ -198,6 +206,7 @@ fun TrackActionSheet(
                     else -> "Download"
                 },
                 tint = appColors.primaryAccent,
+                compact = compact,
                 onClick = { scope.launch {
                     try {
                         when (savedStatus) {
@@ -214,6 +223,7 @@ fun TrackActionSheet(
                 icon = Icons.Default.PlayArrow,
                 title = "Play Now",
                 tint = appColors.primaryAccent,
+                compact = compact,
                 onClick = {
                     scope.launch { sheetState.hide() }.invokeOnCompletion {
                         onDismiss()
@@ -226,6 +236,7 @@ fun TrackActionSheet(
                 icon = Icons.AutoMirrored.Filled.QueueMusic,
                 title = "Add to Queue",
                 tint = appColors.primaryAccent,
+                compact = compact,
                 onClick = {
                     scope.launch { sheetState.hide() }.invokeOnCompletion {
                         onDismiss()
@@ -238,6 +249,7 @@ fun TrackActionSheet(
                 icon = Icons.Default.AllInclusive,
                 title = "Infinite Autoplay",
                 tint = appColors.primaryAccent,
+                compact = compact,
                 onClick = {
                     scope.launch { sheetState.hide() }.invokeOnCompletion {
                         onDismiss()
@@ -250,6 +262,7 @@ fun TrackActionSheet(
                 icon = if (track.isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
                 title = if (track.isLiked) "Remove from Liked" else "Add to Liked Songs",
                 tint = if (track.isLiked) XtremeRose else appColors.primaryAccent,
+                compact = compact,
                 onClick = {
                     onToggleFavorite(track)
                     scope.launch { sheetState.hide() }.invokeOnCompletion { onDismiss() }
@@ -260,6 +273,7 @@ fun TrackActionSheet(
                 icon = Icons.Default.Share,
                 title = "Share Song",
                 tint = appColors.primaryAccent,
+                compact = compact,
                 onClick = {
                     scope.launch { sheetState.hide() }.invokeOnCompletion {
                         onDismiss()
@@ -268,7 +282,7 @@ fun TrackActionSheet(
                 }
             )
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(if (compact) 8.dp else 14.dp))
         }
     }
 }
@@ -278,6 +292,7 @@ private fun ActionSheetItem(
     icon: ImageVector,
     title: String,
     tint: Color,
+    compact: Boolean = false,
     onClick: () -> Unit
 ) {
     val appColors = LocalAppColors.current
@@ -285,7 +300,7 @@ private fun ActionSheetItem(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp)
+            .padding(vertical = if (compact) 3.dp else 4.dp)
             .clip(RoundedCornerShape(16.dp))
             .background(LiquidGlass.glassBrush(appColors, translucency = 0.84f, tintAccent = false))
             .border(
@@ -293,12 +308,12 @@ private fun ActionSheetItem(
                 RoundedCornerShape(16.dp)
             )
             .bouncyClickable { onClick() }
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(horizontal = if (compact) 12.dp else 14.dp, vertical = if (compact) 9.dp else 11.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             modifier = Modifier
-                .size(38.dp)
+                .size(if (compact) 34.dp else 38.dp)
                 .clip(CircleShape)
                 .background(tint.copy(alpha = 0.15f)),
             contentAlignment = Alignment.Center
@@ -307,11 +322,11 @@ private fun ActionSheetItem(
                 imageVector = icon,
                 contentDescription = title,
                 tint = tint,
-                modifier = Modifier.size(20.dp)
+                modifier = Modifier.size(if (compact) 18.dp else 20.dp)
             )
         }
 
-        Spacer(modifier = Modifier.width(14.dp))
+        Spacer(modifier = Modifier.width(if (compact) 12.dp else 14.dp))
 
         Text(
             text = title,

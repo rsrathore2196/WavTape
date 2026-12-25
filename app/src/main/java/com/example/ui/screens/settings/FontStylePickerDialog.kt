@@ -133,7 +133,9 @@ fun FontStylePickerDialog(
             },
             contentAlignment = Alignment.Center
         ) {
+        val metrics = com.example.ui.util.rememberAdaptivePopupMetrics(maxWidth, maxHeight)
         val wideLandscape = landscape && maxWidth >= 520.dp
+        val compact = landscape || metrics.isCompact
         Surface(
             shape = RoundedCornerShape(24.dp),
             color = dialogSurface,
@@ -143,15 +145,17 @@ fun FontStylePickerDialog(
             ),
             shadowElevation = if (landscape) 0.dp else 18.dp,
             modifier = Modifier
-                .widthIn(max = if (wideLandscape) 640.dp else 440.dp)
+                .widthIn(max = metrics.maxDialogWidth(if (wideLandscape) 640.dp else 440.dp))
                 .fillMaxWidth()
+                .heightIn(max = if (landscape) maxHeight else metrics.maxDialogHeight(heightFraction = 0.86f))
                 .then(
                     if (landscape) {
-                        Modifier
-                            .heightIn(max = maxHeight)
-                            .pointerInput(Unit) { detectTapGestures { /* keep taps inside */ } }
+                        Modifier.pointerInput(Unit) { detectTapGestures { /* keep taps inside */ } }
                     } else {
-                        Modifier.padding(horizontal = 20.dp, vertical = 24.dp)
+                        Modifier.padding(
+                            horizontal = if (metrics.isCompactWidth) 12.dp else 18.dp,
+                            vertical = if (metrics.isCompactHeight) 12.dp else 20.dp
+                        )
                     }
                 )
                 .testTag("font_style_picker_dialog")
@@ -159,7 +163,7 @@ fun FontStylePickerDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = if (landscape) 12.dp else 16.dp, bottom = if (landscape) 10.dp else 14.dp)
+                    .padding(top = if (compact) 12.dp else 16.dp, bottom = if (compact) 10.dp else 14.dp)
             ) {
                 // Compact Header
                 Row(
@@ -361,7 +365,6 @@ fun FontStylePickerDialog(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f, fill = false)
-                            .then(if (landscape) Modifier else Modifier.heightIn(max = 316.dp))
                             .selectableGroup()
                             .testTag("font_style_options_list"),
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),

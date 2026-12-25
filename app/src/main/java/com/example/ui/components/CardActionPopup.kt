@@ -13,6 +13,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -20,11 +21,16 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.HorizontalDivider
@@ -73,6 +79,7 @@ import com.example.ui.util.ClearLandscapePopupElevation
 import com.example.ui.util.ImageConfig
 import com.example.ui.util.landscapeSafeHorizontalPadding
 import com.example.ui.util.localizedCatalogText
+import com.example.ui.util.rememberAdaptivePopupMetrics
 import com.example.ui.util.rememberOptimizedImageRequest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
@@ -164,7 +171,7 @@ internal fun AnimatedActionPopupDialog(
     ) {
         KeepPlayerPopupWindowClear(disableWindowAnimations = true)
         ClearLandscapePopupElevation()
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .drawBehind {
@@ -173,10 +180,18 @@ internal fun AnimatedActionPopupDialog(
                 .pointerInput(Unit) {
                     detectTapGestures { dismissWith(null) }
                 }
+                .safeDrawingPadding()
+                .imePadding()
                 .landscapeSafeHorizontalPadding(landscape)
-                .padding(horizontal = 24.dp, vertical = 24.dp),
+                .padding(
+                    horizontal = if (landscape) 20.dp else 16.dp,
+                    vertical = if (landscape) 12.dp else 16.dp
+                ),
             contentAlignment = Alignment.Center
         ) {
+            val metrics = rememberAdaptivePopupMetrics(maxWidth, maxHeight)
+            val popupMaxWidth = metrics.maxDialogWidth(if (metrics.isCompactWidth) 268.dp else 292.dp)
+            val popupMaxHeight = metrics.maxDialogHeight(heightFraction = 0.84f, preferredMax = 480.dp)
             Surface(
                 shape = shape,
                 color = appColors.scaffoldBackground,
@@ -184,8 +199,9 @@ internal fun AnimatedActionPopupDialog(
                 shadowElevation = if (landscape) 0.dp else 14.dp,
                 border = appColors.popupOutline(),
                 modifier = Modifier
-                    .widthIn(min = 244.dp, max = 304.dp)
-                    .fillMaxWidth()
+                    .widthIn(max = popupMaxWidth)
+                    .fillMaxWidth(if (metrics.isCompactWidth) 0.90f else 0.84f)
+                    .heightIn(max = popupMaxHeight)
                     .graphicsLayer {
                         val a = alpha.value.coerceIn(0f, 1f)
                         scaleX = scale.value
@@ -202,7 +218,9 @@ internal fun AnimatedActionPopupDialog(
                     .testTag(popupTag)
             ) {
                 Column(
-                    modifier = Modifier.padding(vertical = 10.dp)
+                    modifier = Modifier
+                        .verticalScroll(rememberScrollState())
+                        .padding(vertical = if (metrics.isCompact) 6.dp else 8.dp)
                 ) {
                     content(iconPalette, dismissWith)
                 }
@@ -219,16 +237,18 @@ private fun ActionPopupHeader(
     fallbackIcon: ImageVector
 ) {
     val appColors = LocalAppColors.current
+    val compact = rememberAdaptivePopupMetrics().isCompact
+    val artSize = if (compact) 38.dp else 42.dp
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 6.dp),
+            .padding(horizontal = if (compact) 12.dp else 14.dp, vertical = if (compact) 4.dp else 5.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             modifier = Modifier
-                .size(44.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .size(artSize)
+                .clip(RoundedCornerShape(9.dp))
                 .background(appColors.cardBackgroundElevated),
             contentAlignment = Alignment.Center
         ) {
@@ -236,7 +256,7 @@ private fun ActionPopupHeader(
                 imageVector = fallbackIcon,
                 contentDescription = null,
                 tint = appColors.textMuted,
-                modifier = Modifier.size(20.dp)
+                modifier = Modifier.size(if (compact) 18.dp else 20.dp)
             )
             if (artwork != null) {
                 AsyncImage(
@@ -247,12 +267,12 @@ private fun ActionPopupHeader(
                 )
             }
         }
-        Spacer(modifier = Modifier.width(12.dp))
+        Spacer(modifier = Modifier.width(if (compact) 10.dp else 12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = localizedCatalogText(title),
                 color = appColors.textPrimary,
-                fontSize = 14.sp,
+                fontSize = if (compact) 13.5.sp else 14.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -262,7 +282,7 @@ private fun ActionPopupHeader(
                 Text(
                     text = localizedCatalogText(subtitle),
                     color = appColors.textMuted,
-                    fontSize = 12.sp,
+                    fontSize = if (compact) 11.5.sp else 12.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -270,7 +290,7 @@ private fun ActionPopupHeader(
         }
     }
     HorizontalDivider(
-        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+        modifier = Modifier.padding(horizontal = if (compact) 12.dp else 14.dp, vertical = if (compact) 4.dp else 5.dp),
         thickness = 0.75.dp,
         color = appColors.cardBorder.copy(alpha = 0.55f)
     )
@@ -283,14 +303,16 @@ private fun ActionPopupRow(
     onClick: () -> Unit
 ) {
     val appColors = LocalAppColors.current
+    val compact = rememberAdaptivePopupMetrics().isCompact
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = if (compact) 40.dp else 44.dp)
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 9.dp)
+            .padding(horizontal = if (compact) 12.dp else 14.dp, vertical = if (compact) 6.dp else 8.dp)
             .testTag(option.tag),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 12.dp)
     ) {
         MenuOptionIconBadge(icon = option.icon, iconPalette = iconPalette)
         Text(

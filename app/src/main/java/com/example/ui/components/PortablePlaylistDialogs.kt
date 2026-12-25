@@ -83,10 +83,16 @@ internal fun SharePlaylistDialog(playlist: PlaylistWithTracks, dismiss: () -> Un
             finally { sharing = false }
         }
     }
+    val metrics = com.example.ui.util.rememberAdaptivePopupMetrics()
     AlertDialog(onDismissRequest = { if (!sharing) dismiss() }, containerColor = colors.scaffoldBackground,
         shape = RoundedCornerShape(24.dp), title = { Text("Share Playlist") },
         text = {
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Column(
+                Modifier.fillMaxWidth()
+                    .heightIn(max = metrics.maxListHeight(0.50f, minHeight = 120.dp, maxHeight = 320.dp))
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(if (metrics.isCompact) 3.dp else 5.dp)
+            ) {
                 Text(playlist.playlist.title)
                 TextButton({ share("wavtape", WAVTAPE_PLAYLIST_MIME) }, enabled = !sharing) { Text("WavTape playlist file") }
                 TextButton({ share("m3u8", "application/vnd.apple.mpegurl") }, enabled = !sharing && playlist.musicTracks.isNotEmpty()) {
@@ -108,11 +114,16 @@ internal fun ImportPortablePlaylistDialog(
     accept: () -> Unit
 ) {
     val colors = LocalAppColors.current
+    val metrics = com.example.ui.util.rememberAdaptivePopupMetrics()
     AlertDialog(onDismissRequest = dismiss, containerColor = colors.scaffoldBackground,
         shape = RoundedCornerShape(24.dp), title = { Text("Import Playlist") },
         text = {
-            Column(Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(
+                Modifier.fillMaxWidth()
+                    .heightIn(max = metrics.maxListHeight(0.48f, minHeight = 120.dp, maxHeight = 360.dp))
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(if (metrics.isCompact) 4.dp else 6.dp)
+            ) {
                 Text(playlist.title)
                 Text("${playlist.tracks.size} tracks")
                 if (playlist.description.isNotBlank()) Text(playlist.description)

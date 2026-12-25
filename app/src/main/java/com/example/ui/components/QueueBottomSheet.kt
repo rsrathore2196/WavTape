@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -81,6 +82,7 @@ import com.example.ui.theme.XtremeGreen
 import com.example.ui.theme.XtremeLightBlue
 import com.example.ui.util.ImageConfig
 import com.example.ui.util.landscapeSafeHorizontalPadding
+import com.example.ui.util.rememberAdaptivePopupMetrics
 import com.example.ui.util.rememberOptimizedImageRequest
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -140,11 +142,13 @@ fun QueueBottomSheet(
     ) { if (it) 1f else 0f }
 
     PlayerPopupTheme(appColors) {
+        val metrics = rememberAdaptivePopupMetrics()
+        val compact = metrics.isCompact
         val sheetContent: @Composable () -> Unit = {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 8.dp)
+                    .padding(horizontal = if (compact) 14.dp else 20.dp, vertical = if (compact) 4.dp else 8.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -159,7 +163,7 @@ fun QueueBottomSheet(
                             imageVector = Icons.AutoMirrored.Filled.QueueMusic,
                             contentDescription = null,
                             tint = Color.White,
-                            modifier = Modifier.size(24.dp).playerPopupControlContrast()
+                            modifier = Modifier.size(if (compact) 21.dp else 24.dp).playerPopupControlContrast()
                         )
                         Spacer(modifier = Modifier.width(10.dp))
                         Column {
@@ -192,7 +196,7 @@ fun QueueBottomSheet(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(if (compact) 10.dp else 14.dp))
 
                 // Infinity Autoplay Banner
                 Surface(
@@ -215,7 +219,7 @@ fun QueueBottomSheet(
                     shape = RoundedCornerShape(14.dp)
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        modifier = Modifier.padding(horizontal = if (compact) 12.dp else 14.dp, vertical = if (compact) 8.dp else 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -225,7 +229,7 @@ fun QueueBottomSheet(
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(34.dp)
+                                    .size(if (compact) 30.dp else 34.dp)
                                     .clip(CircleShape)
                                     .background(
                                         if (isAutoplayEnabled) appColors.primaryAccent.copy(alpha = 0.22f)
@@ -237,7 +241,7 @@ fun QueueBottomSheet(
                                     imageVector = Icons.Default.AllInclusive,
                                     contentDescription = null,
                                     tint = Color.White,
-                                    modifier = Modifier.size(18.dp).playerPopupControlContrast()
+                                    modifier = Modifier.size(if (compact) 16.dp else 18.dp).playerPopupControlContrast()
                                 )
                             }
                             Spacer(modifier = Modifier.width(10.dp))
@@ -280,13 +284,14 @@ fun QueueBottomSheet(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(if (compact) 10.dp else 14.dp))
 
                 if (displayQueue.isEmpty()) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(200.dp),
+                            .heightIn(min = 110.dp)
+                            .padding(vertical = if (compact) 16.dp else 28.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Column(
@@ -297,7 +302,7 @@ fun QueueBottomSheet(
                                 imageVector = Icons.AutoMirrored.Filled.QueueMusic,
                                 contentDescription = null,
                                 tint = Color.White,
-                                modifier = Modifier.size(40.dp).playerPopupControlContrast()
+                                modifier = Modifier.size(if (compact) 34.dp else 40.dp).playerPopupControlContrast()
                             )
                             Spacer(modifier = Modifier.height(8.dp))
                             Text(
@@ -317,11 +322,16 @@ fun QueueBottomSheet(
                         }
                     }
                 } else {
+                    val queueMaxHeight = metrics.maxListHeight(
+                        heightFraction = if (metrics.isLandscape) 0.56f else if (metrics.isVeryShort) 0.44f else 0.50f,
+                        minHeight = 140.dp,
+                        maxHeight = 400.dp
+                    )
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(360.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                            .heightIn(max = queueMaxHeight),
+                        verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp)
                     ) {
                         itemsIndexed(
                             items = displayQueue,
@@ -453,10 +463,11 @@ fun QueueBottomSheet(
                 }
                 }
 
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(if (compact) 8.dp else 14.dp))
             }
         }
         val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val compactChrome = landscape || LocalConfiguration.current.screenHeightDp < 620
         val sheetShape = BottomSheetDefaults.ExpandedShape
         ModalBottomSheet(
             onDismissRequest = ::finishDismiss,
@@ -488,7 +499,7 @@ fun QueueBottomSheet(
                         dismissSheet()
                         true
                     }
-                }.padding(vertical = if (landscape) 8.dp else 12.dp).width(40.dp).height(4.dp)
+                }.padding(vertical = if (compactChrome) 8.dp else 12.dp).width(40.dp).height(4.dp)
                     .playerPopupControlContrast().clip(RoundedCornerShape(2.dp)).background(Color.White))
                 sheetContent()
             }

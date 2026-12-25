@@ -331,26 +331,26 @@ fun UpdateNotificationBar(
                         Modifier
                             .statusBarsPadding()
                             .navigationBarsPadding()
-                            .padding(horizontal = 16.dp, vertical = 20.dp)
+                            .padding(horizontal = 14.dp, vertical = 14.dp)
                     }
                 ),
             contentAlignment = Alignment.Center
         ) {
+            val metrics = com.example.ui.util.rememberAdaptivePopupMetrics(maxWidth, maxHeight)
             val maxChangelogHeight = if (landscape) {
                 (maxHeight * 0.32f).coerceIn(72.dp, 160.dp)
             } else {
-                (maxHeight * 0.27f).coerceIn(96.dp, 210.dp)
+                (maxHeight * 0.27f).coerceIn(88.dp, 210.dp)
             }
-            val landscapeCardMaxHeight = maxHeight
 
             Surface(
                 shape = popupShape,
                 color = appColors.scaffoldBackground,
                 border = BorderStroke(1.2.dp, rimBorderBrush),
                 modifier = modifier
-                    .widthIn(max = if (landscape) 540.dp else 400.dp)
+                    .widthIn(max = metrics.maxDialogWidth(if (landscape) 540.dp else 400.dp))
                     .fillMaxWidth()
-                    .then(if (landscape) Modifier.heightIn(max = landscapeCardMaxHeight) else Modifier)
+                    .heightIn(max = maxHeight)
                     .graphicsLayer {
                         scaleX = cardScale
                         scaleY = cardScale

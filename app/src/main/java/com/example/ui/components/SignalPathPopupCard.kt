@@ -132,9 +132,10 @@ fun SignalPathPopupCard(state: SignalPathState, modifier: Modifier = Modifier, o
     val config = LocalConfiguration.current
     val landscape = config.orientation == Configuration.ORIENTATION_LANDSCAPE
     val wideLandscape = landscape && config.screenWidthDp >= 500
+    val metrics = com.example.ui.util.rememberAdaptivePopupMetrics()
     val effects = state.appliedEqualizer
-    val height = if (landscape) (config.screenHeightDp - 24).coerceAtLeast(180).dp else (config.screenHeightDp - 48).coerceAtLeast(120).dp
-    val maxCardWidth = if (landscape) (config.screenWidthDp * 0.88f).coerceIn(480f, 760f).dp else 320.dp
+    val height = if (landscape) (config.screenHeightDp - 24).coerceAtLeast(180).dp else metrics.maxDialogHeight(heightFraction = 0.86f)
+    val maxCardWidth = if (landscape) (config.screenWidthDp * 0.88f).coerceIn(480f, 760f).dp else metrics.maxDialogWidth(320.dp)
     val textColor = colors.textPrimary
     val brightArtwork = needsPopupForegroundContrast()
     val quality = state.quality
@@ -362,11 +363,12 @@ fun SignalPathPopupCard(state: SignalPathState, modifier: Modifier = Modifier, o
                                 lineHeight = 16.sp, color = Color.White.copy(alpha = 0.82f), maxLines = 1)
                         }
                     } else {
-                        Column(Modifier.fillMaxWidth().padding(horizontal = 40.dp, vertical = 19.dp),
+                        val headerVertPad = if (metrics.isCompact) 13.dp else 18.dp
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 36.dp, vertical = headerVertPad),
                             horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text("Audio Pipeline", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = Color.White, textAlign = TextAlign.Center)
-                            Text("Live signal path, decoder to output", Modifier.padding(top = 4.dp), fontSize = 13.sp,
-                                lineHeight = 17.sp, color = Color.White, textAlign = TextAlign.Center)
+                            Text("Audio Pipeline", fontSize = if (metrics.isCompact) 16.sp else 17.sp, fontWeight = FontWeight.SemiBold, color = Color.White, textAlign = TextAlign.Center)
+                            Text("Live signal path, decoder to output", Modifier.padding(top = 3.dp), fontSize = if (metrics.isCompact) 12.sp else 13.sp,
+                                lineHeight = 16.sp, color = Color.White, textAlign = TextAlign.Center)
                         }
                     }
                     FilledTonalIconButton(onClick = onClose,
@@ -375,7 +377,7 @@ fun SignalPathPopupCard(state: SignalPathState, modifier: Modifier = Modifier, o
                         Icon(Icons.Rounded.Close, contentDescription = "Close audio pipeline", tint = Color.White, modifier = Modifier.size(16.dp).playerPopupControlContrast())
                     }
                 }
-                Box(Modifier.weight(1f, fill = false).then(if (landscape) Modifier else Modifier.heightIn(max = 420.dp)).verticalScroll(rememberScrollState())
+                Box(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())
                     .testTag("audio_pipeline_body")) {
                     Box(Modifier.fillMaxWidth().onGloballyPositioned { bodyCoordinates[0] = it }) {
                         Canvas(Modifier.matchParentSize().graphicsLayer {}) {

@@ -60,46 +60,56 @@ fun SleepTimerDialog(onDismiss: () -> Unit) {
     val shape = RoundedCornerShape(22.dp)
     Dialog(
         onDismissRequest = onDismiss,
-        properties = if (landscape) {
-            DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
-        } else {
-            DialogProperties(usePlatformDefaultWidth = true)
-        }
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
         KeepPlayerPopupWindowClear()
         PlayerPopupTheme(PlayerGlassPopupColors) {
-            Box(
-                modifier = if (landscape) {
-                    Modifier.fillMaxSize()
-                        .pointerInput(onDismiss) { detectTapGestures { onDismiss() } }
-                        .landscapeDialogSafePadding(minHorizontal = 24.dp, minVertical = 12.dp)
-                } else Modifier.fillMaxWidth(),
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(onDismiss) { detectTapGestures { onDismiss() } }
+                    .then(
+                        if (landscape) {
+                            Modifier.landscapeDialogSafePadding(minHorizontal = 20.dp, minVertical = 12.dp)
+                        } else {
+                            Modifier.safeDrawingPadding().padding(horizontal = 16.dp, vertical = 12.dp)
+                        }
+                    ),
                 contentAlignment = Alignment.Center
             ) {
+                val metrics = com.example.ui.util.rememberAdaptivePopupMetrics(maxWidth, maxHeight)
+                val compact = metrics.isCompact
                 Surface(
                     shape = shape,
                     color = playerPopupSurfaceColor(),
                     contentColor = Color.White,
-                    modifier = Modifier.widthIn(max = if (landscape) 460.dp else 360.dp)
+                    modifier = Modifier
+                        .widthIn(max = metrics.maxDialogWidth(if (landscape) 440.dp else 340.dp))
                         .fillMaxWidth()
-                        .then(if (landscape) Modifier.pointerInput(Unit) { detectTapGestures { /* keep taps inside */ } } else Modifier)
+                        .heightIn(max = metrics.maxDialogHeight(heightFraction = 0.86f))
+                        .pointerInput(Unit) { detectTapGestures { /* keep taps inside */ } }
                         .testTag("sleep_timer_popup")
                         .playerPopupGlass(shape)
                 ) {
                     Column(
                         modifier = Modifier.verticalScroll(rememberScrollState())
-                            .padding(start = 16.dp, top = 14.dp, end = 16.dp, bottom = 4.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                            .padding(
+                                start = if (compact) 12.dp else 16.dp,
+                                top = if (compact) 12.dp else 14.dp,
+                                end = if (compact) 12.dp else 16.dp,
+                                bottom = if (compact) 2.dp else 4.dp
+                            ),
+                        verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 10.dp)
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (compact) 9.dp else 11.dp)) {
                             Box(
-                                modifier = Modifier.size(38.dp).playerPopupInsetGlass(CircleShape, emphasized = true),
+                                modifier = Modifier.size(if (compact) 34.dp else 38.dp).playerPopupInsetGlass(CircleShape, emphasized = true),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Bedtime,
                                     contentDescription = null,
-                                    modifier = Modifier.size(19.dp).playerPopupControlContrast(),
+                                    modifier = Modifier.size(if (compact) 17.dp else 19.dp).playerPopupControlContrast(),
                                     tint = Color.White
                                 )
                             }
@@ -122,7 +132,7 @@ fun SleepTimerDialog(onDismiss: () -> Unit) {
                                             },
                                             shape = tile,
                                             color = Color.Transparent,
-                                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                                            modifier = Modifier.weight(1f).heightIn(min = if (compact) 44.dp else 48.dp)
                                                 .playerPopupInsetGlass(tile).testTag("sleep_timer_duration_$minutes")
                                         ) {
                                             Box(Modifier.padding(horizontal = 3.dp, vertical = 6.dp), contentAlignment = Alignment.Center) {

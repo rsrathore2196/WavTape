@@ -216,15 +216,20 @@ fun LyricsTextSizePopup(
     origin: Rect? = null
 ) {
     val appColors = PlayerGlassPopupColors
-    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val config = LocalConfiguration.current
+    val landscape = config.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val metrics = com.example.ui.util.rememberAdaptivePopupMetrics()
+    val compact = metrics.isCompact
     PlayerPopupTheme(appColors) {
         AnchoredPlayerPopupDialog(origin, onDismissRequest) { motion, _ ->
             val shape = RoundedCornerShape(26.dp)
             val panelColor = playerPopupSurfaceColor()
             Surface(
                 modifier = Modifier
-                    .widthIn(min = if (landscape) 320.dp else 280.dp, max = if (landscape) 440.dp else 340.dp)
-                    .padding(if (landscape) 12.dp else 20.dp)
+                    .widthIn(max = metrics.maxDialogWidth(if (landscape) 420.dp else 332.dp))
+                    .fillMaxWidth(if (landscape) 0.72f else if (metrics.isCompactWidth) 0.90f else 0.86f)
+                    .heightIn(max = metrics.maxDialogHeight(heightFraction = 0.82f))
+                    .padding(if (compact) 10.dp else 16.dp)
                     .then(motion)
                     .testTag("lyrics_text_size_popup")
                     .playerPopupGlass(shape),
@@ -234,10 +239,12 @@ fun LyricsTextSizePopup(
                 shadowElevation = if (panelColor == Color.Transparent || landscape) 0.dp else 20.dp
             ) {
                 Column(
-                    modifier = Modifier.padding(
-                        horizontal = if (landscape) 20.dp else 22.dp,
-                        vertical = if (landscape) 14.dp else 20.dp
-                    ),
+                    modifier = Modifier
+                        .verticalScroll(rememberScrollState())
+                        .padding(
+                            horizontal = if (compact) 16.dp else 20.dp,
+                            vertical = if (compact) 14.dp else 18.dp
+                        ),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Row(
@@ -322,7 +329,9 @@ fun LyricsProviderSelectionPopup(
     @Suppress("NAME_SHADOWING") val appColors = if (usePlayerTheme) PlayerGlassPopupColors else appColors
     fun textColor(themeColor: Color) = if (usePlayerTheme) Color.White else themeColor
     val selectedFill = if (usePlayerTheme) playerPopupHighlight(0.12f) else Color.Transparent
-    val maxDialogHeight = if (landscape) (config.screenHeightDp - 24).coerceAtLeast(180).dp else 540.dp
+    val maxDialogHeight = if (landscape) (config.screenHeightDp - 24).coerceAtLeast(180).dp else (config.screenHeightDp * 0.82f).coerceIn(220f, 500f).dp
+    val compactPortrait = !landscape && (config.screenWidthDp < 360 || config.screenHeightDp < 620)
+    val maxDialogWidth = if (useLandscapeGrid) 580.dp else (config.screenWidthDp - if (compactPortrait) 24 else 36).coerceAtLeast(220).coerceAtMost(380).dp
     PlayerPopupTheme(appColors) {
         AnchoredPlayerPopupDialog(origin, onDismissRequest) { motion, dismiss ->
             val shape = RoundedCornerShape(26.dp)
@@ -342,7 +351,7 @@ fun LyricsProviderSelectionPopup(
                     onClick = onClick,
                     shape = optionShape,
                     color = if (selected) selectedFill else Color.Transparent,
-                    modifier = cardModifier.padding(vertical = if (useLandscapeGrid) 2.dp else 3.dp)
+                    modifier = cardModifier.padding(vertical = if (useLandscapeGrid || compactPortrait) 2.dp else 3.dp)
                         .then(if (selected && !usePlayerTheme) {
                             Modifier.background(appColors.accentBrush(alpha = 0.12f), optionShape)
                         } else Modifier)
@@ -351,8 +360,8 @@ fun LyricsProviderSelectionPopup(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(
-                                horizontal = if (useLandscapeGrid) 10.dp else 12.dp,
-                                vertical = if (useLandscapeGrid) 8.dp else 10.dp
+                                horizontal = if (useLandscapeGrid || compactPortrait) 10.dp else 12.dp,
+                                vertical = if (useLandscapeGrid || compactPortrait) 7.dp else 10.dp
                             ),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -369,12 +378,12 @@ fun LyricsProviderSelectionPopup(
                         } else {
                             AccentRadioButton(selected, onClick = null, colors = appColors, surface = panelColor)
                         }
-                        Spacer(Modifier.width(if (useLandscapeGrid) 8.dp else 12.dp))
+                        Spacer(Modifier.width(if (useLandscapeGrid || compactPortrait) 8.dp else 12.dp))
                         Column(Modifier.weight(1f)) {
                             val titleStyle = MaterialTheme.typography.bodyMedium.copy(
                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                 color = textColor(appColors.textPrimary),
-                                fontSize = if (useLandscapeGrid) 13.5.sp else 14.sp
+                                fontSize = if (useLandscapeGrid || compactPortrait) 13.5.sp else 14.sp
                             )
                             Text(
                                 text = title,
@@ -390,7 +399,7 @@ fun LyricsProviderSelectionPopup(
                                         color = textColor(appColors.textMuted),
                                         fontSize = 11.sp
                                     ),
-                                    maxLines = if (useLandscapeGrid) 1 else 2,
+                                    maxLines = if (useLandscapeGrid || compactPortrait) 1 else 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
@@ -401,13 +410,13 @@ fun LyricsProviderSelectionPopup(
 
             Surface(
                 modifier = Modifier
-                    .widthIn(
-                        min = if (useLandscapeGrid) 420.dp else 300.dp,
-                        max = if (useLandscapeGrid) 580.dp else 380.dp
+                    .then(
+                        if (useLandscapeGrid) Modifier.widthIn(min = 420.dp, max = 580.dp)
+                        else Modifier.widthIn(max = maxDialogWidth)
                     )
-                    .fillMaxWidth(if (landscape) 0.92f else 0.88f)
-                    .then(if (landscape) Modifier.heightIn(max = maxDialogHeight) else Modifier)
-                    .padding(if (landscape) 12.dp else 20.dp)
+                    .fillMaxWidth(if (landscape) 0.92f else 0.90f)
+                    .heightIn(max = maxDialogHeight)
+                    .padding(if (landscape || compactPortrait) 10.dp else 16.dp)
                     .then(motion)
                     .testTag("lyrics_provider_popup")
                     .then(if (usePlayerTheme) Modifier.playerPopupGlass(shape) else Modifier),
@@ -419,8 +428,8 @@ fun LyricsProviderSelectionPopup(
             ) {
                 Column(
                     modifier = Modifier.padding(
-                        horizontal = if (landscape) 18.dp else 20.dp,
-                        vertical = if (landscape) 14.dp else 20.dp
+                        horizontal = if (landscape) 18.dp else if (compactPortrait) 14.dp else 20.dp,
+                        vertical = if (landscape || compactPortrait) 12.dp else 18.dp
                     )
                 ) {
                     if (landscape) {
@@ -524,7 +533,7 @@ fun LyricsProviderSelectionPopup(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .then(if (landscape) Modifier.weight(1f, fill = false) else Modifier.heightIn(max = 380.dp))
+                                .weight(1f, fill = false)
                                 .verticalScroll(rememberScrollState())
                         ) {
                             if (allowImport) {

@@ -9,7 +9,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
@@ -191,19 +193,35 @@ internal fun ListeningStatsShareDialog(request: ListeningStatsImageRequest, onDi
             }
         }
     } else {
+        val compactPortrait = config.screenWidthDp < 360 || config.screenHeightDp < 620
+        val maxPortraitPreview = (config.screenHeightDp * (if (compactPortrait) 0.42f else 0.50f)).coerceIn(140f, 400f).dp
+        val effectivePreviewHeight = previewHeight.coerceAtMost(maxPortraitPreview)
         Dialog(onDismissRequest = { if (!saving) onDismiss() }) {
-            Surface(shape = RoundedCornerShape(28.dp), color = colors.scaffoldBackground, border = outline,
-                modifier = Modifier.fillMaxWidth().testTag("listening_stats_share_popup")) {
-                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally) {
+            Surface(
+                shape = RoundedCornerShape(28.dp),
+                color = colors.scaffoldBackground,
+                border = outline,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = (config.screenHeightDp * 0.88f).coerceAtLeast(220f).dp)
+                    .testTag("listening_stats_share_popup")
+            ) {
+                Column(
+                    Modifier
+                        .verticalScroll(rememberScrollState())
+                        .padding(if (compactPortrait) 14.dp else 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (compactPortrait) 9.dp else 12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text("Share the stats", Modifier.weight(1f), color = foreground,
-                            style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                            style = if (compactPortrait) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold)
                         IconButton(onClick = onDismiss, enabled = !saving, modifier = Modifier.size(32.dp)) {
                             Icon(Icons.Default.Close, "Close", tint = foreground)
                         }
                     }
-                    Box(Modifier.height(previewHeight).aspectRatio(9f / 16f)
+                    Box(Modifier.height(effectivePreviewHeight).aspectRatio(9f / 16f)
                         .clip(RoundedCornerShape(12.dp)).background(request.palette.background.first()),
                         contentAlignment = Alignment.Center) {
                         if (previewRequest != null) AsyncImage(previewRequest, "Listening stats image preview",
@@ -219,7 +237,7 @@ internal fun ListeningStatsShareDialog(request: ListeningStatsImageRequest, onDi
                             modifier = Modifier.weight(1f).testTag("save_stats_image"),
                             shape = RoundedCornerShape(16.dp),
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = foreground),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 12.dp)) {
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = if (compactPortrait) 10.dp else 12.dp)) {
                             Icon(Icons.Default.Download, null, Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(if (saving) "Saving…" else "Save image", maxLines = 1)
@@ -228,7 +246,7 @@ internal fun ListeningStatsShareDialog(request: ListeningStatsImageRequest, onDi
                             modifier = Modifier.weight(1f).testTag("share_stats_image"),
                             shape = RoundedCornerShape(16.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = colors.primaryAccent, contentColor = colors.onPrimaryAccent),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 12.dp)) {
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = if (compactPortrait) 10.dp else 12.dp)) {
                             Icon(Icons.Default.Share, null, Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
                             Text("Share", maxLines = 1)

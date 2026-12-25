@@ -279,7 +279,7 @@ fun SoundOutputDeviceDialog(
                 symmetricHorizontal = true
             )
         } else {
-            Modifier.landscapeSafeHorizontalPadding(false)
+            Modifier.landscapeSafeHorizontalPadding(false).padding(WindowInsets.safeDrawing.asPaddingValues())
         }
         PlayerPopupTheme(appColors) {
             BoxWithConstraints(
@@ -290,16 +290,17 @@ fun SoundOutputDeviceDialog(
                     .pointerInput(Unit) { detectTapGestures { closeWithAnimation() } },
                 contentAlignment = Alignment.Center
             ) {
+                val metrics = com.example.ui.util.rememberAdaptivePopupMetrics(maxWidth, maxHeight)
                 val useTwoPane = landscape && maxWidth >= 500.dp
                 val dialogShape = RoundedCornerShape(24.dp)
                 val maxDialogWidth = when {
                     useTwoPane && devices.size <= 1 -> 500.dp
                     useTwoPane -> (maxWidth * 0.80f).coerceIn(500.dp.coerceAtMost(maxWidth), 580.dp.coerceAtMost(maxWidth))
                     landscape -> 400.dp.coerceAtMost(maxWidth)
-                    else -> 344.dp
+                    else -> metrics.maxDialogWidth(344.dp)
                 }
                 val maxDialogHeight = if (landscape) (maxHeight - 16.dp).coerceAtLeast(160.dp).coerceAtMost(340.dp)
-                    else (maxHeight - 48.dp).coerceAtLeast(120.dp)
+                    else metrics.maxDialogHeight(heightFraction = 0.86f)
 
                 @Composable
                 fun BluetoothPermissionBanner() {
@@ -382,7 +383,10 @@ fun SoundOutputDeviceDialog(
                     shape = dialogShape,
                     color = playerPopupSurfaceColor(),
                     modifier = Modifier
-                        .padding(horizontal = if (landscape) 12.dp else 24.dp, vertical = if (landscape) 8.dp else 0.dp)
+                        .padding(
+                            horizontal = if (landscape) 12.dp else if (metrics.isCompactWidth) 12.dp else 20.dp,
+                            vertical = if (landscape) 8.dp else 0.dp
+                        )
                         .widthIn(max = maxDialogWidth)
                         .fillMaxWidth()
                         .heightIn(max = maxDialogHeight)
@@ -396,7 +400,7 @@ fun SoundOutputDeviceDialog(
                         .testTag("sound_output_devices_dialog")
                 ) {
                     Column(
-                        Modifier.padding(16.dp)
+                        Modifier.padding(if (metrics.isCompact && !landscape) 12.dp else 16.dp)
                     ) {
                         if (landscape) {
                             Row(

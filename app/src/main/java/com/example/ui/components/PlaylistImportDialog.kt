@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -140,88 +141,108 @@ fun PlaylistImportDialog(
     val landscape = androidx.compose.ui.platform.LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
 
     Dialog(
-        onDismissRequest = onDismiss
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
         com.example.ui.util.ConfigureLandscapeDialogWindow(clearDim = false, clearElevation = true, edgeToEdge = false)
         androidx.compose.runtime.CompositionLocalProvider(LocalAppColors provides appColors) {
             val dialogShape = RoundedCornerShape(22.dp)
-
-            CanvasDialogSurface(
-                shape = dialogShape,
-                border = appColors.popupOutline(),
+            androidx.compose.foundation.layout.BoxWithConstraints(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .widthIn(max = 480.dp)
-                    .heightIn(max = 600.dp)
-                    .then(
-                        if (landscape) Modifier
-                        else Modifier.shadow(
-                            elevation = 18.dp,
-                            shape = dialogShape,
-                            spotColor = Color.Black.copy(alpha = if (isDark) 0.55f else 0.12f),
-                            ambientColor = Color.Transparent
-                        )
-                    )
-                    .clip(dialogShape)
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .imePadding()
+                    .padding(horizontal = if (landscape) 20.dp else 12.dp, vertical = if (landscape) 10.dp else 14.dp)
                     .clickable(
                         interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
                         indication = null,
-                        onClick = { /* prevent click through */ }
-                    )
-                    .testTag("playlist_import_dialog")
+                        onClick = onDismiss
+                    ),
+                contentAlignment = Alignment.Center
             ) {
-                Box(
+                val metrics = com.example.ui.util.rememberAdaptivePopupMetrics(maxWidth, maxHeight)
+                val compact = metrics.isCompact
+                val dialogMaxWidth = metrics.maxDialogWidth(if (landscape) 540.dp else 460.dp)
+                val dialogMaxHeight = metrics.maxDialogHeight(heightFraction = 0.90f, preferredMax = 580.dp)
+
+                CanvasDialogSurface(
+                    shape = dialogShape,
+                    border = appColors.popupOutline(),
                     modifier = Modifier
+                        .widthIn(max = dialogMaxWidth)
                         .fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .wrapContentHeight()
-                            .padding(18.dp)
-                    ) {
-                        // TOP BAR
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Import Playlist",
-                                    style = MaterialTheme.typography.titleLarge.copy(
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (isDark) Color.White else appColors.textPrimary
-                                    )
-                                )
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    text = "Spotify, YouTube, Apple or Amazon Music",
-                                    style = MaterialTheme.typography.bodySmall.copy(color = if (isDark) Color(0xFFCBD5E1) else appColors.textMuted)
-                                )
-                            }
-
-                        if (onOpenPortableFile != null && state.step == PlaylistImportStep.Idle) {
-                            androidx.compose.material3.TextButton(onClick = onOpenPortableFile) {
-                                Text("Open file", style = accentTextStyle())
-                            }
-                        }
-                        IconButton(
-                            onClick = onDismiss,
-                            modifier = Modifier
-                                .size(36.dp)
-                                .testTag("close_import_dialog_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = "Close",
-                                tint = appColors.textMuted,
-                                modifier = Modifier.size(20.dp)
+                        .heightIn(max = dialogMaxHeight)
+                        .then(
+                            if (landscape) Modifier
+                            else Modifier.shadow(
+                                elevation = 18.dp,
+                                shape = dialogShape,
+                                spotColor = Color.Black.copy(alpha = if (isDark) 0.55f else 0.12f),
+                                ambientColor = Color.Transparent
                             )
-                        }
-                    }
+                        )
+                        .clip(dialogShape)
+                        .clickable(
+                            interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                            indication = null,
+                            onClick = { /* prevent click through */ }
+                        )
+                        .testTag("playlist_import_dialog")
+                ) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .wrapContentHeight()
+                                .padding(if (compact) 14.dp else 18.dp)
+                        ) {
+                            // TOP BAR
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Import Playlist",
+                                        style = (if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge).copy(
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isDark) Color.White else appColors.textPrimary
+                                        )
+                                    )
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = "Spotify, YouTube, Apple or Amazon Music",
+                                        style = MaterialTheme.typography.bodySmall.copy(color = if (isDark) Color(0xFFCBD5E1) else appColors.textMuted),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
 
-                    Spacer(modifier = Modifier.height(16.dp))
+                            if (onOpenPortableFile != null && state.step == PlaylistImportStep.Idle) {
+                                androidx.compose.material3.TextButton(onClick = onOpenPortableFile) {
+                                    Text("Open file", style = accentTextStyle())
+                                }
+                            }
+                            IconButton(
+                                onClick = onDismiss,
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .testTag("close_import_dialog_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Close",
+                                    tint = appColors.textMuted,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(if (compact) 10.dp else 16.dp))
 
                     // DYNAMIC BODY BASED ON CURRENT STEP
                     when (val currentStep = state.step) {
@@ -318,6 +339,7 @@ fun PlaylistImportDialog(
     }
 }
 }
+}
 
 @Composable
 internal fun ImportSetupContent(
@@ -387,6 +409,8 @@ internal fun ImportSetupContent(
             else -> "Paste playlist link from Spotify, YouTube, Apple Music, Amazon Music or CSV..."
         }
 
+        val setupMetrics = com.example.ui.util.rememberAdaptivePopupMetrics()
+        val csvFieldHeight = if (setupMetrics.isCompact) 104.dp else 136.dp
         PlaylistDialogTextField(
             value = state.inputUrlOrText,
             onValueChange = onInputChanged,
@@ -404,7 +428,7 @@ internal fun ImportSetupContent(
             },
             modifier = Modifier
                 .fillMaxWidth()
-                .then(if (isCsv) Modifier.height(140.dp) else Modifier)
+                .then(if (isCsv) Modifier.height(csvFieldHeight) else Modifier)
                 .testTag("playlist_input_field")
         )
 
@@ -633,10 +657,11 @@ private fun ImportSummaryContent(
     var selectedSummaryTab by remember { mutableIntStateOf(0) } // 0 = Matched, 1 = Unmatched
     var isEditingTitle by remember { mutableStateOf(false) }
 
+    val summaryMetrics = com.example.ui.util.rememberAdaptivePopupMetrics()
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(max = 480.dp)
+            .heightIn(max = summaryMetrics.maxDialogHeight(heightFraction = 0.72f, preferredMax = 460.dp))
     ) {
         // PLAYLIST HEADER PREVIEW CARD
         Card(

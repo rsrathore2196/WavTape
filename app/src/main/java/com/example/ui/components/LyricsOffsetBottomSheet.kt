@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -67,6 +68,7 @@ import com.example.data.local.LyricsOffsetManager
 import com.example.data.model.MusicTrack
 import com.example.ui.util.ImageConfig
 import com.example.ui.util.landscapeSafeHorizontalPadding
+import com.example.ui.util.rememberAdaptivePopupMetrics
 import com.example.ui.util.rememberOptimizedImageRequest
 import com.example.util.AppHaptics
 import kotlin.math.roundToInt
@@ -577,81 +579,94 @@ fun LyricsOffsetBottomSheet(
                         }
                     }
                 } else {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .navigationBarsPadding()
-                            .padding(horizontal = 20.dp, vertical = 6.dp)
-                    ) {
-                        // Header Row
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                        val metrics = rememberAdaptivePopupMetrics(maxWidth, maxHeight)
+                        val compact = metrics.isCompact
+                        val maxSheetHeight = metrics.maxDialogHeight(heightFraction = 0.86f)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = maxSheetHeight)
+                                .verticalScroll(rememberScrollState())
+                                .navigationBarsPadding()
+                                .padding(
+                                    horizontal = if (compact) 14.dp else 20.dp,
+                                    vertical = if (compact) 4.dp else 6.dp
+                                )
                         ) {
+                            // Header Row
                             Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(42.dp)
-                                        .clip(CircleShape)
-                                        .playerPopupInsetGlass(CircleShape, emphasized = true),
-                                    contentAlignment = Alignment.Center
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 12.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(if (compact) 36.dp else 42.dp)
+                                            .clip(CircleShape)
+                                            .playerPopupInsetGlass(CircleShape, emphasized = true),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Tune,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(if (compact) 19.dp else 22.dp).playerPopupControlContrast()
+                                        )
+                                    }
+
+                                    Column {
+                                        Text(
+                                            text = "Lyrics Offset",
+                                            modifier = Modifier.playerPopupControlContrast(),
+                                            style = (if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge).copy(
+                                                fontWeight = FontWeight.Bold,
+                                                color = appColors.textPrimary
+                                            )
+                                        )
+                                        Text(
+                                            text = "Fine-tune sync timing with vocal audio",
+                                            modifier = Modifier.playerPopupControlContrast(),
+                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                color = appColors.textSecondary
+                                            ),
+                                            maxLines = if (compact) 1 else 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+
+                                IconButton(
+                                    onClick = {
+                                        AppHaptics.performTap(context)
+                                        onDismiss()
+                                    },
+                                    modifier = Modifier.testTag("lyrics_offset_close_button")
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Default.Tune,
-                                        contentDescription = null,
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "Close",
                                         tint = Color.White,
-                                        modifier = Modifier.size(22.dp).playerPopupControlContrast()
-                                    )
-                                }
-
-                                Column {
-                                    Text(
-                                        text = "Lyrics Offset",
-                                        modifier = Modifier.playerPopupControlContrast(),
-                                        style = MaterialTheme.typography.titleLarge.copy(
-                                            fontWeight = FontWeight.Bold,
-                                            color = appColors.textPrimary
-                                        )
-                                    )
-                                    Text(
-                                        text = "Fine-tune sync timing with vocal audio",
-                                        modifier = Modifier.playerPopupControlContrast(),
-                                        style = MaterialTheme.typography.bodySmall.copy(
-                                            color = appColors.textSecondary
-                                        )
+                                        modifier = Modifier.playerPopupControlContrast()
                                     )
                                 }
                             }
 
-                            IconButton(
-                                onClick = {
-                                    AppHaptics.performTap(context)
-                                    onDismiss()
-                                },
-                                modifier = Modifier.testTag("lyrics_offset_close_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Close,
-                                    contentDescription = "Close",
-                                    tint = Color.White,
-                                    modifier = Modifier.playerPopupControlContrast()
-                                )
-                            }
+                            Spacer(modifier = Modifier.height(if (compact) 10.dp else 14.dp))
+                            TrackPreviewCard()
+                            Spacer(modifier = Modifier.height(if (compact) 10.dp else 14.dp))
+                            OffsetHeroCard(compact = compact)
+                            Spacer(modifier = Modifier.height(if (compact) 10.dp else 12.dp))
+                            ApplyGlobalCard()
+                            Spacer(modifier = Modifier.height(if (compact) 10.dp else 14.dp))
+                            DoneActionButton()
+                            Spacer(modifier = Modifier.height(if (compact) 6.dp else 8.dp))
                         }
-
-                        Spacer(modifier = Modifier.height(14.dp))
-                        TrackPreviewCard()
-                        Spacer(modifier = Modifier.height(16.dp))
-                        OffsetHeroCard(compact = false)
-                        Spacer(modifier = Modifier.height(14.dp))
-                        ApplyGlobalCard()
-                        Spacer(modifier = Modifier.height(16.dp))
-                        DoneActionButton()
-                        Spacer(modifier = Modifier.height(8.dp))
                     }
                 }
             }

@@ -133,23 +133,26 @@ fun CreatePlaylistDialog(
                 unfocusedContainerColor = if (isDark) Color.White.copy(alpha = 0.04f) else Color.White.copy(alpha = 0.40f)
             )
 
-            Box(
+            BoxWithConstraints(
                 modifier = if (landscape) {
                     Modifier.fillMaxSize()
                         .pointerInput(onDismiss) { detectTapGestures { onDismiss() } }
                         .landscapeDialogSafePadding(minHorizontal = 24.dp, minVertical = 12.dp, includeIme = true)
                 } else {
-                    Modifier.fillMaxWidth()
+                    Modifier.fillMaxWidth().imePadding()
                 },
                 contentAlignment = Alignment.Center
             ) {
+                val metrics = com.example.ui.util.rememberAdaptivePopupMetrics(maxWidth, maxHeight)
+                val compact = landscape || metrics.isCompact
                 CanvasDialogSurface(
                     shape = dialogShape,
                     color = dialogColor,
                     border = dialogBorderStroke,
                     modifier = Modifier
-                        .then(if (landscape) Modifier.widthIn(max = 560.dp) else Modifier)
+                        .widthIn(max = metrics.maxDialogWidth(if (landscape) 560.dp else 400.dp))
                         .fillMaxWidth()
+                        .heightIn(max = metrics.maxDialogHeight(heightFraction = 0.88f))
                         .then(if (landscape) Modifier.pointerInput(Unit) { detectTapGestures { /* keep taps inside */ } } else Modifier)
                         .then(
                             if (landscape) Modifier
@@ -175,8 +178,8 @@ fun CreatePlaylistDialog(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .then(if (landscape) Modifier.verticalScroll(rememberScrollState()) else Modifier)
-                                .padding(if (landscape) 18.dp else 22.dp)
+                                .verticalScroll(rememberScrollState())
+                                .padding(if (compact) 16.dp else 22.dp)
                         ) {
                             Text(
                                 text = "New Playlist",
@@ -186,7 +189,7 @@ fun CreatePlaylistDialog(
                                 )
                             )
 
-                            Spacer(modifier = Modifier.height(if (landscape) 12.dp else 16.dp))
+                            Spacer(modifier = Modifier.height(if (compact) 10.dp else 16.dp))
 
                             if (sideBySideFields) {
                                 Row(
@@ -226,7 +229,7 @@ fun CreatePlaylistDialog(
                                     modifier = Modifier.fillMaxWidth()
                                 )
 
-                                Spacer(modifier = Modifier.height(12.dp))
+                                Spacer(modifier = Modifier.height(if (compact) 8.dp else 12.dp))
 
                                 OutlinedTextField(
                                     value = description,
@@ -239,7 +242,7 @@ fun CreatePlaylistDialog(
                                 )
                             }
 
-                            Spacer(modifier = Modifier.height(if (landscape) 14.dp else 20.dp))
+                            Spacer(modifier = Modifier.height(if (compact) 12.dp else 18.dp))
 
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -367,17 +370,18 @@ fun AddToPlaylistDialog(
                 },
                 contentAlignment = Alignment.Center
             ) {
+                val metrics = com.example.ui.util.rememberAdaptivePopupMetrics(maxWidth, maxHeight)
+                val compact = landscape || metrics.isCompact
                 Surface(
                     shape = dialogShape,
                     color = if (fromPlayer) playerPopupSurfaceColor() else appColors.scaffoldBackground,
                     modifier = Modifier
                         .testTag("add_to_playlist_popup")
+                        .widthIn(max = metrics.maxDialogWidth(if (landscape) 560.dp else 400.dp))
+                        .heightIn(max = if (landscape) maxHeight else metrics.maxDialogHeight(heightFraction = 0.84f))
                         .then(
                             if (landscape) {
-                                Modifier
-                                    .widthIn(max = 560.dp)
-                                    .heightIn(max = maxHeight)
-                                    .pointerInput(Unit) { detectTapGestures { /* keep taps inside */ } }
+                                Modifier.pointerInput(Unit) { detectTapGestures { /* keep taps inside */ } }
                             } else {
                                 Modifier
                             }
@@ -397,7 +401,7 @@ fun AddToPlaylistDialog(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(if (landscape) 16.dp else 20.dp)
+                            .padding(if (compact) 16.dp else 20.dp)
                     ) {
                         if (landscape) {
                             Row(
@@ -515,10 +519,11 @@ fun AddToPlaylistDialog(
                                     color = appColors.primaryAccent,
                                     fontWeight = FontWeight.Medium
                                 ),
-                                maxLines = 1
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
 
-                            Spacer(modifier = Modifier.height(16.dp))
+                            Spacer(modifier = Modifier.height(if (compact) 10.dp else 14.dp))
 
                             // Create new playlist button
                             Row(
@@ -530,16 +535,16 @@ fun AddToPlaylistDialog(
                                         onDismiss()
                                         onCreateNewPlaylist()
                                     }
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    .padding(horizontal = if (compact) 12.dp else 14.dp, vertical = if (compact) 10.dp else 12.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Add,
                                     contentDescription = null,
                                     tint = appColors.primaryAccent,
-                                    modifier = Modifier.size(22.dp).playerPopupControlContrast()
+                                    modifier = Modifier.size(20.dp).playerPopupControlContrast()
                                 )
-                                Spacer(modifier = Modifier.width(12.dp))
+                                Spacer(modifier = Modifier.width(10.dp))
                                 Text(
                                     text = "Create New Playlist",
                                     modifier = Modifier.playerPopupControlContrast(),
@@ -549,21 +554,22 @@ fun AddToPlaylistDialog(
                                 )
                             }
 
-                            Spacer(modifier = Modifier.height(12.dp))
+                            Spacer(modifier = Modifier.height(if (compact) 8.dp else 12.dp))
 
                             if (playlists.isEmpty()) {
                                 Text(
                                     text = "No custom playlists yet. Create your first one above!",
                                     color = appColors.textMuted,
                                     fontSize = 13.sp,
-                                    modifier = Modifier.padding(vertical = 12.dp).playerPopupControlContrast()
+                                    modifier = Modifier.padding(vertical = 10.dp).playerPopupControlContrast()
                                 )
                             } else {
                                 LazyColumn(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(200.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        .weight(1f, fill = false)
+                                        .heightIn(max = metrics.maxListHeight(0.42f, minHeight = 100.dp, maxHeight = 280.dp)),
+                                    verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp)
                                 ) {
                                     items(playlists) { playlist ->
                                         PlaylistPickerTile(playlist, Modifier.fillMaxWidth())
@@ -571,7 +577,7 @@ fun AddToPlaylistDialog(
                                 }
                             }
 
-                            Spacer(modifier = Modifier.height(16.dp))
+                            Spacer(modifier = Modifier.height(if (compact) 10.dp else 14.dp))
 
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                                 TextButton(onClick = onDismiss) {

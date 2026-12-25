@@ -14,6 +14,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -25,6 +26,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -133,6 +135,7 @@ import com.example.ui.theme.bouncyClickable
 import com.example.ui.theme.clearGlassFrame
 import com.example.ui.theme.onAccentGradient
 import com.example.ui.theme.popupOutline
+import com.example.ui.util.rememberAdaptivePopupMetrics
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -167,19 +170,29 @@ internal fun JamDialogHost(
         )
     ) {
         androidx.compose.runtime.CompositionLocalProvider(LocalAppColors provides appColors) {
-            Box(
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color.Black.copy(alpha = 0.56f))
+                    .safeDrawingPadding()
                     .imePadding()
-                    .padding(horizontal = if (landscape) 24.dp else 14.dp, vertical = if (landscape) 14.dp else 28.dp),
+                    .padding(
+                        horizontal = if (landscape) 20.dp else if (config.screenWidthDp < 360) 10.dp else 14.dp,
+                        vertical = if (landscape || config.screenHeightDp < 620) 10.dp else 20.dp
+                    ),
                 contentAlignment = Alignment.Center
             ) {
+                val metrics = rememberAdaptivePopupMetrics(maxWidth, maxHeight)
+                val dialogMaxWidth = metrics.maxDialogWidth(if (landscape) 680.dp else 420.dp)
+                val dialogMaxHeight = metrics.maxDialogHeight(
+                    heightFraction = if (landscape) 0.94f else 0.88f,
+                    preferredMax = if (landscape) 500.dp else 620.dp
+                )
                 Surface(
                     modifier = Modifier
+                        .widthIn(max = dialogMaxWidth)
                         .fillMaxWidth()
-                        .widthIn(max = if (landscape) 700.dp else 460.dp)
-                        .heightIn(min = 280.dp, max = if (landscape) 520.dp else 690.dp)
+                        .heightIn(max = dialogMaxHeight)
                         .testTag("jam_dialog_surface"),
                     shape = RoundedCornerShape(24.dp),
                     color = if (appColors.isAmoled) Color.Black else appColors.scaffoldBackground,
@@ -189,6 +202,7 @@ internal fun JamDialogHost(
                     Column(modifier = Modifier.fillMaxWidth()) {
                         JamDialogTopChrome(
                             state = state,
+                            compact = metrics.isCompact,
                             onDismiss = { manager.setSheetOpen(false) },
                             onCopyCode = { code -> copyToClipboard(context, "Jam code", code) },
                             onShareInvite = { room -> shareJamInvite(context, room) }
@@ -199,7 +213,10 @@ internal fun JamDialogHost(
                             errorMessage = state.errorMessage,
                             onDismissNotice = manager::dismissNotice,
                             onDismissError = manager::clearError,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+                            modifier = Modifier.padding(
+                                horizontal = if (metrics.isCompact) 10.dp else 14.dp,
+                                vertical = if (metrics.isCompact) 3.dp else 4.dp
+                            )
                         )
 
                         when {
@@ -241,6 +258,11 @@ internal fun JamDialogHost(
                                     room = state.room!!,
                                     currentLocalTrack = currentLocalTrack,
                                     manager = manager,
+                                    maxBodyHeight = metrics.maxListHeight(
+                                        heightFraction = if (metrics.isVeryShort) 0.56f else 0.62f,
+                                        minHeight = 140.dp,
+                                        maxHeight = 440.dp
+                                    ),
                                     onRequestCloseRoom = { showCloseConfirm = true },
                                     onCopyCode = { copyToClipboard(context, "Jam code", state.room.code) },
                                     onShareInvite = { shareJamInvite(context, state.room) }
@@ -386,6 +408,7 @@ internal fun JamCloseRoomConfirmDialog(
 @Composable
 private fun JamDialogTopChrome(
     state: JamUiState,
+    compact: Boolean = false,
     onDismiss: () -> Unit,
     onCopyCode: (String) -> Unit,
     onShareInvite: (JamRoomSnapshot) -> Unit
@@ -396,12 +419,17 @@ private fun JamDialogTopChrome(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 10.dp),
+            .padding(
+                start = if (compact) 12.dp else 16.dp,
+                end = if (compact) 6.dp else 8.dp,
+                top = if (compact) 8.dp else 12.dp,
+                bottom = if (compact) 8.dp else 10.dp
+            ),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             modifier = Modifier
-                .size(34.dp)
+                .size(if (compact) 30.dp else 34.dp)
                 .clip(CircleShape)
                 .background(appColors.accentBrush()),
             contentAlignment = Alignment.Center
@@ -410,10 +438,10 @@ private fun JamDialogTopChrome(
                 imageVector = Icons.Rounded.Groups,
                 contentDescription = null,
                 tint = appColors.onAccentGradient,
-                modifier = Modifier.size(19.dp)
+                modifier = Modifier.size(if (compact) 17.dp else 19.dp)
             )
         }
-        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.width(if (compact) 8.dp else 10.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = if (room != null) stringResource(R.string.jam_title) else stringResource(R.string.jam_listen_together),
@@ -532,6 +560,10 @@ internal fun JamLobbyView(
     scrollable: Boolean = true
 ) {
     val appColors = LocalAppColors.current
+    val compact = rememberAdaptivePopupMetrics().isCompact
+    val outerPad = if (compact) 12.dp else 16.dp
+    val cardPad = if (compact) 11.dp else 14.dp
+    val gap = if (compact) 8.dp else 10.dp
     var displayName by remember(initialName) { mutableStateOf(initialName.ifBlank { "" }) }
     var roomCode by remember { mutableStateOf("") }
     var mode by remember { mutableStateOf(JamRoomMode.HOST_ONLY) }
@@ -540,9 +572,9 @@ internal fun JamLobbyView(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .then(if (scrollable) Modifier.verticalScroll(rememberScrollState()).padding(16.dp) else Modifier)
+            .then(if (scrollable) Modifier.verticalScroll(rememberScrollState()).padding(outerPad) else Modifier)
             .testTag("jam_lobby_view"),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(if (compact) 9.dp else 12.dp)
     ) {
         OutlinedTextField(
             value = displayName,
@@ -562,8 +594,8 @@ internal fun JamLobbyView(
                 .clip(RoundedCornerShape(18.dp))
                 .background(appColors.cardBackground)
                 .border(BorderStroke(1.dp, appColors.accentBrush(alpha = 0.28f)), RoundedCornerShape(18.dp))
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(cardPad),
+            verticalArrangement = Arrangement.spacedBy(gap)
         ) {
             Text(
                 text = "Start a new Jam",
@@ -625,8 +657,8 @@ internal fun JamLobbyView(
                 .clip(RoundedCornerShape(18.dp))
                 .background(appColors.cardBackground)
                 .border(BorderStroke(1.dp, appColors.cardBorder.copy(alpha = 0.75f)), RoundedCornerShape(18.dp))
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(cardPad),
+            verticalArrangement = Arrangement.spacedBy(gap)
         ) {
             Text(
                 text = "Join a Jam",
@@ -687,12 +719,16 @@ internal fun JamInvitePreviewView(
     onCancel: () -> Unit
 ) {
     val appColors = LocalAppColors.current
+    val compact = rememberAdaptivePopupMetrics().isCompact
     var displayName by remember(initialName) { mutableStateOf(initialName) }
     val blocked = preview.status == JamRoomStatus.CLOSED || preview.isFull
 
     Column(
-        modifier = Modifier.fillMaxWidth().padding(18.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(if (compact) 14.dp else 18.dp),
+        verticalArrangement = Arrangement.spacedBy(if (compact) 9.dp else 12.dp)
     ) {
         Text("You're invited to a Jam", color = appColors.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
         Column(
@@ -701,7 +737,7 @@ internal fun JamInvitePreviewView(
                 .clip(RoundedCornerShape(16.dp))
                 .background(appColors.cardBackground)
                 .border(BorderStroke(1.dp, appColors.accentBrush(alpha = 0.35f)), RoundedCornerShape(16.dp))
-                .padding(14.dp),
+                .padding(if (compact) 12.dp else 14.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Text(
@@ -764,15 +800,24 @@ internal fun JamClosedView(
     onCloseSheet: (() -> Unit)? = null
 ) {
     val appColors = LocalAppColors.current
+    val compact = rememberAdaptivePopupMetrics().isCompact
     Column(
-        modifier = Modifier.fillMaxWidth().padding(24.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(if (compact) 16.dp else 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 12.dp)
     ) {
-        Icon(Icons.Rounded.Groups, contentDescription = null, tint = appColors.primaryAccent.copy(alpha = 0.75f), modifier = Modifier.size(42.dp))
+        Icon(
+            Icons.Rounded.Groups,
+            contentDescription = null,
+            tint = appColors.primaryAccent.copy(alpha = 0.75f),
+            modifier = Modifier.size(if (compact) 36.dp else 42.dp)
+        )
         Text(title, color = appColors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
         Text(message, color = appColors.textSecondary, fontSize = 13.sp)
-        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.height(if (compact) 2.dp else 4.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -821,20 +866,24 @@ private fun JamActiveRoomView(
     room: JamRoomSnapshot,
     currentLocalTrack: MusicTrack?,
     manager: JamManager,
+    maxBodyHeight: androidx.compose.ui.unit.Dp,
     onRequestCloseRoom: () -> Unit,
     onCopyCode: () -> Unit,
     onShareInvite: () -> Unit
 ) {
     val appColors = LocalAppColors.current
+    val compact = rememberAdaptivePopupMetrics().isCompact
     var selectedTab by remember { mutableIntStateOf(0) }
     val tabs = JamTab.entries
+    val tabHorizontalPad = if (compact) 12.dp else 16.dp
+    val listMaxHeight = (maxBodyHeight - 72.dp).coerceAtLeast(110.dp)
 
     Column(modifier = Modifier.fillMaxWidth()) {
         // Segmented pill tabs
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp)
+                .padding(horizontal = tabHorizontalPad, vertical = if (compact) 6.dp else 10.dp)
                 .clearGlassFrame(appColors, RoundedCornerShape(14.dp))
         ) {
             Row(
@@ -863,14 +912,14 @@ private fun JamActiveRoomView(
                                 else Modifier
                             )
                             .bouncyClickable { selectedTab = index }
-                            .padding(vertical = 8.dp)
+                            .padding(vertical = if (compact) 6.dp else 8.dp)
                             .testTag("jam_tab_${tab.name.lowercase()}"),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = label,
                             color = textColor,
-                            fontSize = 12.sp,
+                            fontSize = if (compact) 11.sp else 12.sp,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -880,7 +929,7 @@ private fun JamActiveRoomView(
             }
         }
 
-        Box(modifier = Modifier.fillMaxWidth().heightIn(min = 260.dp, max = 480.dp)) {
+        Box(modifier = Modifier.fillMaxWidth().heightIn(max = maxBodyHeight)) {
             when (tabs[selectedTab]) {
                 JamTab.SESSION -> JamSessionTab(
                     state = state,
@@ -893,13 +942,17 @@ private fun JamActiveRoomView(
                     state = state,
                     room = room,
                     currentLocalTrack = currentLocalTrack,
-                    manager = manager
+                    manager = manager,
+                    horizontalPaddingDp = tabHorizontalPad,
+                    listModifier = Modifier.heightIn(max = listMaxHeight)
                 )
 
                 JamTab.CHAT -> JamChatTab(
                     messages = state.chatMessages,
                     selfParticipantId = state.selfParticipant?.id,
-                    onSendMessage = manager::sendChatMessage
+                    onSendMessage = manager::sendChatMessage,
+                    horizontalPaddingDp = tabHorizontalPad,
+                    listModifier = Modifier.heightIn(max = listMaxHeight)
                 )
 
                 JamTab.PEOPLE -> JamPeopleAndSettingsTab(
@@ -944,12 +997,21 @@ internal fun JamSessionTab(
         }
     }
 
+    val metrics = rememberAdaptivePopupMetrics()
+    val compact = metrics.isCompact
+    val veryShort = metrics.isVeryShort
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .then(if (scrollable) Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp) else Modifier),
+            .then(
+                if (scrollable) {
+                    Modifier
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = if (compact) 12.dp else 16.dp, vertical = if (compact) 6.dp else 8.dp)
+                } else Modifier
+            ),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(if (veryShort) 8.dp else if (compact) 10.dp else 12.dp)
     ) {
         // Artwork + track info
         if (track == null) {
@@ -959,12 +1021,12 @@ internal fun JamSessionTab(
                     .clip(RoundedCornerShape(18.dp))
                     .background(appColors.cardBackground)
                     .border(BorderStroke(1.dp, appColors.cardBorder.copy(alpha = 0.65f)), RoundedCornerShape(18.dp))
-                    .padding(vertical = 24.dp, horizontal = 18.dp),
+                    .padding(vertical = if (compact) 16.dp else 24.dp, horizontal = if (compact) 14.dp else 18.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp)
             ) {
-                Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = appColors.primaryAccent.copy(alpha = 0.7f), modifier = Modifier.size(36.dp))
-                Text("Nothing playing in this Jam yet", color = appColors.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = appColors.primaryAccent.copy(alpha = 0.7f), modifier = Modifier.size(if (compact) 30.dp else 36.dp))
+                Text("Nothing playing in this Jam yet", color = appColors.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = if (compact) 14.sp else 15.sp)
                 Text(
                     if (state.canControlPlayback) "Share your current song or add tracks from Queue."
                     else "Waiting for the host to start playback.",
@@ -979,12 +1041,12 @@ internal fun JamSessionTab(
                     .clip(RoundedCornerShape(18.dp))
                     .background(appColors.cardBackground)
                     .border(BorderStroke(1.dp, appColors.accentBrush(alpha = 0.25f)), RoundedCornerShape(18.dp))
-                    .padding(12.dp),
+                    .padding(if (compact) 10.dp else 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
                     modifier = Modifier
-                        .size(68.dp)
+                        .size(if (veryShort) 52.dp else if (compact) 58.dp else 68.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .background(appColors.accentBrush(alpha = 0.2f, over = appColors.scaffoldBackground)),
                     contentAlignment = Alignment.Center
@@ -1000,20 +1062,20 @@ internal fun JamSessionTab(
                         Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = appColors.textMuted, modifier = Modifier.size(28.dp))
                     }
                 }
-                Spacer(Modifier.width(12.dp))
+                Spacer(Modifier.width(if (compact) 10.dp else 12.dp))
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         text = track.title,
                         color = appColors.textPrimary,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp,
+                        fontSize = if (compact) 14.sp else 15.sp,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = track.artistDisplay,
                         color = appColors.textSecondary,
-                        fontSize = 13.sp,
+                        fontSize = if (compact) 12.sp else 13.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -1095,13 +1157,15 @@ internal fun JamSessionTab(
             }
 
             // Transport Controls
+            val secondaryBtnSize = if (veryShort) 40.dp else 44.dp
+            val playBtnSize = if (veryShort) 50.dp else 56.dp
             Row(
-                horizontalArrangement = Arrangement.spacedBy(18.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (compact) 14.dp else 18.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(secondaryBtnSize)
                         .clip(CircleShape)
                         .background(appColors.cardBackground)
                         .border(BorderStroke(1.dp, appColors.cardBorder), CircleShape)
@@ -1113,12 +1177,12 @@ internal fun JamSessionTab(
                         imageVector = Icons.Rounded.SkipPrevious,
                         contentDescription = "Previous track",
                         tint = if (state.canControlPlayback) appColors.textPrimary else appColors.textMuted,
-                        modifier = Modifier.size(23.dp)
+                        modifier = Modifier.size(if (veryShort) 21.dp else 23.dp)
                     )
                 }
                 Box(
                     modifier = Modifier
-                        .size(56.dp)
+                        .size(playBtnSize)
                         .clip(CircleShape)
                         .background(
                             if (state.canControlPlayback) appColors.accentBrush()
@@ -1132,12 +1196,12 @@ internal fun JamSessionTab(
                         imageVector = if (playback.status == JamPlaybackStatus.PLAYING) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                         contentDescription = if (playback.status == JamPlaybackStatus.PLAYING) "Pause" else "Play",
                         tint = if (state.canControlPlayback) appColors.onAccentGradient else appColors.textMuted,
-                        modifier = Modifier.size(30.dp)
+                        modifier = Modifier.size(if (veryShort) 26.dp else 30.dp)
                     )
                 }
                 Box(
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(secondaryBtnSize)
                         .clip(CircleShape)
                         .background(appColors.cardBackground)
                         .border(BorderStroke(1.dp, appColors.cardBorder), CircleShape)
@@ -1149,7 +1213,7 @@ internal fun JamSessionTab(
                         imageVector = Icons.Rounded.SkipNext,
                         contentDescription = "Skip next",
                         tint = if (state.canControlPlayback) appColors.textPrimary else appColors.textMuted,
-                        modifier = Modifier.size(23.dp)
+                        modifier = Modifier.size(if (veryShort) 21.dp else 23.dp)
                     )
                 }
             }
@@ -1289,8 +1353,9 @@ internal fun JamQueueTab(
                 }
                 if (room.queue.items.isEmpty()) {
                     item("queue_empty") {
+                        val compactEmpty = rememberAdaptivePopupMetrics().isCompact
                         Column(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp),
+                            modifier = Modifier.fillMaxWidth().padding(vertical = if (compactEmpty) 18.dp else 30.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
@@ -1419,9 +1484,10 @@ internal fun JamChatTab(
     selfParticipantId: String?,
     onSendMessage: (String) -> Unit,
     horizontalPaddingDp: androidx.compose.ui.unit.Dp = 16.dp,
-    listModifier: Modifier = Modifier.heightIn(min = 180.dp, max = 330.dp)
+    listModifier: Modifier = Modifier.heightIn(max = 310.dp)
 ) {
     val appColors = LocalAppColors.current
+    val compact = rememberAdaptivePopupMetrics().isCompact
     var draft by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
 
@@ -1435,12 +1501,12 @@ internal fun JamChatTab(
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxWidth().then(listModifier),
-            contentPadding = PaddingValues(vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            contentPadding = PaddingValues(vertical = if (compact) 6.dp else 8.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp)
         ) {
             if (messages.isEmpty()) {
                 item("chat_empty") {
-                    Box(modifier = Modifier.fillMaxWidth().padding(vertical = 40.dp), contentAlignment = Alignment.Center) {
+                    Box(modifier = Modifier.fillMaxWidth().padding(vertical = if (compact) 20.dp else 36.dp), contentAlignment = Alignment.Center) {
                         Text("No messages yet. Say hi to your Jam!", color = appColors.textMuted, fontSize = 13.sp)
                     }
                 }
@@ -1451,7 +1517,7 @@ internal fun JamChatTab(
             }
         }
         Row(
-            modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 14.dp),
+            modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = if (compact) 10.dp else 14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -1560,13 +1626,14 @@ internal fun JamPeopleAndSettingsTab(
     onRequestCloseRoom: () -> Unit
 ) {
     val appColors = LocalAppColors.current
+    val compact = rememberAdaptivePopupMetrics().isCompact
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+            .padding(horizontal = if (compact) 12.dp else 16.dp, vertical = if (compact) 6.dp else 8.dp),
+        verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 10.dp)
     ) {
         Text(
             text = "Listeners (${room.participantCount}/${room.maxParticipants})",

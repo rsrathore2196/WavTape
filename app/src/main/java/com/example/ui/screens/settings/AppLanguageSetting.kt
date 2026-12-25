@@ -130,7 +130,7 @@ internal fun AppLanguageSetting() {
                 contentAlignment = Alignment.Center) {
                 val wideLandscape = landscape && maxWidth >= 520.dp
                 Surface(Modifier.widthIn(max = if (wideLandscape) 600.dp else 380.dp).fillMaxWidth()
-                    .then(if (landscape) Modifier.heightIn(max = maxHeight) else Modifier)
+                    .heightIn(max = maxHeight)
                     .pointerInput(Unit) { detectTapGestures(onTap = {}) },
                     shape = RoundedCornerShape(26.dp), color = colors.scaffoldBackground,
                     shadowElevation = if (landscape) 0.dp else 16.dp,
