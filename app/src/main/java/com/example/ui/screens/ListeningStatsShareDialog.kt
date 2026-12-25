@@ -39,6 +39,8 @@ import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.popupOutline
 import com.example.ui.util.ListeningStatsImage
 import com.example.ui.util.ListeningStatsImageRequest
+import com.example.ui.util.landscapeDialogSafePadding
+import com.example.ui.util.rememberAdaptivePopupMetrics
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -84,7 +86,6 @@ internal fun ListeningStatsShareDialog(request: ListeningStatsImageRequest, onDi
     }
     val config = LocalConfiguration.current
     val landscape = config.orientation == Configuration.ORIENTATION_LANDSCAPE
-    val previewHeight = (config.screenHeightDp * .85f - 180f).coerceIn(48f, 360f).dp
     val previewRequest = remember(context, image) {
         image?.let { ImageRequest.Builder(context).data(it).allowHardware(true)
             .interceptorDispatcher(AppDispatchers.Io).fetcherDispatcher(AppDispatchers.Io)
@@ -112,144 +113,209 @@ internal fun ListeningStatsShareDialog(request: ListeningStatsImageRequest, onDi
             }
         }
     }
-    if (landscape) {
-        val landscapePreviewHeight = (config.screenHeightDp * 0.78f).coerceIn(180f, 400.dp.value).dp
-        Dialog(
-            onDismissRequest = { if (!saving) onDismiss() },
-            properties = DialogProperties(usePlatformDefaultWidth = false)
-        ) {
+    Dialog(
+        onDismissRequest = { if (!saving) onDismiss() },
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        if (landscape) {
             com.example.ui.util.ConfigureLandscapeDialogWindow(clearDim = false, clearElevation = true, edgeToEdge = false)
-            Surface(
-                shape = RoundedCornerShape(28.dp),
-                color = colors.scaffoldBackground,
-                border = outline,
-                modifier = Modifier
-                    .padding(horizontal = 24.dp, vertical = 12.dp)
-                    .widthIn(max = 580.dp)
-                    .fillMaxWidth()
-                    .testTag("listening_stats_share_popup")
-            ) {
-                Row(
-                    modifier = Modifier.padding(20.dp),
-                    horizontalArrangement = Arrangement.spacedBy(20.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
+        }
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(
+                    if (landscape) {
+                        Modifier.landscapeDialogSafePadding(minHorizontal = 16.dp, minVertical = 10.dp)
+                    } else {
                         Modifier
-                            .height(landscapePreviewHeight)
-                            .aspectRatio(9f / 16f)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(request.palette.background.first()),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (previewRequest != null) AsyncImage(
-                            previewRequest, "Listening stats image preview",
-                            contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize()
-                        ) else if (error == null) CircularProgressIndicator(Modifier.size(28.dp), color = colors.primaryAccent)
+                            .safeDrawingPadding()
+                            .imePadding()
                     }
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            val metrics = rememberAdaptivePopupMetrics(maxWidth, maxHeight)
+            val useLandscapeLayout = landscape || metrics.isLandscape
+            if (useLandscapeLayout) {
+                val compactLandscape = metrics.isVeryShort || metrics.isCompactWidth
+                val innerPad = if (compactLandscape) 12.dp else 20.dp
+                val rowSpacing = if (compactLandscape) 12.dp else 20.dp
+                val dialogMaxWidth = metrics.maxDialogWidth(580.dp)
+                val dialogMaxHeight = metrics.maxDialogHeight(
+                    heightFraction = 0.92f,
+                    preferredMax = 440.dp
+                )
+                val maxPreviewByHeight = (dialogMaxHeight - innerPad * 2).coerceAtLeast(0.dp)
+                val maxPreviewByWidth = ((dialogMaxWidth - innerPad * 2 - rowSpacing) * 0.42f)
+                    .coerceAtLeast(0.dp) * (16f / 9f)
+                val landscapePreviewHeight = minOf(
+                    maxPreviewByHeight,
+                    maxPreviewByWidth,
+                    380.dp
+                ).coerceAtLeast(0.dp)
+
+                Surface(
+                    shape = RoundedCornerShape(28.dp),
+                    color = colors.scaffoldBackground,
+                    border = outline,
+                    modifier = Modifier
+                        .widthIn(max = dialogMaxWidth)
+                        .fillMaxWidth()
+                        .heightIn(max = dialogMaxHeight)
+                        .testTag("listening_stats_share_popup")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(innerPad),
+                        horizontalArrangement = Arrangement.spacedBy(rowSpacing),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            Modifier
+                                .height(landscapePreviewHeight)
+                                .aspectRatio(9f / 16f)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(request.palette.background.first()),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (previewRequest != null) AsyncImage(
+                                previewRequest, "Listening stats image preview",
+                                contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize()
+                            ) else if (error == null) CircularProgressIndicator(Modifier.size(28.dp), color = colors.primaryAccent)
+                        }
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(if (compactLandscape) 8.dp else 12.dp)
+                        ) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    "Share the stats", Modifier.weight(1f), color = foreground,
+                                    style = if (compactLandscape) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                IconButton(onClick = onDismiss, enabled = !saving, modifier = Modifier.size(36.dp)) {
+                                    Icon(Icons.Default.Close, "Close", tint = foreground)
+                                }
+                            }
+                            error?.let { message ->
+                                Text(message, color = foreground, style = MaterialTheme.typography.bodySmall)
+                                if (image == null) TextButton(onClick = { retry++ }) { Text("Retry", color = foreground) }
+                            }
+                            OutlinedButton(
+                                onClick = saveAction,
+                                enabled = image != null && !saving && !launching,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 44.dp)
+                                    .testTag("save_stats_image"),
+                                shape = RoundedCornerShape(16.dp),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = foreground),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = if (compactLandscape) 10.dp else 12.dp)
+                            ) {
+                                Icon(Icons.Default.Download, null, Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text(if (saving) "Saving…" else "Save image", maxLines = 1)
+                            }
+                            com.example.ui.theme.AccentButton(
+                                onClick = shareAction,
+                                enabled = image != null && !saving && !launching,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 44.dp)
+                                    .testTag("share_stats_image"),
+                                shape = RoundedCornerShape(16.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = colors.primaryAccent, contentColor = colors.onPrimaryAccent),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = if (compactLandscape) 10.dp else 12.dp)
+                            ) {
+                                Icon(Icons.Default.Share, null, Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Share", maxLines = 1)
+                            }
+                        }
+                    }
+                }
+            } else {
+                val compactPortrait = metrics.isCompact
+                val innerPad = if (metrics.isVeryShort) 12.dp else if (compactPortrait) 14.dp else 20.dp
+                val spacing = if (metrics.isVeryShort) 8.dp else if (compactPortrait) 9.dp else 12.dp
+                val dialogMaxWidth = metrics.maxDialogWidth(400.dp)
+                val dialogMaxHeight = metrics.maxDialogHeight(
+                    heightFraction = 0.88f,
+                    preferredMax = 680.dp
+                )
+                val rawPreviewHeight = metrics.availableHeight * when {
+                    metrics.isVeryShort -> 0.40f
+                    compactPortrait -> 0.44f
+                    else -> 0.50f
+                }
+                val maxPreviewByHeight = (dialogMaxHeight - innerPad * 2 - 110.dp).coerceAtLeast(0.dp)
+                val maxPreviewByWidth = (dialogMaxWidth - innerPad * 2).coerceAtLeast(0.dp) * (16f / 9f)
+                val effectivePreviewHeight = minOf(
+                    rawPreviewHeight,
+                    maxPreviewByHeight,
+                    maxPreviewByWidth,
+                    380.dp
+                ).coerceAtLeast(0.dp)
+
+                Surface(
+                    shape = RoundedCornerShape(28.dp),
+                    color = colors.scaffoldBackground,
+                    border = outline,
+                    modifier = Modifier
+                        .widthIn(max = dialogMaxWidth)
+                        .fillMaxWidth()
+                        .heightIn(max = dialogMaxHeight)
+                        .testTag("listening_stats_share_popup")
+                ) {
                     Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                        Modifier
+                            .verticalScroll(rememberScrollState())
+                            .padding(innerPad),
+                        verticalArrangement = Arrangement.spacedBy(spacing),
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                "Share the stats", Modifier.weight(1f), color = foreground,
-                                style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold
-                            )
+                            Text("Share the stats", Modifier.weight(1f), color = foreground,
+                                style = if (compactPortrait) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold)
                             IconButton(onClick = onDismiss, enabled = !saving, modifier = Modifier.size(36.dp)) {
                                 Icon(Icons.Default.Close, "Close", tint = foreground)
                             }
+                        }
+                        Box(Modifier.height(effectivePreviewHeight).aspectRatio(9f / 16f)
+                            .clip(RoundedCornerShape(12.dp)).background(request.palette.background.first()),
+                            contentAlignment = Alignment.Center) {
+                            if (previewRequest != null) AsyncImage(previewRequest, "Listening stats image preview",
+                                contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+                            else if (error == null) CircularProgressIndicator(Modifier.size(28.dp), color = colors.primaryAccent)
                         }
                         error?.let { message ->
                             Text(message, color = foreground, style = MaterialTheme.typography.bodySmall)
                             if (image == null) TextButton(onClick = { retry++ }) { Text("Retry", color = foreground) }
                         }
-                        OutlinedButton(
-                            onClick = saveAction,
-                            enabled = image != null && !saving && !launching,
-                            modifier = Modifier.fillMaxWidth().testTag("save_stats_image"),
-                            shape = RoundedCornerShape(16.dp),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = foreground),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp)
-                        ) {
-                            Icon(Icons.Default.Download, null, Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text(if (saving) "Saving…" else "Save image", maxLines = 1)
-                        }
-                        com.example.ui.theme.AccentButton(
-                            onClick = shareAction,
-                            enabled = image != null && !saving && !launching,
-                            modifier = Modifier.fillMaxWidth().testTag("share_stats_image"),
-                            shape = RoundedCornerShape(16.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = colors.primaryAccent, contentColor = colors.onPrimaryAccent),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp)
-                        ) {
-                            Icon(Icons.Default.Share, null, Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("Share", maxLines = 1)
-                        }
-                    }
-                }
-            }
-        }
-    } else {
-        val compactPortrait = config.screenWidthDp < 360 || config.screenHeightDp < 620
-        val maxPortraitPreview = (config.screenHeightDp * (if (compactPortrait) 0.42f else 0.50f)).coerceIn(140f, 400f).dp
-        val effectivePreviewHeight = previewHeight.coerceAtMost(maxPortraitPreview)
-        Dialog(onDismissRequest = { if (!saving) onDismiss() }) {
-            Surface(
-                shape = RoundedCornerShape(28.dp),
-                color = colors.scaffoldBackground,
-                border = outline,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = (config.screenHeightDp * 0.88f).coerceAtLeast(220f).dp)
-                    .testTag("listening_stats_share_popup")
-            ) {
-                Column(
-                    Modifier
-                        .verticalScroll(rememberScrollState())
-                        .padding(if (compactPortrait) 14.dp else 20.dp),
-                    verticalArrangement = Arrangement.spacedBy(if (compactPortrait) 9.dp else 12.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text("Share the stats", Modifier.weight(1f), color = foreground,
-                            style = if (compactPortrait) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold)
-                        IconButton(onClick = onDismiss, enabled = !saving, modifier = Modifier.size(32.dp)) {
-                            Icon(Icons.Default.Close, "Close", tint = foreground)
-                        }
-                    }
-                    Box(Modifier.height(effectivePreviewHeight).aspectRatio(9f / 16f)
-                        .clip(RoundedCornerShape(12.dp)).background(request.palette.background.first()),
-                        contentAlignment = Alignment.Center) {
-                        if (previewRequest != null) AsyncImage(previewRequest, "Listening stats image preview",
-                            contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
-                        else if (error == null) CircularProgressIndicator(Modifier.size(28.dp), color = colors.primaryAccent)
-                    }
-                    error?.let { message ->
-                        Text(message, color = foreground, style = MaterialTheme.typography.bodySmall)
-                        if (image == null) TextButton(onClick = { retry++ }) { Text("Retry", color = foreground) }
-                    }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        OutlinedButton(onClick = saveAction, enabled = image != null && !saving && !launching,
-                            modifier = Modifier.weight(1f).testTag("save_stats_image"),
-                            shape = RoundedCornerShape(16.dp),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = foreground),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = if (compactPortrait) 10.dp else 12.dp)) {
-                            Icon(Icons.Default.Download, null, Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(if (saving) "Saving…" else "Save image", maxLines = 1)
-                        }
-                        com.example.ui.theme.AccentButton(onClick = shareAction, enabled = image != null && !saving && !launching,
-                            modifier = Modifier.weight(1f).testTag("share_stats_image"),
-                            shape = RoundedCornerShape(16.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = colors.primaryAccent, contentColor = colors.onPrimaryAccent),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = if (compactPortrait) 10.dp else 12.dp)) {
-                            Icon(Icons.Default.Share, null, Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Share", maxLines = 1)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OutlinedButton(onClick = saveAction, enabled = image != null && !saving && !launching,
+                                modifier = Modifier.weight(1f).heightIn(min = 44.dp).testTag("save_stats_image"),
+                                shape = RoundedCornerShape(16.dp),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = foreground),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = if (compactPortrait) 10.dp else 12.dp)) {
+                                Icon(Icons.Default.Download, null, Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (saving) "Saving…" else "Save image", maxLines = 1)
+                            }
+                            com.example.ui.theme.AccentButton(onClick = shareAction, enabled = image != null && !saving && !launching,
+                                modifier = Modifier.weight(1f).heightIn(min = 44.dp).testTag("share_stats_image"),
+                                shape = RoundedCornerShape(16.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = colors.primaryAccent, contentColor = colors.onPrimaryAccent),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = if (compactPortrait) 10.dp else 12.dp)) {
+                                Icon(Icons.Default.Share, null, Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Share", maxLines = 1)
+                            }
                         }
                     }
                 }

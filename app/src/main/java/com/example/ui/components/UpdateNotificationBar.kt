@@ -337,20 +337,34 @@ fun UpdateNotificationBar(
             contentAlignment = Alignment.Center
         ) {
             val metrics = com.example.ui.util.rememberAdaptivePopupMetrics(maxWidth, maxHeight)
-            val maxChangelogHeight = if (landscape) {
-                (maxHeight * 0.32f).coerceIn(72.dp, 160.dp)
+            val isWideShort = landscape || metrics.isLandscape
+            val compact = metrics.isCompact
+            val veryShort = metrics.isVeryShort
+            val dialogMaxHeight = metrics.maxDialogHeight(
+                heightFraction = if (isWideShort) 0.90f else 0.86f,
+                preferredMax = if (isWideShort) 460.dp else 620.dp
+            )
+            val innerHorizontalPadding = if (compact) 16.dp else 24.dp
+            val innerVerticalPadding = if (veryShort) 14.dp else if (compact) 16.dp else 22.dp
+            val headerGlowHeight = if (veryShort) 116.dp else if (compact) 136.dp else 172.dp
+            val emblemOuterSize = if (veryShort) 52.dp else if (compact) 58.dp else 66.dp
+            val emblemInnerSize = if (veryShort) 44.dp else if (compact) 50.dp else 56.dp
+            val logoSize = if (veryShort) 30.dp else if (compact) 34.dp else 38.dp
+            val maxChangelogHeight = if (isWideShort) {
+                metrics.maxListHeight(heightFraction = 0.28f, minHeight = 56.dp, maxHeight = 148.dp)
             } else {
-                (maxHeight * 0.27f).coerceIn(88.dp, 210.dp)
+                metrics.maxListHeight(heightFraction = 0.25f, minHeight = 64.dp, maxHeight = 196.dp)
             }
+            val minChangelogHeight = minOf(if (veryShort) 44.dp else 64.dp, maxChangelogHeight)
 
             Surface(
                 shape = popupShape,
                 color = appColors.scaffoldBackground,
                 border = BorderStroke(1.2.dp, rimBorderBrush),
                 modifier = modifier
-                    .widthIn(max = metrics.maxDialogWidth(if (landscape) 540.dp else 400.dp))
+                    .widthIn(max = metrics.maxDialogWidth(if (isWideShort) 540.dp else 400.dp))
                     .fillMaxWidth()
-                    .heightIn(max = maxHeight)
+                    .heightIn(max = dialogMaxHeight)
                     .graphicsLayer {
                         scaleX = cardScale
                         scaleY = cardScale
@@ -381,7 +395,7 @@ fun UpdateNotificationBar(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(172.dp)
+                            .height(headerGlowHeight)
                             .background(headerGlowBrush)
                     )
 
@@ -444,7 +458,7 @@ fun UpdateNotificationBar(
                         modifier = Modifier
                             .fillMaxWidth()
                             .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 24.dp, vertical = 22.dp),
+                            .padding(horizontal = innerHorizontalPadding, vertical = innerVerticalPadding),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         // Compact status eyebrow pill
@@ -483,17 +497,17 @@ fun UpdateNotificationBar(
                             )
                         }
 
-                        Spacer(modifier = Modifier.height(14.dp))
+                        Spacer(modifier = Modifier.height(if (veryShort) 8.dp else if (compact) 10.dp else 14.dp))
 
                         // WavTape squircle emblem badge with progress/status halo
                         Box(
-                            modifier = Modifier.size(66.dp),
+                            modifier = Modifier.size(emblemOuterSize),
                             contentAlignment = Alignment.Center
                         ) {
                             if (activeStatus is UpdateStatus.Downloading) {
                                 CircularProgressIndicator(
                                     progress = { animatedProgress },
-                                    modifier = Modifier.size(66.dp),
+                                    modifier = Modifier.size(emblemOuterSize),
                                     color = accentColor,
                                     trackColor = accentColor.copy(alpha = 0.18f),
                                     strokeWidth = 3.dp
@@ -501,8 +515,8 @@ fun UpdateNotificationBar(
                             }
                             Box(
                                 modifier = Modifier
-                                    .size(56.dp)
-                                    .clip(RoundedCornerShape(18.dp))
+                                    .size(emblemInnerSize)
+                                    .clip(RoundedCornerShape(if (veryShort) 14.dp else 18.dp))
                                     .background(
                                         if (appColors.isDark) Color.White.copy(alpha = 0.09f)
                                         else Color.White.copy(alpha = 0.90f)
@@ -510,12 +524,12 @@ fun UpdateNotificationBar(
                                     .border(
                                         1.dp,
                                         heroTint.copy(alpha = if (appColors.isDark) 0.44f else 0.30f),
-                                        RoundedCornerShape(18.dp)
+                                        RoundedCornerShape(if (veryShort) 14.dp else 18.dp)
                                     ),
                                 contentAlignment = Alignment.Center
                             ) {
                                 AppDynamicLogo(
-                                    modifier = Modifier.size(38.dp),
+                                    modifier = Modifier.size(logoSize),
                                     primaryAccent = accentColor,
                                     secondaryAccent = secondaryAccent,
                                     cutoutColor = appColors.cardBackgroundElevated,
@@ -544,7 +558,7 @@ fun UpdateNotificationBar(
                             }
                         }
 
-                        Spacer(modifier = Modifier.height(12.dp))
+                        Spacer(modifier = Modifier.height(if (veryShort) 8.dp else if (compact) 10.dp else 12.dp))
 
                         val headline = when (activeStatus) {
                             is UpdateStatus.Downloading -> "Downloading Update"
@@ -562,7 +576,7 @@ fun UpdateNotificationBar(
                         ) { title ->
                             Text(
                                 text = title,
-                                style = MaterialTheme.typography.titleLarge,
+                                style = if (veryShort) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.ExtraBold,
                                 letterSpacing = (-0.35).sp,
                                 color = appColors.textPrimary,
@@ -570,7 +584,7 @@ fun UpdateNotificationBar(
                             )
                         }
 
-                        Spacer(modifier = Modifier.height(10.dp))
+                        Spacer(modifier = Modifier.height(if (veryShort) 6.dp else if (compact) 8.dp else 10.dp))
 
                         // Version transition, APK size & release date pill strip
                         val sizeLabel = remember(updateInfo?.apkSizeBytes) {
@@ -656,7 +670,7 @@ fun UpdateNotificationBar(
 
                         // Release Notes inset frosted card
                         if (updateInfo != null) {
-                            Spacer(modifier = Modifier.height(16.dp))
+                            Spacer(modifier = Modifier.height(if (veryShort) 10.dp else if (compact) 12.dp else 16.dp))
 
                             val changelogEntries = remember(updateInfo) { parseUpdateChangelog(updateInfo) }
                             val insetCardShape = RoundedCornerShape(20.dp)
@@ -674,7 +688,10 @@ fun UpdateNotificationBar(
                                         else appColors.cardBorder.copy(alpha = 0.55f),
                                         insetCardShape
                                     )
-                                    .padding(horizontal = 14.dp, vertical = 12.dp)
+                                    .padding(
+                                        horizontal = if (compact) 12.dp else 14.dp,
+                                        vertical = if (veryShort) 9.dp else 12.dp
+                                    )
                             ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -697,14 +714,14 @@ fun UpdateNotificationBar(
                                     )
                                 }
 
-                                Spacer(modifier = Modifier.height(8.dp))
+                                Spacer(modifier = Modifier.height(if (veryShort) 6.dp else 8.dp))
 
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .heightIn(min = 64.dp, max = maxChangelogHeight)
+                                        .heightIn(min = minChangelogHeight, max = maxChangelogHeight)
                                         .verticalScroll(rememberScrollState()),
-                                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                                    verticalArrangement = Arrangement.spacedBy(if (veryShort) 5.dp else 7.dp)
                                 ) {
                                     changelogEntries.forEach { entry ->
                                         if (entry.isHeading) {
@@ -882,7 +899,7 @@ fun UpdateNotificationBar(
                             else -> Unit
                         }
 
-                        Spacer(modifier = Modifier.height(18.dp))
+                        Spacer(modifier = Modifier.height(if (veryShort) 12.dp else if (compact) 14.dp else 18.dp))
 
                         // Primary Pill Action Button
                         com.example.ui.theme.AccentButton(
@@ -913,7 +930,7 @@ fun UpdateNotificationBar(
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(50.dp)
+                                .height(if (veryShort) 46.dp else 50.dp)
                                 .testTag("update_action_pill_button")
                         ) {
                             when (activeStatus) {

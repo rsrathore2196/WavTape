@@ -62,8 +62,13 @@ internal data class AdaptivePopupMetrics(
         }
 
     /** Computes a safe maximum dialog width bounded by available space and [preferredMax]. */
-    fun maxDialogWidth(preferredMax: Dp): Dp =
-        (availableWidth - outerHorizontalPadding * 2).coerceAtLeast(220.dp).coerceAtMost(preferredMax)
+    fun maxDialogWidth(preferredMax: Dp): Dp {
+        val safeAvailable = availableWidth.coerceAtLeast(0.dp)
+        val safePreferred = preferredMax.coerceAtLeast(0.dp)
+        val insetCap = (safeAvailable - outerHorizontalPadding * 2).coerceAtLeast(0.dp)
+        val minTarget = minOf(220.dp, safeAvailable)
+        return insetCap.coerceAtLeast(minTarget).coerceAtMost(safePreferred).coerceAtMost(safeAvailable)
+    }
 
     /**
      * Computes a safe maximum dialog height bounded by a fraction of available height and
@@ -74,10 +79,17 @@ internal data class AdaptivePopupMetrics(
         preferredMax: Dp = Dp.Unspecified,
         minHeight: Dp = 120.dp
     ): Dp {
-        val insetCap = (availableHeight - outerVerticalPadding * 2).coerceAtLeast(minHeight)
-        val fractionalCap = (availableHeight * heightFraction).coerceAtLeast(minHeight)
-        val bounded = minOf(insetCap, fractionalCap)
-        return if (preferredMax != Dp.Unspecified) bounded.coerceAtMost(preferredMax) else bounded
+        val safeAvailable = availableHeight.coerceAtLeast(0.dp)
+        val safeFraction = heightFraction.coerceIn(0f, 1f)
+        val effectiveMin = minOf(minHeight.coerceAtLeast(0.dp), safeAvailable)
+        val insetCap = (safeAvailable - outerVerticalPadding * 2).coerceAtLeast(effectiveMin)
+        val fractionalCap = (safeAvailable * safeFraction).coerceAtLeast(effectiveMin)
+        val bounded = minOf(insetCap, fractionalCap).coerceAtMost(safeAvailable)
+        return if (preferredMax != Dp.Unspecified) {
+            bounded.coerceAtMost(preferredMax.coerceAtLeast(0.dp)).coerceAtMost(safeAvailable)
+        } else {
+            bounded
+        }
     }
 
     /** Computes a responsive maximum viewport height for scrolling lists inside sheets/dialogs. */
@@ -85,15 +97,25 @@ internal data class AdaptivePopupMetrics(
         heightFraction: Float,
         minHeight: Dp = 110.dp,
         maxHeight: Dp = 420.dp
-    ): Dp = (availableHeight * heightFraction).coerceIn(minHeight, maxHeight)
+    ): Dp {
+        val safeAvailable = availableHeight.coerceAtLeast(0.dp)
+        val safeFraction = heightFraction.coerceIn(0f, 1f)
+        val upperBound = minOf(maxHeight.coerceAtLeast(0.dp), safeAvailable)
+        val lowerBound = minOf(minHeight.coerceAtLeast(0.dp), upperBound)
+        return (safeAvailable * safeFraction).coerceIn(lowerBound, upperBound)
+    }
 }
 
 @Composable
 internal fun rememberAdaptivePopupMetrics(
     availableWidth: Dp = LocalConfiguration.current.screenWidthDp.dp,
     availableHeight: Dp = LocalConfiguration.current.screenHeightDp.dp
-): AdaptivePopupMetrics = AdaptivePopupMetrics(
-    availableWidth = availableWidth,
-    availableHeight = availableHeight,
-    isLandscape = availableWidth > availableHeight
-)
+): AdaptivePopupMetrics {
+    val safeWidth = availableWidth.coerceAtLeast(0.dp)
+    val safeHeight = availableHeight.coerceAtLeast(0.dp)
+    return AdaptivePopupMetrics(
+        availableWidth = safeWidth,
+        availableHeight = safeHeight,
+        isLandscape = safeWidth > safeHeight
+    )
+}

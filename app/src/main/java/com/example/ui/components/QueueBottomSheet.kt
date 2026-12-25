@@ -12,6 +12,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.updateTransition
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -25,6 +26,8 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -80,6 +83,7 @@ import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.XtremeCyan
 import com.example.ui.theme.XtremeGreen
 import com.example.ui.theme.XtremeLightBlue
+import com.example.ui.util.AdaptivePopupMetrics
 import com.example.ui.util.ImageConfig
 import com.example.ui.util.landscapeSafeHorizontalPadding
 import com.example.ui.util.rememberAdaptivePopupMetrics
@@ -142,11 +146,10 @@ fun QueueBottomSheet(
     ) { if (it) 1f else 0f }
 
     PlayerPopupTheme(appColors) {
-        val metrics = rememberAdaptivePopupMetrics()
-        val compact = metrics.isCompact
-        val sheetContent: @Composable () -> Unit = {
+        val sheetContent: @Composable (AdaptivePopupMetrics, Modifier) -> Unit = { metrics, contentModifier ->
+            val compact = metrics.isCompact
             Column(
-                modifier = Modifier
+                modifier = contentModifier
                     .fillMaxWidth()
                     .padding(horizontal = if (compact) 14.dp else 20.dp, vertical = if (compact) 4.dp else 8.dp)
             ) {
@@ -290,8 +293,10 @@ fun QueueBottomSheet(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 110.dp)
-                            .padding(vertical = if (compact) 16.dp else 28.dp),
+                            .weight(1f, fill = false)
+                            .verticalScroll(rememberScrollState())
+                            .heightIn(min = if (metrics.isVeryShort) 72.dp else 92.dp)
+                            .padding(vertical = if (compact) 12.dp else 24.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Column(
@@ -302,9 +307,9 @@ fun QueueBottomSheet(
                                 imageVector = Icons.AutoMirrored.Filled.QueueMusic,
                                 contentDescription = null,
                                 tint = Color.White,
-                                modifier = Modifier.size(if (compact) 34.dp else 40.dp).playerPopupControlContrast()
+                                modifier = Modifier.size(if (compact) 32.dp else 38.dp).playerPopupControlContrast()
                             )
-                            Spacer(modifier = Modifier.height(8.dp))
+                            Spacer(modifier = Modifier.height(6.dp))
                             Text(
                                 text = "Queue is empty",
                                 style = MaterialTheme.typography.titleSmall.copy(
@@ -324,12 +329,13 @@ fun QueueBottomSheet(
                 } else {
                     val queueMaxHeight = metrics.maxListHeight(
                         heightFraction = if (metrics.isLandscape) 0.56f else if (metrics.isVeryShort) 0.44f else 0.50f,
-                        minHeight = 140.dp,
+                        minHeight = 120.dp,
                         maxHeight = 400.dp
                     )
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .weight(1f, fill = false)
                             .heightIn(max = queueMaxHeight),
                         verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp)
                     ) {
@@ -466,8 +472,8 @@ fun QueueBottomSheet(
                 Spacer(modifier = Modifier.height(if (compact) 8.dp else 14.dp))
             }
         }
-        val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
-        val compactChrome = landscape || LocalConfiguration.current.screenHeightDp < 620
+        val config = LocalConfiguration.current
+        val landscape = config.orientation == Configuration.ORIENTATION_LANDSCAPE
         val sheetShape = BottomSheetDefaults.ExpandedShape
         ModalBottomSheet(
             onDismissRequest = ::finishDismiss,
@@ -483,25 +489,40 @@ fun QueueBottomSheet(
             KeepPlayerPopupWindowClear(disableWindowAnimations = true)
             // Material owns the vertical position and gestures. A separate visual-only reveal
             // needs no layout coordinates or offset from the dialog window.
-            Column(Modifier.fillMaxWidth()
-                .graphicsLayer {
-                    val revealed = reveal.value
-                    alpha = (.35f + revealed * 1.3f).coerceAtMost(1f)
-                    scaleX = .98f + .02f * revealed
-                    transformOrigin = TransformOrigin(.5f, 1f)
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val availableWidth = if (constraints.hasBoundedWidth) maxWidth else config.screenWidthDp.dp
+                val availableHeight = if (constraints.hasBoundedHeight) maxHeight else config.screenHeightDp.dp
+                val metrics = rememberAdaptivePopupMetrics(availableWidth, availableHeight)
+                val useLandscapeHeight = landscape || metrics.isLandscape
+                val compactChrome = useLandscapeHeight || metrics.isCompactHeight
+                val sheetMaxHeight = metrics.maxDialogHeight(
+                    heightFraction = if (useLandscapeHeight) 0.90f else 0.86f,
+                    preferredMax = if (useLandscapeHeight) 520.dp else 680.dp
+                )
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = sheetMaxHeight)
+                        .graphicsLayer {
+                            val revealed = reveal.value
+                            alpha = (.35f + revealed * 1.3f).coerceAtMost(1f)
+                            scaleX = .98f + .02f * revealed
+                            transformOrigin = TransformOrigin(.5f, 1f)
+                        }
+                        .testTag("queue_bottom_sheet").background(playerPopupSurfaceColor(), sheetShape)
+                        .playerPopupGlass(sheetShape, onMotion = { reveal.value })
+                        .windowInsetsPadding(BottomSheetDefaults.windowInsets)
+                        .landscapeSafeHorizontalPadding(landscape)
+                ) {
+                    Box(Modifier.align(Alignment.CenterHorizontally).semantics {
+                        dismiss("Dismiss queue") {
+                            dismissSheet()
+                            true
+                        }
+                    }.padding(vertical = if (compactChrome) 8.dp else 12.dp).width(40.dp).height(4.dp)
+                        .playerPopupControlContrast().clip(RoundedCornerShape(2.dp)).background(Color.White))
+                    sheetContent(metrics, Modifier.weight(1f, fill = false))
                 }
-                .testTag("queue_bottom_sheet").background(playerPopupSurfaceColor(), sheetShape)
-                .playerPopupGlass(sheetShape, onMotion = { reveal.value })
-                .windowInsetsPadding(BottomSheetDefaults.windowInsets)
-                .landscapeSafeHorizontalPadding(landscape)) {
-                Box(Modifier.align(Alignment.CenterHorizontally).semantics {
-                    dismiss("Dismiss queue") {
-                        dismissSheet()
-                        true
-                    }
-                }.padding(vertical = if (compactChrome) 8.dp else 12.dp).width(40.dp).height(4.dp)
-                    .playerPopupControlContrast().clip(RoundedCornerShape(2.dp)).background(Color.White))
-                sheetContent()
             }
         }
     }
