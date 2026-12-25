@@ -858,7 +858,6 @@ private fun RecentTrackGrid(
                         textPrimaryColor = foreground,
                         textMutedColor = muted,
                         modifier = Modifier.weight(1f),
-                        showMenuButton = true,
                         onToggleFavorite = onToggleFavorite
                     ) { play(track, tracks) }
                 }
@@ -1070,7 +1069,7 @@ internal fun HomeShelfTrackRow(
                     menuOpen = true
                 }
             )
-            .padding(end = if (showMenuButton && !quickPick) 0.dp else 8.dp)
+            .padding(end = 8.dp)
             .testTag("habit_pill_${track.id}"),
         verticalAlignment = Alignment.CenterVertically
     ) {

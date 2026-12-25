@@ -175,7 +175,8 @@ data class RecentSearchEntry(
     val durationMs: Long = 0L,
     val source: String = "YouTube Music",
     val timestampMs: Long = 0L,
-    val recording: MusicTrack? = null
+    val recording: MusicTrack? = null,
+    val year: String = ""
 ) {
     internal val trackProvider get() = RecentTrackProvider.of(entityId, source)
 
@@ -190,52 +191,79 @@ data class RecentSearchEntry(
     }
 
     /**
-     * Checks whether two recent-search entries represent the same user-facing item,
-     * preventing duplicates when the same track, artist, album, or playlist is returned
-     * with a different browse/release ID or across YouTube Music and JioSaavn.
-     * Streaming addons remain distinct from catalog providers.
+     * Checks whether two recent-search entries represent the same entity without merging
+     * distinct recordings, ambiguous/homonym artists, different album editions, or separate playlists.
      */
     internal fun isSameRecentEntity(other: RecentSearchEntry): Boolean {
         if (type != other.type) return false
         if (dedupKey() == other.dedupKey()) return true
-        val normTitle = CatalogNames.normalize(title)
-        val otherNormTitle = CatalogNames.normalize(other.title)
-        if (normTitle.isBlank() || normTitle != otherNormTitle) return false
         return when (type) {
-            RecentSearchEntryType.QUERY -> false
-            RecentSearchEntryType.ARTIST -> true
+            RecentSearchEntryType.QUERY,
+            RecentSearchEntryType.PLAYLIST -> false
+            RecentSearchEntryType.ARTIST -> {
+                val id1 = com.example.data.repository.CanonicalArtistIdentity.canonicalBrowseId(entityId.trim())
+                val id2 = com.example.data.repository.CanonicalArtistIdentity.canonicalBrowseId(other.entityId.trim())
+                // Never merge two entries with different verified IDs or merge a verified ID with a name-only entry.
+                id1.isNotBlank() && id2.isNotBlank() && id1 == id2 && provider == other.provider
+            }
             RecentSearchEntryType.ALBUM -> {
+                // Distinct stable IDs on the same provider stay separate.
+                if (provider == other.provider) return false
+                val normTitle = CatalogNames.normalize(title)
+                val otherNormTitle = CatalogNames.normalize(other.title)
+                if (normTitle.isBlank() || normTitle != otherNormTitle) return false
+                // Missing artist metadata must never act as a wildcard.
                 val normArtist = CatalogNames.normalize(artistName)
                 val otherNormArtist = CatalogNames.normalize(other.artistName)
-                normArtist.isBlank() || otherNormArtist.isBlank() || normArtist == otherNormArtist
-            }
-            RecentSearchEntryType.PLAYLIST -> {
-                provider == other.provider || entityId.isBlank() || other.entityId.isBlank()
+                if (normArtist.isBlank() || otherNormArtist.isBlank() || normArtist != otherNormArtist) return false
+                // Release year must agree whenever either entry provides one.
+                val year1 = normalizedReleaseYear(year)
+                val year2 = normalizedReleaseYear(other.year)
+                if (year1.isNotBlank() || year2.isNotBlank()) {
+                    if (year1 != year2) return false
+                }
+                editionQualifiers(title) == editionQualifiers(other.title)
             }
             RecentSearchEntryType.TRACK -> {
                 val p1 = trackProvider
                 val p2 = other.trackProvider
                 val mainstream1 = p1 == RecentTrackProvider.YOUTUBE_MUSIC || p1 == RecentTrackProvider.JIOSAAVN
                 val mainstream2 = p2 == RecentTrackProvider.YOUTUBE_MUSIC || p2 == RecentTrackProvider.JIOSAAVN
-                if (!mainstream1 || !mainstream2) return false
+                if (!mainstream1 || !mainstream2 || p1 == p2) return false
+                val normTitle = CatalogNames.normalize(title)
+                val otherNormTitle = CatalogNames.normalize(other.title)
+                if (normTitle.isBlank() || normTitle != otherNormTitle) return false
+                // Title + artist alone is never sufficient; require matching album, duration tolerance, and version markers.
                 val normArtist = CatalogNames.normalize(artistName)
                 val otherNormArtist = CatalogNames.normalize(other.artistName)
-                normArtist == otherNormArtist
+                if (normArtist.isBlank() || otherNormArtist.isBlank() || normArtist != otherNormArtist) return false
+                val normAlbum = CatalogNames.normalize(albumName)
+                val otherNormAlbum = CatalogNames.normalize(other.albumName)
+                if (normAlbum.isBlank() || otherNormAlbum.isBlank() || normAlbum != otherNormAlbum) return false
+                if (durationMs <= 0L || other.durationMs <= 0L) return false
+                if (kotlin.math.abs(durationMs - other.durationMs) > CROSS_PROVIDER_DURATION_TOLERANCE_MS) return false
+                trackVersionQualifiers() == other.trackVersionQualifiers()
             }
         }
     }
 
-    /** Keep the newest entry while preserving verified metadata/artwork from an earlier match. */
+    private fun trackVersionQualifiers(): Set<String> =
+        editionQualifiers(title) +
+            editionQualifiers(recording?.originalProviderTitle.orEmpty()) +
+            editionQualifiers(recording?.title.orEmpty())
+
+    /** Keep the newest entry while preserving useful artwork/metadata from an older duplicate. */
     internal fun mergeWithPrevious(previous: RecentSearchEntry): RecentSearchEntry {
-        val keepArtistId = type == RecentSearchEntryType.ARTIST && entityId.isBlank() && previous.entityId.isNotBlank()
-        val mergedEntityId = if (keepArtistId) previous.entityId else entityId
+        val mergedEntityId = entityId.ifBlank { previous.entityId }
+        val mergedProvider = if (entityId.isBlank() && previous.entityId.isNotBlank()) previous.provider else provider
         return copy(
             entityId = mergedEntityId,
-            provider = if (keepArtistId) previous.provider else provider,
+            provider = mergedProvider,
             artworkUrl = artworkUrl.ifBlank { previous.artworkUrl },
             artistName = artistName.ifBlank { previous.artistName },
             albumName = albumName.ifBlank { previous.albumName },
             subtitle = subtitle.ifBlank { previous.subtitle },
+            year = year.ifBlank { previous.year },
             durationMs = if (durationMs > 0L) durationMs else previous.durationMs
         )
     }
@@ -252,7 +280,7 @@ data class RecentSearchEntry(
                 title = title,
                 artists = artistName.takeIf { it.isNotBlank() }?.let { listOf(CatalogArtist("", it)) }.orEmpty(),
                 image = artworkUrl,
-                year = "",
+                year = year,
                 provider = provider ?: CatalogProvider.JIOSAAVN,
                 browseParams = browseParams,
                 countryCode = countryCode,
@@ -353,7 +381,8 @@ data class RecentSearchEntry(
                     countryCode = destination.album.countryCode,
                     languageCode = destination.album.languageCode,
                     artistName = destination.album.artists.joinToString(", ") { it.name },
-                    timestampMs = timestampMs
+                    timestampMs = timestampMs,
+                    year = destination.album.year.trim()
                 )
                 is CatalogDestination.Artist -> {
                     val canonical = com.example.data.repository.CanonicalArtistIdentity.canonicalize(destination.artist)
@@ -389,5 +418,24 @@ data class RecentSearchEntry(
                 )
                 else -> null
             }
+
+        private const val CROSS_PROVIDER_DURATION_TOLERANCE_MS = 5_000L
+        private val releaseYearRegex = Regex("\\b(19|20)\\d{2}\\b")
+        private val versionQualifierTokens = setOf(
+            "remix", "live", "acoustic", "remaster", "remastered", "explicit", "clean",
+            "edited", "censored", "uncensored", "radio", "extended", "instrumental",
+            "unplugged", "karaoke", "demo", "slowed", "reverb", "sped", "lofi", "cover",
+            "deluxe", "bonus", "expanded", "anniversary", "collector", "collectors",
+            "mono", "stereo", "edit", "mix", "vip", "dub", "session", "sessions", "version"
+        )
+
+        private fun normalizedReleaseYear(raw: String): String =
+            releaseYearRegex.find(raw.trim())?.value.orEmpty()
+
+        private fun editionQualifiers(raw: String): Set<String> {
+            val normalized = CatalogNames.normalize(raw)
+            if (normalized.isBlank()) return emptySet()
+            return normalized.split(' ').filterTo(LinkedHashSet()) { it in versionQualifierTokens }
+        }
     }
 }

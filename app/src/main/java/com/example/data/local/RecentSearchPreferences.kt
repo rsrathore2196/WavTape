@@ -46,9 +46,16 @@ object RecentSearchPreferences {
             timestampMs = if (entry.timestampMs > 0L) entry.timestampMs else System.currentTimeMillis()
         )
         val current = getRecentSearchEntries(context).toMutableList()
-        val existingMatch = current.firstOrNull { it.isSameRecentEntity(normalized) }
-        val merged = if (existingMatch != null) normalized.mergeWithPrevious(existingMatch) else normalized
-        current.removeAll { it.isSameRecentEntity(merged) }
+        val key = normalized.dedupKey()
+        val exactMatch = current.firstOrNull { it.dedupKey() == key }
+        val semanticMatches = if (exactMatch == null) current.filter { it.isSameRecentEntity(normalized) } else emptyList()
+        val targetMatch = exactMatch ?: semanticMatches.singleOrNull()
+        val merged = if (targetMatch != null) normalized.mergeWithPrevious(targetMatch) else normalized
+        if (exactMatch != null) {
+            current.removeAll { it.dedupKey() == key }
+        } else if (semanticMatches.size == 1) {
+            current.remove(semanticMatches.single())
+        }
         current.add(0, merged)
         val bounded = current.take(MAX_RECENT_SEARCHES)
         saveEntries(context, bounded)
@@ -57,7 +64,14 @@ object RecentSearchPreferences {
 
     fun removeRecentEntry(context: Context, entry: RecentSearchEntry): List<RecentSearchEntry> {
         val current = getRecentSearchEntries(context).toMutableList()
-        current.removeAll { it.isSameRecentEntity(entry) }
+        val key = entry.dedupKey()
+        val removedExact = current.removeAll { it.dedupKey() == key }
+        if (!removedExact) {
+            val semanticMatches = current.filter { it.isSameRecentEntity(entry) }
+            if (semanticMatches.size == 1) {
+                current.remove(semanticMatches.single())
+            }
+        }
         saveEntries(context, current)
         return current
     }
@@ -102,8 +116,7 @@ object RecentSearchPreferences {
 
     internal fun parseEntriesJson(raw: String): List<RecentSearchEntry> = try {
         val array = JSONArray(raw)
-        val entries = mutableListOf<RecentSearchEntry>()
-        val seen = HashSet<String>()
+        val exactDeduped = mutableListOf<RecentSearchEntry>()
         for (i in 0 until array.length()) {
             val obj = array.optJSONObject(i) ?: continue
             val type = runCatching {
@@ -142,11 +155,29 @@ object RecentSearchPreferences {
                 durationMs = obj.optLong("durationMs", 0L).coerceAtLeast(0L),
                 source = source,
                 timestampMs = obj.optLong("timestampMs", 0L),
-                recording = obj.optJSONArray("recording")?.let { RecommendationTrackCodec.decode(it, 1).singleOrNull() }
+                recording = obj.optJSONArray("recording")?.let { RecommendationTrackCodec.decode(it, 1).singleOrNull() },
+                year = obj.optString("year").trim()
             )
-            if (seen.add(entry.dedupKey()) && entries.none { it.isSameRecentEntity(entry) }) {
-                entries.add(entry)
+            val key = entry.dedupKey()
+            val exactIndex = exactDeduped.indexOfFirst { it.dedupKey() == key }
+            if (exactIndex >= 0) {
+                exactDeduped[exactIndex] = exactDeduped[exactIndex].mergeWithPrevious(entry)
+            } else {
+                exactDeduped.add(entry)
             }
+        }
+        val entries = mutableListOf<RecentSearchEntry>()
+        for (entry in exactDeduped) {
+            val forward = exactDeduped.filter { it.dedupKey() != entry.dedupKey() && entry.isSameRecentEntity(it) }
+            val matchKey = forward.singleOrNull()?.dedupKey()
+            val isUniquePair = matchKey != null &&
+                exactDeduped.count { it.dedupKey() != matchKey && forward.single().isSameRecentEntity(it) } == 1
+            val idx = if (isUniquePair) entries.indexOfFirst { it.dedupKey() == matchKey } else -1
+            if (idx >= 0) {
+                entries[idx] = entries[idx].mergeWithPrevious(entry)
+                continue
+            }
+            entries.add(entry)
             if (entries.size >= MAX_RECENT_SEARCHES) break
         }
         entries
@@ -190,6 +221,7 @@ object RecentSearchPreferences {
                 .put("durationMs", entry.durationMs)
                 .put("source", entry.source)
                 .put("timestampMs", entry.timestampMs)
+                .put("year", entry.year)
             entry.toTrackOrNull()?.let { obj.put("recording", RecommendationTrackCodec.encodeArray(listOf(it))) }
             entry.browseParams?.let { obj.put("browseParams", it) }
             v2Array.put(obj)

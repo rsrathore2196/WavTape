@@ -888,14 +888,23 @@ fun SearchScreen(
     }
 
     var exploreGenresOpen by rememberSaveable { mutableStateOf(false) }
+    var exploreHiddenForGenre by rememberSaveable { mutableStateOf(false) }
     val hasQuery = queryFieldValue.text.isNotBlank()
     val configuration = LocalConfiguration.current
     val landscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
     val isGenreActive = searchState.selectedExploreCategory != null || !searchState.selectedGenre.equals("All", ignoreCase = true)
+    LaunchedEffect(isGenreActive, exploreGenresOpen) {
+        if (isGenreActive && exploreGenresOpen) {
+            exploreHiddenForGenre = true
+        } else if (!isGenreActive) {
+            exploreHiddenForGenre = false
+        }
+    }
+    val showExploreOverlay = exploreGenresOpen && !exploreHiddenForGenre
     val exploreVisibilityChanged by rememberUpdatedState(onExploreVisibilityChanged)
     val localeKey = configuration.locales.toLanguageTags()
-    LaunchedEffect(isScreenActive, exploreGenresOpen, isGenreActive, localeKey) {
-        exploreVisibilityChanged(isScreenActive && exploreGenresOpen && !isGenreActive)
+    LaunchedEffect(isScreenActive, showExploreOverlay, isGenreActive, localeKey) {
+        exploreVisibilityChanged(isScreenActive && showExploreOverlay && !isGenreActive)
     }
     DisposableEffect(Unit) { onDispose { exploreVisibilityChanged(false) } }
     val appColors = LocalAppColors.current
@@ -1054,9 +1063,34 @@ fun SearchScreen(
         }
     }
 
+    val exploreTitle = stringResource(R.string.search_explore)
+    val exploreTransition = updateTransition(targetState = showExploreOverlay, label = "explore_genres_transition")
+    val exploreProgress = exploreTransition.animateFloat(
+        transitionSpec = {
+            if (targetState) {
+                tween(durationMillis = 280, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f))
+            } else {
+                tween(durationMillis = 220, easing = FastOutSlowInEasing)
+            }
+        },
+        label = "explore_genres_progress"
+    ) { open -> if (open) 1f else 0f }
+    val exploreTransitionRunning = exploreTransition.currentState != exploreTransition.targetState
+    DisposableEffect(exploreTransitionRunning) {
+        val lease = if (exploreTransitionRunning) com.example.performance.BackgroundWorkCoordinator.navigationBusy() else null
+        onDispose { lease?.close() }
+    }
+    Box(modifier = modifier.fillMaxSize().background(appColors.scaffoldBackground)) {
     if (isGenreActive) {
         GenreResultsPage(
-            state = searchState, modifier = modifier,
+            state = searchState,
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    val p = exploreProgress.value.coerceIn(0f, 1f)
+                    scaleX = 1f - 0.03f * p
+                    scaleY = 1f - 0.03f * p
+                },
             playingId = currentPlayingId, isPlaying = isCurrentlyPlaying,
             isLoading = isCurrentlyLoading, pendingTrackId = pendingLoadingTrackId,
             isShufflingGenre = isShufflingGenre,
@@ -1077,36 +1111,14 @@ fun SearchScreen(
             onPlay = { track, queue -> pendingLoadingTrackId = track.id; onTrackClick(track, queue) },
             onFavorite = onToggleFavorite, onOpenCatalog = onOpenCatalog, onOpenAlbumByName = onOpenAlbumByName
         )
-        return
-    }
-
-    val exploreTitle = stringResource(R.string.search_explore)
-    val exploreTransition = updateTransition(targetState = exploreGenresOpen, label = "explore_genres_transition")
-    val exploreProgress = exploreTransition.animateFloat(
-        transitionSpec = {
-            if (targetState) {
-                tween(durationMillis = 280, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f))
-            } else {
-                tween(durationMillis = 220, easing = FastOutSlowInEasing)
-            }
-        },
-        label = "explore_genres_progress"
-    ) { open -> if (open) 1f else 0f }
-    val exploreTransitionRunning = exploreTransition.currentState != exploreTransition.targetState
-    DisposableEffect(exploreTransitionRunning) {
-        val lease = if (exploreTransitionRunning) com.example.performance.BackgroundWorkCoordinator.navigationBusy() else null
-        onDispose { lease?.close() }
-    }
-    Box(modifier = modifier.fillMaxSize().background(appColors.scaffoldBackground)) {
+    } else {
     com.example.ui.components.TabHeaderScaffold(
         modifier = Modifier
             .fillMaxSize()
             .graphicsLayer {
-                val p = exploreProgress.value
+                val p = exploreProgress.value.coerceIn(0f, 1f)
                 scaleX = 1f - 0.035f * p
                 scaleY = 1f - 0.035f * p
-                alpha = 1f - 0.14f * p
-                compositingStrategy = if (exploreTransitionRunning) CompositingStrategy.Offscreen else CompositingStrategy.Auto
             }
             .background(appColors.scaffoldBackground),
         header = {
@@ -1124,6 +1136,7 @@ fun SearchScreen(
                         .bouncyClickable {
                             keyboardController?.hide()
                             focusManager.clearFocus()
+                            exploreHiddenForGenre = false
                             exploreGenresOpen = true
                         }
                         .semantics {
@@ -2084,15 +2097,30 @@ fun SearchScreen(
     }
     }
     }
-    if (exploreGenresOpen || exploreTransitionRunning) {
+    }
+    if (showExploreOverlay || exploreTransitionRunning) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer { alpha = (exploreProgress.value.coerceIn(0f, 1f)) * 0.18f }
+                .background(Color.Black)
+        )
         ExploreGenresPage(
             exploreItems = exploreItems,
             exploreIndexReady = searchState.exploreIndexReady,
             selectedGenre = searchState.selectedGenre,
             selectedExploreCategory = searchState.selectedExploreCategory,
-            onSelectCategory = onSelectExploreCategory,
-            onSelectGenre = onSelectGenre,
-            consumeTouches = exploreGenresOpen,
+            onSelectCategory = onSelectExploreCategory?.let { select ->
+                { category, force ->
+                    exploreHiddenForGenre = true
+                    select(category, force)
+                }
+            },
+            onSelectGenre = { genre ->
+                exploreHiddenForGenre = true
+                onSelectGenre(genre)
+            },
+            consumeTouches = showExploreOverlay,
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {

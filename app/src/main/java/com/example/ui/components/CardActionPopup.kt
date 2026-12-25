@@ -1,10 +1,8 @@
 package com.example.ui.components
 
 import android.content.res.Configuration
-import android.widget.Toast
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.MutableTransitionState
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.rememberTransition
 import androidx.compose.animation.core.spring
@@ -26,19 +24,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
-import androidx.compose.material.icons.automirrored.filled.QueueMusic
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.FavoriteBorder
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -49,7 +37,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -72,17 +59,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.lifecycleScope
 import coil.compose.AsyncImage
 import com.example.data.local.MusicDatabase
 import com.example.data.model.CollectionPlaybackTarget
 import com.example.data.model.MusicTrack
-import com.example.downloads.DownloadStatus
 import com.example.downloads.OfflineDownloads
-import com.example.downloads.observeStatus
 import com.example.performance.AppDispatchers
 import com.example.ui.theme.LocalAppColors
-import com.example.ui.theme.brandGradientMask
 import com.example.ui.theme.popupOutline
 import com.example.ui.util.ClearLandscapePopupElevation
 import com.example.ui.util.ImageConfig
@@ -90,7 +75,6 @@ import com.example.ui.util.landscapeSafeHorizontalPadding
 import com.example.ui.util.localizedCatalogText
 import com.example.ui.util.rememberOptimizedImageRequest
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** App-wide fallback for toggling favorite/like from card hold popups and quick-shelf menus. */
@@ -98,7 +82,7 @@ internal val LocalTrackFavoriteToggle = staticCompositionLocalOf<((MusicTrack) -
 
 /**
  * Compact floating action popup with gradient accent outline and smooth spring open / ease-out
- * close choreography shared by card hold gestures and Home quick-shelf 3-dot buttons.
+ * close choreography shared by card hold gestures and Home Quick Picks 3-dot buttons.
  */
 @Composable
 internal fun AnimatedActionPopupDialog(
@@ -294,10 +278,8 @@ private fun ActionPopupHeader(
 
 @Composable
 private fun ActionPopupRow(
-    label: String,
-    icon: ImageVector,
+    option: ActionMenuOption,
     iconPalette: TrackMenuIconPalette,
-    tag: String,
     onClick: () -> Unit
 ) {
     val appColors = LocalAppColors.current
@@ -306,28 +288,13 @@ private fun ActionPopupRow(
             .fillMaxWidth()
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 9.dp)
-            .testTag(tag),
+            .testTag(option.tag),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Box(
-            modifier = Modifier
-                .size(32.dp)
-                .clip(CircleShape)
-                .background(iconPalette.badge.brush()),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = Color.White,
-                modifier = Modifier
-                    .size(18.dp)
-                    .brandGradientMask(iconPalette.glyph)
-            )
-        }
+        MenuOptionIconBadge(icon = option.icon, iconPalette = iconPalette)
         Text(
-            text = label,
+            text = option.label,
             style = MaterialTheme.typography.bodyMedium.copy(
                 fontWeight = FontWeight.SemiBold,
                 color = appColors.textPrimary
@@ -339,7 +306,7 @@ private fun ActionPopupRow(
 }
 
 /**
- * Compact animated popup with the exact same options as TrackOverflowMenuButton:
+ * Compact animated popup sharing action logic with TrackOverflowMenuButton:
  * Like/Unlike, Play Next, Add to Playlist, Download, and Track Info.
  */
 @Composable
@@ -352,6 +319,8 @@ internal fun TrackActionMenuPopup(
     downloadStore: OfflineDownloads = OfflineDownloads.get(LocalContext.current)
 ) {
     val context = LocalContext.current
+    // Capture the host screen/tab lifecycle scope outside Dialog so download mutations outlive popup exit.
+    val hostScope = LocalLifecycleOwner.current.lifecycleScope
     val localTrackInfo = LocalOpenTrackInfo.current
     val localFavorite = LocalTrackFavoriteToggle.current
     val actions = LocalTrackMenuActions.current
@@ -370,15 +339,24 @@ internal fun TrackActionMenuPopup(
         if (dbLiked != null) resolvedLiked = dbLiked
     }
 
-    val status by remember(downloadStore, track.id) { downloadStore.observeStatus(track.id) }
-        .collectAsStateWithLifecycle(downloadStore.records.value[track.id]?.status)
-    LaunchedEffect(downloadStore) {
-        try { downloadStore.load() }
-        catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { /* A download action can still be retried. */ }
-    }
-
+    val status = rememberTrackDownloadStatus(downloadStore, track.id)
     val effectiveFavorite = onToggleFavorite ?: localFavorite
+    val infoCallback: (() -> Unit)? = when {
+        onTrackInfo != null -> ({ onTrackInfo(track) })
+        localTrackInfo != null -> ({ localTrackInfo(track, sourcePlaylistTitle) })
+        else -> null
+    }
+    val options = buildTrackActionOptions(
+        track = track,
+        isLiked = resolvedLiked,
+        mode = TrackRowMenuMode.STANDARD,
+        downloadStatus = status,
+        downloadStore = downloadStore,
+        actions = actions,
+        onToggleFavorite = effectiveFavorite?.let { toggle -> { toggle(track.copy(isLiked = resolvedLiked)) } },
+        onDownload = { launchTrackDownloadAction(context, hostScope, downloadStore, track, status) },
+        onTrackInfo = infoCallback
+    )
     val headerArt = rememberOptimizedImageRequest(track = track, targetSize = ImageConfig.LIST_ITEM_SIZE)
 
     AnimatedActionPopupDialog(
@@ -391,82 +369,14 @@ internal fun TrackActionMenuPopup(
             artwork = headerArt,
             fallbackIcon = Icons.Default.PlayArrow
         )
-        effectiveFavorite?.let { toggle ->
-            ActionPopupRow(
-                label = if (resolvedLiked) "Unlike" else "Like",
-                icon = if (resolvedLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                iconPalette = iconPalette,
-                tag = "track_menu_like",
-                onClick = { dismissWith { toggle(track.copy(isLiked = resolvedLiked)) } }
-            )
+        options.forEach { option ->
+            ActionPopupRow(option, iconPalette) { dismissWith(option.onClick) }
         }
-        actions.playNext?.let { playNext ->
-            ActionPopupRow(
-                label = "Play Next",
-                icon = Icons.AutoMirrored.Filled.QueueMusic,
-                iconPalette = iconPalette,
-                tag = "track_menu_play_next",
-                onClick = { dismissWith { playNext(track) } }
-            )
-        }
-        actions.addToPlaylist?.let { addToPlaylist ->
-            ActionPopupRow(
-                label = "Add to Playlist",
-                icon = Icons.AutoMirrored.Filled.PlaylistAdd,
-                iconPalette = iconPalette,
-                tag = "track_menu_add_to_playlist",
-                onClick = { dismissWith { addToPlaylist(track) } }
-            )
-        }
-        val (dlLabel, dlIcon) = when (status) {
-            DownloadStatus.COMPLETE -> "Remove download" to Icons.Default.DeleteOutline
-            DownloadStatus.QUEUED, DownloadStatus.DOWNLOADING -> "Pause download" to Icons.Default.Pause
-            DownloadStatus.PAUSED, DownloadStatus.FAILED -> "Resume download" to Icons.Default.Download
-            else -> "Download" to Icons.Default.Download
-        }
-        ActionPopupRow(
-            label = dlLabel,
-            icon = dlIcon,
-            iconPalette = iconPalette,
-            tag = "track_menu_download",
-            onClick = {
-                val actionScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + AppDispatchers.Io)
-                dismissWith {
-                    actionScope.launch {
-                        try {
-                            when (status) {
-                                DownloadStatus.COMPLETE -> downloadStore.remove(track.id)
-                                DownloadStatus.QUEUED, DownloadStatus.DOWNLOADING -> downloadStore.pause(track.id)
-                                DownloadStatus.PAUSED, DownloadStatus.FAILED -> downloadStore.resume(track.id)
-                                else -> downloadStore.enqueue(listOf(track))
-                            }
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (_: Exception) {
-                            withContext(AppDispatchers.Main) {
-                                Toast.makeText(context, "Could not update download. Try again.", Toast.LENGTH_SHORT).show()
-                            }
-                        }
-                    }
-                }
-            }
-        )
-        ActionPopupRow(
-            label = "Track Info",
-            icon = Icons.Default.Info,
-            iconPalette = iconPalette,
-            tag = "track_menu_info",
-            onClick = {
-                dismissWith {
-                    if (onTrackInfo != null) onTrackInfo(track) else localTrackInfo?.invoke(track, sourcePlaylistTitle)
-                }
-            }
-        )
     }
 }
 
 /**
- * Compact animated popup with the exact same options as CollectionOverflowMenuButton:
+ * Compact animated popup sharing action logic with CollectionOverflowMenuButton:
  * Play, Shuffle, and Download.
  */
 @Composable
@@ -479,6 +389,7 @@ internal fun CollectionActionMenuPopup(
 ) {
     val playback = LocalCollectionPlayback.current
     val actions = LocalCollectionMenuActions.current
+    val options = buildCollectionActionOptions(title, target, playback, actions)
 
     AnimatedActionPopupDialog(
         popupTag = "collection_menu_popup_${target.key}",
@@ -490,26 +401,8 @@ internal fun CollectionActionMenuPopup(
             artwork = artwork,
             fallbackIcon = Icons.Default.PlayArrow
         )
-        ActionPopupRow(
-            label = "Play",
-            icon = Icons.Default.PlayArrow,
-            iconPalette = iconPalette,
-            tag = "collection_menu_play",
-            onClick = { dismissWith { playback.play(target) } }
-        )
-        ActionPopupRow(
-            label = "Shuffle",
-            icon = Icons.Default.Shuffle,
-            iconPalette = iconPalette,
-            tag = "collection_menu_shuffle",
-            onClick = { dismissWith { actions.shuffle(target) } }
-        )
-        ActionPopupRow(
-            label = "Download",
-            icon = Icons.Default.Download,
-            iconPalette = iconPalette,
-            tag = "collection_menu_download",
-            onClick = { dismissWith { actions.download(target, title) } }
-        )
+        options.forEach { option ->
+            ActionPopupRow(option, iconPalette) { dismissWith(option.onClick) }
+        }
     }
 }

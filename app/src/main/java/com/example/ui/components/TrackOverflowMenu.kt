@@ -91,6 +91,145 @@ internal fun AppThemeColors.trackMenuIconPalette(): TrackMenuIconPalette {
     )
 }
 
+internal data class ActionMenuOption(
+    val label: String,
+    val icon: ImageVector,
+    val tag: String,
+    val onClick: () -> Unit
+)
+
+internal fun trackDownloadMenuMeta(status: DownloadStatus?): Pair<String, ImageVector> = when (status) {
+    DownloadStatus.COMPLETE -> "Remove download" to Icons.Default.DeleteOutline
+    DownloadStatus.QUEUED, DownloadStatus.DOWNLOADING -> "Pause download" to Icons.Default.Pause
+    DownloadStatus.PAUSED, DownloadStatus.FAILED -> "Resume download" to Icons.Default.Download
+    else -> "Download" to Icons.Default.Download
+}
+
+@Composable
+internal fun rememberTrackDownloadStatus(downloadStore: OfflineDownloads, trackId: String): DownloadStatus? {
+    val status by remember(downloadStore, trackId) { downloadStore.observeStatus(trackId) }
+        .collectAsStateWithLifecycle(downloadStore.records.value[trackId]?.status)
+    LaunchedEffect(downloadStore) {
+        try { downloadStore.load() }
+        catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { /* A download action can still be retried. */ }
+    }
+    return status
+}
+
+internal fun launchTrackDownloadAction(
+    context: android.content.Context,
+    scope: kotlinx.coroutines.CoroutineScope,
+    downloadStore: OfflineDownloads,
+    track: MusicTrack,
+    status: DownloadStatus?
+) {
+    scope.launch {
+        try {
+            when (status) {
+                DownloadStatus.COMPLETE -> downloadStore.remove(track.id)
+                DownloadStatus.QUEUED, DownloadStatus.DOWNLOADING -> downloadStore.pause(track.id)
+                DownloadStatus.PAUSED, DownloadStatus.FAILED -> downloadStore.resume(track.id)
+                else -> downloadStore.enqueue(listOf(track))
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            Toast.makeText(context, "Could not update download. Try again.", Toast.LENGTH_SHORT).show()
+        }
+    }
+}
+
+internal fun buildTrackActionOptions(
+    track: MusicTrack,
+    isLiked: Boolean,
+    mode: TrackRowMenuMode,
+    downloadStatus: DownloadStatus?,
+    downloadStore: OfflineDownloads,
+    actions: TrackMenuActions,
+    onToggleFavorite: (() -> Unit)?,
+    onPlayNext: ((MusicTrack) -> Unit)? = actions.playNext,
+    onAddToPlaylist: ((MusicTrack) -> Unit)? = actions.addToPlaylist,
+    onDownload: (() -> Unit)?,
+    onRemove: (() -> Unit)? = null,
+    onTrackInfo: (() -> Unit)?
+): List<ActionMenuOption> = buildList {
+    if (onToggleFavorite != null) {
+        add(
+            ActionMenuOption(
+                label = if (isLiked) "Unlike" else "Like",
+                icon = if (isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                tag = "track_menu_like",
+                onClick = onToggleFavorite
+            )
+        )
+    }
+    if (onPlayNext != null) {
+        add(
+            ActionMenuOption(
+                label = "Play Next",
+                icon = Icons.AutoMirrored.Filled.QueueMusic,
+                tag = "track_menu_play_next",
+                onClick = { onPlayNext(track) }
+            )
+        )
+    }
+    if (onAddToPlaylist != null) {
+        add(
+            ActionMenuOption(
+                label = "Add to Playlist",
+                icon = Icons.AutoMirrored.Filled.PlaylistAdd,
+                tag = "track_menu_add_to_playlist",
+                onClick = {
+                    // Keep playlists tied to the recording when its download is removed.
+                    onAddToPlaylist(
+                        if (mode == TrackRowMenuMode.DOWNLOADS) downloadStore.records.value[track.id]?.track ?: track else track
+                    )
+                }
+            )
+        )
+    }
+    if (mode != TrackRowMenuMode.DOWNLOADS && onDownload != null) {
+        val (label, icon) = trackDownloadMenuMeta(downloadStatus)
+        add(ActionMenuOption(label = label, icon = icon, tag = "track_menu_download", onClick = onDownload))
+    }
+    if (mode != TrackRowMenuMode.STANDARD && onRemove != null) {
+        add(ActionMenuOption(label = "Remove", icon = Icons.Default.DeleteOutline, tag = "track_menu_remove", onClick = onRemove))
+    }
+    if (onTrackInfo != null) {
+        add(ActionMenuOption(label = "Track Info", icon = Icons.Default.Info, tag = "track_menu_info", onClick = onTrackInfo))
+    }
+}
+
+internal fun buildCollectionActionOptions(
+    title: String,
+    target: CollectionPlaybackTarget,
+    playback: CollectionPlaybackActions,
+    actions: CollectionMenuActions
+): List<ActionMenuOption> = listOf(
+    ActionMenuOption("Play", Icons.Default.PlayArrow, "collection_menu_play") { playback.play(target) },
+    ActionMenuOption("Shuffle", Icons.Default.Shuffle, "collection_menu_shuffle") { actions.shuffle(target) },
+    ActionMenuOption("Download", Icons.Default.Download, "collection_menu_download") { actions.download(target, title) }
+)
+
+@Composable
+internal fun MenuOptionIconBadge(icon: ImageVector, iconPalette: TrackMenuIconPalette) {
+    Box(
+        modifier = Modifier
+            .size(32.dp)
+            .clip(CircleShape)
+            .background(iconPalette.badge.brush()),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = Color.White,
+            modifier = Modifier.size(18.dp).brandGradientMask(iconPalette.glyph)
+        )
+    }
+}
+
 /**
  * Compact 3-dot menu button and popup for track rows across albums, playlists,
  * custom playlists, offline downloads, and liked songs.
@@ -116,67 +255,28 @@ fun TrackOverflowMenuButton(
         popupTag = "track_menu_popup_${track.id}",
         modifier = modifier
     ) { iconPalette, dismiss ->
-        CompactTrackMenuItem(
-            label = if (track.isLiked) "Unlike" else "Like",
-            icon = if (track.isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-            iconPalette = iconPalette,
-            tag = "track_menu_like",
-            onClick = { dismiss(); onToggleFavorite() }
+        val status = if (mode != TrackRowMenuMode.DOWNLOADS) rememberTrackDownloadStatus(downloadStore, track.id) else null
+        val options = buildTrackActionOptions(
+            track = track,
+            isLiked = track.isLiked,
+            mode = mode,
+            downloadStatus = status,
+            downloadStore = downloadStore,
+            actions = actions,
+            onToggleFavorite = onToggleFavorite,
+            onDownload = if (mode != TrackRowMenuMode.DOWNLOADS) {
+                { launchTrackDownloadAction(context, scope, downloadStore, track, status) }
+            } else null,
+            onRemove = onRemove,
+            onTrackInfo = {
+                if (onTrackInfo != null) onTrackInfo(track) else localTrackInfo?.invoke(track, sourcePlaylistTitle)
+            }
         )
-        actions.playNext?.let { playNext ->
-            CompactTrackMenuItem("Play Next", Icons.AutoMirrored.Filled.QueueMusic, iconPalette, "track_menu_play_next") {
+        options.forEach { option ->
+            CompactTrackMenuItem(option.label, option.icon, iconPalette, option.tag) {
                 dismiss()
-                playNext(track)
+                option.onClick()
             }
-        }
-        actions.addToPlaylist?.let { addToPlaylist ->
-            CompactTrackMenuItem("Add to Playlist", Icons.AutoMirrored.Filled.PlaylistAdd, iconPalette, "track_menu_add_to_playlist") {
-                dismiss()
-                // Keep playlists tied to the recording when its download is removed.
-                addToPlaylist(if (mode == TrackRowMenuMode.DOWNLOADS) downloadStore.records.value[track.id]?.track ?: track else track)
-            }
-        }
-        if (mode != TrackRowMenuMode.DOWNLOADS) {
-            val status by remember(downloadStore, track.id) { downloadStore.observeStatus(track.id) }
-                .collectAsStateWithLifecycle(downloadStore.records.value[track.id]?.status)
-            LaunchedEffect(downloadStore) {
-                try { downloadStore.load() }
-                catch (cancelled: CancellationException) { throw cancelled }
-                catch (_: Exception) { /* A download action can still be retried. */ }
-            }
-            val (label, icon) = when (status) {
-                DownloadStatus.COMPLETE -> "Remove download" to Icons.Default.DeleteOutline
-                DownloadStatus.QUEUED, DownloadStatus.DOWNLOADING -> "Pause download" to Icons.Default.Pause
-                DownloadStatus.PAUSED, DownloadStatus.FAILED -> "Resume download" to Icons.Default.Download
-                else -> "Download" to Icons.Default.Download
-            }
-            CompactTrackMenuItem(label, icon, iconPalette, "track_menu_download") {
-                dismiss()
-                scope.launch {
-                    try {
-                        when (status) {
-                            DownloadStatus.COMPLETE -> downloadStore.remove(track.id)
-                            DownloadStatus.QUEUED, DownloadStatus.DOWNLOADING -> downloadStore.pause(track.id)
-                            DownloadStatus.PAUSED, DownloadStatus.FAILED -> downloadStore.resume(track.id)
-                            else -> downloadStore.enqueue(listOf(track))
-                        }
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (_: Exception) {
-                        Toast.makeText(context, "Could not update download. Try again.", Toast.LENGTH_SHORT).show()
-                    }
-                }
-            }
-        }
-        if (mode != TrackRowMenuMode.STANDARD && onRemove != null) {
-            CompactTrackMenuItem("Remove", Icons.Default.DeleteOutline, iconPalette, "track_menu_remove") {
-                dismiss()
-                onRemove()
-            }
-        }
-        CompactTrackMenuItem("Track Info", Icons.Default.Info, iconPalette, "track_menu_info") {
-            dismiss()
-            if (onTrackInfo != null) onTrackInfo(track) else localTrackInfo?.invoke(track, sourcePlaylistTitle)
         }
     }
 }
@@ -200,17 +300,11 @@ internal fun CollectionOverflowMenuButton(title: String, target: CollectionPlayb
     val playback = LocalCollectionPlayback.current
     val actions = LocalCollectionMenuActions.current
     CompactOverflowMenuButton("Collection options for $title", "collection_menu_${target.key}", "collection_menu_popup_${target.key}") { palette, dismiss ->
-        CompactTrackMenuItem("Play", Icons.Default.PlayArrow, palette, "collection_menu_play") {
-            dismiss()
-            playback.play(target)
-        }
-        CompactTrackMenuItem("Shuffle", Icons.Default.Shuffle, palette, "collection_menu_shuffle") {
-            dismiss()
-            actions.shuffle(target)
-        }
-        CompactTrackMenuItem("Download", Icons.Default.Download, palette, "collection_menu_download") {
-            dismiss()
-            actions.download(target, title)
+        buildCollectionActionOptions(title, target, playback, actions).forEach { option ->
+            CompactTrackMenuItem(option.label, option.icon, palette, option.tag) {
+                dismiss()
+                option.onClick()
+            }
         }
     }
 }
@@ -266,22 +360,7 @@ private fun CompactTrackMenuItem(
                 )
             )
         },
-        leadingIcon = {
-            Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(CircleShape)
-                    .background(iconPalette.badge.brush()),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(18.dp).brandGradientMask(iconPalette.glyph)
-                )
-            }
-        },
+        leadingIcon = { MenuOptionIconBadge(icon = icon, iconPalette = iconPalette) },
         onClick = onClick,
         modifier = Modifier
             .padding(horizontal = 4.dp)

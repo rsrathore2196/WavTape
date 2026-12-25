@@ -240,6 +240,47 @@ class SearchGenreNavigationTest {
         compose.onNodeWithTag("explore_genres_page").assertDoesNotExist()
     }
 
+    @Test fun exploreGenresOverlayAnimatesOutOnBackAndCategorySelection() {
+        val category = ExploreCategory("Pop", "FEmusic_pop", kind = ExploreCategoryKind.GENRE)
+        var state by mutableStateOf(SearchUiState(exploreCategories = listOf(category), exploreIndexReady = true))
+        compose.mainClock.autoAdvance = false
+        content {
+            SearchScreen(
+                searchState = state,
+                onQueryChange = {},
+                onSelectGenre = { state = state.copy(selectedGenre = it, selectedExploreCategory = null) },
+                onSelectExploreCategory = { cat, _ -> state = state.copy(selectedGenre = cat.title, selectedExploreCategory = cat) },
+                onTrackClick = { _, _ -> },
+                onToggleFavorite = {}
+            )
+        }
+        compose.mainClock.advanceTimeBy(50)
+        // 1. Open and dismiss via Back
+        compose.onNodeWithTag("open_explore_genres_button").performClick()
+        compose.mainClock.advanceTimeBy(120)
+        compose.onNodeWithTag("explore_genres_page").assertExists()
+        compose.mainClock.advanceTimeBy(400)
+        compose.onNodeWithTag("explore_genres_page").assertIsDisplayed()
+
+        compose.runOnUiThread { androidx.test.espresso.Espresso.pressBack() }
+        compose.mainClock.advanceTimeBy(100)
+        compose.onNodeWithTag("explore_genres_page").assertExists()
+        compose.mainClock.advanceTimeBy(400)
+        compose.onNodeWithTag("explore_genres_page").assertDoesNotExist()
+        compose.onNodeWithTag("search_screen").assertExists()
+
+        // 2. Open and select a category: overlay stays composed mid-exit over GenreResultsPage, then unmounts
+        compose.onNodeWithTag("open_explore_genres_button").performClick()
+        compose.mainClock.advanceTimeBy(400)
+        compose.onNodeWithTag("explore_chip_${category.key}").performClick()
+        compose.mainClock.advanceTimeBy(100)
+        compose.onNodeWithTag("genre_results_page").assertExists()
+        compose.onNodeWithTag("explore_genres_page").assertExists()
+        compose.mainClock.advanceTimeBy(400)
+        compose.onNodeWithTag("explore_genres_page").assertDoesNotExist()
+        compose.onNodeWithTag("genre_results_page").assertExists()
+    }
+
     @Test fun voiceSearchMicButtonLaunchesSpeechRecognizerAndExecutesRecognizedTrackQuery() {
         var launchedIntent: android.content.Intent? = null
         var searched: String? = null
