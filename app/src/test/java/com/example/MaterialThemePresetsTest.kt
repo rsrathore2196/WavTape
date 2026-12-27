@@ -16,7 +16,8 @@ class MaterialThemePresetsTest {
 
         assertEquals(10, light.size)
         assertEquals(MaterialThemePresets.DEFAULT_ID, light.first().id)
-        assertEquals(MaterialThemePresets.AMOLED_ID, light[1].id)
+        assertEquals(MaterialThemePresets.TIDEGLASS_ID, light[1].id)
+        assertEquals(MaterialThemePresets.AMOLED_ID, light[2].id)
         assertEquals(light.map { it.id }, dark.map { it.id })
         assertEquals(light.map { it.name }, dark.map { it.name })
         assertEquals(10, light.map { it.name }.toSet().size)
@@ -33,6 +34,7 @@ class MaterialThemePresetsTest {
 
     @Test fun everyGradientKeepsItsNameOrderAndExactEndpointsInBothModes() {
         val expected = listOf(
+            Triple("Glacier Blue", "#2563EB", "#22D3EE"),
             Triple("Electric Ocean", "#0072FF", "#00C9A7"),
             Triple("Obsidian Silver", "#000000", "#5C5C5C"),
             Triple("Cosmic Wave", "#4169E1", "#9B51E0"),
@@ -41,7 +43,6 @@ class MaterialThemePresetsTest {
             Triple("Sunset Coral", "#FF416C", "#FF9966"),
             Triple("Neon Bloom", "#8B5CF6", "#EC4899"),
             Triple("Tropical Jade", "#00897B", "#A8E063"),
-            Triple("Glacier Blue", "#2563EB", "#22D3EE"),
             Triple("Mystic Aurora", "#7C3AED", "#2DD4BF")
         )
         for (dark in listOf(false, true)) {
@@ -127,9 +128,9 @@ class MaterialThemePresetsTest {
             }
         }
         for (dark in listOf(false, true)) {
-            val default = checkNotNull(MaterialThemePresets.roles(MaterialThemePresets.DEFAULT_ID, dark))
-            val primary = Hct.fromInt(default.primary.toArgb())
-            val secondary = Hct.fromInt(default.secondary.toArgb())
+            val electricOcean = checkNotNull(MaterialThemePresets.roles(MaterialThemePresets.TIDEGLASS_ID, dark))
+            val primary = Hct.fromInt(electricOcean.primary.toArgb())
+            val secondary = Hct.fromInt(electricOcean.secondary.toArgb())
             assertTrue("Electric Ocean leads with ocean blue", primary.hue in 245.0..275.0)
             assertTrue("Electric Ocean pairs blue with a teal accent", secondary.hue in 165.0..200.0)
         }

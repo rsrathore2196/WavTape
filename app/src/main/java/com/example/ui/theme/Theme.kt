@@ -214,7 +214,7 @@ fun resolveAppThemeColors(darkTheme: Boolean, custom: CustomThemeState, highCont
         presetGradient = gradient,
         brandingGradient = if (tones != null) MaterialThemePresets.gradient(effectiveCustom.presetId)
             else vibrantBrandingGradient(rawPrimaryAccent, rawSecondaryAccent),
-        usesDefaultInsetGlass = gradient != null && effectiveCustom.presetId == MaterialThemePresets.DEFAULT_ID
+        usesDefaultInsetGlass = gradient != null && effectiveCustom.presetId == MaterialThemePresets.TIDEGLASS_ID
     )
 }
 

@@ -121,7 +121,7 @@ class ThemePaletteTest {
         variants().forEach { preset ->
             val colors = resolveAppThemeColors(preset.isDark, preset.toCustomThemeState())
             val inset = colors.tideglassInsetColors()
-            if (preset.id == MaterialThemePresets.DEFAULT_ID) {
+            if (preset.id == MaterialThemePresets.TIDEGLASS_ID) {
                 val (blue, teal) = checkNotNull(inset)
                 assertTrue(blue.blue > blue.green)
                 assertTrue(teal.green > teal.blue)

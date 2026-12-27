@@ -4,7 +4,7 @@ import com.example.ui.theme.TonalThemeColors
 
 /** One catalog of ten identities; brightness is a variant of the selected identity. */
 object ThemePresets {
-    const val PALETTE_VERSION = 9
+    const val PALETTE_VERSION = 10
     val allPresets: List<AppThemePreset> by lazy { MaterialThemePresets.all(true) }
     fun default(dark: Boolean): AppThemePreset = MaterialThemePresets.default(dark)
     fun forMode(preset: AppThemePreset, dark: Boolean): AppThemePreset =

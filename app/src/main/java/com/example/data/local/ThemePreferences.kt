@@ -962,7 +962,7 @@ object ThemePreferences {
         val id = prefs.getString(prefix + KEY_PRESET_ID, null)
         val version = prefs.getInt(prefix + KEY_PALETTE_VERSION, 1)
         val dark = prefs.getBoolean(prefix + KEY_PRESET_DARK, fallback.isDark)
-        val original = if (version < ThemePresets.PALETTE_VERSION)
+        val original = if (version < MaterialThemePresets.GRADIENT_PALETTE_VERSION)
             ThemePresets.legacyPreset(id.orEmpty(), name.orEmpty(), version, dark) else null
         val preset = original ?: MaterialThemePresets.findById(id.orEmpty(), dark) ?: fallback
         fun text(key: String, default: String) = prefs.getString(prefix + key, default) ?: default
@@ -992,7 +992,15 @@ object ThemePreferences {
             cardGradientName = text(KEY_CARD_GRADIENT, preset.cardGradientName),
             bottomSheetGradientName = text(KEY_BS_GRADIENT, preset.bottomSheetGradientName)
         )
-        return ThemePresets.upgradeLegacy(state)
+        val upgraded = ThemePresets.upgradeLegacy(state)
+        return if (version < ThemePresets.PALETTE_VERSION &&
+            upgraded.presetId == MaterialThemePresets.TIDEGLASS_ID &&
+            ThemePresets.isBuiltIn(upgraded)
+        ) {
+            defaultPreset(upgraded.isPresetDark).toCustomThemeState()
+        } else {
+            upgraded
+        }
     }
 
     /** One optimistic update and one serialized disk write for mode, palette, and per-mode history. */

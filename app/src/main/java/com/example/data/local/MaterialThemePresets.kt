@@ -18,8 +18,10 @@ import java.util.Locale
  * Display stops soften chroma at the same hue and tone.
  */
 object MaterialThemePresets {
-    const val DEFAULT_ID = "material_tideglass"
+    const val DEFAULT_ID = "material_lagoon_mist"
+    internal const val TIDEGLASS_ID = "material_tideglass"
     const val AMOLED_ID = "material_night_ink"
+    internal const val GRADIENT_PALETTE_VERSION = 9
 
     private data class Recipe(
         val id: String,
@@ -62,13 +64,13 @@ object MaterialThemePresets {
     // Recognize built-in snapshots from either prior palette while preserving edits.
     private val retiredTideglass = listOf(
         PairedTheme(Recipe(
-            DEFAULT_ID, "Tideglass", "Ribbon blue, aqua and periwinkle", "Ribbon Blue",
+            TIDEGLASS_ID, "Tideglass", "Ribbon blue, aqua and periwinkle", "Ribbon Blue",
             Hct.fromInt(0xFF0875F9.toInt()).hue, 42.0,
             Hct.fromInt(0xFF00D9E7.toInt()).hue, 32.0,
             285.0, 28.0
         )),
         PairedTheme(Recipe(
-            DEFAULT_ID, "Tideglass", "Ocean blue and teal glass", "Ocean Teal",
+            TIDEGLASS_ID, "Tideglass", "Ocean blue and teal glass", "Ocean Teal",
             Hct.fromInt(WavTapeTeal.toArgb()).hue, 41.0,
             Hct.fromInt(WavTapeOcean.toArgb()).hue, 41.0,
             221.0, 29.0, tideglass = true
@@ -77,7 +79,7 @@ object MaterialThemePresets {
 
     private val previousThemes = listOf(
         PairedTheme(Recipe(
-            DEFAULT_ID, "Tideglass", "Ocean blue with a soft teal accent", "Ocean Blue",
+            TIDEGLASS_ID, "Tideglass", "Ocean blue with a soft teal accent", "Ocean Blue",
             Hct.fromInt(WavTapeOcean.toArgb()).hue, 42.0,
             Hct.fromInt(WavTapeTeal.toArgb()).hue, 29.0,
             240.0, 27.0, tideglass = true
@@ -122,7 +124,7 @@ object MaterialThemePresets {
     private val previousById = previousThemes.associateBy { it.recipe.id }
 
     internal fun previousTideglass(dark: Boolean): List<AppThemePreset> =
-        retiredTideglass.map { it.resolve(dark).preset } + previousById.getValue(DEFAULT_ID).resolve(dark).preset
+        retiredTideglass.map { it.resolve(dark).preset } + previousById.getValue(TIDEGLASS_ID).resolve(dark).preset
 
     internal fun previousPreset(id: String, name: String, dark: Boolean): AppThemePreset? =
         (previousById[id] ?: previousThemes.find { it.recipe.name.equals(name, ignoreCase = true) })
@@ -130,7 +132,7 @@ object MaterialThemePresets {
 
     internal fun matchesPrevious(state: CustomThemeState): Boolean =
         previousById[state.presetId]?.resolve(state.isPresetDark)?.preset?.toCustomThemeState() == state ||
-            (state.presetId == DEFAULT_ID && retiredTideglass.any {
+            (state.presetId == TIDEGLASS_ID && retiredTideglass.any {
                 it.resolve(state.isPresetDark).preset.toCustomThemeState() == state
             })
 
@@ -150,7 +152,8 @@ object MaterialThemePresets {
 
     // Keep the published IDs so saved selections and backups resolve to the corresponding preset.
     private val themes = listOf(
-        paired(DEFAULT_ID, "Electric Ocean", "Electric blue and ocean teal", Color(0xFF0072FF), Color(0xFF00C9A7)),
+        paired(DEFAULT_ID, "Glacier Blue", "Glacier blue and ice cyan", Color(0xFF2563EB), Color(0xFF22D3EE)),
+        paired(TIDEGLASS_ID, "Electric Ocean", "Electric blue and ocean teal", Color(0xFF0072FF), Color(0xFF00C9A7)),
         paired(AMOLED_ID, "Obsidian Silver", "Pure black and silver grey", Color.Black, Color(0xFF5C5C5C)),
         paired("material_lilac_loom", "Cosmic Wave", "Royal blue and cosmic violet", Color(0xFF4169E1), Color(0xFF9B51E0)),
         paired("material_mosslight", "Arctic Mint", "Glacial cyan and fresh mint", Color(0xFF00B4DB), Color(0xFF2DD4A0)),
@@ -158,7 +161,6 @@ object MaterialThemePresets {
         paired("material_apricot_veil", "Sunset Coral", "Coral pink and sunset peach", Color(0xFFFF416C), Color(0xFFFF9966)),
         paired("material_petal_drift", "Neon Bloom", "Vivid violet and neon pink", Color(0xFF8B5CF6), Color(0xFFEC4899)),
         paired("material_olive_muse", "Tropical Jade", "Deep jade and tropical lime", Color(0xFF00897B), Color(0xFFA8E063)),
-        paired("material_lagoon_mist", "Glacier Blue", "Glacier blue and ice cyan", Color(0xFF2563EB), Color(0xFF22D3EE)),
         paired("material_mulberry_silk", "Mystic Aurora", "Mystic purple and aurora teal", Color(0xFF7C3AED), Color(0xFF2DD4BF))
     )
     private val byId = themes.associateBy { it.recipe.id }

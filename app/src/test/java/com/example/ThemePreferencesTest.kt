@@ -99,8 +99,14 @@ class ThemePreferencesTest {
             for (preset in MaterialThemePresets.previousTideglass(dark = true)) {
                 val previous = preset.toCustomThemeState()
                 ThemePreferences.saveThemeSelection(context, AppThemeMode.DARK, previous)
-                assertEquals(ThemePresets.default(true).toCustomThemeState(), ThemePreferences.getCustomThemeState(context))
-                assertEquals(ThemePresets.default(false).toCustomThemeState(), ThemePreferences.getThemeForDarkMode(context, false))
+                assertEquals(
+                    checkNotNull(MaterialThemePresets.findById(MaterialThemePresets.TIDEGLASS_ID, true)).toCustomThemeState(),
+                    ThemePreferences.getCustomThemeState(context)
+                )
+                assertEquals(
+                    checkNotNull(MaterialThemePresets.findById(MaterialThemePresets.TIDEGLASS_ID, false)).toCustomThemeState(),
+                    ThemePreferences.getThemeForDarkMode(context, false)
+                )
 
                 val edited = previous.copy(accentColorHex = "#31B9AB")
                 ThemePreferences.saveThemeSelection(context, AppThemeMode.DARK, edited)
@@ -118,12 +124,16 @@ class ThemePreferencesTest {
             val preferences = repository.preferences("xtreme_theme_prefs")
             for (current in presets) for (dark in listOf(false, true)) {
                 val previous = checkNotNull(MaterialThemePresets.previousPreset(current.id, "", dark)).toCustomThemeState()
-                val expected = ThemePresets.forMode(current, dark).toCustomThemeState()
+                val expected = (if (current.id == MaterialThemePresets.TIDEGLASS_ID) {
+                    ThemePresets.default(dark)
+                } else ThemePresets.forMode(current, dark)).toCustomThemeState()
+                val expectedOpposite = (if (current.id == MaterialThemePresets.TIDEGLASS_ID) {
+                    ThemePresets.default(!dark)
+                } else ThemePresets.forMode(current, !dark)).toCustomThemeState()
                 ThemePreferences.saveThemeSelection(context, AppThemeMode.SYSTEM, previous)
                 preferences.edit().putInt("palette_version", 8).apply()
                 assertEquals(expected, ThemePreferences.getThemeForDarkMode(context, dark))
-                assertEquals(ThemePresets.forMode(current, !dark).toCustomThemeState(),
-                    ThemePreferences.getThemeForDarkMode(context, !dark))
+                assertEquals(expectedOpposite, ThemePreferences.getThemeForDarkMode(context, !dark))
 
                 val edited = previous.copy(accentColorHex = "#123456")
                 ThemePreferences.saveThemeSelection(context, if (dark) AppThemeMode.DARK else AppThemeMode.LIGHT, edited)
@@ -303,6 +313,34 @@ class ThemePreferencesTest {
             ThemePreferences.saveThemeSelection(context, AppThemeMode.DARK, palette)
             assertEquals(0, mismatches)
             prefs.unregisterOnSharedPreferenceChangeListener(listener)
+            repository.awaitPendingWrites()
+        }
+    }
+
+    @Test fun versionNineDefaultElectricOceanMigratesToGlacierBlueWhileExplicitV10SelectionPersists() = runBlocking {
+        val oldDefaultDark = checkNotNull(MaterialThemePresets.findById(MaterialThemePresets.TIDEGLASS_ID, true)).toCustomThemeState()
+        val oldDefaultLight = checkNotNull(MaterialThemePresets.findById(MaterialThemePresets.TIDEGLASS_ID, false)).toCustomThemeState()
+        val glacierDark = ThemePresets.default(true).toCustomThemeState()
+        val glacierLight = ThemePresets.default(false).toCustomThemeState()
+        ReactiveSettingsRepository(app).use { repository ->
+            repository.preload()
+            val day = client(repository, dark = false)
+            val night = client(repository, dark = true)
+            val prefs = repository.preferences("xtreme_theme_prefs")
+
+            ThemePreferences.saveThemeSelection(night, AppThemeMode.SYSTEM, oldDefaultDark)
+            prefs.edit()
+                .putInt("palette_version", MaterialThemePresets.GRADIENT_PALETTE_VERSION)
+                .putInt("saved_dark_palette_version", MaterialThemePresets.GRADIENT_PALETTE_VERSION)
+                .putInt("saved_light_palette_version", MaterialThemePresets.GRADIENT_PALETTE_VERSION)
+                .apply()
+            assertEquals(glacierDark, ThemePreferences.getCustomThemeState(night))
+            assertEquals(glacierLight, ThemePreferences.getCustomThemeState(day))
+
+            // Explicitly selecting Electric Ocean on v10 persists across reads.
+            ThemePreferences.saveThemeSelection(night, AppThemeMode.DARK, oldDefaultDark)
+            assertEquals(oldDefaultDark, ThemePreferences.getCustomThemeState(night))
+            assertEquals(oldDefaultLight, ThemePreferences.getThemeForDarkMode(day, false))
             repository.awaitPendingWrites()
         }
     }
