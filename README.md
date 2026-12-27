@@ -310,6 +310,6 @@ The WavTape application source is distributed under the **GNU General Public Lic
   </a>
 
   <p><strong>Redefining High Fidelity</strong></p>
-  <sub>Built for music lovers. Shaped by listening.</sub>
+  <sub>Built for True Audiophiles. Shaped by Listening.</sub>
 
 </div>
