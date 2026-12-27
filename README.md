@@ -19,8 +19,8 @@
   </p>
 
   <p>
-    <a href="https://t.me/WavTapeOfficial"><img src="https://img.shields.io/badge/Updates%20%26%20Support-176B92?style=flat&amp;logo=telegram&amp;logoColor=white" alt="Telegram Channel — Updates &amp; Support" /></a>
-    <a href="https://t.me/WavTapeDiscussion"><img src="https://img.shields.io/badge/Discussion-176B92?style=flat&amp;logo=telegram&amp;logoColor=white" alt="Telegram Discussion Group" /></a>
+    <a href="https://t.me/WavTapeOfficial"><img src="https://img.shields.io/badge/Updates%20%26%20Support-176B92?style=for-the-badge&amp;logo=telegram&amp;logoColor=white" alt="Telegram Channel — Updates &amp; Support" /></a>
+    <a href="https://t.me/WavTapeDiscussion"><img src="https://img.shields.io/badge/Discussion-176B92?style=for-the-badge&amp;logo=telegram&amp;logoColor=white" alt="Telegram Discussion Group" /></a>
   </p>
 
   <p>
@@ -28,6 +28,12 @@
     <img src="https://img.shields.io/badge/Kotlin-2.4.20-7F52FF?style=flat&logo=kotlin&logoColor=white" alt="Kotlin" />
     <img src="https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?style=flat&logo=jetpackcompose&logoColor=white" alt="Jetpack Compose and Material 3" />
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-315681?style=flat&logo=opensourceinitiative&logoColor=white" alt="GPL 3.0 license" /></a>
+  </p>
+
+  <p align="center">
+    <a href="https://buymeachai.ezee.li/RSRathore">
+      <img src="https://buymeachai.ezee.li/assets/images/buymeachai-button.png" alt="Buy Me A Chai" width="150" />
+    </a>
   </p>
 
   <p>
@@ -54,7 +60,6 @@
 - [Technology](#technology)
 - [Development setup](#development-setup)
 - [Documentation and support](#documentation-and-support)
-- [Support WavTape](#support-wavtape)
 - [Contributing](#contributing)
 - [Privacy, disclaimer, and license](#privacy-disclaimer-and-license)
 
@@ -278,12 +283,6 @@ A fresh checkout can be used to build the app without adding personal service cr
 | [Release history](https://github.com/rsrathore2196/WavTape/releases) | Version history and downloadable builds. |
 
 Need help or found a problem? Visit the [official Telegram updates channel](https://t.me/WavTapeOfficial) or the [WavTape discussion group](https://t.me/WavTapeDiscussion).
-
-## Support WavTape
-
-WavTape is built and maintained as a free, open-source project. If you find it useful and would like to support continued development, you can contribute through Buy Me A Chai.
-
-[![Buy Me A Chai](https://buymeachai.ezee.li/assets/images/buymeachai-button.png)](https://buymeachai.ezee.li/RSRathore)
 
 ## Contributing
 
