@@ -82,5 +82,3 @@ WavTape supports good-faith security research carried out in accordance with thi
 - Keep vulnerability details confidential while the maintainers investigate and work toward a coordinated disclosure.
 
 When research is conducted in good faith and follows this policy, the WavTape maintainers will not initiate or support legal action against the researcher for that research. This safe harbor applies only to actions within the maintainers' authority and does not authorize violations of third-party policies or applicable law.
-
-Thank you for helping keep WavTape and its users safe.
