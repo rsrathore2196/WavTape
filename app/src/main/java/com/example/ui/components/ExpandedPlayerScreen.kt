@@ -1400,10 +1400,12 @@ fun ExpandedPlayerScreen(
                                 modifier = Modifier.size(62.dp)
                             ) {
                                 if (uiState.isLoading) {
-                                    CircularProgressIndicator(
+                                    PlayerLoadingSpinner(
+                                        startColor = scrubberStartColor,
+                                        endColor = scrubberEndColor,
+                                        isDark = darkPlayer,
                                         modifier = Modifier.size(46.dp),
-                                        strokeWidth = 3.5.dp,
-                                        color = appColors.primaryAccent
+                                        strokeWidth = 3.5.dp
                                     )
                                 } else {
                                     Box(
@@ -2320,10 +2322,12 @@ fun ExpandedPlayerScreen(
                     modifier = Modifier.size(76.dp)
                 ) {
                     if (uiState.isLoading) {
-                        CircularProgressIndicator(
+                        PlayerLoadingSpinner(
+                            startColor = scrubberStartColor,
+                            endColor = scrubberEndColor,
+                            isDark = darkPlayer,
                             modifier = Modifier.size(56.dp),
-                            strokeWidth = 3.5.dp,
-                            color = appColors.primaryAccent
+                            strokeWidth = 3.5.dp
                         )
                     } else {
                         Box(
@@ -3785,5 +3789,38 @@ internal fun SourceUpgradeMenuItem(trackId: String, onDismiss: () -> Unit,
             monitor.setAudioEnhancer(!upgraded, returnToYouTube = upgraded, trackId = trackId)
             onDismiss()
         }, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp).testTag("player_audio_upgrade")
+    )
+}
+
+@Composable
+private fun PlayerLoadingSpinner(
+    startColor: Color,
+    endColor: Color,
+    isDark: Boolean,
+    modifier: Modifier = Modifier,
+    strokeWidth: androidx.compose.ui.unit.Dp = 3.5.dp
+) {
+    val baseLight = if (isDark) 0.14f else 0.05f
+    val tipLight = if (isDark) 0.42f else 0.24f
+    val startStop = androidx.compose.ui.graphics.lerp(startColor, Color.White, baseLight)
+    val endStop = androidx.compose.ui.graphics.lerp(endColor, Color.White, baseLight)
+    val tipStop = androidx.compose.ui.graphics.lerp(endColor, Color.White, tipLight)
+    CircularProgressIndicator(
+        modifier = modifier
+            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+            .drawWithCache {
+                val brush = Brush.linearGradient(
+                    colors = listOf(startStop, endStop, tipStop),
+                    start = androidx.compose.ui.geometry.Offset.Zero,
+                    end = androidx.compose.ui.geometry.Offset(size.width, size.height)
+                )
+                onDrawWithContent {
+                    drawContent()
+                    drawRect(brush, blendMode = BlendMode.SrcIn)
+                }
+            },
+        strokeWidth = strokeWidth,
+        color = Color.White,
+        trackColor = Color.Transparent
     )
 }
