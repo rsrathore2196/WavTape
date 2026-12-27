@@ -54,6 +54,7 @@
 - [Technology](#technology)
 - [Development setup](#development-setup)
 - [Documentation and support](#documentation-and-support)
+- [Support WavTape](#support-wavtape)
 - [Contributing](#contributing)
 - [Privacy, disclaimer, and license](#privacy-disclaimer-and-license)
 
@@ -277,6 +278,12 @@ A fresh checkout can be used to build the app without adding personal service cr
 | [Release history](https://github.com/rsrathore2196/WavTape/releases) | Version history and downloadable builds. |
 
 Need help or found a problem? Visit the [official Telegram updates channel](https://t.me/WavTapeOfficial) or the [WavTape discussion group](https://t.me/WavTapeDiscussion).
+
+## Support WavTape
+
+WavTape is built and maintained as a free, open-source project. If you find it useful and would like to support continued development, you can contribute through Buy Me A Chai.
+
+[![Buy Me A Chai](https://buymeachai.ezee.li/assets/images/buymeachai-button.png)](https://buymeachai.ezee.li/RSRathore)
 
 ## Contributing
 
