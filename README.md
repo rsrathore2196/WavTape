@@ -260,21 +260,6 @@ This project is licensed under the [GNU General Public License v3.0 (GPLv3)](thi
 
 ---
 
-### Build & Run
-
-```bash
-# Clone the repository
-git clone https://github.com/rsrathore2196/WavTape.git
-
-# Navigate to the project directory
-cd WavTape
-
-# Build the debug APK
-./gradlew :app:assembleDebug
-```
-
----
-
 <div align="center">
   <a href="https://github.com/rsrathore2196/WavTape">
     <img src="assets/branding/wavtape-lockup.png" alt="WavTape" width="280" />
