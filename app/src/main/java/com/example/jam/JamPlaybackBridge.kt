@@ -4,10 +4,12 @@ import com.example.data.model.MusicTrack
 import com.example.playback.PlaybackMode
 
 /**
- * Callback interface invoked by PlaybackManager when the local user performs a transport
- * action while a Jam session is active. Never invoked when JamManager itself applies a remote update.
+ * Callback interface invoked by PlaybackManager for Jam-bound actions. Transport ownership is
+ * declared separately because an empty room must leave local playback under normal control.
  */
 interface JamLocalCommandListener {
+    /** Whether Jam owns transport and natural-end handling for the currently selected track. */
+    fun ownsJamPlayback(): Boolean = true
     fun onLocalPlayPause(willPlay: Boolean, positionMs: Long)
     fun onLocalSeek(positionMs: Long)
     fun onLocalSkipNext()

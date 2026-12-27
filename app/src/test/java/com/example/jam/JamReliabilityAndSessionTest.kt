@@ -291,13 +291,14 @@ class JamReliabilityAndSessionTest {
             initialIndex = 0,
             initialPositionMs = 99_000L
         )
+        val ws = RecordingJamWs()
         val resolver = object : JamTrackResolver {
             override suspend fun resolve(descriptor: JamTrackDescriptor): JamTrackResolutionResult =
                 JamTrackResolutionResult.Resolved(onlineTrack(descriptor.trackId, descriptor.title))
         }
         val manager = JamManager(
             apiClient = api,
-            wsClient = RecordingJamWs(),
+            wsClient = ws,
             sessionStore = null,
             trackResolver = resolver,
             playbackBridge = bridge,
@@ -311,6 +312,13 @@ class JamReliabilityAndSessionTest {
         awaitUntil(testScheduler) { manager.uiState.value.inRoom }
         assertTrue(manager.uiState.value.inRoom)
         assertEquals(0, bridge.loadCount)
+        assertFalse(JamMediaSessionGate.isActive)
+        assertFalse(bridge.listener?.ownsJamPlayback() ?: true)
+        bridge.listener?.onLocalPlayPause(false, bridge.currentPos)
+        bridge.listener?.onLocalPlayPause(true, bridge.currentPos)
+        assertTrue("Empty-room transport must not reach Jam", ws.sentFrames.isEmpty())
+        assertTrue("Empty-room reconciliation must not pause local playback", bridge.playing)
+        assertEquals(0, bridge.setPlayingCount)
 
         manager.leaveRoom()
         awaitUntil(testScheduler) { !manager.uiState.value.inRoom }
@@ -341,7 +349,12 @@ class JamReliabilityAndSessionTest {
             httpClient = fakeClient { req ->
                 when {
                     req.method == "POST" && req.url.encodedPath == "/api/jam/rooms/AB7K9P/join" ->
-                        200 to authPayload(role = "participant", mode = "host_only", selfId = "p_guest")
+                        200 to authPayload(
+                            role = "participant",
+                            mode = "host_only",
+                            track = descriptorFor("yt_gate000001", "Shared Track"),
+                            selfId = "p_guest"
+                        )
                     else -> 404 to "{}"
                 }
             }
@@ -756,7 +769,12 @@ class JamReliabilityAndSessionTest {
             httpClient = fakeClient { req ->
                 when {
                     req.method == "POST" && req.url.encodedPath == "/api/jam/rooms/AB7K9P/join" ->
-                        200 to authPayload(role = "co_host", mode = "host_only", selfId = "p_cohost")
+                        200 to authPayload(
+                            role = "co_host",
+                            mode = "host_only",
+                            track = descriptorFor("yt_gate000002", "Shared Track"),
+                            selfId = "p_cohost"
+                        )
                     else -> 404 to "{}"
                 }
             }
@@ -911,6 +929,7 @@ class JamReliabilityAndSessionTest {
         var captureCount: Int = 0
         var loadCount: Int = 0
         var restoreCount: Int = 0
+        var setPlayingCount: Int = 0
         val events = mutableListOf<String>()
 
         override fun setLocalCommandListener(listener: JamLocalCommandListener?) {
@@ -961,6 +980,7 @@ class JamReliabilityAndSessionTest {
         }
 
         override fun setPlayingForJam(playing: Boolean, positionMs: Long?, playbackRate: Float?) {
+            setPlayingCount++
             this.playing = playing
             if (positionMs != null) currentPos = positionMs
         }

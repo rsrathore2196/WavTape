@@ -3,6 +3,7 @@ package com.example.jam
 import android.app.Application
 import android.os.Bundle
 import android.os.Looper
+import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -368,6 +369,75 @@ class JamAutoPauseRegressionTest {
             clockSync = JamClockSync { 1_000L },
             nowMs = { 1_000L }
         )
+    }
+
+    @Test
+    fun creatingEmptyRoomKeepsExistingLocalPlaybackAndPlayPauseLocal() = runBlocking {
+        mainDispatcher = StandardTestDispatcher()
+        Dispatchers.setMain(mainDispatcher)
+        val harness = buildHarness()
+        val ws = RecordingJamWs()
+        try {
+            val localItem = MediaItem.Builder()
+                .setMediaId("local-existing")
+                .setUri("file:///local-existing.mp3")
+                .build()
+            harness.controller.setMediaItem(localItem)
+            harness.controller.play()
+            awaitIdle { harness.native.currentMediaItem?.mediaId == "local-existing" && harness.native.playWhenReady }
+
+            val manager = createJamManager("host", "host_only", ws, harness.playbackManager)
+            manager.createRoom("Host")
+            awaitIdle { manager.uiState.value.inRoom }
+
+            assertFalse("An empty room must not own playback", JamMediaSessionGate.isActive)
+            assertEquals("local-existing", harness.native.currentMediaItem?.mediaId)
+            assertTrue("Joining Jam must not pause the local track", harness.native.playWhenReady)
+
+            harness.playbackManager.playPause()
+            awaitIdle { !harness.native.playWhenReady }
+            assertTrue("Pause must remain local while the room has no track", ws.types().isEmpty())
+
+            harness.playbackManager.playPause()
+            awaitIdle { harness.native.playWhenReady }
+            assertEquals("local-existing", harness.native.currentMediaItem?.mediaId)
+            assertTrue("Play must resume the original local track", ws.types().isEmpty())
+        } finally {
+            harness.close()
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun joiningEmptyRoomKeepsPausedLocalPlaybackAndPlayLocal() = runBlocking {
+        mainDispatcher = StandardTestDispatcher()
+        Dispatchers.setMain(mainDispatcher)
+        val harness = buildHarness()
+        val ws = RecordingJamWs()
+        try {
+            val localItem = MediaItem.Builder()
+                .setMediaId("local-paused")
+                .setUri("file:///local-paused.mp3")
+                .build()
+            harness.controller.setMediaItem(localItem)
+            harness.controller.pause()
+            awaitIdle { harness.native.currentMediaItem?.mediaId == "local-paused" }
+
+            val manager = createJamManager("participant", "collaborative", ws, harness.playbackManager)
+            manager.joinRoomByCode("AB7K9P", "Guest")
+            awaitIdle { manager.uiState.value.inRoom }
+
+            assertFalse("An empty room must not own playback", JamMediaSessionGate.isActive)
+            assertFalse(harness.native.playWhenReady)
+            harness.playbackManager.playPause()
+            awaitIdle { harness.native.playWhenReady }
+
+            assertEquals("local-paused", harness.native.currentMediaItem?.mediaId)
+            assertTrue("Play must stay local for a participant in an empty room", ws.types().isEmpty())
+        } finally {
+            harness.close()
+            Dispatchers.resetMain()
+        }
     }
 
     @Test

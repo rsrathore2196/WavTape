@@ -1268,7 +1268,7 @@ class PlaybackManager(
                             !completedQueueSelection(_uiState.value.currentTrack, player.currentMediaItem,
                                 player.playbackState, pendingSelectionId != null)) return@launch
                         if (autoplaySuppressedBySleepTimer) return@launch
-                        val jamListener = jamCommandListener
+                        val jamListener = jamCommandListener?.takeIf { it.ownsJamPlayback() }
                         if (jamListener != null && endedId != null) {
                             jamListener.onLocalTrackEnded(endedId)
                             return@launch
@@ -2590,7 +2590,7 @@ class PlaybackManager(
     }
 
     fun playPause() {
-        val jamListener = jamCommandListener
+        val jamListener = jamCommandListener?.takeIf { it.ownsJamPlayback() }
         if (jamListener != null && !isApplyingJamCommand) {
             val activePlayer = controller?.takeIf { it.isConnected }
             val intendPause = _uiState.value.isPlaying ||
@@ -2628,7 +2628,7 @@ class PlaybackManager(
     }
 
     fun seekTo(positionMs: Long) {
-        val jamListener = jamCommandListener
+        val jamListener = jamCommandListener?.takeIf { it.ownsJamPlayback() }
         if (jamListener != null && !isApplyingJamCommand) {
             jamListener.onLocalSeek(positionMs)
             return
@@ -2727,7 +2727,7 @@ class PlaybackManager(
     }
 
     fun skipNext() {
-        val jamListener = jamCommandListener
+        val jamListener = jamCommandListener?.takeIf { it.ownsJamPlayback() }
         if (jamListener != null && !isApplyingJamCommand) {
             jamListener.onLocalSkipNext()
             return
@@ -2763,7 +2763,7 @@ class PlaybackManager(
     }
 
     fun skipPrevious() {
-        val jamListener = jamCommandListener
+        val jamListener = jamCommandListener?.takeIf { it.ownsJamPlayback() }
         if (jamListener != null && !isApplyingJamCommand) {
             jamListener.onLocalSkipPrevious(currentPlaybackPositionMs)
             return
@@ -3146,7 +3146,7 @@ class PlaybackManager(
     }
 
     private fun isJamPlaybackGuardActive(): Boolean =
-        isApplyingJamCommand || jamCommandListener != null || com.example.jam.JamMediaSessionGate.isActive
+        isApplyingJamCommand || jamCommandListener?.ownsJamPlayback() == true || com.example.jam.JamMediaSessionGate.isActive
 
     private fun pausePlayerInternally(player: MediaController) {
         if (isJamPlaybackGuardActive()) {
