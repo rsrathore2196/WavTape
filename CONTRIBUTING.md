@@ -12,7 +12,7 @@ Please keep contributions focused and preserve existing behavior unless a change
 
 ## Development setup
 
-See [Build from source](README.md#build-from-source) for the supported Android Studio, SDK, JDK, NDK, and CMake versions.
+See [Development setup](README.md#development-setup) for the supported Android Studio, SDK, JDK, NDK, and CMake versions.
 
 ~~~bash
 git clone https://github.com/rsrathore2196/WavTape.git

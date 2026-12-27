@@ -16,22 +16,24 @@
 
   <p>
     <a href="https://github.com/rsrathore2196/WavTape/releases/latest"><img src="https://img.shields.io/github/v/release/rsrathore2196/WavTape?style=for-the-badge&logo=github&label=Latest%20release&color=2563eb" alt="Latest release" /></a>
-    <a href="https://github.com/rsrathore2196/WavTape/releases/latest"><img src="https://img.shields.io/badge/Download-Android%20APK-16865a?style=for-the-badge&logo=android&logoColor=white" alt="Download Android APK" /></a>
-    <a href="https://github.com/rsrathore2196/WavTape"><img src="https://img.shields.io/github/stars/rsrathore2196/WavTape?style=for-the-badge&logo=github&color=242b37" alt="GitHub stars" /></a>
+  </p>
+
+  <p>
+    <a href="https://t.me/WavTapeOfficial"><img src="https://img.shields.io/badge/Updates%20%26%20Support-176B92?style=flat&amp;logo=telegram&amp;logoColor=white" alt="Telegram Channel — Updates &amp; Support" /></a>
+    <a href="https://t.me/WavTapeDiscussion"><img src="https://img.shields.io/badge/Discussion-176B92?style=flat&amp;logo=telegram&amp;logoColor=white" alt="Telegram Discussion Group" /></a>
   </p>
 
   <p>
     <img src="https://img.shields.io/badge/Android-7.0%2B-3DDC84?style=flat&logo=android&logoColor=white" alt="Android 7.0 and above" />
     <img src="https://img.shields.io/badge/Kotlin-2.4.20-7F52FF?style=flat&logo=kotlin&logoColor=white" alt="Kotlin" />
     <img src="https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?style=flat&logo=jetpackcompose&logoColor=white" alt="Jetpack Compose and Material 3" />
-    <a href="LICENSE/GPL%203.0"><img src="https://img.shields.io/badge/License-GPL--3.0-315681?style=flat&logo=opensourceinitiative&logoColor=white" alt="GPL 3.0 license" /></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-315681?style=flat&logo=opensourceinitiative&logoColor=white" alt="GPL 3.0 license" /></a>
   </p>
 
   <p>
     <a href="https://wavtape.pages.dev/">Website</a> ·
     <a href="https://github.com/rsrathore2196/WavTape/releases">All releases</a> ·
-    <a href="https://t.me/WavTapeOfficial">Updates & support</a> ·
-    <a href="https://t.me/WavTapeDiscussion">Community</a>
+    <a href="https://github.com/rsrathore2196/WavTape">Source code</a>
   </p>
 
   <sub>Formerly known as Xtreme Player</sub>
@@ -50,7 +52,7 @@
 - [WavTape Connect](#wavtape-connect)
 - [Download and install](#download-and-install)
 - [Technology](#technology)
-- [Build from source](#build-from-source)
+- [Development setup](#development-setup)
 - [Documentation and support](#documentation-and-support)
 - [Contributing](#contributing)
 - [Privacy, disclaimer, and license](#privacy-disclaimer-and-license)
@@ -226,7 +228,7 @@ WavTape requires **Android 7.0 (API 24) or later**. For previous releases, visit
 
 For the main source-code areas and how they fit together, see the [architecture overview](docs/architecture.md).
 
-## Build from source
+## Development setup
 
 ### Requirements
 
@@ -261,50 +263,6 @@ A fresh checkout can be used to build the app without adding personal service cr
 - **WavTape AI:** Configure your own Gemini API key in the app under **Accounts & Connections → Configure WavTape AI**. Review Google's current terms, quotas, and pricing.
 - Never commit API keys, account cookies, signing files, or other credentials.
 
-### Build and install a debug APK
-
-macOS / Linux:
-
-~~~bash
-./gradlew :app:assembleDebug
-~~~
-
-Windows:
-
-~~~bat
-gradlew.bat :app:assembleDebug
-~~~
-
-The debug APK is generated at:
-
-~~~text
-app/build/outputs/apk/debug/app-debug.apk
-~~~
-
-To install it on a connected Android device:
-
-~~~bash
-./gradlew :app:installDebug
-~~~
-
-Local release packaging is intentionally guarded in this project. Use the project's release process for signed public APKs; do not distribute unsigned intermediate builds as official releases.
-
-### Run relevant checks
-
-Run the unit tests and Android lint checks:
-
-~~~bash
-./gradlew :app:testDebugUnitTest :app:lintDebug
-~~~
-
-For instrumentation tests, connect a compatible Android device or start an emulator, then run:
-
-~~~bash
-./gradlew :app:connectedDebugAndroidTest
-~~~
-
-Windows users can replace ./gradlew with gradlew.bat.
-
 ## Documentation and support
 
 | Resource | Description |
@@ -336,8 +294,8 @@ Review the [Privacy Policy](docs/privacy-policy.md) to understand what remains o
 
 The WavTape application source is distributed under the **GNU General Public License v3.0**. Third-party components retain their respective licences and notices. The adapted Backdrop renderer's provenance and notices are documented in [third_party/backdrop/NOTICE.md](third_party/backdrop/NOTICE.md).
 
-- [GNU GPL v3.0](LICENSE/GPL%203.0)
-- [Third-party Apache License 2.0 text](LICENSE/APACHE%202.0)
+- [GNU GPL v3.0 — WavTape application licence](LICENSE)
+- [Apache License 2.0 — third-party Backdrop component](third_party/backdrop/LICENSE-APACHE-2.0.txt)
 - [Third-party Backdrop notices](third_party/backdrop/NOTICE.md)
 
 ---

@@ -98,7 +98,7 @@ Read the [Privacy Policy](privacy-policy.md) and [User Agreement](user-agreement
 
 ### How do I build WavTape from source?
 
-Follow the [Build from source](../README.md#build-from-source) instructions in the main README.
+Follow the [Development setup](../README.md#development-setup) instructions in the main README.
 
 ### How can I report a bug or contribute?
 
