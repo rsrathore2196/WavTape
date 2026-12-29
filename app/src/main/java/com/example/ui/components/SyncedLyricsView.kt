@@ -1,7 +1,9 @@
 package com.example.ui.components
 
+import android.os.Build
 import com.example.performance.AppDispatchers
 
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearOutSlowInEasing
@@ -74,7 +76,9 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.RenderEffect
 import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
@@ -103,6 +107,7 @@ import androidx.compose.ui.unit.sp
 import com.example.data.model.LyricLine
 import com.example.data.model.LyricWord
 import com.example.data.model.TrackLyrics
+import com.example.ui.theme.AppFontStyle
 import com.example.ui.theme.LocalAppColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
@@ -119,6 +124,103 @@ import kotlin.math.floor
 
 private val LyricsFontFamily by lazy {
     FontFamily(android.graphics.Typeface.create("sans-serif-condensed", android.graphics.Typeface.BOLD))
+}
+
+internal const val LyricsRecenterDurationMs = 820
+internal val LyricsRecenterEasing = CubicBezierEasing(0.42f, 0f, 0.16f, 1f)
+internal val LyricsLineTransitionEasing = CubicBezierEasing(0.32f, 0f, 0.16f, 1f)
+private val LyricsScaleHeadroom = 10.dp
+private val LyricsLineWaitingDrop = 2.5.dp
+private const val BlurQuantStepPx = 0.5f
+private val LyricsBlurCache: Array<RenderEffect?> = arrayOfNulls(16)
+
+internal data class LyricsFontMetrics(val fontSizeSp: Float, val lineHeightSp: Float)
+
+/** Shared font metrics matching AppFontStyle optical width & line-height scales across layout and measurement. */
+internal fun resolveLyricsFontMetrics(textSizeSp: Int, fontStyle: AppFontStyle): LyricsFontMetrics {
+    val fontSizeSp = textSizeSp * fontStyle.opticalScale
+    val lineHeightSp = fontSizeSp * 1.24f * fontStyle.lineHeightScale
+    return LyricsFontMetrics(fontSizeSp = fontSizeSp, lineHeightSp = lineHeightSp)
+}
+
+internal data class LyricRowVisualState(
+    val alpha: Float,
+    val scale: Float,
+    val blurRadius: Float,
+    val isActive: Boolean,
+    val isPast: Boolean
+)
+
+/** Distance-based whole-line emphasis states decoupled from child word-level karaoke timing. */
+internal fun lyricRowVisualState(
+    index: Int,
+    activeLineIndex: Int,
+    isSynced: Boolean,
+    highContrast: Boolean
+): LyricRowVisualState {
+    if (!isSynced) {
+        return LyricRowVisualState(alpha = 1f, scale = 1f, blurRadius = 0f, isActive = false, isPast = false)
+    }
+    if (activeLineIndex < 0) {
+        val alpha = when (index) {
+            0 -> 1f
+            1 -> if (highContrast) 0.90f else 0.78f
+            2 -> if (highContrast) 0.84f else 0.58f
+            else -> if (highContrast) 0.76f else 0.42f
+        }
+        val scale = when (index) {
+            0 -> 1.02f
+            1 -> 0.98f
+            2 -> 0.96f
+            else -> 0.95f
+        }
+        val blur = if (highContrast) 0f else when (index) {
+            0 -> 0f
+            1 -> 1.5f
+            2 -> 3.0f
+            else -> 4.5f
+        }
+        return LyricRowVisualState(alpha = alpha, scale = scale, blurRadius = blur, isActive = false, isPast = false)
+    }
+    val isActive = index == activeLineIndex
+    val isPast = index < activeLineIndex
+    val distance = kotlin.math.abs(index - activeLineIndex)
+    val alpha = when {
+        isActive -> 1f
+        highContrast && isPast -> when (distance) { 1 -> 0.72f; 2 -> 0.64f; else -> 0.58f }
+        highContrast -> when (distance) { 1 -> 0.88f; 2 -> 0.80f; else -> 0.72f }
+        isPast -> when (distance) { 1 -> 0.42f; 2 -> 0.30f; else -> 0.22f }
+        distance == 1 -> 0.72f
+        distance == 2 -> 0.52f
+        else -> 0.36f
+    }
+    val scale = when {
+        isActive -> 1.04f
+        isPast && distance == 1 -> 0.95f
+        isPast -> 0.93f
+        distance == 1 -> 0.98f
+        distance == 2 -> 0.96f
+        else -> 0.95f
+    }
+    val blur = if (highContrast || isActive) 0f else when {
+        isPast && distance == 1 -> 2.2f
+        isPast -> 4.8f
+        distance == 1 -> 1.8f
+        distance == 2 -> 3.5f
+        else -> 5.0f
+    }
+    return LyricRowVisualState(alpha = alpha, scale = scale, blurRadius = blur, isActive = isActive, isPast = isPast)
+}
+
+internal fun blurEffectForRadius(radius: Float): RenderEffect? {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || radius <= 0.05f) return null
+    val step = (radius / BlurQuantStepPx).roundToInt().coerceIn(1, LyricsBlurCache.lastIndex)
+    LyricsBlurCache[step]?.let { return it }
+    val quantised = step * BlurQuantStepPx
+    return android.graphics.RenderEffect
+        .createBlurEffect(quantised, quantised, android.graphics.Shader.TileMode.DECAL)
+        .asComposeRenderEffect()
+        .also { LyricsBlurCache[step] = it }
 }
 
 /**
@@ -253,11 +355,15 @@ fun SyncedLyricsView(
     }
 
     // A gesture temporarily suspends following; the fling can finish before we resume.
-    // Programmatic scrolling does not count as a user gesture and never drops a line change.
+    // Reference-counted autoScrollCount ensures cancelling an older scroll never drops followPlayback.
     val isDragged by listState.interactionSource.collectIsDraggedAsState()
+    var autoScrollCount by remember(lyrics?.trackId) { mutableIntStateOf(0) }
     var followPlayback by remember(lyrics?.trackId) { mutableStateOf(true) }
-    LaunchedEffect(isDragged, lyrics?.trackId) {
-        if (isDragged) {
+    val userScrolling by remember(listState) {
+        derivedStateOf { isDragged || (listState.isScrollInProgress && autoScrollCount == 0) }
+    }
+    LaunchedEffect(userScrolling, lyrics?.trackId) {
+        if (userScrolling) {
             followPlayback = false
         } else if (!followPlayback) {
             snapshotFlow { listState.isScrollInProgress }.first { !it }
@@ -276,8 +382,16 @@ fun SyncedLyricsView(
     val effectiveLyricsFont = remember(activeFontStyle) {
         if (activeFontStyle == com.example.ui.theme.AppFontStyle.SYSTEM) LyricsFontFamily else activeFontStyle.fontFamily
     }
-    val lyricStyle = LocalTextStyle.current.copy(fontSize = lyricsTextSize.sp, lineHeight = (40 * lyricsTextScale).sp,
-        fontWeight = FontWeight.ExtraBold, fontFamily = effectiveLyricsFont, textAlign = TextAlign.Start)
+    val fontMetrics = remember(lyricsTextSize, activeFontStyle) {
+        resolveLyricsFontMetrics(lyricsTextSize, activeFontStyle)
+    }
+    val lyricStyle = LocalTextStyle.current.copy(
+        fontSize = fontMetrics.fontSizeSp.sp,
+        lineHeight = fontMetrics.lineHeightSp.sp,
+        fontWeight = FontWeight.ExtraBold,
+        fontFamily = effectiveLyricsFont,
+        textAlign = TextAlign.Start
+    )
     val romanizationStyle = LocalTextStyle.current.copy(fontSize = (14 * lyricsTextScale).sp, lineHeight = (18 * lyricsTextScale).sp,
         fontWeight = FontWeight.Medium, textAlign = TextAlign.Start)
     val rowHeights = remember(lyrics?.trackId, lines, viewportWidth, density, lyricStyle, romanizationStyle,
@@ -307,36 +421,50 @@ fun SyncedLyricsView(
         // Item offsets include the negative viewport start caused by content padding.
         // Using viewportSize / 2 alone shifts the vocal line down by the top padding.
         val viewportCenter = (layout.viewportStartOffset + layout.viewportEndOffset) / 2f
-        if (item == null) {
-            // Measure only an unseen target using its unchanged text styles, including wrapped romanization.
-            // Animate directly to its final center rather than chaining two different scroll animations.
-            val targetHeight = rowHeights[targetIndex] ?: run {
-                val line = lines[targetIndex]
-                val constraints = Constraints(maxWidth = layout.viewportSize.width.coerceAtLeast(1))
-                val mainHeight = textMeasurer.measure(line.text, style = lyricStyle, constraints = constraints).size.height
-                val romanizationHeight = line.romanization?.takeIf { showRomanization && it.isNotBlank() }?.let {
-                    textMeasurer.measure(it, style = romanizationStyle, constraints = constraints).size.height + with(density) { 4.dp.roundToPx() }
-                } ?: 0
-                val translationHeight = line.translation?.takeIf { showTranslation && it.isNotBlank() }?.let {
-                    textMeasurer.measure(it, style = romanizationStyle, constraints = constraints).size.height + with(density) { 4.dp.roundToPx() }
-                } ?: 0
-                mainHeight + romanizationHeight + translationHeight + with(density) { 6.dp.roundToPx() * 2 }
-            }
-            val scrollOffset = (targetHeight / 2f - viewportCenter).roundToInt()
-            if (animateFollow) listState.animateScrollToItem(targetIndex, scrollOffset)
-            else listState.scrollToItem(targetIndex, scrollOffset)
-        } else {
-            val distanceToCenter = item.offset + item.size / 2f - viewportCenter
-            if (kotlin.math.abs(distanceToCenter) > 1f) {
+        val endPadPx = with(density) { LyricsScaleHeadroom.roundToPx() }
+        autoScrollCount++
+        try {
+            if (item == null) {
+                // Measure only an unseen target using the exact active font metrics & available width.
+                val targetHeight = rowHeights[targetIndex] ?: run {
+                    val line = lines[targetIndex]
+                    val constraints = Constraints(maxWidth = (layout.viewportSize.width - endPadPx).coerceAtLeast(1))
+                    val mainHeight = textMeasurer.measure(line.text, style = lyricStyle, constraints = constraints).size.height
+                    val romanizationHeight = line.romanization?.takeIf { showRomanization && it.isNotBlank() }?.let {
+                        textMeasurer.measure(it, style = romanizationStyle, constraints = constraints).size.height + with(density) { 4.dp.roundToPx() }
+                    } ?: 0
+                    val translationHeight = line.translation?.takeIf { showTranslation && it.isNotBlank() }?.let {
+                        textMeasurer.measure(it, style = romanizationStyle, constraints = constraints).size.height + with(density) { 4.dp.roundToPx() }
+                    } ?: 0
+                    mainHeight + romanizationHeight + translationHeight + with(density) { 6.dp.roundToPx() * 2 }
+                }
+                val scrollOffset = (targetHeight / 2f - viewportCenter).roundToInt()
                 if (animateFollow) {
-                    listState.animateScrollBy(
-                        distanceToCenter,
-                        animationSpec = tween(durationMillis = 350, easing = FastOutSlowInEasing)
-                    )
+                    val firstVisible = listState.firstVisibleItemIndex
+                    if (kotlin.math.abs(targetIndex - firstVisible) > 8) {
+                        val staging = (targetIndex + if (targetIndex > firstVisible) -4 else 4)
+                            .coerceIn(0, (lines.size - 1).coerceAtLeast(0))
+                        listState.scrollToItem(staging, 0)
+                    }
+                    listState.animateScrollToItem(targetIndex, scrollOffset)
                 } else {
-                    listState.scrollBy(distanceToCenter)
+                    listState.scrollToItem(targetIndex, scrollOffset)
+                }
+            } else {
+                val distanceToCenter = item.offset + item.size / 2f - viewportCenter
+                if (kotlin.math.abs(distanceToCenter) > 1f) {
+                    if (animateFollow) {
+                        listState.animateScrollBy(
+                            distanceToCenter,
+                            animationSpec = tween(durationMillis = LyricsRecenterDurationMs, easing = LyricsRecenterEasing)
+                        )
+                    } else {
+                        listState.scrollBy(distanceToCenter)
+                    }
                 }
             }
+        } finally {
+            autoScrollCount = (autoScrollCount - 1).coerceAtLeast(0)
         }
         hasInitialScrolled = true
         centeredLineIndex = targetIndex
@@ -439,43 +567,55 @@ fun SyncedLyricsView(
                 state = listState,
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 22.dp)
+                    .padding(end = LyricsScaleHeadroom)
                     .then(if (entry == null) Modifier else Modifier.graphicsLayer {
                         alpha = entry.value
                         translationY = (1f - entry.value) * 8.dp.toPx()
                     }),
                 contentPadding = if (isSynced) centeredPadding else PaddingValues(top = 36.dp, bottom = 48.dp),
-                verticalArrangement = if (isSynced) Arrangement.spacedBy(24.dp) else Arrangement.spacedBy(16.dp)
+                verticalArrangement = if (isSynced) Arrangement.spacedBy(22.dp) else Arrangement.spacedBy(14.dp)
             ) {
                 itemsIndexed(lines, key = { index, item -> "${item.timestampMs}_$index" }) { index, item ->
-                    val distance = if (activeLineIndex >= 0 && isSynced) kotlin.math.abs(index - activeLineIndex) else 0
-                    val isActive = isSynced && index == activeLineIndex
-                    val isPast = isSynced && (index < activeLineIndex)
-                    val unfocusedTextColor = if (isDark) Color.White.copy(alpha = 0.40f) else Color.Black.copy(alpha = 0.38f)
-
-                    val targetAlpha = if (!isSynced) {
-                        1.0f
-                    } else when {
-                        // Upcoming text must remain legible through the intro and silent lead-in.
-                        activeLineIndex < 0 -> when (index) { 0 -> 1f; 1 -> 0.82f; else -> 0.65f }
-                        isActive -> 1.0f
-                        isPast -> 0.44f
-                        distance == 1 -> 0.82f
-                        distance == 2 -> 0.65f
-                        else -> 0.50f
-                    }
+                    val visualState = lyricRowVisualState(
+                        index = index,
+                        activeLineIndex = activeLineIndex,
+                        isSynced = isSynced,
+                        highContrast = appColors.highContrastTypography
+                    )
+                    val isActive = visualState.isActive
+                    val isPast = visualState.isPast
+                    val unfocusedTextColor = if (isDark) Color.White.copy(alpha = 0.44f) else Color.Black.copy(alpha = 0.40f)
 
                     val animatedAlpha by animateFloatAsState(
-                        targetValue = targetAlpha,
-                        animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+                        targetValue = visualState.alpha,
+                        animationSpec = tween(durationMillis = 560, easing = LyricsLineTransitionEasing),
                         label = "lyric_alpha_$index"
                     )
 
                     val animatedScale by animateFloatAsState(
-                        targetValue = if (isActive) 1.03f else 0.98f,
-                        animationSpec = spring(dampingRatio = 0.95f, stiffness = 360f),
+                        targetValue = visualState.scale,
+                        animationSpec = tween(durationMillis = 560, easing = LyricsLineTransitionEasing),
                         label = "lyric_scale_$index"
                     )
+
+                    val animatedBlur by animateFloatAsState(
+                        targetValue = visualState.blurRadius,
+                        animationSpec = tween(durationMillis = 380, easing = FastOutSlowInEasing),
+                        label = "lyric_blur_$index"
+                    )
+
+                    // Only lines without word timing gently rise into place as a whole;
+                    // word-timed lines keep parent translationY at 0 so child vocalLift is pure.
+                    val hasWordTiming = item.words.any { it.isReliableTiming && it.durationMs > 0 }
+                    val animatedDrop by animateFloatAsState(
+                        targetValue = if (!isSynced || isActive || hasWordTiming) 0f else 1f,
+                        animationSpec = spring(
+                            dampingRatio = androidx.compose.animation.core.Spring.DampingRatioNoBouncy,
+                            stiffness = androidx.compose.animation.core.Spring.StiffnessLow
+                        ),
+                        label = "lyric_drop_$index"
+                    )
+                    val suppressBlur = userScrolling || !followPlayback || viewportAnimating || appColors.highContrastTypography
 
                     Column(
                         modifier = Modifier
@@ -485,7 +625,9 @@ fun SyncedLyricsView(
                                 alpha = animatedAlpha
                                 scaleX = animatedScale
                                 scaleY = animatedScale
-                                transformOrigin = TransformOrigin(0f, 0f)
+                                translationY = if (hasWordTiming) 0f else animatedDrop * LyricsLineWaitingDrop.toPx()
+                                transformOrigin = TransformOrigin(0f, 0.5f)
+                                renderEffect = if (suppressBlur) null else blurEffectForRadius(animatedBlur)
                             }
                             .clickable(
                                 enabled = isSynced,
@@ -577,9 +719,12 @@ private fun KaraokeLineItem(
     val effectiveLyricsFont = remember(activeFontStyle) {
         if (activeFontStyle == com.example.ui.theme.AppFontStyle.SYSTEM) LyricsFontFamily else activeFontStyle.fontFamily
     }
-    val fontSize = textSizeSp.sp
+    val fontMetrics = remember(textSizeSp, activeFontStyle) {
+        resolveLyricsFontMetrics(textSizeSp, activeFontStyle)
+    }
+    val fontSize = fontMetrics.fontSizeSp.sp
     val fontWeight = FontWeight.ExtraBold
-    val lineHeight = (textSizeSp * 40f / 28f * activeFontStyle.lineHeightScale).sp
+    val lineHeight = fontMetrics.lineHeightSp.sp
     val glowFocus = animateFloatAsState(
         targetValue = if (isActive) 1f else 0f,
         animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
