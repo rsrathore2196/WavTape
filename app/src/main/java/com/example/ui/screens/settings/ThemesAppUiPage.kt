@@ -173,6 +173,7 @@ private fun ThemesAppUiOverview(
     }
     val playerExperience by playerExperienceFlow.collectAsStateWithLifecycle(
         initialValue = com.example.data.local.OtherSettingsPreferences.playerExperienceSettings(settingsContext))
+    var showPlayerStyleDialog by remember { mutableStateOf(false) }
 
     Column(
         modifier = modifier
@@ -431,6 +432,43 @@ private fun ThemesAppUiOverview(
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .bouncyClickable { showPlayerStyleDialog = true }
+                        .padding(vertical = 4.dp)
+                        .testTag("row_player_screen_ui")
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 12.dp)
+                    ) {
+                        Text(
+                            text = "Player Screen UI",
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = appColors.textPrimary
+                        )
+                        Text(
+                            text = playerExperience.playerStyle.label,
+                            fontSize = 11.sp,
+                            color = appColors.textMuted
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = "Choose player screen UI",
+                        tint = appColors.textMuted,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+
+                HorizontalDivider(color = dividerColor, thickness = 1.dp, modifier = Modifier.padding(vertical = 12.dp))
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -620,6 +658,16 @@ private fun ThemesAppUiOverview(
         }
 
         Spacer(modifier = Modifier.height(24.dp))
+    }
+
+    if (showPlayerStyleDialog) {
+        com.example.ui.components.PlayerScreenStyleDialog(
+            currentStyle = playerExperience.playerStyle,
+            onSelectStyle = { style ->
+                com.example.data.local.OtherSettingsPreferences.setPlayerScreenStyle(settingsContext, style)
+            },
+            onDismiss = { showPlayerStyleDialog = false }
+        )
     }
 }
 

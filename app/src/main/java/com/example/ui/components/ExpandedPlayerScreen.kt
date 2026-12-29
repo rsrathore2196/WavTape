@@ -507,7 +507,12 @@ fun ExpandedPlayerScreen(
         initialValue = remember(context) { com.example.data.local.OtherSettingsPreferences.playerExperienceSettings(context) }
     )
     val playerEffect = playerExperience.playerEffect
-    KeepLyricsScreenAwake(showLyrics && isScreenVisible, integrations.keepLyricsAwake)
+    val activePlayerStyle = playerExperience.playerStyle
+    val styleSelector = rememberPlayerStyleSelectorState(activePlayerStyle)
+    LaunchedEffect(activePlayerStyle) {
+        styleSelector.syncExternalStyle(activePlayerStyle)
+    }
+    KeepLyricsScreenAwake((showLyrics || activePlayerStyle == com.example.data.local.PlayerScreenStyle.POSTER) && isScreenVisible, integrations.keepLyricsAwake)
     var maximizeLyrics by remember(track.id) { mutableStateOf(false) }
     val lyricsExpanded = showLyrics && maximizeLyrics
     val lyricsExpansion = animateFloatAsState(
@@ -798,7 +803,11 @@ fun ExpandedPlayerScreen(
             .fillMaxSize()
             .then(popupSource)
             .swipeDownToMinimizePlayer(
-                enabled = { isScreenVisible && !showLyrics && !lyricsContentAnimating && !expandedLyricsVisible },
+                enabled = {
+                    isScreenVisible && !styleSelector.isVisible &&
+                        (activePlayerStyle != com.example.data.local.PlayerScreenStyle.DEFAULT ||
+                            (!showLyrics && !lyricsContentAnimating && !expandedLyricsVisible))
+                },
                 onMinimize = onMinimize
             )
             .pointerInput(Unit) {
@@ -812,10 +821,115 @@ fun ExpandedPlayerScreen(
             ),
         color = if (appColors.isAmoled) Color(0xFF000000) else appColors.scaffoldBackground // 100% OPAQUE base inheriting Canvas Color
     ) {
+        val canOpenStyleSelector = isScreenVisible &&
+            !morphAnimating &&
+            !isMenuOpen &&
+            !isSleepTimerOpen &&
+            !isLyricsOffsetOpen &&
+            !showSoundOutputDialog &&
+            !showLyricsTextSizePopup &&
+            !showLyricsProviderPopup &&
+            !lyricsExpanded &&
+            !styleSelector.isOpen &&
+            !styleSelector.isVisible
+
+        val sharedOptionsMenu: @Composable () -> Unit = {
+            PlayerOptionsMenu(
+                expanded = isMenuOpen,
+                onDismissRequest = { isMenuOpen = false },
+                track = track,
+                onOpenQueue = onOpenQueue,
+                onAddToQueue = onAddToQueue,
+                onAddToPlaylist = onAddToPlaylist,
+                onOpenEqualizer = onOpenEqualizer,
+                onOpenJam = onOpenJam,
+                onOpenSleepTimer = { isSleepTimerOpen = true },
+                onOpenLyricsOffset = { isLyricsOffsetOpen = true }
+            )
+        }
+
         Box(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .playerStyleHoldGesture(
+                    enabled = { canOpenStyleSelector },
+                    onTrigger = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        styleSelector.open(activePlayerStyle)
+                    }
+                ),
             contentAlignment = Alignment.TopCenter
         ) {
+            PlayerStyleSelectorHost(
+                state = styleSelector,
+                activeStyle = activePlayerStyle,
+                track = track,
+                uiState = uiState,
+                artworkRequest = resolvedArtworkRequest,
+                displayedQuality = displayedQuality,
+                artistLabel = singerLabel,
+                topColor = animatedTopEdgeColor,
+                bottomColor = animatedBottomEdgeColor,
+                accentColor = animatedAccentColor,
+                currentPositionProvider = currentPositionProvider,
+                trackDurationProvider = trackDurationProvider,
+                onSelectStyle = { selected ->
+                    com.example.data.local.OtherSettingsPreferences.setPlayerScreenStyle(context, selected)
+                }
+            ) {
+            when (activePlayerStyle) {
+                com.example.data.local.PlayerScreenStyle.TURNTABLE -> {
+                    TurntablePlayerLayout(
+                        track = track,
+                        uiState = uiState,
+                        artworkRequest = resolvedArtworkRequest,
+                        displayedQuality = displayedQuality,
+                        artistLabel = singerLabel,
+                        topColor = animatedTopEdgeColor,
+                        bottomColor = animatedBottomEdgeColor,
+                        lyrics = lyricsTextState.lyrics,
+                        lyricsOffsetMs = lyricsOffsetMs,
+                        currentPositionProvider = currentPositionProvider,
+                        trackDurationProvider = trackDurationProvider,
+                        onPlayPause = onPlayPause,
+                        onSeekTo = onSeekTo,
+                        onSkipNext = onSkipNext,
+                        onSkipPrevious = onSkipPrevious,
+                        onToggleFavorite = onToggleFavorite,
+                        onOpenMenu = { isMenuOpen = true },
+                        menuContent = sharedOptionsMenu,
+                        isScreenVisible = isScreenVisible && !styleSelector.isOpen
+                    )
+                }
+                com.example.data.local.PlayerScreenStyle.POSTER -> {
+                    PosterPlayerLayout(
+                        track = track,
+                        uiState = uiState,
+                        artworkRequest = resolvedArtworkRequest,
+                        artistLabel = singerLabel,
+                        topColor = animatedTopEdgeColor,
+                        bottomColor = animatedBottomEdgeColor,
+                        accentColor = animatedAccentColor,
+                        lyrics = lyricsTextState.lyrics,
+                        lyricsOffsetMs = lyricsOffsetMs,
+                        playbackPositionFlow = playbackPositionFlow,
+                        currentPositionProvider = currentPositionProvider,
+                        trackDurationProvider = trackDurationProvider,
+                        showRomanization = lyricsTextState.active == com.example.data.remote.LyricsTextTransformer.Mode.ROMANIZE,
+                        showTranslation = lyricsTextState.active == com.example.data.remote.LyricsTextTransformer.Mode.TRANSLATE,
+                        onRetryLyrics = onRetryLyrics,
+                        onPlayPause = onPlayPause,
+                        onSeekTo = onSeekTo,
+                        onSkipNext = onSkipNext,
+                        onSkipPrevious = onSkipPrevious,
+                        onToggleFavorite = onToggleFavorite,
+                        onOpenMenu = { isMenuOpen = true },
+                        menuContent = sharedOptionsMenu,
+                        isScreenVisible = isScreenVisible && !styleSelector.isOpen
+                    )
+                }
+                com.example.data.local.PlayerScreenStyle.DEFAULT -> {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
             PlayerGlassBackground(
                 artworkBounds = artworkBlendBounds,
                 colorField = artworkColorField,
@@ -2551,6 +2665,10 @@ fun ExpandedPlayerScreen(
                     }
         }
     }
+                }
+                }
+            }
+            }
 
     queueContent()
     playlistPickerContent()
@@ -2714,7 +2832,7 @@ private fun LyricsExpansionButton(
     }
 }
 
-private fun formatTime(timeMs: Long): String {
+internal fun formatTime(timeMs: Long): String {
     val totalSeconds = (timeMs / 1000).coerceAtLeast(0L)
     val minutes = totalSeconds / 60
     val seconds = totalSeconds % 60
@@ -3101,7 +3219,7 @@ internal fun PlayerGlassBackground(
 }
 
 @Composable
-private fun PlayerOptionsMenu(
+internal fun PlayerOptionsMenu(
     expanded: Boolean,
     onDismissRequest: () -> Unit,
     track: MusicTrack,

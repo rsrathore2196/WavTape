@@ -1,0 +1,769 @@
+package com.example.ui.components
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import com.example.data.local.PlayerScreenStyle
+import com.example.data.model.MusicTrack
+import com.example.playback.PlayerUiState
+import com.example.ui.util.localizedCatalogText
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.hypot
+import kotlin.math.roundToInt
+
+private val SelectorSpring = spring<Float>(dampingRatio = 0.88f, stiffness = 210f)
+private val SelectorSnapSpring = spring<Float>(dampingRatio = 0.84f, stiffness = 300f)
+private val SelectorCardCorner = 28.dp
+private val SelectorCardGap = 18.dp
+private const val SELECTOR_CARD_SCALE = 0.64f
+private const val SELECTOR_CARD_CENTER_Y = 0.50f
+private const val SELECTOR_VELOCITY_THRESHOLD_PX = 420f
+
+@Stable
+internal class PlayerStyleSelectorState(
+    initialStyle: PlayerScreenStyle,
+    private val scope: CoroutineScope
+) {
+    val entries: List<PlayerScreenStyle> = PlayerScreenStyle.entries
+    var isOpen by mutableStateOf(false)
+        private set
+    var activeIndex by mutableIntStateOf(initialStyle.ordinal)
+        private set
+    val progress = Animatable(0f)
+    val page = Animatable(initialStyle.ordinal.toFloat())
+    val isVisible: Boolean
+        get() = isOpen || progress.value > 0.001f
+
+    val focusedIndex: Int by derivedStateOf {
+        page.value.roundToInt().coerceIn(0, entries.lastIndex)
+    }
+
+    fun syncExternalStyle(style: PlayerScreenStyle) {
+        if (!isOpen && !progress.isRunning) {
+            activeIndex = style.ordinal
+            scope.launch { page.snapTo(style.ordinal.toFloat()) }
+        }
+    }
+
+    fun open(current: PlayerScreenStyle) {
+        if (isOpen) return
+        val idx = current.ordinal.coerceIn(0, entries.lastIndex)
+        activeIndex = idx
+        isOpen = true
+        scope.launch {
+            page.snapTo(idx.toFloat())
+            progress.animateTo(1f, SelectorSpring)
+        }
+    }
+
+    fun focus(index: Int) {
+        val target = index.coerceIn(0, entries.lastIndex)
+        scope.launch {
+            page.animateTo(target.toFloat(), SelectorSnapSpring)
+        }
+    }
+
+    fun cancel() {
+        if (!isOpen) return
+        isOpen = false
+        scope.launch {
+            val backToActive = launch { page.animateTo(activeIndex.toFloat(), SelectorSnapSpring) }
+            progress.animateTo(0f, SelectorSpring)
+            backToActive.join()
+        }
+    }
+
+    fun commit(
+        style: PlayerScreenStyle,
+        onCommit: (PlayerScreenStyle) -> Unit
+    ) {
+        if (!isOpen) return
+        val target = style.ordinal.coerceIn(0, entries.lastIndex)
+        isOpen = false
+        activeIndex = target
+        onCommit(style)
+        scope.launch {
+            page.animateTo(target.toFloat(), SelectorSnapSpring)
+            progress.animateTo(0f, SelectorSpring)
+        }
+    }
+}
+
+@Composable
+internal fun rememberPlayerStyleSelectorState(
+    initialStyle: PlayerScreenStyle
+): PlayerStyleSelectorState {
+    val scope = rememberCoroutineScope()
+    return remember(scope) { PlayerStyleSelectorState(initialStyle, scope) }
+}
+
+/**
+ * Pure gesture detector for hold-to-change player style.
+ *
+ * Interactive children (buttons, seek bars, tonearm, circular seek ring, lyrics list)
+ * receive the Main pointer pass before this outer modifier; if any child consumes the
+ * event, moves past touch slop, or introduces a second pointer, the hold cancels quietly.
+ */
+@Composable
+internal fun Modifier.playerStyleHoldGesture(
+    enabled: () -> Boolean,
+    onTrigger: () -> Unit
+): Modifier {
+    val canTrigger by rememberUpdatedState(enabled)
+    val trigger by rememberUpdatedState(onTrigger)
+    return pointerInput("player_style_hold_gesture") {
+        val slop = viewConfiguration.touchSlop
+        val holdMs = viewConfiguration.longPressTimeoutMillis
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            if (!canTrigger() || down.isConsumed) return@awaitEachGesture
+            var cancelled = false
+            val triggered = withTimeoutOrNull(holdMs) {
+                while (true) {
+                    val event = awaitPointerEvent()
+                    if (!canTrigger()) {
+                        cancelled = true
+                        break
+                    }
+                    if (event.changes.size != 1) {
+                        cancelled = true
+                        break
+                    }
+                    val change = event.changes.first()
+                    if (change.id != down.id || !change.pressed || change.isConsumed) {
+                        cancelled = true
+                        break
+                    }
+                    val delta = change.position - down.position
+                    if (hypot(delta.x, delta.y) > slop) {
+                        cancelled = true
+                        break
+                    }
+                }
+                false
+            } == null && !cancelled
+
+            if (triggered && canTrigger()) {
+                trigger()
+                // Drain until pointer lifts so lifting doesn't immediately tap a selector card.
+                while (true) {
+                    val event = awaitPointerEvent()
+                    event.changes.forEach { it.consume() }
+                    if (event.changes.none { it.pressed }) break
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Hosts the live player view and smoothly zooms it out into a horizontally swipeable
+ * style selector showing live previews of all three player layouts.
+ */
+@Composable
+internal fun PlayerStyleSelectorHost(
+    state: PlayerStyleSelectorState,
+    activeStyle: PlayerScreenStyle,
+    track: MusicTrack,
+    uiState: PlayerUiState,
+    artworkRequest: ImageRequest,
+    displayedQuality: String,
+    artistLabel: String,
+    topColor: State<Color>,
+    bottomColor: State<Color>,
+    accentColor: State<Color>,
+    currentPositionProvider: () -> Long,
+    trackDurationProvider: () -> Long,
+    onSelectStyle: (PlayerScreenStyle) -> Unit,
+    modifier: Modifier = Modifier,
+    liveContent: @Composable () -> Unit
+) {
+    val haptics = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val latestOnSelect by rememberUpdatedState(onSelectStyle)
+    val selectorVisible by remember(state) { derivedStateOf { state.isVisible } }
+    val progress by remember(state) { derivedStateOf { state.progress.value } }
+
+    BackHandler(enabled = state.isOpen) {
+        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        state.cancel()
+    }
+
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val w = constraints.maxWidth.toFloat().coerceAtLeast(1f)
+        val h = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+        val isWide = maxWidth >= 560.dp || maxWidth > maxHeight
+        val targetScale = if (isWide) 0.56f else SELECTOR_CARD_SCALE
+        val gapPx = with(density) { SelectorCardGap.toPx() }
+        val cardW = w * targetScale
+        val stepPx = cardW + gapPx
+        val cornerPx = with(density) { SelectorCardCorner.toPx() }
+
+        // Ambient scrim revealed when the live player zooms out.
+        if (selectorVisible) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = progress.coerceIn(0f, 1f) }
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                Color(0xFF0A0A0D),
+                                androidx.compose.ui.graphics.lerp(Color(0xFF0E0E12), topColor.value, 0.25f),
+                                Color(0xFF08080A)
+                            )
+                        )
+                    )
+            )
+        }
+
+        // Preview cards for the two non-active styles (rendered only while selector is visible).
+        if (selectorVisible) {
+            state.entries.forEachIndexed { index, style ->
+                if (style == activeStyle) return@forEachIndexed
+                val isFocused = state.focusedIndex == index
+                val cardBorderColor = if (isFocused) accentColor.value.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.16f)
+                val borderWidth = if (isFocused) 2.2.dp else 1.dp
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            val e = progress.coerceIn(0f, 1f)
+                            val s = 1f + (targetScale - 1f) * e
+                            val offsetPages = index - state.page.value
+                            scaleX = s
+                            scaleY = s
+                            translationX = offsetPages * stepPx * e
+                            translationY = (SELECTOR_CARD_CENTER_Y * h - h / 2f) * e
+                            alpha = e.coerceIn(0f, 1f)
+                            val c = (cornerPx * e) / s.coerceAtLeast(0.01f)
+                            shape = RoundedCornerShape(c)
+                            clip = true
+                        }
+                        .border(borderWidth, cardBorderColor, RoundedCornerShape(SelectorCardCorner))
+                        .testTag("player_style_card_${style.storageKey}")
+                ) {
+                    when (style) {
+                        PlayerScreenStyle.DEFAULT -> DefaultPlayerPreviewCard(
+                            track = track,
+                            uiState = uiState,
+                            artworkRequest = artworkRequest,
+                            displayedQuality = displayedQuality,
+                            artistLabel = artistLabel,
+                            topColor = topColor,
+                            bottomColor = bottomColor,
+                            accentColor = accentColor
+                        )
+                        PlayerScreenStyle.TURNTABLE -> TurntablePlayerLayout(
+                            track = track,
+                            uiState = uiState,
+                            artworkRequest = artworkRequest,
+                            displayedQuality = displayedQuality,
+                            artistLabel = artistLabel,
+                            topColor = topColor,
+                            bottomColor = bottomColor,
+                            lyrics = null,
+                            lyricsOffsetMs = 0,
+                            currentPositionProvider = currentPositionProvider,
+                            trackDurationProvider = trackDurationProvider,
+                            onPlayPause = {},
+                            onSeekTo = {},
+                            onSkipNext = {},
+                            onSkipPrevious = {},
+                            onToggleFavorite = {},
+                            onOpenMenu = {},
+                            menuContent = {},
+                            isScreenVisible = true,
+                            preview = true
+                        )
+                        PlayerScreenStyle.POSTER -> PosterPlayerLayout(
+                            track = track,
+                            uiState = uiState,
+                            artworkRequest = artworkRequest,
+                            artistLabel = artistLabel,
+                            topColor = topColor,
+                            bottomColor = bottomColor,
+                            accentColor = accentColor,
+                            lyrics = null,
+                            lyricsOffsetMs = 0,
+                            playbackPositionFlow = null,
+                            currentPositionProvider = currentPositionProvider,
+                            trackDurationProvider = trackDurationProvider,
+                            showRomanization = false,
+                            showTranslation = false,
+                            onRetryLyrics = {},
+                            onPlayPause = {},
+                            onSeekTo = {},
+                            onSkipNext = {},
+                            onSkipPrevious = {},
+                            onToggleFavorite = {},
+                            onOpenMenu = {},
+                            menuContent = {},
+                            isScreenVisible = true,
+                            preview = true
+                        )
+                    }
+                }
+            }
+        }
+
+        // The live active player — shrinks cleanly into its slot when the selector opens.
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    val e = progress.coerceIn(0f, 1f)
+                    if (e > 0.0005f) {
+                        val s = 1f + (targetScale - 1f) * e
+                        val offsetPages = activeStyle.ordinal - state.page.value
+                        scaleX = s
+                        scaleY = s
+                        translationX = offsetPages * stepPx * e
+                        translationY = (SELECTOR_CARD_CENTER_Y * h - h / 2f) * e
+                        val c = (cornerPx * e) / s.coerceAtLeast(0.01f)
+                        shape = RoundedCornerShape(c)
+                        clip = true
+                    } else {
+                        scaleX = 1f
+                        scaleY = 1f
+                        translationX = 0f
+                        translationY = 0f
+                        clip = false
+                    }
+                }
+                .then(
+                    if (selectorVisible) {
+                        val isFocused = state.focusedIndex == activeStyle.ordinal
+                        Modifier.border(
+                            if (isFocused) 2.2.dp else 1.dp,
+                            if (isFocused) accentColor.value.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.16f),
+                            RoundedCornerShape(SelectorCardCorner)
+                        )
+                    } else Modifier
+                )
+        ) {
+            liveContent()
+        }
+
+        // Interactive overlay: intercepts swipes/taps over the cards while selector is open.
+        if (selectorVisible && state.isOpen) {
+            val velocityTracker = remember { VelocityTracker() }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("player_style_selector_overlay")
+                    .pointerInput(state, stepPx) {
+                        detectHorizontalDragGestures(
+                            onDragStart = { velocityTracker.resetTracking() },
+                            onHorizontalDrag = { change, dragAmount ->
+                                change.consume()
+                                velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                val deltaPages = -dragAmount / stepPx.coerceAtLeast(1f)
+                                val next = (state.page.value + deltaPages).coerceIn(-0.18f, state.entries.lastIndex + 0.18f)
+                                scope.launch { state.page.snapTo(next) }
+                            },
+                            onDragEnd = {
+                                val vx = velocityTracker.calculateVelocity().x
+                                val cur = state.page.value
+                                val target = when {
+                                    vx < -SELECTOR_VELOCITY_THRESHOLD_PX -> (cur + 0.45f).roundToInt()
+                                    vx > SELECTOR_VELOCITY_THRESHOLD_PX -> (cur - 0.45f).roundToInt()
+                                    else -> cur.roundToInt()
+                                }.coerceIn(0, state.entries.lastIndex)
+                                if (target != state.focusedIndex) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                                state.focus(target)
+                            },
+                            onDragCancel = {
+                                state.focus(state.page.value.roundToInt())
+                            }
+                        )
+                    }
+                    .pointerInput(state, w, h, stepPx, targetScale) {
+                        detectTapGestures { offset ->
+                            val relX = offset.x - w / 2f
+                            val cardLeft = -cardW / 2f
+                            val cardRight = cardW / 2f
+                            val cardTop = h * SELECTOR_CARD_CENTER_Y - (h * targetScale) / 2f
+                            val cardBottom = h * SELECTOR_CARD_CENTER_Y + (h * targetScale) / 2f
+                            if (offset.y in cardTop..cardBottom) {
+                                val hitIndex = when {
+                                    relX in cardLeft..cardRight -> state.focusedIndex
+                                    relX < cardLeft -> (state.focusedIndex - 1).takeIf { it >= 0 }
+                                    relX > cardRight -> (state.focusedIndex + 1).takeIf { it <= state.entries.lastIndex }
+                                    else -> null
+                                }
+                                if (hitIndex != null) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    val chosen = state.entries[hitIndex]
+                                    state.commit(chosen, latestOnSelect)
+                                } else {
+                                    state.cancel()
+                                }
+                            } else {
+                                state.cancel()
+                            }
+                        }
+                    }
+            ) {
+                // Header bar
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(horizontal = 20.dp, vertical = 14.dp)
+                        .graphicsLayer { alpha = progress.coerceIn(0f, 1f) },
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text(
+                            text = "Player Screen UI",
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                fontSize = 18.sp
+                            )
+                        )
+                        Text(
+                            text = "Swipe to preview • Tap to apply",
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                color = Color.White.copy(alpha = 0.68f),
+                                fontSize = 12.sp
+                            )
+                        )
+                    }
+                    Surface(
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            state.cancel()
+                        },
+                        shape = CircleShape,
+                        color = Color.White.copy(alpha = 0.14f),
+                        modifier = Modifier
+                            .size(38.dp)
+                            .testTag("player_style_selector_close")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Close style selector",
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+
+                // Bottom label pill & page indicators
+                val focused = state.entries[state.focusedIndex]
+                val isCurrent = focused == activeStyle
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(bottom = if (isWide) 12.dp else 28.dp)
+                        .graphicsLayer { alpha = progress.coerceIn(0f, 1f) },
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        state.entries.forEachIndexed { idx, _ ->
+                            val selectedDot = idx == state.focusedIndex
+                            Box(
+                                modifier = Modifier
+                                    .size(width = if (selectedDot) 22.dp else 7.dp, height = 7.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (selectedDot) Color.White else Color.White.copy(alpha = 0.34f)
+                                    )
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    Surface(
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            state.commit(focused, latestOnSelect)
+                        },
+                        shape = RoundedCornerShape(percent = 50),
+                        color = Color.White.copy(alpha = 0.14f),
+                        modifier = Modifier
+                            .border(
+                                1.dp,
+                                if (isCurrent) accentColor.value.copy(alpha = 0.7f) else Color.White.copy(alpha = 0.22f),
+                                RoundedCornerShape(percent = 50)
+                            )
+                            .testTag("player_style_selector_apply")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (isCurrent) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                            Text(
+                                text = focused.label,
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                    fontSize = 14.sp
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    Text(
+                        text = focused.subtitle,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            color = Color.White.copy(alpha = 0.68f),
+                            fontSize = 12.sp
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Lightweight preview card representing the classic WavTape (Default) player inside the
+ * hold-to-change style selector without instantiating a second ExpandedPlayerScreen.
+ */
+@Composable
+private fun DefaultPlayerPreviewCard(
+    track: MusicTrack,
+    uiState: PlayerUiState,
+    artworkRequest: ImageRequest,
+    displayedQuality: String,
+    artistLabel: String,
+    topColor: State<Color>,
+    bottomColor: State<Color>,
+    accentColor: State<Color>
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        androidx.compose.ui.graphics.lerp(topColor.value, Color(0xFF141418), 0.35f),
+                        androidx.compose.ui.graphics.lerp(bottomColor.value, Color(0xFF0E0E12), 0.55f)
+                    )
+                )
+            )
+            .padding(horizontal = 24.dp, vertical = 32.dp)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            Box(
+                modifier = Modifier
+                    .padding(top = 8.dp)
+                    .size(width = 40.dp, height = 4.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.34f))
+            )
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .padding(vertical = 24.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                AsyncImage(
+                    model = artworkRequest,
+                    contentDescription = track.cleanTitle,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxWidth(0.88f)
+                        .clip(RoundedCornerShape(22.dp))
+                )
+            }
+
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = localizedCatalogText(track.cleanTitle),
+                            style = MaterialTheme.typography.titleLarge.copy(
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                fontSize = 22.sp
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = artistLabel.ifBlank { track.artist },
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                color = Color.White.copy(alpha = 0.72f),
+                                fontSize = 14.sp
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Icon(
+                        imageVector = if (uiState.isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                        contentDescription = null,
+                        tint = if (uiState.isFavorite) accentColor.value else Color.White.copy(alpha = 0.7f),
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.2f))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.38f)
+                            .height(4.dp)
+                            .clip(CircleShape)
+                            .background(Color.White)
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Text(
+                    text = displayedQuality,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        color = Color.White.copy(alpha = 0.6f),
+                        fontSize = 11.sp
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                Spacer(modifier = Modifier.height(18.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Rounded.SkipPrevious, contentDescription = null, tint = Color.White, modifier = Modifier.size(34.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(62.dp)
+                            .clip(CircleShape)
+                            .background(Color.White),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (uiState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = null,
+                            tint = Color(0xFF101014),
+                            modifier = Modifier.size(34.dp)
+                        )
+                    }
+                    Icon(Icons.Rounded.SkipNext, contentDescription = null, tint = Color.White, modifier = Modifier.size(34.dp))
+                }
+            }
+        }
+    }
+}

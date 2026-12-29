@@ -75,8 +75,20 @@ data class PlayerExperienceSettings(
     val dsdOutputMode: DsdOutputMode = DsdOutputMode.AUTOMATIC,
     val dacCompatibilityConversion: Boolean = true,
     val allowFixedVolumeUsbDacs: Boolean = false,
-    val intelligentAutoMix: Boolean = false
+    val intelligentAutoMix: Boolean = false,
+    val playerStyle: PlayerScreenStyle = PlayerScreenStyle.DEFAULT
 )
+
+enum class PlayerScreenStyle(val storageKey: String, val label: String, val subtitle: String) {
+    DEFAULT("default", "WavTape (Default)", "Classic artwork, controls & lyrics"),
+    TURNTABLE("turntable", "Turntable", "Spinning vinyl record & tonearm seeking"),
+    POSTER("poster", "Poster", "Oversized cover art & expressive lyrics");
+
+    companion object {
+        fun fromStored(value: String?): PlayerScreenStyle =
+            entries.firstOrNull { it.storageKey == value } ?: DEFAULT
+    }
+}
 
 enum class PlayerEffect(val storageKey: String, val label: String) {
     DEFAULT("default", "Default"),
@@ -164,6 +176,7 @@ object OtherSettingsPreferences {
     private const val KEY_MINI_NEXT = "mini_player_show_next"
     private const val KEY_ALBUM_GLOW = "player_dynamic_album_glow"
     private const val KEY_PLAYER_EFFECT = "player_backdrop_effect"
+    private const val KEY_PLAYER_SCREEN_STYLE = "player_screen_style"
     private const val KEY_HIGH_CONTRAST = "player_high_contrast_typography"
     private const val KEY_FULL_SCREEN_ALBUM_ART = "player_full_screen_album_art"
     private const val KEY_INTELLIGENT_AUTO_MIX = "playback_intelligent_auto_mix"
@@ -336,6 +349,7 @@ object OtherSettingsPreferences {
             fullScreenAlbumArt = prefs.getBoolean(KEY_FULL_SCREEN_ALBUM_ART, true),
             bitPerfect = prefs.getBoolean(KEY_BIT_PERFECT, false),
             playerEffect = PlayerEffect.fromStored(prefs.getString(KEY_PLAYER_EFFECT, null)),
+            playerStyle = PlayerScreenStyle.fromStored(prefs.getString(KEY_PLAYER_SCREEN_STYLE, null)),
             showMiniHeart = prefs.getBoolean(KEY_MINI_HEART, true),
             showMiniNext = prefs.getBoolean(KEY_MINI_NEXT, true),
             adaptAlbumArtAccent = prefs.getBoolean(KEY_ADAPT_ALBUM_ART_ACCENT, false),
@@ -349,6 +363,7 @@ object OtherSettingsPreferences {
         val keys = setOf(
             KEY_ALBUM_GLOW,
             KEY_PLAYER_EFFECT,
+            KEY_PLAYER_SCREEN_STYLE,
             KEY_HIGH_CONTRAST,
             KEY_CROSSFADE,
             KEY_INTELLIGENT_AUTO_MIX,
@@ -402,6 +417,10 @@ object OtherSettingsPreferences {
 
     fun setPlayerEffect(context: Context, effect: PlayerEffect) {
         getPrefs(context).edit().putString(KEY_PLAYER_EFFECT, effect.storageKey).apply()
+    }
+
+    fun setPlayerScreenStyle(context: Context, style: PlayerScreenStyle) {
+        getPrefs(context).edit().putString(KEY_PLAYER_SCREEN_STYLE, style.storageKey).apply()
     }
 
     fun setDolbyAtmos(context: Context, enabled: Boolean) {
