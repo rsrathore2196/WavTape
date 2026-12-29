@@ -191,7 +191,11 @@ internal fun PosterPlayerLayout(
     menuContent: @Composable () -> Unit,
     isScreenVisible: Boolean,
     modifier: Modifier = Modifier,
-    preview: Boolean = false
+    preview: Boolean = false,
+    isRomanizeLoading: Boolean = false,
+    isTranslateLoading: Boolean = false,
+    onToggleRomanize: (() -> Unit)? = null,
+    onToggleTranslate: (() -> Unit)? = null
 ) {
     val configuration = LocalConfiguration.current
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -465,35 +469,57 @@ internal fun PosterPlayerLayout(
                     .background(Color.White.copy(alpha = 0.65f))
             )
 
-            // Top-right translucent options/collapse button.
-            Box(
+            // Top-right lyrics transform controls & translucent options button.
+            Row(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .statusBarsPadding()
-                    .padding(top = 16.dp, end = 22.dp)
+                    .padding(top = 13.dp, end = 22.dp)
                     .then(
                         if (isLandscape) Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.End))
                         else Modifier
-                    )
+                    ),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(42.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.28f))
-                        .border(0.7.dp, Color.White.copy(alpha = 0.16f), CircleShape)
-                        .testTag("poster_options_button")
-                        .then(if (!preview) Modifier.clickable(onClick = onOpenMenu) else Modifier),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.KeyboardArrowDown,
-                        contentDescription = "Player options",
-                        tint = Color.White,
-                        modifier = Modifier.size(22.dp)
+                if (!preview && onToggleRomanize != null) {
+                    LyricsTextTransformButton(
+                        romanize = true,
+                        active = showRomanization,
+                        loading = isRomanizeLoading,
+                        enabled = hasLyrics,
+                        onClick = onToggleRomanize
                     )
                 }
-                if (!preview) menuContent()
+                if (!preview && onToggleTranslate != null) {
+                    LyricsTextTransformButton(
+                        romanize = false,
+                        active = showTranslation,
+                        loading = isTranslateLoading,
+                        enabled = hasLyrics,
+                        onClick = onToggleTranslate
+                    )
+                }
+                Box {
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.28f))
+                            .border(0.7.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                            .testTag("poster_options_button")
+                            .then(if (!preview) Modifier.clickable(onClick = onOpenMenu) else Modifier),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = "Player options",
+                            tint = Color.White,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    if (!preview) menuContent()
+                }
             }
 
             if (isLandscape) {

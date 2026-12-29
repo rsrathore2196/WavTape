@@ -420,26 +420,32 @@ internal fun PlayerStyleSelectorHost(
         // Interactive overlay: intercepts swipes/taps over the cards while selector is open.
         if (selectorVisible && state.isOpen) {
             val velocityTracker = remember { VelocityTracker() }
+            var dragStartPage by remember { mutableIntStateOf(state.focusedIndex) }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .testTag("player_style_selector_overlay")
                     .pointerInput(state, stepPx) {
                         detectHorizontalDragGestures(
-                            onDragStart = { velocityTracker.resetTracking() },
+                            onDragStart = {
+                                velocityTracker.resetTracking()
+                                dragStartPage = state.page.value.roundToInt().coerceIn(0, state.entries.lastIndex)
+                            },
                             onHorizontalDrag = { change, dragAmount ->
                                 change.consume()
                                 velocityTracker.addPosition(change.uptimeMillis, change.position)
                                 val deltaPages = -dragAmount / stepPx.coerceAtLeast(1f)
-                                val next = (state.page.value + deltaPages).coerceIn(-0.18f, state.entries.lastIndex + 0.18f)
+                                val minPage = (dragStartPage - 1).coerceAtLeast(0) - 0.18f
+                                val maxPage = (dragStartPage + 1).coerceAtMost(state.entries.lastIndex) + 0.18f
+                                val next = (state.page.value + deltaPages).coerceIn(minPage, maxPage)
                                 scope.launch { state.page.snapTo(next) }
                             },
                             onDragEnd = {
                                 val vx = velocityTracker.calculateVelocity().x
                                 val cur = state.page.value
                                 val target = when {
-                                    vx < -SELECTOR_VELOCITY_THRESHOLD_PX -> (cur + 0.45f).roundToInt()
-                                    vx > SELECTOR_VELOCITY_THRESHOLD_PX -> (cur - 0.45f).roundToInt()
+                                    vx < -SELECTOR_VELOCITY_THRESHOLD_PX -> dragStartPage + 1
+                                    vx > SELECTOR_VELOCITY_THRESHOLD_PX -> dragStartPage - 1
                                     else -> cur.roundToInt()
                                 }.coerceIn(0, state.entries.lastIndex)
                                 if (target != state.focusedIndex) {
@@ -448,7 +454,7 @@ internal fun PlayerStyleSelectorHost(
                                 state.focus(target)
                             },
                             onDragCancel = {
-                                state.focus(state.page.value.roundToInt())
+                                state.focus(dragStartPage)
                             }
                         )
                     }

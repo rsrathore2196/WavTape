@@ -1237,14 +1237,18 @@ private fun TurntableLyricPeekCard(
     onClick: (() -> Unit)?,
     preview: Boolean
 ) {
-    Box(
+    val interactive = !preview && onClick != null
+    Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
             .background(Color.White.copy(alpha = 0.06f))
             .border(0.7.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(16.dp))
-            .then(if (!preview && onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .testTag("turntable_lyric_peek")
+            .then(if (interactive) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Text(
             text = line,
@@ -1252,7 +1256,16 @@ private fun TurntableLyricPeekCard(
             fontSize = 14.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
         )
+        if (interactive) {
+            Icon(
+                imageVector = Icons.Rounded.KeyboardArrowUp,
+                contentDescription = "Open lyrics",
+                tint = Color.White.copy(alpha = 0.58f),
+                modifier = Modifier.size(18.dp)
+            )
+        }
     }
 }

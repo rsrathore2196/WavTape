@@ -490,7 +490,25 @@ fun ExpandedPlayerScreen(
     ) { if (it) 1f else 0f }
     val lyricsContentAnimating = lyricsContentTransition.currentState != showLyrics ||
         lyricsContentTransition.isRunning
-    val lyricsTextController = rememberLyricsTextController(lyrics, showLyrics && isScreenVisible)
+    val playerExperienceFlow = remember(context) { com.example.data.local.OtherSettingsPreferences.observePlayerExperience(context) }
+    val playerExperience by playerExperienceFlow.collectAsStateWithLifecycle(
+        initialValue = remember(context) { com.example.data.local.OtherSettingsPreferences.playerExperienceSettings(context) }
+    )
+    val playerEffect = playerExperience.playerEffect
+    val activePlayerStyle = playerExperience.playerStyle
+    val styleSelector = rememberPlayerStyleSelectorState(activePlayerStyle)
+    var showAltLyricsOverlay by remember(track.id) { mutableStateOf(false) }
+    LaunchedEffect(activePlayerStyle) {
+        styleSelector.syncExternalStyle(activePlayerStyle)
+        if (activePlayerStyle != com.example.data.local.PlayerScreenStyle.TURNTABLE) {
+            showAltLyricsOverlay = false
+        }
+    }
+    BackHandler(enabled = showAltLyricsOverlay && isScreenVisible) { showAltLyricsOverlay = false }
+    val lyricsPresentationVisible = showLyrics ||
+        activePlayerStyle == com.example.data.local.PlayerScreenStyle.POSTER ||
+        showAltLyricsOverlay
+    val lyricsTextController = rememberLyricsTextController(lyrics, lyricsPresentationVisible && isScreenVisible)
     val lyricsTextState by lyricsTextController.state.collectAsStateWithLifecycle()
     LaunchedEffect(lyricsTextController, lyricsTextState.message) {
         lyricsTextState.message?.let {
@@ -502,17 +520,7 @@ fun ExpandedPlayerScreen(
     val integrationsFlow = remember(context) { com.example.data.local.OtherSettingsPreferences.observePlaybackIntegrations(context) }
     val integrations by integrationsFlow.collectAsStateWithLifecycle(
         initialValue = remember(context) { com.example.data.local.OtherSettingsPreferences.playbackIntegrations(context) })
-    val playerExperienceFlow = remember(context) { com.example.data.local.OtherSettingsPreferences.observePlayerExperience(context) }
-    val playerExperience by playerExperienceFlow.collectAsStateWithLifecycle(
-        initialValue = remember(context) { com.example.data.local.OtherSettingsPreferences.playerExperienceSettings(context) }
-    )
-    val playerEffect = playerExperience.playerEffect
-    val activePlayerStyle = playerExperience.playerStyle
-    val styleSelector = rememberPlayerStyleSelectorState(activePlayerStyle)
-    LaunchedEffect(activePlayerStyle) {
-        styleSelector.syncExternalStyle(activePlayerStyle)
-    }
-    KeepLyricsScreenAwake((showLyrics || activePlayerStyle == com.example.data.local.PlayerScreenStyle.POSTER) && isScreenVisible, integrations.keepLyricsAwake)
+    KeepLyricsScreenAwake(lyricsPresentationVisible && isScreenVisible, integrations.keepLyricsAwake)
     var maximizeLyrics by remember(track.id) { mutableStateOf(false) }
     val lyricsExpanded = showLyrics && maximizeLyrics
     val lyricsExpansion = animateFloatAsState(
@@ -804,7 +812,7 @@ fun ExpandedPlayerScreen(
             .then(popupSource)
             .swipeDownToMinimizePlayer(
                 enabled = {
-                    isScreenVisible && !styleSelector.isVisible &&
+                    isScreenVisible && !styleSelector.isVisible && !showAltLyricsOverlay &&
                         (activePlayerStyle != com.example.data.local.PlayerScreenStyle.DEFAULT ||
                             (!showLyrics && !lyricsContentAnimating && !expandedLyricsVisible))
                 },
@@ -829,6 +837,7 @@ fun ExpandedPlayerScreen(
             !showSoundOutputDialog &&
             !showLyricsTextSizePopup &&
             !showLyricsProviderPopup &&
+            !showAltLyricsOverlay &&
             !lyricsExpanded &&
             !styleSelector.isOpen &&
             !styleSelector.isVisible
@@ -844,7 +853,16 @@ fun ExpandedPlayerScreen(
                 onOpenEqualizer = onOpenEqualizer,
                 onOpenJam = onOpenJam,
                 onOpenSleepTimer = { isSleepTimerOpen = true },
-                onOpenLyricsOffset = { isLyricsOffsetOpen = true }
+                onOpenLyricsOffset = { isLyricsOffsetOpen = true },
+                isShuffle = uiState.isShuffle,
+                repeatMode = uiState.repeatMode,
+                onToggleShuffle = onToggleShuffle,
+                onToggleRepeat = onToggleRepeat,
+                onOpenAudioOutput = openSoundOutput,
+                onOpenLyrics = if (activePlayerStyle == com.example.data.local.PlayerScreenStyle.TURNTABLE) {
+                    { showAltLyricsOverlay = true }
+                } else null,
+                activeOutputDevice = activeOutputDevice
             )
         }
 
@@ -898,7 +916,8 @@ fun ExpandedPlayerScreen(
                         onToggleFavorite = onToggleFavorite,
                         onOpenMenu = { isMenuOpen = true },
                         menuContent = sharedOptionsMenu,
-                        isScreenVisible = isScreenVisible && !styleSelector.isOpen
+                        isScreenVisible = isScreenVisible && !styleSelector.isOpen && !showAltLyricsOverlay,
+                        onOpenLyricsPreview = { showAltLyricsOverlay = true }
                     )
                 }
                 com.example.data.local.PlayerScreenStyle.POSTER -> {
@@ -925,7 +944,11 @@ fun ExpandedPlayerScreen(
                         onToggleFavorite = onToggleFavorite,
                         onOpenMenu = { isMenuOpen = true },
                         menuContent = sharedOptionsMenu,
-                        isScreenVisible = isScreenVisible && !styleSelector.isOpen
+                        isScreenVisible = isScreenVisible && !styleSelector.isOpen,
+                        isRomanizeLoading = lyricsTextState.loading == com.example.data.remote.LyricsTextTransformer.Mode.ROMANIZE,
+                        isTranslateLoading = lyricsTextState.loading == com.example.data.remote.LyricsTextTransformer.Mode.TRANSLATE,
+                        onToggleRomanize = { lyricsTextController.toggle(com.example.data.remote.LyricsTextTransformer.Mode.ROMANIZE) },
+                        onToggleTranslate = { lyricsTextController.toggle(com.example.data.remote.LyricsTextTransformer.Mode.TRANSLATE) }
                     )
                 }
                 com.example.data.local.PlayerScreenStyle.DEFAULT -> {
@@ -2670,6 +2693,128 @@ fun ExpandedPlayerScreen(
             }
             }
 
+    AnimatedVisibility(
+        visible = showAltLyricsOverlay && activePlayerStyle == com.example.data.local.PlayerScreenStyle.TURNTABLE,
+        enter = fadeIn(tween(220)) + slideInVertically(tween(260, easing = FastOutSlowInEasing)) { it / 6 },
+        exit = fadeOut(tween(180)) + slideOutVertically(tween(200, easing = FastOutSlowInEasing)) { it / 6 },
+        modifier = Modifier.fillMaxSize()
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    androidx.compose.ui.graphics.Brush.verticalGradient(
+                        listOf(
+                            androidx.compose.ui.graphics.lerp(animatedTopEdgeColor.value, Color(0xFF0E0D11), 0.58f),
+                            androidx.compose.ui.graphics.lerp(animatedBottomEdgeColor.value, Color(0xFF09080C), 0.78f)
+                        )
+                    )
+                )
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .pointerInput(Unit) { detectTapGestures { } }
+                .testTag("turntable_lyrics_overlay")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 20.dp, vertical = 12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = localizedCatalogText(track.cleanTitle),
+                            color = Color.White,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = localizedCatalogText(singerLabel),
+                            color = Color.White.copy(alpha = 0.68f),
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Surface(
+                        onClick = { showAltLyricsOverlay = false },
+                        shape = CircleShape,
+                        color = Color.White.copy(alpha = 0.14f),
+                        modifier = Modifier
+                            .size(40.dp)
+                            .testTag("turntable_lyrics_close")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.KeyboardArrowDown,
+                                contentDescription = "Close lyrics",
+                                tint = Color.White,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    SyncedLyricsView(
+                        lyrics = lyricsTextState.lyrics,
+                        currentPositionMs = currentPositionProvider(),
+                        playbackPositionFlow = playbackPositionFlow,
+                        isPlaying = uiState.isPlaying,
+                        currentPositionProvider = currentPositionProvider,
+                        onSeekTo = onSeekTo,
+                        accentColorState = animatedAccentColor,
+                        isDark = true,
+                        onRetry = onRetryLyrics,
+                        showRomanization = lyricsTextState.active == com.example.data.remote.LyricsTextTransformer.Mode.ROMANIZE,
+                        showTranslation = lyricsTextState.active == com.example.data.remote.LyricsTextTransformer.Mode.TRANSLATE,
+                        lyricsOffsetMs = lyricsOffsetMs,
+                        active = showAltLyricsOverlay && isScreenVisible,
+                        playerGlassRetry = true,
+                        modifier = Modifier.fillMaxSize().testTag("turntable_synced_lyrics")
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    LyricsTextSizeButton(onClick = openLyricsSize)
+                    LyricsTextTransformButton(
+                        romanize = true,
+                        active = lyricsTextState.active == com.example.data.remote.LyricsTextTransformer.Mode.ROMANIZE,
+                        loading = lyricsTextState.loading == com.example.data.remote.LyricsTextTransformer.Mode.ROMANIZE,
+                        enabled = !lyrics?.lines.isNullOrEmpty(),
+                        onClick = { lyricsTextController.toggle(com.example.data.remote.LyricsTextTransformer.Mode.ROMANIZE) }
+                    )
+                    LyricsProviderPill(
+                        providerName = displayedLyricsProvider,
+                        modifier = Modifier.weight(1f),
+                        onClick = openLyricsProvider,
+                        isEffectivelyDark = true
+                    )
+                    LyricsTextTransformButton(
+                        romanize = false,
+                        active = lyricsTextState.active == com.example.data.remote.LyricsTextTransformer.Mode.TRANSLATE,
+                        loading = lyricsTextState.loading == com.example.data.remote.LyricsTextTransformer.Mode.TRANSLATE,
+                        enabled = !lyrics?.lines.isNullOrEmpty(),
+                        onClick = { lyricsTextController.toggle(com.example.data.remote.LyricsTextTransformer.Mode.TRANSLATE) }
+                    )
+                }
+            }
+        }
+    }
+
     queueContent()
     playlistPickerContent()
     jamContent()
@@ -3230,6 +3375,13 @@ internal fun PlayerOptionsMenu(
     onOpenJam: (() -> Unit)? = null,
     onOpenSleepTimer: () -> Unit,
     onOpenLyricsOffset: () -> Unit = {},
+    isShuffle: Boolean = false,
+    repeatMode: RepeatMode = RepeatMode.OFF,
+    onToggleShuffle: (() -> Unit)? = null,
+    onToggleRepeat: (() -> Unit)? = null,
+    onOpenAudioOutput: (() -> Unit)? = null,
+    onOpenLyrics: (() -> Unit)? = null,
+    activeOutputDevice: SoundOutputDevice? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -3410,6 +3562,94 @@ internal fun PlayerOptionsMenu(
                         }
                     }
 
+                    if (onToggleShuffle != null || onToggleRepeat != null) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (onToggleShuffle != null) {
+                                LandscapeOptionTile(
+                                    title = if (isShuffle) "Shuffle: On" else "Shuffle: Off",
+                                    onClick = { AppHaptics.performTap(context); onToggleShuffle() },
+                                    tileModifier = Modifier.weight(1f).testTag("player_option_shuffle")
+                                ) {
+                                    Box(
+                                        Modifier.size(30.dp).clip(CircleShape).background(
+                                            if (isShuffle) appColors.primaryAccent.copy(alpha = 0.34f) else itemIconBg
+                                        ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(Icons.Default.Shuffle, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp).playerPopupControlContrast())
+                                    }
+                                }
+                            }
+                            if (onToggleRepeat != null) {
+                                val repeatLabel = when (repeatMode) {
+                                    RepeatMode.OFF -> "Repeat: Off"
+                                    RepeatMode.ALL -> "Repeat: All"
+                                    RepeatMode.ONE -> "Repeat: One"
+                                }
+                                LandscapeOptionTile(
+                                    title = repeatLabel,
+                                    onClick = { AppHaptics.performTap(context); onToggleRepeat() },
+                                    tileModifier = Modifier.weight(1f).testTag("player_option_repeat")
+                                ) {
+                                    Box(
+                                        Modifier.size(30.dp).clip(CircleShape).background(
+                                            if (repeatMode != RepeatMode.OFF) appColors.primaryAccent.copy(alpha = 0.34f) else itemIconBg
+                                        ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            if (repeatMode == RepeatMode.ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(16.dp).playerPopupControlContrast()
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Row: Up-Next Queue | optional Output Devices / Lyrics
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        LandscapeOptionTile(
+                            title = "Up-Next Queue",
+                            onClick = { AppHaptics.performTap(context); onDismissRequest(); onOpenQueue() },
+                            tileModifier = Modifier.weight(1f).testTag("player_option_open_queue")
+                        ) {
+                            Box(Modifier.size(30.dp).clip(CircleShape).background(itemIconBg), contentAlignment = Alignment.Center) {
+                                Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp).playerPopupControlContrast())
+                            }
+                        }
+                        if (onOpenAudioOutput != null) {
+                            val outputIcon = when {
+                                activeOutputDevice?.isBluetooth == true -> Icons.Default.BluetoothAudio
+                                activeOutputDevice?.isWired == true -> Icons.Default.Headphones
+                                activeOutputDevice?.isUsb == true -> Icons.Default.Usb
+                                else -> Icons.Default.Speaker
+                            }
+                            LandscapeOptionTile(
+                                title = "Output Devices",
+                                onClick = { AppHaptics.performTap(context); onDismissRequest(); onOpenAudioOutput() },
+                                tileModifier = Modifier.weight(1f).testTag("player_option_audio_output")
+                            ) {
+                                Box(Modifier.size(30.dp).clip(CircleShape).background(itemIconBg), contentAlignment = Alignment.Center) {
+                                    Icon(outputIcon, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp).playerPopupControlContrast())
+                                }
+                            }
+                        }
+                    }
+                    if (onOpenLyrics != null) {
+                        LandscapeOptionTile(
+                            title = "Lyrics",
+                            onClick = { AppHaptics.performTap(context); onDismissRequest(); onOpenLyrics() },
+                            tileModifier = Modifier.fillMaxWidth().testTag("player_option_open_lyrics")
+                        ) {
+                            Box(Modifier.size(30.dp).clip(CircleShape).background(itemIconBg), contentAlignment = Alignment.Center) {
+                                Icon(Icons.Default.FormatQuote, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp).playerPopupControlContrast())
+                            }
+                        }
+                    }
+
                     // Row 3: Add to Queue | Add to Playlist
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         LandscapeOptionTile(
@@ -3503,13 +3743,120 @@ internal fun PlayerOptionsMenu(
                     }
                 }
             } else {
+                if (onToggleShuffle != null || onToggleRepeat != null) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (onToggleShuffle != null) {
+                            val shuffleShape = RoundedCornerShape(14.dp)
+                            Surface(
+                                onClick = { AppHaptics.performTap(context); onToggleShuffle() },
+                                shape = shuffleShape,
+                                color = if (isShuffle) appColors.primaryAccent.copy(alpha = 0.28f) else Color.Transparent,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 42.dp)
+                                    .playerPopupInsetGlass(shuffleShape)
+                                    .testTag("player_option_shuffle")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
+                                ) {
+                                    Icon(
+                                        Icons.Default.Shuffle,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(16.dp).playerPopupControlContrast()
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        if (isShuffle) "Shuffle On" else "Shuffle",
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color.White
+                                        ),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                        if (onToggleRepeat != null) {
+                            val repeatActive = repeatMode != RepeatMode.OFF
+                            val repeatShape = RoundedCornerShape(14.dp)
+                            val repeatLabel = when (repeatMode) {
+                                RepeatMode.OFF -> "Repeat"
+                                RepeatMode.ALL -> "Repeat All"
+                                RepeatMode.ONE -> "Repeat One"
+                            }
+                            Surface(
+                                onClick = { AppHaptics.performTap(context); onToggleRepeat() },
+                                shape = repeatShape,
+                                color = if (repeatActive) appColors.primaryAccent.copy(alpha = 0.28f) else Color.Transparent,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 42.dp)
+                                    .playerPopupInsetGlass(repeatShape)
+                                    .testTag("player_option_repeat")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
+                                ) {
+                                    Icon(
+                                        if (repeatMode == RepeatMode.ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(16.dp).playerPopupControlContrast()
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        repeatLabel,
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color.White
+                                        ),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 val primaryActions = buildList {
+                    add(Triple("Up-Next Queue", Icons.AutoMirrored.Filled.QueueMusic, onOpenQueue))
+                    if (onOpenAudioOutput != null) {
+                        val outputIcon = when {
+                            activeOutputDevice?.isBluetooth == true -> Icons.Default.BluetoothAudio
+                            activeOutputDevice?.isWired == true -> Icons.Default.Headphones
+                            activeOutputDevice?.isUsb == true -> Icons.Default.Usb
+                            else -> Icons.Default.Speaker
+                        }
+                        add(Triple("Output Devices", outputIcon, onOpenAudioOutput))
+                    }
+                    if (onOpenLyrics != null) {
+                        add(Triple("Lyrics", Icons.Default.FormatQuote, onOpenLyrics))
+                    }
                     add(Triple("Sleep Mode", Icons.Default.Timer, onOpenSleepTimer))
                     add(Triple("Equalizer", Icons.Default.Equalizer, onOpenEqualizer))
                     add(Triple("Lyrics Offset", Icons.Default.Tune, onOpenLyricsOffset))
                     if (onOpenJam != null) add(Triple("Listen Together", Icons.Rounded.Groups, onOpenJam))
                 }
                 primaryActions.forEach { (title, icon, action) ->
+                    val tag = when (title) {
+                        "Up-Next Queue" -> "player_option_open_queue"
+                        "Output Devices" -> "player_option_audio_output"
+                        "Lyrics" -> "player_option_open_lyrics"
+                        else -> null
+                    }
                     DropdownMenuItem(
                         text = { Text(title, style = MaterialTheme.typography.bodyMedium.copy(
                             fontWeight = FontWeight.SemiBold, color = Color.White)) },
@@ -3519,7 +3866,9 @@ internal fun PlayerOptionsMenu(
                             }
                         },
                         onClick = { AppHaptics.performTap(context); onDismissRequest(); action() },
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        modifier = Modifier
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                            .then(if (tag != null) Modifier.testTag(tag) else Modifier)
                     )
                 }
 
