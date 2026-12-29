@@ -53,6 +53,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -192,16 +193,21 @@ internal fun PosterPlayerLayout(
     isScreenVisible: Boolean,
     modifier: Modifier = Modifier,
     preview: Boolean = false,
+    displayedQuality: String = "",
+    lyricsProviderName: String = "",
     isRomanizeLoading: Boolean = false,
     isTranslateLoading: Boolean = false,
     onToggleRomanize: (() -> Unit)? = null,
-    onToggleTranslate: (() -> Unit)? = null
+    onToggleTranslate: (() -> Unit)? = null,
+    onOpenLyricsSize: ((Rect?) -> Unit)? = null,
+    onOpenLyricsProvider: ((Rect?) -> Unit)? = null
 ) {
     val configuration = LocalConfiguration.current
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
     val isTablet = configuration.smallestScreenWidthDp >= 600
     val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
+    val holdGuard = LocalPlayerHoldGuard.current
     val scope = rememberCoroutineScope()
     val measurer = rememberTextMeasurer(cacheSize = 16)
 
@@ -336,7 +342,7 @@ internal fun PosterPlayerLayout(
                     .testTag("poster_seek_ring")
                     .then(
                         if (preview) Modifier
-                        else Modifier.pointerInput(track.id, isLandscape, circleCenter, circleRadius) {
+                        else Modifier.pointerInput(track.id, isLandscape, circleCenter, circleRadius, holdGuard) {
                             val bandPx = 28.dp.toPx()
                             val slop = viewConfiguration.touchSlop
                             awaitEachGesture {
@@ -344,52 +350,72 @@ internal fun PosterPlayerLayout(
                                 if (!PosterRingGeometry.isOnSeekBand(down.position, circleCenter, circleRadius, bandPx, isLandscape)) {
                                     return@awaitEachGesture
                                 }
-                                val dur = latestDurationProvider()
-                                if (dur <= 0L) return@awaitEachGesture
-                                ringHeld[0] = true
-                                scope.launch { ringExpand.animateTo(1f, RingExpandSpring) }
-                                var travel = Offset.Zero
+                                val claim = holdGuard
+                                var claimed = false
+                                var ringStarted = false
                                 var scrubbing = false
-                                var lastTick = -1L
-                                while (true) {
-                                    val event = awaitPointerEvent(PointerEventPass.Main)
-                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                    if (!change.pressed) break
-                                    if (!scrubbing) {
-                                        travel += change.positionChange()
-                                        if (travel.getDistance() < slop) continue
-                                        if (PosterRingGeometry.alongness(change.position, circleCenter, travel) < 0.50f) {
-                                            ringHeld[0] = false
-                                            scope.launch {
-                                                delay(220L)
-                                                if (!ringHeld[0]) ringExpand.animateTo(0f, RingCollapseSpring)
-                                            }
-                                            return@awaitEachGesture
+                                try {
+                                    if (claim != null) {
+                                        claim.acquire()
+                                        claimed = true
+                                    }
+                                    val dur = latestDurationProvider()
+                                    if (dur <= 0L) {
+                                        // Keep the hold guard active while the pointer remains stationary on the ring
+                                        // without consuming so radial/vertical swipe-down-to-minimize still works.
+                                        while (true) {
+                                            val event = awaitPointerEvent(PointerEventPass.Main)
+                                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                            if (!change.pressed || change.isConsumed) break
                                         }
-                                        scrubbing = true
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        return@awaitEachGesture
                                     }
-                                    change.consume()
-                                    val targetMs = (dur * PosterRingGeometry.fractionAt(change.position, circleCenter, isLandscape)).toLong()
-                                    scrubMs.longValue = targetMs
-                                    currentPosMs.longValue = targetMs
-                                    val tick = targetMs / 10_000L
-                                    if (tick != lastTick) {
-                                        if (lastTick >= 0L) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        lastTick = tick
+                                    ringStarted = true
+                                    ringHeld[0] = true
+                                    scope.launch { ringExpand.animateTo(1f, RingExpandSpring) }
+                                    var travel = Offset.Zero
+                                    var lastTick = -1L
+                                    while (true) {
+                                        val event = awaitPointerEvent(PointerEventPass.Main)
+                                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                        if (!change.pressed) break
+                                        if (!scrubbing) {
+                                            if (change.isConsumed) break
+                                            travel += change.positionChange()
+                                            if (travel.getDistance() < slop) continue
+                                            if (PosterRingGeometry.alongness(change.position, circleCenter, travel) < 0.50f) {
+                                                return@awaitEachGesture
+                                            }
+                                            scrubbing = true
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        }
+                                        change.consume()
+                                        val targetMs = (dur * PosterRingGeometry.fractionAt(change.position, circleCenter, isLandscape)).toLong()
+                                        scrubMs.longValue = targetMs
+                                        currentPosMs.longValue = targetMs
+                                        val tick = targetMs / 10_000L
+                                        if (tick != lastTick) {
+                                            if (lastTick >= 0L) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            lastTick = tick
+                                        }
                                     }
-                                }
-                                if (scrubbing && scrubMs.longValue >= 0L) {
-                                    latestOnSeek(scrubMs.longValue.coerceIn(0L, dur))
-                                }
-                                ringHeld[0] = false
-                                scope.launch {
-                                    delay(RING_RELEASE_PEEK_MS)
-                                    if (!ringHeld[0]) ringExpand.animateTo(0f, RingCollapseSpring)
-                                }
-                                scope.launch {
-                                    delay(420L)
-                                    if (!ringHeld[0]) scrubMs.longValue = -1L
+                                    if (scrubbing && scrubMs.longValue >= 0L) {
+                                        latestOnSeek(scrubMs.longValue.coerceIn(0L, dur))
+                                    }
+                                } finally {
+                                    if (claimed) claim?.release()
+                                    if (ringStarted) {
+                                        ringHeld[0] = false
+                                        val collapseDelay = if (scrubbing) RING_RELEASE_PEEK_MS else 220L
+                                        scope.launch {
+                                            delay(collapseDelay)
+                                            if (!ringHeld[0]) ringExpand.animateTo(0f, RingCollapseSpring)
+                                        }
+                                        scope.launch {
+                                            delay(420L)
+                                            if (!ringHeld[0]) scrubMs.longValue = -1L
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -533,8 +559,16 @@ internal fun PosterPlayerLayout(
                         .statusBarsPadding()
                         .navigationBarsPadding()
                         .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.End))
-                        .padding(start = startPad, end = 24.dp, top = 64.dp, bottom = 20.dp)
+                        .padding(start = startPad, end = 24.dp, top = 58.dp, bottom = 20.dp)
                 ) {
+                    if (!preview && (onOpenLyricsSize != null || onOpenLyricsProvider != null)) {
+                        PosterLyricsManagementBar(
+                            lyricsProviderName = lyricsProviderName,
+                            onOpenLyricsSize = onOpenLyricsSize,
+                            onOpenLyricsProvider = onOpenLyricsProvider,
+                            modifier = Modifier.padding(bottom = 4.dp)
+                        )
+                    }
                     Box(Modifier.weight(1f).fillMaxWidth()) {
                         PosterLyricsOrFallback(
                             track = track,
@@ -561,6 +595,12 @@ internal fun PosterPlayerLayout(
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Column(Modifier.weight(1f)) {
+                            if (displayedQuality.isNotBlank()) {
+                                PosterQualityBadge(
+                                    displayedQuality = displayedQuality,
+                                    modifier = Modifier.padding(bottom = 4.dp)
+                                )
+                            }
                             Text(
                                 text = localizedCatalogText(artistLabel),
                                 color = Color.White.copy(alpha = 0.62f),
@@ -595,7 +635,7 @@ internal fun PosterPlayerLayout(
                 val lyricsTopDp = with(density) {
                     ((posterUnit * 1.19f).coerceAtMost(hPx * 0.57f)).toDp()
                 }
-                Box(
+                Column(
                     modifier = Modifier
                         .fillMaxSize()
                         .navigationBarsPadding()
@@ -603,27 +643,37 @@ internal fun PosterPlayerLayout(
                             top = lyricsTopDp,
                             start = 24.dp,
                             end = 96.dp,
-                            bottom = 78.dp
+                            bottom = 86.dp
                         )
                         .graphicsLayer { translationY = ringPushDp.toFloat() }
                 ) {
-                    PosterLyricsOrFallback(
-                        track = track,
-                        artistLabel = artistLabel,
-                        lyrics = lyrics,
-                        hasLyrics = hasLyrics,
-                        uiState = uiState,
-                        accentColor = accentColor,
-                        lyricsOffsetMs = lyricsOffsetMs,
-                        playbackPositionFlow = playbackPositionFlow,
-                        currentPositionProvider = currentPositionProvider,
-                        showRomanization = showRomanization,
-                        showTranslation = showTranslation,
-                        onSeekTo = onSeekTo,
-                        onRetryLyrics = onRetryLyrics,
-                        isScreenVisible = isScreenVisible,
-                        preview = preview
-                    )
+                    if (!preview && (onOpenLyricsSize != null || onOpenLyricsProvider != null)) {
+                        PosterLyricsManagementBar(
+                            lyricsProviderName = lyricsProviderName,
+                            onOpenLyricsSize = onOpenLyricsSize,
+                            onOpenLyricsProvider = onOpenLyricsProvider,
+                            modifier = Modifier.padding(bottom = 2.dp)
+                        )
+                    }
+                    Box(Modifier.weight(1f).fillMaxWidth()) {
+                        PosterLyricsOrFallback(
+                            track = track,
+                            artistLabel = artistLabel,
+                            lyrics = lyrics,
+                            hasLyrics = hasLyrics,
+                            uiState = uiState,
+                            accentColor = accentColor,
+                            lyricsOffsetMs = lyricsOffsetMs,
+                            playbackPositionFlow = playbackPositionFlow,
+                            currentPositionProvider = currentPositionProvider,
+                            showRomanization = showRomanization,
+                            showTranslation = showTranslation,
+                            onSeekTo = onSeekTo,
+                            onRetryLyrics = onRetryLyrics,
+                            isScreenVisible = isScreenVisible,
+                            preview = preview
+                        )
+                    }
                 }
 
                 // Vertical transport pill stack anchored on bottom right.
@@ -642,13 +692,19 @@ internal fun PosterPlayerLayout(
                         .padding(end = 22.dp, bottom = 24.dp)
                 )
 
-                // Bottom-left muted artist above track title, clearing the right pill stack.
+                // Bottom-left verified quality badge + muted artist above track title, clearing the right pill stack.
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
                         .navigationBarsPadding()
                         .padding(start = 24.dp, end = 96.dp, bottom = 24.dp)
                 ) {
+                    if (displayedQuality.isNotBlank()) {
+                        PosterQualityBadge(
+                            displayedQuality = displayedQuality,
+                            modifier = Modifier.padding(bottom = 4.dp)
+                        )
+                    }
                     Text(
                         text = localizedCatalogText(artistLabel),
                         color = Color.White.copy(alpha = 0.62f),
@@ -669,6 +725,59 @@ internal fun PosterPlayerLayout(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun PosterQualityBadge(
+    displayedQuality: String,
+    modifier: Modifier = Modifier
+) {
+    val shape = RoundedCornerShape(6.dp)
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(Color.Black.copy(alpha = 0.24f), shape)
+            .border(0.8.dp, Color.White.copy(alpha = 0.28f), shape)
+            .padding(horizontal = 6.dp, vertical = 2.dp)
+            .testTag("poster_quality_badge")
+    ) {
+        Text(
+            text = displayedQuality,
+            color = Color.White.copy(alpha = 0.88f),
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun PosterLyricsManagementBar(
+    lyricsProviderName: String,
+    onOpenLyricsSize: ((Rect?) -> Unit)?,
+    onOpenLyricsProvider: ((Rect?) -> Unit)?,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("poster_lyrics_controls"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        if (onOpenLyricsSize != null) {
+            LyricsTextSizeButton(onClick = onOpenLyricsSize)
+        }
+        if (onOpenLyricsProvider != null) {
+            LyricsProviderPill(
+                providerName = lyricsProviderName,
+                onClick = onOpenLyricsProvider,
+                isEffectivelyDark = true,
+                modifier = Modifier.weight(1f, fill = false)
+            )
         }
     }
 }

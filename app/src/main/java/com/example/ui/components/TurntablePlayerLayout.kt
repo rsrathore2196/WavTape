@@ -823,6 +823,8 @@ internal fun TurntablePlayerLayout(
             val stageHeightPx = (stageW * 1.12f).coerceAtMost(constraints.maxHeight.toFloat() * if (isWide) 0.96f else 0.72f)
             val stageHeightDp = with(density) { stageHeightPx.toDp() }
 
+            val holdGuard = LocalPlayerHoldGuard.current
+
             // Interactive turntable stage (vinyl platter + rotating artwork label + tonearm + seek arc).
             Box(
                 modifier = Modifier
@@ -833,7 +835,7 @@ internal fun TurntablePlayerLayout(
                     .testTag("turntable_stage")
                     .then(
                         if (preview) Modifier
-                        else Modifier.pointerInput(track.id) {
+                        else Modifier.pointerInput(track.id, holdGuard) {
                             val grabPx = 28.dp.toPx()
                             val slop = viewConfiguration.touchSlop
                             awaitEachGesture {
@@ -843,62 +845,88 @@ internal fun TurntablePlayerLayout(
                                 val hitArm = TurntableGeometry.hitTestArm(down.position, localPivot, armAngle.value, w, grabPx)
                                 val hitDisc = TurntableGeometry.isOnDisc(down.position, w)
                                 if (!hitArm && !hitDisc) return@awaitEachGesture
-                                val dur = latestDurationProvider()
-                                if (dur <= 0L) return@awaitEachGesture
-                                val startAngle = armAngle.value
-                                if (!hitArm) {
-                                    // Preserve taps and vertical swipe-down-to-minimize over the vinyl face.
-                                    while (true) {
-                                        val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: return@awaitEachGesture
-                                        if (!change.pressed || change.isConsumed) return@awaitEachGesture
-                                        val delta = change.position - down.position
-                                        if (delta.getDistance() < slop) continue
-                                        if (abs(delta.x) <= abs(delta.y)) return@awaitEachGesture
+
+                                val claim = holdGuard
+                                var claimed = false
+                                var startedDrag = false
+                                try {
+                                    if (claim != null) {
+                                        claim.acquire()
+                                        claimed = true
+                                    }
+                                    if (hitArm) {
+                                        // Consume immediately so holding the tonearm never opens the style selector or minimizes.
+                                        down.consume()
+                                    }
+                                    val dur = latestDurationProvider()
+                                    if (dur <= 0L) {
+                                        while (true) {
+                                            val event = awaitPointerEvent()
+                                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                            if (!change.pressed) break
+                                            if (hitArm) change.consume()
+                                        }
+                                        return@awaitEachGesture
+                                    }
+                                    val startAngle = armAngle.value
+                                    if (!hitArm) {
+                                        // Preserve taps and vertical swipe-down-to-minimize over the vinyl face
+                                        // while holding the guard against stationary long-press selector triggers.
+                                        while (true) {
+                                            val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: return@awaitEachGesture
+                                            if (!change.pressed || change.isConsumed) return@awaitEachGesture
+                                            val delta = change.position - down.position
+                                            if (delta.getDistance() < slop) continue
+                                            if (abs(delta.x) <= abs(delta.y)) return@awaitEachGesture
+                                            change.consume()
+                                            break
+                                        }
+                                    }
+                                    startedDrag = true
+                                    dragging[0] = true
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    scope.launch { armAngle.stop() }
+                                    scope.launch { armHeld.animateTo(1f, tween(160)) }
+                                    val grabOffset = armAngle.value - TurntableGeometry.degreesOf(down.position, localPivot)
+                                    var lastTick = -1L
+                                    scrubMs.longValue = TurntableGeometry.positionMsFor(armAngle.value, dur)
+                                    currentPositionMs.longValue = scrubMs.longValue
+
+                                    val completed = drag(down.id) { change ->
                                         change.consume()
-                                        break
+                                        val raw = if (hitArm) {
+                                            TurntableGeometry.degreesOf(change.position, localPivot) + grabOffset
+                                        } else {
+                                            startAngle + (change.position.x - down.position.x) / w *
+                                                (TurntableGeometry.endDegrees - TurntableGeometry.startDegrees)
+                                        }
+                                        val minA = minOf(TurntableGeometry.startDegrees, TurntableGeometry.endDegrees)
+                                        val maxA = maxOf(TurntableGeometry.startDegrees, TurntableGeometry.endDegrees)
+                                        val clamped = raw.coerceIn(minA, maxA)
+                                        scope.launch { armAngle.snapTo(clamped) }
+                                        val targetMs = TurntableGeometry.positionMsFor(clamped, dur)
+                                        scrubMs.longValue = targetMs
+                                        currentPositionMs.longValue = targetMs
+                                        val tick = targetMs / 10_000L
+                                        if (tick != lastTick) {
+                                            if (lastTick >= 0L) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            lastTick = tick
+                                        }
                                     }
-                                } else {
-                                    down.consume()
-                                }
-                                dragging[0] = true
-                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                scope.launch { armAngle.stop() }
-                                scope.launch { armHeld.animateTo(1f, tween(160)) }
-                                val grabOffset = armAngle.value - TurntableGeometry.degreesOf(down.position, localPivot)
-                                var lastTick = -1L
-                                scrubMs.longValue = TurntableGeometry.positionMsFor(armAngle.value, dur)
-                                currentPositionMs.longValue = scrubMs.longValue
 
-                                val completed = drag(down.id) { change ->
-                                    change.consume()
-                                    val raw = if (hitArm) {
-                                        TurntableGeometry.degreesOf(change.position, localPivot) + grabOffset
-                                    } else {
-                                        startAngle + (change.position.x - down.position.x) / w *
-                                            (TurntableGeometry.endDegrees - TurntableGeometry.startDegrees)
+                                    if (completed && scrubMs.longValue >= 0L) {
+                                        latestOnSeek(scrubMs.longValue.coerceIn(0L, (dur - 1L).coerceAtLeast(0L)))
                                     }
-                                    val minA = minOf(TurntableGeometry.startDegrees, TurntableGeometry.endDegrees)
-                                    val maxA = maxOf(TurntableGeometry.startDegrees, TurntableGeometry.endDegrees)
-                                    val clamped = raw.coerceIn(minA, maxA)
-                                    scope.launch { armAngle.snapTo(clamped) }
-                                    val targetMs = TurntableGeometry.positionMsFor(clamped, dur)
-                                    scrubMs.longValue = targetMs
-                                    currentPositionMs.longValue = targetMs
-                                    val tick = targetMs / 10_000L
-                                    if (tick != lastTick) {
-                                        if (lastTick >= 0L) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        lastTick = tick
+                                } finally {
+                                    if (claimed) claim?.release()
+                                    if (startedDrag) {
+                                        dragging[0] = false
+                                        scope.launch {
+                                            delay(420L)
+                                            armHeld.animateTo(0f, tween(300))
+                                            if (!dragging[0]) scrubMs.longValue = -1L
+                                        }
                                     }
-                                }
-
-                                if (completed && scrubMs.longValue >= 0L) {
-                                    latestOnSeek(scrubMs.longValue.coerceIn(0L, (dur - 1L).coerceAtLeast(0L)))
-                                }
-                                dragging[0] = false
-                                scope.launch {
-                                    delay(420L)
-                                    armHeld.animateTo(0f, tween(300))
-                                    if (!dragging[0]) scrubMs.longValue = -1L
                                 }
                             }
                         }

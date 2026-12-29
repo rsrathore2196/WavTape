@@ -130,8 +130,14 @@ import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.BluetoothAudio
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.Usb
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.example.ui.theme.CanvasDialogSurface
+import com.example.ui.theme.popupOutline
+import com.example.ui.util.rememberAdaptivePopupMetrics
 import com.example.playback.AudioDeviceManager
 import com.example.playback.AudioQuality
 import com.example.playback.SoundOutputDevice
@@ -454,11 +460,12 @@ fun ExpandedPlayerScreen(
         }
     }
     var isFlipped by remember(track.id) { mutableStateOf(false) }
+    var showAltCreditsDialog by remember(track.id) { mutableStateOf(false) }
     val identityRevision by com.example.data.repository.CanonicalArtistIdentity.updates.collectAsStateWithLifecycle()
     var resolvedCredits by remember(track.id) {
         mutableStateOf(com.example.data.repository.TrackMetadataResolver.initial(track))
     }
-    LaunchedEffect(track.id, track.artist, track.artistCredits, identityRevision, isScreenVisible, isFlipped) {
+    LaunchedEffect(track.id, track.artist, track.artistCredits, identityRevision, isScreenVisible, isFlipped, showAltCreditsDialog) {
         val expectedTrackId = track.id
         val freshInitial = com.example.data.repository.TrackMetadataResolver.initial(track)
         if (resolvedCredits.track.id != expectedTrackId || !resolvedCredits.isEnriched) {
@@ -503,8 +510,12 @@ fun ExpandedPlayerScreen(
         if (activePlayerStyle != com.example.data.local.PlayerScreenStyle.TURNTABLE) {
             showAltLyricsOverlay = false
         }
+        if (activePlayerStyle == com.example.data.local.PlayerScreenStyle.DEFAULT) {
+            showAltCreditsDialog = false
+        }
     }
     BackHandler(enabled = showAltLyricsOverlay && isScreenVisible) { showAltLyricsOverlay = false }
+    BackHandler(enabled = showAltCreditsDialog && isScreenVisible) { showAltCreditsDialog = false }
     val lyricsPresentationVisible = showLyrics ||
         activePlayerStyle == com.example.data.local.PlayerScreenStyle.POSTER ||
         showAltLyricsOverlay
@@ -812,7 +823,7 @@ fun ExpandedPlayerScreen(
             .then(popupSource)
             .swipeDownToMinimizePlayer(
                 enabled = {
-                    isScreenVisible && !styleSelector.isVisible && !showAltLyricsOverlay &&
+                    isScreenVisible && !styleSelector.isVisible && !showAltLyricsOverlay && !showAltCreditsDialog &&
                         (activePlayerStyle != com.example.data.local.PlayerScreenStyle.DEFAULT ||
                             (!showLyrics && !lyricsContentAnimating && !expandedLyricsVisible))
                 },
@@ -829,6 +840,7 @@ fun ExpandedPlayerScreen(
             ),
         color = if (appColors.isAmoled) Color(0xFF000000) else appColors.scaffoldBackground // 100% OPAQUE base inheriting Canvas Color
     ) {
+        val holdGuard = remember { PlayerHoldGuard() }
         val canOpenStyleSelector = isScreenVisible &&
             !morphAnimating &&
             !isMenuOpen &&
@@ -838,6 +850,7 @@ fun ExpandedPlayerScreen(
             !showLyricsTextSizePopup &&
             !showLyricsProviderPopup &&
             !showAltLyricsOverlay &&
+            !showAltCreditsDialog &&
             !lyricsExpanded &&
             !styleSelector.isOpen &&
             !styleSelector.isVisible
@@ -862,10 +875,14 @@ fun ExpandedPlayerScreen(
                 onOpenLyrics = if (activePlayerStyle == com.example.data.local.PlayerScreenStyle.TURNTABLE) {
                     { showAltLyricsOverlay = true }
                 } else null,
+                onOpenCredits = if (activePlayerStyle != com.example.data.local.PlayerScreenStyle.DEFAULT) {
+                    { showAltCreditsDialog = true }
+                } else null,
                 activeOutputDevice = activeOutputDevice
             )
         }
 
+        CompositionLocalProvider(LocalPlayerHoldGuard provides holdGuard) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -945,10 +962,14 @@ fun ExpandedPlayerScreen(
                         onOpenMenu = { isMenuOpen = true },
                         menuContent = sharedOptionsMenu,
                         isScreenVisible = isScreenVisible && !styleSelector.isOpen,
+                        displayedQuality = displayedQuality,
+                        lyricsProviderName = displayedLyricsProvider,
                         isRomanizeLoading = lyricsTextState.loading == com.example.data.remote.LyricsTextTransformer.Mode.ROMANIZE,
                         isTranslateLoading = lyricsTextState.loading == com.example.data.remote.LyricsTextTransformer.Mode.TRANSLATE,
                         onToggleRomanize = { lyricsTextController.toggle(com.example.data.remote.LyricsTextTransformer.Mode.ROMANIZE) },
-                        onToggleTranslate = { lyricsTextController.toggle(com.example.data.remote.LyricsTextTransformer.Mode.TRANSLATE) }
+                        onToggleTranslate = { lyricsTextController.toggle(com.example.data.remote.LyricsTextTransformer.Mode.TRANSLATE) },
+                        onOpenLyricsSize = openLyricsSize,
+                        onOpenLyricsProvider = openLyricsProvider
                     )
                 }
                 com.example.data.local.PlayerScreenStyle.DEFAULT -> {
@@ -2881,6 +2902,30 @@ fun ExpandedPlayerScreen(
             }
         )
     }
+    if (showAltCreditsDialog && activePlayerStyle != com.example.data.local.PlayerScreenStyle.DEFAULT) {
+        AltTrackCreditsDialog(
+            credits = resolvedCredits,
+            appColors = appColors,
+            onDismiss = { showAltCreditsDialog = false },
+            onOpenAlbum = { album ->
+                showAltCreditsDialog = false
+                onOpenAlbum(album)
+            },
+            onOpenAlbumByName = { title, artist ->
+                showAltCreditsDialog = false
+                onOpenAlbumByName(title, artist)
+            },
+            onOpenArtist = { artist ->
+                showAltCreditsDialog = false
+                onOpenArtist(artist)
+            },
+            onOpenGenre = { genre ->
+                showAltCreditsDialog = false
+                onOpenGenre(genre)
+            }
+        )
+    }
+        }
         }
     }
 }
@@ -3103,6 +3148,198 @@ private fun CreditClickableArtistsRow(
                 textAlign = TextAlign.End,
                 modifier = Modifier.testTag("credits_artists_value")
             )
+        }
+    }
+}
+
+@Composable
+private fun AltTrackCreditsDialog(
+    credits: com.example.data.repository.ResolvedTrackMetadata,
+    appColors: com.example.ui.theme.AppThemeColors,
+    onDismiss: () -> Unit,
+    onOpenAlbum: (com.example.data.repository.CatalogAlbum) -> Unit,
+    onOpenAlbumByName: (String, String) -> Unit,
+    onOpenArtist: (com.example.data.repository.CatalogArtist) -> Unit,
+    onOpenGenre: (String) -> Unit
+) {
+    val surfaceColor = appColors.cardBackgroundElevated.copy(alpha = 0.94f).compositeOver(Color(0xFF101015))
+    val creditsColors = remember(appColors) {
+        PlayerCreditsTextColors(
+            primary = appColors.textPrimary,
+            muted = appColors.textSecondary,
+            heading = appColors.primaryAccent,
+            pillBackground = appColors.primaryAccent.copy(alpha = 0.18f)
+        )
+    }
+    val languageYear = remember(credits.language, credits.year) {
+        buildList {
+            credits.language?.takeIf { it.isNotBlank() }?.let(::add)
+            credits.year?.takeIf { it.isNotBlank() }?.let(::add)
+        }.joinToString(" • ")
+    }
+    val hasDetails = credits.album != null ||
+        credits.artists.isNotEmpty() ||
+        credits.composers.isNotEmpty() ||
+        !credits.genre.isNullOrBlank() ||
+        languageYear.isNotBlank() ||
+        !credits.isrc.isNullOrBlank()
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 16.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            val metrics = rememberAdaptivePopupMetrics(maxWidth, maxHeight)
+            val compact = metrics.isCompact
+            CanvasDialogSurface(
+                shape = RoundedCornerShape(24.dp),
+                color = surfaceColor,
+                border = appColors.popupOutline(),
+                modifier = Modifier
+                    .widthIn(max = metrics.maxDialogWidth(420.dp))
+                    .fillMaxWidth()
+                    .heightIn(max = metrics.maxDialogHeight(heightFraction = 0.80f))
+                    .testTag("alt_track_credits_dialog")
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(
+                            horizontal = if (compact) 16.dp else 20.dp,
+                            vertical = if (compact) 14.dp else 18.dp
+                        )
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            color = creditsColors.pillBackground,
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Info,
+                                    contentDescription = null,
+                                    tint = creditsColors.heading,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "TRACK CREDITS & DETAILS",
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = creditsColors.heading,
+                                    letterSpacing = 1.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        Surface(
+                            onClick = onDismiss,
+                            shape = CircleShape,
+                            color = Color.White.copy(alpha = 0.12f),
+                            modifier = Modifier
+                                .size(34.dp)
+                                .testTag("alt_track_credits_close")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Close credits",
+                                    tint = creditsColors.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    Text(
+                        text = credits.title,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 17.sp,
+                        color = creditsColors.primary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    if (hasDetails) {
+                        credits.album?.let { album ->
+                            CreditDetailRow(
+                                label = "Album / Movie",
+                                value = album.title,
+                                colors = creditsColors,
+                                valueTag = "credits_album_value",
+                                onClick = {
+                                    if (album.id.isNotBlank()) onOpenAlbum(album)
+                                    else onOpenAlbumByName(album.title, credits.primaryArtistName)
+                                }
+                            )
+                        }
+                        if (credits.artists.isNotEmpty()) {
+                            CreditClickableArtistsRow(
+                                label = "Singers / Artists",
+                                artists = credits.artists,
+                                colors = creditsColors,
+                                onOpenArtist = onOpenArtist
+                            )
+                        }
+                        if (credits.composers.isNotEmpty()) {
+                            CreditDetailRow(
+                                label = "Composer / Writer",
+                                value = credits.composers.joinToString(", "),
+                                colors = creditsColors
+                            )
+                        }
+                        credits.genre?.takeIf { it.isNotBlank() }?.let { genre ->
+                            CreditDetailRow(
+                                label = "Genre",
+                                value = genre,
+                                colors = creditsColors,
+                                valueTag = "credits_genre_value",
+                                onClick = { onOpenGenre(genre) }
+                            )
+                        }
+                        if (languageYear.isNotBlank()) {
+                            CreditDetailRow(
+                                label = "Language & Year",
+                                value = languageYear,
+                                colors = creditsColors
+                            )
+                        }
+                        credits.isrc?.takeIf { it.isNotBlank() }?.let { isrc ->
+                            CreditDetailRow(
+                                label = "ISRC Code",
+                                value = isrc,
+                                colors = creditsColors
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = "No additional credits available for this track.",
+                            fontSize = 12.sp,
+                            color = creditsColors.muted,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -3381,6 +3618,7 @@ internal fun PlayerOptionsMenu(
     onToggleRepeat: (() -> Unit)? = null,
     onOpenAudioOutput: (() -> Unit)? = null,
     onOpenLyrics: (() -> Unit)? = null,
+    onOpenCredits: (() -> Unit)? = null,
     activeOutputDevice: SoundOutputDevice? = null,
     modifier: Modifier = Modifier
 ) {
@@ -3638,14 +3876,29 @@ internal fun PlayerOptionsMenu(
                             }
                         }
                     }
-                    if (onOpenLyrics != null) {
-                        LandscapeOptionTile(
-                            title = "Lyrics",
-                            onClick = { AppHaptics.performTap(context); onDismissRequest(); onOpenLyrics() },
-                            tileModifier = Modifier.fillMaxWidth().testTag("player_option_open_lyrics")
-                        ) {
-                            Box(Modifier.size(30.dp).clip(CircleShape).background(itemIconBg), contentAlignment = Alignment.Center) {
-                                Icon(Icons.Default.FormatQuote, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp).playerPopupControlContrast())
+                    if (onOpenLyrics != null || onOpenCredits != null) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (onOpenLyrics != null) {
+                                LandscapeOptionTile(
+                                    title = "Lyrics",
+                                    onClick = { AppHaptics.performTap(context); onDismissRequest(); onOpenLyrics() },
+                                    tileModifier = Modifier.weight(1f).testTag("player_option_open_lyrics")
+                                ) {
+                                    Box(Modifier.size(30.dp).clip(CircleShape).background(itemIconBg), contentAlignment = Alignment.Center) {
+                                        Icon(Icons.Default.FormatQuote, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp).playerPopupControlContrast())
+                                    }
+                                }
+                            }
+                            if (onOpenCredits != null) {
+                                LandscapeOptionTile(
+                                    title = "Track Credits",
+                                    onClick = { AppHaptics.performTap(context); onDismissRequest(); onOpenCredits() },
+                                    tileModifier = Modifier.weight(1f).testTag("player_option_credits")
+                                ) {
+                                    Box(Modifier.size(30.dp).clip(CircleShape).background(itemIconBg), contentAlignment = Alignment.Center) {
+                                        Icon(Icons.Default.Info, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp).playerPopupControlContrast())
+                                    }
+                                }
                             }
                         }
                     }
@@ -3845,6 +4098,9 @@ internal fun PlayerOptionsMenu(
                     if (onOpenLyrics != null) {
                         add(Triple("Lyrics", Icons.Default.FormatQuote, onOpenLyrics))
                     }
+                    if (onOpenCredits != null) {
+                        add(Triple("Track Credits", Icons.Default.Info, onOpenCredits))
+                    }
                     add(Triple("Sleep Mode", Icons.Default.Timer, onOpenSleepTimer))
                     add(Triple("Equalizer", Icons.Default.Equalizer, onOpenEqualizer))
                     add(Triple("Lyrics Offset", Icons.Default.Tune, onOpenLyricsOffset))
@@ -3855,6 +4111,7 @@ internal fun PlayerOptionsMenu(
                         "Up-Next Queue" -> "player_option_open_queue"
                         "Output Devices" -> "player_option_audio_output"
                         "Lyrics" -> "player_option_open_lyrics"
+                        "Track Credits" -> "player_option_credits"
                         else -> null
                     }
                     DropdownMenuItem(

@@ -602,4 +602,456 @@ class PlayerScreenStyleUiTest {
         assertEquals(PlayerScreenStyle.POSTER, OtherSettingsPreferences.playerExperienceSettings(context).playerStyle)
         assertFalse(current == PlayerScreenStyle.DEFAULT)
     }
+
+    @Test
+    fun turntableAndPosterExposeTrackCreditsAndNavigationCallbacks() {
+        val richTrack = sampleTrack.copy(
+            id = "credits-track-1",
+            album = "Analog Nights",
+            genre = "Indie Electronic",
+            language = "English",
+            year = "2026",
+            isrc = "USWAV2600001",
+            artistCredits = listOf(
+                com.example.data.model.TrackArtistCredit(
+                    name = "Sample Artist",
+                    browseId = "UC1234567890123456789012",
+                    verified = true
+                )
+            )
+        )
+        var openedAlbumByName: Pair<String, String?>? = null
+        var openedGenre: String? = null
+
+        compose.mainClock.autoAdvance = false
+        fun settle() {
+            repeat(2) {
+                compose.mainClock.advanceTimeBy(350L)
+                compose.waitForIdle()
+            }
+        }
+
+        var style by mutableStateOf(PlayerScreenStyle.TURNTABLE)
+        OtherSettingsPreferences.setPlayerScreenStyle(context, style)
+
+        compose.setContent {
+            MaterialTheme {
+                CompositionLocalProvider(
+                    LocalAppColors provides DarkAppColors,
+                    com.example.ui.components.LocalLiquidGlassProfile provides com.example.performance.LiquidGlassProfile.PERFORMANCE
+                ) {
+                    ExpandedPlayerScreen(
+                        uiState = PlayerUiState(currentTrack = richTrack, isPlaying = false),
+                        onMinimize = {},
+                        onPlayPause = {},
+                        onSeekTo = {},
+                        onSkipNext = {},
+                        onSkipPrevious = {},
+                        onToggleShuffle = {},
+                        onToggleRepeat = {},
+                        onToggleFavorite = {},
+                        onOpenQueue = {},
+                        onAddToPlaylist = {},
+                        onOpenAlbumByName = { title, artist -> openedAlbumByName = title to artist },
+                        onOpenGenre = { genre -> openedGenre = genre },
+                        lyrics = sampleLyrics,
+                        isScreenVisible = true
+                    )
+                }
+            }
+        }
+        settle()
+
+        // Turntable: open Track Credits dialog and verify metadata + album navigation.
+        compose.onNodeWithTag("turntable_options_button").performClick()
+        settle()
+        compose.onNodeWithTag("player_option_credits").performClick()
+        settle()
+        compose.onNodeWithTag("alt_track_credits_dialog").assertIsDisplayed()
+        compose.onNodeWithText("Analog Nights").assertIsDisplayed()
+        compose.onNodeWithText("Indie Electronic").assertIsDisplayed()
+        compose.onNodeWithText("English • 2026").assertIsDisplayed()
+        compose.onNodeWithText("USWAV2600001").assertIsDisplayed()
+        compose.onNodeWithTag("credits_album_value", useUnmergedTree = true).performClick()
+        settle()
+        assertEquals("Analog Nights" to "Sample Artist", openedAlbumByName)
+        compose.onNodeWithTag("alt_track_credits_dialog").assertDoesNotExist()
+
+        // Switch to Poster and verify Track Credits + genre navigation + close button.
+        compose.runOnIdle {
+            style = PlayerScreenStyle.POSTER
+            OtherSettingsPreferences.setPlayerScreenStyle(context, PlayerScreenStyle.POSTER)
+        }
+        settle()
+        compose.onNodeWithTag("poster_options_button").performClick()
+        settle()
+        compose.onNodeWithTag("player_option_credits").performClick()
+        settle()
+        compose.onNodeWithTag("alt_track_credits_dialog").assertIsDisplayed()
+        compose.onNodeWithTag("credits_genre_value", useUnmergedTree = true).performClick()
+        settle()
+        assertEquals("Indie Electronic", openedGenre)
+        compose.onNodeWithTag("alt_track_credits_dialog").assertDoesNotExist()
+
+        // Reopen and close via close button.
+        compose.onNodeWithTag("poster_options_button").performClick()
+        settle()
+        compose.onNodeWithTag("player_option_credits").performClick()
+        settle()
+        compose.onNodeWithTag("alt_track_credits_close").performClick()
+        settle()
+        compose.onNodeWithTag("alt_track_credits_dialog").assertDoesNotExist()
+    }
+
+    @Test
+    fun posterCreditsHandlesMissingOptionalMetadataSafely() {
+        val bareTrack = MusicTrack(
+            id = "bare-track-1",
+            title = "Mystery Demo",
+            artist = "",
+            album = "",
+            durationMs = 120_000L,
+            coverUrl = "",
+            audioUrl = "https://example.com/demo"
+        )
+        OtherSettingsPreferences.setPlayerScreenStyle(context, PlayerScreenStyle.POSTER)
+        compose.mainClock.autoAdvance = false
+        fun settle() {
+            repeat(2) {
+                compose.mainClock.advanceTimeBy(350L)
+                compose.waitForIdle()
+            }
+        }
+        compose.setContent {
+            MaterialTheme {
+                CompositionLocalProvider(
+                    LocalAppColors provides DarkAppColors,
+                    com.example.ui.components.LocalLiquidGlassProfile provides com.example.performance.LiquidGlassProfile.PERFORMANCE
+                ) {
+                    ExpandedPlayerScreen(
+                        uiState = PlayerUiState(currentTrack = bareTrack, isPlaying = false),
+                        onMinimize = {},
+                        onPlayPause = {},
+                        onSeekTo = {},
+                        onSkipNext = {},
+                        onSkipPrevious = {},
+                        onToggleShuffle = {},
+                        onToggleRepeat = {},
+                        onToggleFavorite = {},
+                        onOpenQueue = {},
+                        onAddToPlaylist = {},
+                        lyrics = null,
+                        isScreenVisible = true
+                    )
+                }
+            }
+        }
+        settle()
+
+        compose.onNodeWithTag("poster_options_button").performClick()
+        settle()
+        compose.onNodeWithTag("player_option_credits").performClick()
+        settle()
+        compose.onNodeWithTag("alt_track_credits_dialog").assertIsDisplayed()
+        compose.onNodeWithTag("alt_track_credits_close").performClick()
+        settle()
+        compose.onNodeWithTag("alt_track_credits_dialog").assertDoesNotExist()
+    }
+
+    @Test
+    fun posterLyricsManagementAndAudioQualityBadgeWorkAcrossStates() {
+        val request = ImageRequest.Builder(context).data(null).build()
+        var quality by mutableStateOf("FLAC • 24-bit / 96 kHz")
+        var lyricsState by mutableStateOf<TrackLyrics?>(sampleLyrics)
+        var sizeClicks = 0
+        var providerClicks = 0
+
+        compose.setContent {
+            MaterialTheme {
+                CompositionLocalProvider(LocalAppColors provides DarkAppColors) {
+                    PosterPlayerLayout(
+                        track = sampleTrack,
+                        uiState = PlayerUiState(currentTrack = sampleTrack, isPlaying = false),
+                        artworkRequest = request,
+                        artistLabel = "Sample Artist",
+                        topColor = remember { mutableStateOf(Color(0xFF282032)) },
+                        bottomColor = remember { mutableStateOf(Color(0xFF0E0E12)) },
+                        accentColor = remember { mutableStateOf(Color(0xFF9C7AFF)) },
+                        lyrics = lyricsState,
+                        lyricsOffsetMs = 0,
+                        playbackPositionFlow = null,
+                        currentPositionProvider = { 5_000L },
+                        trackDurationProvider = { 210_000L },
+                        showRomanization = false,
+                        showTranslation = false,
+                        onRetryLyrics = {},
+                        onPlayPause = {},
+                        onSeekTo = {},
+                        onSkipNext = {},
+                        onSkipPrevious = {},
+                        onToggleFavorite = {},
+                        onOpenMenu = {},
+                        menuContent = {},
+                        isScreenVisible = false,
+                        displayedQuality = quality,
+                        lyricsProviderName = "LrcLib",
+                        onToggleRomanize = {},
+                        onToggleTranslate = {},
+                        onOpenLyricsSize = { sizeClicks++ },
+                        onOpenLyricsProvider = { providerClicks++ }
+                    )
+                }
+            }
+        }
+
+        // Verified audio quality displays and updates dynamically.
+        compose.onNodeWithTag("poster_quality_badge").assertIsDisplayed()
+        compose.onNodeWithText("FLAC • 24-bit / 96 kHz").assertIsDisplayed()
+
+        // Lyrics management controls work with lyrics present.
+        compose.onNodeWithTag("player_lyrics_text_size_button").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("lyrics_provider_pill").assertIsDisplayed().performClick()
+        assertEquals(1, sizeClicks)
+        assertEquals(1, providerClicks)
+
+        // Blank quality hides the badge; controls stay accessible when lyrics are unavailable.
+        compose.runOnIdle {
+            quality = ""
+            lyricsState = null
+        }
+        compose.onNodeWithTag("poster_quality_badge").assertDoesNotExist()
+        compose.onNodeWithTag("poster_lyrics_fallback").assertIsDisplayed()
+        compose.onNodeWithTag("player_lyrics_text_size_button").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("lyrics_provider_pill").assertIsDisplayed().performClick()
+        assertEquals(2, sizeClicks)
+        assertEquals(2, providerClicks)
+
+        // Very long quality label renders without crashing/overflow.
+        val longLabel = "FLAC • 24-bit / 192 kHz Ultra High Resolution Studio Master Edition"
+        compose.runOnIdle { quality = longLabel }
+        compose.onNodeWithTag("poster_quality_badge").assertIsDisplayed()
+        compose.onNodeWithText(longLabel).assertIsDisplayed()
+    }
+
+    @Test
+    fun turntableTonearmAndVinylHoldsBlockSelectorWhileBackgroundHoldAndSeekStillWork() {
+        val request = ImageRequest.Builder(context).data(null).build()
+        var holdTriggered = 0
+        var lastSeekMs = -1L
+        var durationMs by mutableStateOf(210_000L)
+
+        compose.setContent {
+            MaterialTheme {
+                val holdGuard = remember { com.example.ui.components.PlayerHoldGuard() }
+                CompositionLocalProvider(
+                    LocalAppColors provides DarkAppColors,
+                    com.example.ui.components.LocalPlayerHoldGuard provides holdGuard
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("turntable_hold_host")
+                            .playerStyleHoldGesture(
+                                enabled = { true },
+                                onTrigger = { holdTriggered++ }
+                            )
+                    ) {
+                        TurntablePlayerLayout(
+                            track = sampleTrack,
+                            uiState = PlayerUiState(currentTrack = sampleTrack, isPlaying = false),
+                            artworkRequest = request,
+                            displayedQuality = "AAC 256",
+                            artistLabel = "Sample Artist",
+                            topColor = remember { mutableStateOf(Color(0xFF3A2D24)) },
+                            bottomColor = remember { mutableStateOf(Color(0xFF141216)) },
+                            lyrics = sampleLyrics,
+                            lyricsOffsetMs = 0,
+                            currentPositionProvider = { 60_000L },
+                            trackDurationProvider = { durationMs },
+                            onPlayPause = {},
+                            onSeekTo = { lastSeekMs = it },
+                            onSkipNext = {},
+                            onSkipPrevious = {},
+                            onToggleFavorite = {},
+                            onOpenMenu = {},
+                            menuContent = {},
+                            isScreenVisible = false
+                        )
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+
+        val stageBounds = compose.onNodeWithTag("turntable_stage").fetchSemanticsNode().boundsInRoot
+        val stageW = stageBounds.width
+        val pivot = Offset(
+            com.example.ui.components.TurntableGeometry.PIVOT_X * stageW,
+            com.example.ui.components.TurntableGeometry.PIVOT_Y * stageW
+        )
+        val armAngle = com.example.ui.components.TurntableGeometry.angleFor(60_000L, 210_000L)
+        val stylus = com.example.ui.components.TurntableGeometry.stylusOffset(pivot, armAngle, stageW)
+        val discCenter = Offset(
+            com.example.ui.components.TurntableGeometry.RECORD_CENTER_X * stageW,
+            com.example.ui.components.TurntableGeometry.RECORD_CENTER_Y * stageW
+        )
+
+        // Holding on tonearm must NOT open style selector.
+        compose.onNodeWithTag("turntable_stage").performTouchInput {
+            down(stylus)
+            advanceEventTime(750L)
+            up()
+        }
+        assertEquals(0, holdTriggered)
+
+        // Holding on vinyl disc must NOT open style selector.
+        compose.onNodeWithTag("turntable_stage").performTouchInput {
+            down(discCenter)
+            advanceEventTime(750L)
+            up()
+        }
+        assertEquals(0, holdTriggered)
+
+        // Holding on tonearm when duration is unknown (0L) must still NOT open style selector.
+        compose.runOnIdle { durationMs = 0L }
+        compose.onNodeWithTag("turntable_stage").performTouchInput {
+            down(stylus)
+            advanceEventTime(750L)
+            up()
+        }
+        assertEquals(0, holdTriggered)
+        compose.runOnIdle { durationMs = 210_000L }
+
+        // Dragging tonearm invokes onSeekTo.
+        compose.onNodeWithTag("turntable_stage").performTouchInput {
+            down(stylus)
+            moveBy(Offset(-60f, 0f))
+            advanceEventTime(120L)
+            up()
+        }
+        assertTrue("Expected tonearm drag to seek, got $lastSeekMs", lastSeekMs >= 0L)
+        assertEquals(0, holdTriggered)
+
+        // Holding on eligible background area outside stage DOES open style selector.
+        val hostBounds = compose.onNodeWithTag("turntable_hold_host").fetchSemanticsNode().boundsInRoot
+        val backgroundPoint = Offset(24f, (stageBounds.bottom + 40f).coerceAtMost(hostBounds.bottom - 24f))
+        compose.onNodeWithTag("turntable_hold_host").performTouchInput {
+            down(backgroundPoint)
+            advanceEventTime(750L)
+            up()
+        }
+        assertEquals(1, holdTriggered)
+    }
+
+    @Test
+    fun posterSeekRingHoldBlocksSelectorWhileArcDragSeeksAndBackgroundHoldWorks() {
+        val request = ImageRequest.Builder(context).data(null).build()
+        var holdTriggered = 0
+        var lastSeekMs = -1L
+        var durationMs by mutableStateOf(210_000L)
+
+        compose.setContent {
+            MaterialTheme {
+                val holdGuard = remember { com.example.ui.components.PlayerHoldGuard() }
+                CompositionLocalProvider(
+                    LocalAppColors provides DarkAppColors,
+                    com.example.ui.components.LocalPlayerHoldGuard provides holdGuard
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("poster_hold_host")
+                            .playerStyleHoldGesture(
+                                enabled = { true },
+                                onTrigger = { holdTriggered++ }
+                            )
+                    ) {
+                        PosterPlayerLayout(
+                            track = sampleTrack,
+                            uiState = PlayerUiState(currentTrack = sampleTrack, isPlaying = false),
+                            artworkRequest = request,
+                            artistLabel = "Sample Artist",
+                            topColor = remember { mutableStateOf(Color(0xFF282032)) },
+                            bottomColor = remember { mutableStateOf(Color(0xFF0E0E12)) },
+                            accentColor = remember { mutableStateOf(Color(0xFF9C7AFF)) },
+                            lyrics = sampleLyrics,
+                            lyricsOffsetMs = 0,
+                            playbackPositionFlow = null,
+                            currentPositionProvider = { 60_000L },
+                            trackDurationProvider = { durationMs },
+                            showRomanization = false,
+                            showTranslation = false,
+                            onRetryLyrics = {},
+                            onPlayPause = {},
+                            onSeekTo = { lastSeekMs = it },
+                            onSkipNext = {},
+                            onSkipPrevious = {},
+                            onToggleFavorite = {},
+                            onOpenMenu = {},
+                            menuContent = {},
+                            isScreenVisible = false
+                        )
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+
+        val ringBounds = compose.onNodeWithTag("poster_seek_ring").fetchSemanticsNode().boundsInRoot
+        val posterUnit = ringBounds.width
+        val center = Offset(
+            com.example.ui.components.PosterRingGeometry.PORTRAIT_CENTER_X * posterUnit,
+            com.example.ui.components.PosterRingGeometry.PORTRAIT_CENTER_Y * posterUnit
+        )
+        val radius = com.example.ui.components.PosterRingGeometry.PORTRAIT_RADIUS * posterUnit
+        val (startDeg, sweepDeg) = com.example.ui.components.PosterRingGeometry.arcSpanDegrees(landscape = false)
+        val midRad = Math.toRadians((startDeg + sweepDeg * 0.45f).toDouble())
+        val onRim = Offset(
+            center.x + kotlin.math.cos(midRad).toFloat() * radius,
+            center.y + kotlin.math.sin(midRad).toFloat() * radius
+        )
+        val dragTargetRad = Math.toRadians((startDeg + sweepDeg * 0.65f).toDouble())
+        val onRimTarget = Offset(
+            center.x + kotlin.math.cos(dragTargetRad).toFloat() * radius,
+            center.y + kotlin.math.sin(dragTargetRad).toFloat() * radius
+        )
+
+        // Holding on the circular seek ring must NOT open style selector.
+        compose.onNodeWithTag("poster_seek_ring").performTouchInput {
+            down(onRim)
+            advanceEventTime(750L)
+            up()
+        }
+        assertEquals(0, holdTriggered)
+
+        // Holding on the seek ring when duration is unknown (0L) must still NOT open style selector.
+        compose.runOnIdle { durationMs = 0L }
+        compose.onNodeWithTag("poster_seek_ring").performTouchInput {
+            down(onRim)
+            advanceEventTime(750L)
+            up()
+        }
+        assertEquals(0, holdTriggered)
+        compose.runOnIdle { durationMs = 210_000L }
+
+        // Dragging along the seek ring tangent invokes onSeekTo without opening selector.
+        compose.onNodeWithTag("poster_seek_ring").performTouchInput {
+            down(onRim)
+            moveTo(Offset((onRim.x + onRimTarget.x) / 2f, (onRim.y + onRimTarget.y) / 2f))
+            advanceEventTime(80L)
+            moveTo(onRimTarget)
+            advanceEventTime(80L)
+            up()
+        }
+        assertTrue("Expected Poster arc drag to seek, got $lastSeekMs", lastSeekMs > 0L)
+        assertEquals(0, holdTriggered)
+
+        // Holding on eligible interior artwork area (far from seek rim) DOES open style selector.
+        compose.onNodeWithTag("poster_hold_host").performTouchInput {
+            down(Offset(posterUnit * 0.30f, posterUnit * 0.25f))
+            advanceEventTime(750L)
+            up()
+        }
+        assertEquals(1, holdTriggered)
+    }
 }

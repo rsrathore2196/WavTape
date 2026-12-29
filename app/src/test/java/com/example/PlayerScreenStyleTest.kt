@@ -125,4 +125,26 @@ class PlayerScreenStyleTest {
         assertEquals(0f, fStart, 0.05f)
         assertEquals(1f, fEnd, 0.05f)
     }
+
+    @Test
+    fun playerHoldGuardTracksOverlappingClaimsAndPreventsUnderflow() {
+        val guard = com.example.ui.components.PlayerHoldGuard()
+        assertFalse(guard.isBlocked)
+
+        guard.release()
+        assertFalse(guard.isBlocked)
+
+        guard.acquire()
+        assertTrue(guard.isBlocked)
+        guard.acquire()
+        assertTrue(guard.isBlocked)
+
+        guard.release()
+        assertTrue(guard.isBlocked)
+        guard.release()
+        assertFalse(guard.isBlocked)
+
+        guard.release()
+        assertFalse(guard.isBlocked)
+    }
 }

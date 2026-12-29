@@ -52,6 +52,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -168,11 +169,34 @@ internal fun rememberPlayerStyleSelectorState(
 }
 
 /**
+ * Coordinates interactive seek surfaces (tonearm, vinyl platter, circular seek ring)
+ * with the outer hold-to-change style gesture without consuming unmoved pointers,
+ * so vertical swipe-down-to-minimize continues to pass through cleanly.
+ */
+@Stable
+internal class PlayerHoldGuard {
+    private var activeClaims = 0
+    val isBlocked: Boolean
+        get() = activeClaims > 0
+
+    fun acquire() {
+        activeClaims += 1
+    }
+
+    fun release() {
+        if (activeClaims > 0) activeClaims -= 1
+    }
+}
+
+internal val LocalPlayerHoldGuard = staticCompositionLocalOf<PlayerHoldGuard?> { null }
+
+/**
  * Pure gesture detector for hold-to-change player style.
  *
  * Interactive children (buttons, seek bars, tonearm, circular seek ring, lyrics list)
  * receive the Main pointer pass before this outer modifier; if any child consumes the
- * event, moves past touch slop, or introduces a second pointer, the hold cancels quietly.
+ * event, acquires [LocalPlayerHoldGuard], moves past touch slop, or introduces a second
+ * pointer, the hold cancels quietly.
  */
 @Composable
 internal fun Modifier.playerStyleHoldGesture(
@@ -181,17 +205,18 @@ internal fun Modifier.playerStyleHoldGesture(
 ): Modifier {
     val canTrigger by rememberUpdatedState(enabled)
     val trigger by rememberUpdatedState(onTrigger)
+    val holdGuard by rememberUpdatedState(LocalPlayerHoldGuard.current)
     return pointerInput("player_style_hold_gesture") {
         val slop = viewConfiguration.touchSlop
         val holdMs = viewConfiguration.longPressTimeoutMillis
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
-            if (!canTrigger() || down.isConsumed) return@awaitEachGesture
+            if (!canTrigger() || down.isConsumed || holdGuard?.isBlocked == true) return@awaitEachGesture
             var cancelled = false
             val triggered = withTimeoutOrNull(holdMs) {
                 while (true) {
                     val event = awaitPointerEvent()
-                    if (!canTrigger()) {
+                    if (!canTrigger() || holdGuard?.isBlocked == true) {
                         cancelled = true
                         break
                     }
@@ -213,7 +238,7 @@ internal fun Modifier.playerStyleHoldGesture(
                 false
             } == null && !cancelled
 
-            if (triggered && canTrigger()) {
+            if (triggered && canTrigger() && holdGuard?.isBlocked != true) {
                 trigger()
                 // Drain until pointer lifts so lifting doesn't immediately tap a selector card.
                 while (true) {
@@ -372,7 +397,8 @@ internal fun PlayerStyleSelectorHost(
                             onOpenMenu = {},
                             menuContent = {},
                             isScreenVisible = true,
-                            preview = true
+                            preview = true,
+                            displayedQuality = displayedQuality
                         )
                     }
                 }
