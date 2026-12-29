@@ -7,6 +7,7 @@ import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -94,11 +95,13 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
@@ -141,6 +144,55 @@ internal fun resolveLyricsFontMetrics(textSizeSp: Int, fontStyle: AppFontStyle):
     val fontSizeSp = textSizeSp * fontStyle.opticalScale
     val lineHeightSp = fontSizeSp * 1.24f * fontStyle.lineHeightScale
     return LyricsFontMetrics(fontSizeSp = fontSizeSp, lineHeightSp = lineHeightSp)
+}
+
+/** Detects whether a lyric line's reading edge is right-to-left using its first strong directional character. */
+internal fun isRtlLyricLine(text: String, layoutDirection: LayoutDirection): Boolean {
+    for (ch in text) {
+        when (Character.getDirectionality(ch)) {
+            Character.DIRECTIONALITY_RIGHT_TO_LEFT,
+            Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC -> return true
+            Character.DIRECTIONALITY_LEFT_TO_RIGHT -> return false
+        }
+    }
+    return layoutDirection == LayoutDirection.Rtl
+}
+
+/** Anchors whole-line scaling to the line's true reading edge (right for RTL, left for LTR). */
+internal fun lyricsRowTransformOrigin(isRtl: Boolean): TransformOrigin =
+    TransformOrigin(pivotFractionX = if (isRtl) 1f else 0f, pivotFractionY = 0.5f)
+
+/**
+ * Estimates signed pixel distance from the current viewport position to center [targetIndex]
+ * without snapping or teleporting. Once the target enters visibleItemsInfo, exact bounds take over.
+ */
+internal fun estimateScrollDistanceToTarget(
+    targetIndex: Int,
+    targetHeightPx: Float,
+    viewportCenterPx: Float,
+    spacingPx: Float,
+    anchorIndex: Int,
+    anchorOffsetPx: Float,
+    anchorSizePx: Float,
+    knownHeights: Map<Int, Int>,
+    averageItemSizePx: Float
+): Float {
+    val targetCenter = if (targetIndex > anchorIndex) {
+        var cursor = anchorOffsetPx + anchorSizePx
+        for (i in (anchorIndex + 1) until targetIndex) {
+            cursor += spacingPx + (knownHeights[i]?.toFloat() ?: averageItemSizePx)
+        }
+        cursor + spacingPx + targetHeightPx / 2f
+    } else if (targetIndex < anchorIndex) {
+        var cursor = anchorOffsetPx
+        for (i in (anchorIndex - 1) downTo (targetIndex + 1)) {
+            cursor -= spacingPx + (knownHeights[i]?.toFloat() ?: averageItemSizePx)
+        }
+        cursor - spacingPx - targetHeightPx / 2f
+    } else {
+        anchorOffsetPx + anchorSizePx / 2f
+    }
+    return targetCenter - viewportCenterPx
 }
 
 internal data class LyricRowVisualState(
@@ -421,14 +473,15 @@ fun SyncedLyricsView(
         // Item offsets include the negative viewport start caused by content padding.
         // Using viewportSize / 2 alone shifts the vocal line down by the top padding.
         val viewportCenter = (layout.viewportStartOffset + layout.viewportEndOffset) / 2f
-        val endPadPx = with(density) { LyricsScaleHeadroom.roundToPx() }
+        val itemSpacingPx = with(density) { 22.dp.toPx() }
         autoScrollCount++
         try {
             if (item == null) {
-                // Measure only an unseen target using the exact active font metrics & available width.
+                // LazyColumn's viewportSize.width already excludes its own trailing padding.
+                val contentWidthPx = layout.viewportSize.width.coerceAtLeast(1)
                 val targetHeight = rowHeights[targetIndex] ?: run {
                     val line = lines[targetIndex]
-                    val constraints = Constraints(maxWidth = (layout.viewportSize.width - endPadPx).coerceAtLeast(1))
+                    val constraints = Constraints(maxWidth = contentWidthPx)
                     val mainHeight = textMeasurer.measure(line.text, style = lyricStyle, constraints = constraints).size.height
                     val romanizationHeight = line.romanization?.takeIf { showRomanization && it.isNotBlank() }?.let {
                         textMeasurer.measure(it, style = romanizationStyle, constraints = constraints).size.height + with(density) { 4.dp.roundToPx() }
@@ -439,14 +492,87 @@ fun SyncedLyricsView(
                     mainHeight + romanizationHeight + translationHeight + with(density) { 6.dp.roundToPx() * 2 }
                 }
                 val scrollOffset = (targetHeight / 2f - viewportCenter).roundToInt()
-                if (animateFollow) {
-                    val firstVisible = listState.firstVisibleItemIndex
-                    if (kotlin.math.abs(targetIndex - firstVisible) > 8) {
-                        val staging = (targetIndex + if (targetIndex > firstVisible) -4 else 4)
-                            .coerceIn(0, (lines.size - 1).coerceAtLeast(0))
-                        listState.scrollToItem(staging, 0)
+                if (animateFollow && layout.visibleItemsInfo.isNotEmpty()) {
+                    val visible = layout.visibleItemsInfo
+                    val averageSizePx = visible.map { it.size }.average().toFloat().coerceAtLeast(1f)
+                    val firstAnchor = visible.first()
+                    val lastAnchor = visible.last()
+                    val initialEstimate = if (targetIndex > lastAnchor.index) {
+                        estimateScrollDistanceToTarget(
+                            targetIndex = targetIndex,
+                            targetHeightPx = targetHeight.toFloat(),
+                            viewportCenterPx = viewportCenter,
+                            spacingPx = itemSpacingPx,
+                            anchorIndex = lastAnchor.index,
+                            anchorOffsetPx = lastAnchor.offset.toFloat(),
+                            anchorSizePx = lastAnchor.size.toFloat(),
+                            knownHeights = rowHeights,
+                            averageItemSizePx = averageSizePx
+                        )
+                    } else {
+                        estimateScrollDistanceToTarget(
+                            targetIndex = targetIndex,
+                            targetHeightPx = targetHeight.toFloat(),
+                            viewportCenterPx = viewportCenter,
+                            spacingPx = itemSpacingPx,
+                            anchorIndex = firstAnchor.index,
+                            anchorOffsetPx = firstAnchor.offset.toFloat(),
+                            anchorSizePx = firstAnchor.size.toFloat(),
+                            knownHeights = rowHeights,
+                            averageItemSizePx = averageSizePx
+                        )
                     }
-                    listState.animateScrollToItem(targetIndex, scrollOffset)
+                    val rowDelta = kotlin.math.abs(targetIndex - (if (targetIndex > lastAnchor.index) lastAnchor.index else firstAnchor.index))
+                    val durationMs = (LyricsRecenterDurationMs + (rowDelta * 12)).coerceIn(LyricsRecenterDurationMs, 980)
+                    var landed = false
+                    listState.scroll {
+                        var prevValue = 0f
+                        var remainingEstimate = initialEstimate
+                        animate(
+                            initialValue = 0f,
+                            targetValue = 1f,
+                            animationSpec = tween(durationMillis = durationMs, easing = LyricsRecenterEasing)
+                        ) { value, _ ->
+                            val nowLayout = listState.layoutInfo
+                            val nowCenter = (nowLayout.viewportStartOffset + nowLayout.viewportEndOffset) / 2f
+                            val visibleTarget = nowLayout.visibleItemsInfo.firstOrNull { it.index == targetIndex }
+                            val remaining = if (visibleTarget != null) {
+                                landed = true
+                                (visibleTarget.offset + visibleTarget.size / 2f - nowCenter).also {
+                                    remainingEstimate = it
+                                }
+                            } else {
+                                val nowVisible = nowLayout.visibleItemsInfo
+                                if (nowVisible.isNotEmpty()) {
+                                    val nowAvg = nowVisible.map { it.size }.average().toFloat().coerceAtLeast(1f)
+                                    val anchor = if (targetIndex > nowVisible.last().index) nowVisible.last() else nowVisible.first()
+                                    estimateScrollDistanceToTarget(
+                                        targetIndex = targetIndex,
+                                        targetHeightPx = targetHeight.toFloat(),
+                                        viewportCenterPx = nowCenter,
+                                        spacingPx = itemSpacingPx,
+                                        anchorIndex = anchor.index,
+                                        anchorOffsetPx = anchor.offset.toFloat(),
+                                        anchorSizePx = anchor.size.toFloat(),
+                                        knownHeights = rowHeights,
+                                        averageItemSizePx = nowAvg
+                                    ).also { remainingEstimate = it }
+                                } else {
+                                    remainingEstimate
+                                }
+                            }
+                            val denom = (1f - prevValue).coerceAtLeast(0.0001f)
+                            val fraction = ((value - prevValue) / denom).coerceIn(0f, 1f)
+                            val step = remaining * fraction
+                            val consumed = scrollBy(step)
+                            remainingEstimate -= consumed
+                            prevValue = value
+                        }
+                    }
+                    // Rare fallback when intermediate offscreen rows varied wildly from the estimate.
+                    if (!landed && listState.layoutInfo.visibleItemsInfo.none { it.index == targetIndex }) {
+                        listState.animateScrollToItem(targetIndex, scrollOffset)
+                    }
                 } else {
                     listState.scrollToItem(targetIndex, scrollOffset)
                 }
@@ -616,6 +742,9 @@ fun SyncedLyricsView(
                         label = "lyric_drop_$index"
                     )
                     val suppressBlur = userScrolling || !followPlayback || viewportAnimating || appColors.highContrastTypography
+                    val layoutDirection = LocalLayoutDirection.current
+                    val isLineRtl = isRtlLyricLine(item.text, layoutDirection)
+                    val lineTextAlign = if (isLineRtl) TextAlign.Right else TextAlign.Left
 
                     Column(
                         modifier = Modifier
@@ -626,7 +755,7 @@ fun SyncedLyricsView(
                                 scaleX = animatedScale
                                 scaleY = animatedScale
                                 translationY = if (hasWordTiming) 0f else animatedDrop * LyricsLineWaitingDrop.toPx()
-                                transformOrigin = TransformOrigin(0f, 0.5f)
+                                transformOrigin = lyricsRowTransformOrigin(isLineRtl)
                                 renderEffect = if (suppressBlur) null else blurEffectForRadius(animatedBlur)
                             }
                             .clickable(
@@ -650,7 +779,7 @@ fun SyncedLyricsView(
                                 fontWeight = FontWeight.Medium,
                                 lineHeight = romanizationStyle.lineHeight,
                                 color = if (isActive) activeTextColor.copy(alpha = 0.85f) else inactiveTextColor.copy(alpha = 0.55f),
-                                textAlign = TextAlign.Start,
+                                textAlign = lineTextAlign,
                                 modifier = Modifier.fillMaxWidth()
                             )
                         }
@@ -672,12 +801,13 @@ fun SyncedLyricsView(
                             timedInactiveTextColor = unfocusedTextColor,
                             accentColor = accentColor,
                             accentColorState = accentColorState,
+                            textAlign = lineTextAlign,
                             currentPositionProvider = {
                                 (currentPlayheadMs - lyricsOffsetMs).coerceAtLeast(0L)
                             }
                         )
                         if (showTranslation && !item.translation.isNullOrBlank()) {
-                            Text(text = item.translation, style = romanizationStyle,
+                            Text(text = item.translation, style = romanizationStyle.copy(textAlign = lineTextAlign),
                                 color = if (isActive) activeTextColor.copy(alpha = 0.85f) else inactiveTextColor.copy(alpha = 0.55f),
                                 modifier = Modifier.fillMaxWidth().testTag("lyrics_translation_$index"))
                         }
@@ -711,6 +841,7 @@ private fun KaraokeLineItem(
     timedInactiveTextColor: Color,
     accentColor: Color,
     accentColorState: State<Color>?,
+    textAlign: TextAlign = TextAlign.Start,
     currentPositionProvider: () -> Long
 ) {
     // Keep line wrapping and row height fixed as activity changes. Emphasis is a
@@ -742,7 +873,7 @@ private fun KaraokeLineItem(
             fontFamily = effectiveLyricsFont,
             lineHeight = lineHeight,
             color = activeTextColor,
-            textAlign = TextAlign.Start,
+            textAlign = textAlign,
             modifier = Modifier.fillMaxWidth()
         )
         return
@@ -807,7 +938,7 @@ private fun KaraokeLineItem(
         lineHeight = lineHeight,
         // Sung and upcoming inactive lines share a fainter color; the live reveal stays unchanged.
         color = baseTextColor,
-        textAlign = TextAlign.Start,
+        textAlign = textAlign,
         onTextLayout = { textLayoutResult = it },
         modifier = Modifier.fillMaxWidth().drawWithCache {
             val layout = textLayoutResult
