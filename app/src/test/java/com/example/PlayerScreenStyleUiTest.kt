@@ -1123,20 +1123,23 @@ class PlayerScreenStyleUiTest {
                         onOpenQueue = {},
                         onAddToPlaylist = {},
                         lyrics = sampleLyrics,
-                        isScreenVisible = true
+                        isScreenVisible = true,
+                        modifier = Modifier.testTag("expanded_player_test_root")
                     )
                 }
             }
         }
         settle()
 
-        // Turntable: vertical drag over vinyl disc must NOT trigger seek or open style selector.
+        // Turntable: downward swipe over vinyl disc minimizes once, does NOT seek, and does NOT open selector.
         val stageBounds = compose.onNodeWithTag("turntable_stage", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         val stageW = stageBounds.width
         val discCenter = Offset(
             com.example.ui.components.TurntableGeometry.RECORD_CENTER_X * stageW,
             com.example.ui.components.TurntableGeometry.RECORD_CENTER_Y * stageW
         )
+        minimizedCount = 0
+        seekCount = 0
         compose.onNodeWithTag("turntable_stage", useUnmergedTree = true).performTouchInput {
             down(discCenter)
             moveBy(Offset(0f, 180f))
@@ -1144,19 +1147,25 @@ class PlayerScreenStyleUiTest {
             up()
         }
         settle()
+        assertEquals(1, minimizedCount)
         assertEquals(0, seekCount)
         compose.onNodeWithTag("player_style_selector_overlay", useUnmergedTree = true).assertDoesNotExist()
 
-        // Turntable: downward swipe from valid non-interactive background invokes onMinimize.
+        // Turntable: downward swipe from valid non-interactive background inside root bounds invokes onMinimize.
         minimizedCount = 0
-        compose.onNodeWithTag("turntable_stage", useUnmergedTree = true).performTouchInput {
-            down(Offset(24f, stageBounds.height + 24f))
-            moveBy(Offset(0f, 260f))
+        seekCount = 0
+        val rootBounds = compose.onNodeWithTag("expanded_player_test_root", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val bgStart = Offset(rootBounds.left + 24f, (stageBounds.bottom + 24f).coerceAtMost(rootBounds.bottom - 240f))
+        compose.onNodeWithTag("expanded_player_test_root").performTouchInput {
+            down(bgStart)
+            moveBy(Offset(0f, 220f))
             advanceEventTime(180L)
             up()
         }
         settle()
-        assertTrue("Expected Turntable swipe-down to minimize, got $minimizedCount", minimizedCount >= 1)
+        assertEquals(1, minimizedCount)
+        assertEquals(0, seekCount)
+        compose.onNodeWithTag("player_style_selector_overlay", useUnmergedTree = true).assertDoesNotExist()
 
         // Turntable: deliberate horizontal drag on vinyl face seeks without minimizing.
         minimizedCount = 0
@@ -1414,5 +1423,29 @@ class PlayerScreenStyleUiTest {
         assertEquals(PlayerScreenStyle.POSTER, OtherSettingsPreferences.playerExperienceSettings(context).playerStyle)
         compose.onNodeWithTag("player_style_selector_overlay", useUnmergedTree = true).assertDoesNotExist()
         compose.onNodeWithTag("player_style_card_turntable", useUnmergedTree = true).assertDoesNotExist()
+
+        // 8. Swipe while opening animation is still in flight -> opening completes and selector stays interactive.
+        compose.onNodeWithTag("expanded_player_test_root").performTouchInput {
+            down(interiorArtwork)
+            advanceEventTime(800L)
+        }
+        // Advance just past longPressTimeoutMillis so open() has triggered while progress is still mid-flight.
+        advanceFrames(550L)
+        compose.onNodeWithTag("expanded_player_test_root").performTouchInput { up() }
+        advanceFrames(50L)
+        compose.onNodeWithTag("player_style_selector_overlay", useUnmergedTree = true).assertExists()
+        compose.onNodeWithTag("player_style_selector_overlay", useUnmergedTree = true).performTouchInput { swipeRight() }
+        advanceFrames(800L)
+        compose.onNodeWithTag("player_style_selector_overlay", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("Turntable").assertIsDisplayed()
+        compose.onNodeWithTag("player_style_selector_apply").performClick()
+
+        // 9. Immediately confirm closing clears overlay/cards and leaves Turntable active & interactive.
+        advanceFrames(1200L)
+        assertEquals(PlayerScreenStyle.TURNTABLE, OtherSettingsPreferences.playerExperienceSettings(context).playerStyle)
+        compose.onNodeWithTag("player_style_selector_overlay", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithTag("player_style_card_default", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithTag("player_style_card_poster", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithTag("turntable_stage", useUnmergedTree = true).assertIsDisplayed()
     }
 }

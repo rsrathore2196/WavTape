@@ -235,6 +235,85 @@ class PlayerScreenStyleTest {
                 assertTrue(state.isIdle)
                 assertEquals(0f, state.progress.value, 0.001f)
                 assertEquals(PlayerScreenStyle.TURNTABLE.ordinal, state.activeIndex)
+
+                // 1. Open -> immediately interrupt page alignment via snapPage -> progress still reaches 1f.
+                state.open(PlayerScreenStyle.TURNTABLE)
+                stepFrames(1)
+                state.snapPage(0.25f)
+                state.syncExternalStyle(PlayerScreenStyle.DEFAULT)
+                stepFrames(80)
+                assertTrue(state.isOpen)
+                assertTrue(state.isVisible)
+                assertFalse(state.isTransitioning)
+                assertEquals(1f, state.progress.value, 0.02f)
+                assertEquals(0.25f, state.page.value, 0.001f)
+                assertEquals(PlayerScreenStyle.TURNTABLE.ordinal, state.activeIndex)
+
+                // 2. Commit after interrupted page alignment -> closes cleanly to progress = 0f.
+                state.commit(PlayerScreenStyle.DEFAULT) { state.syncExternalStyle(it) }
+                stepFrames(120)
+                assertFalse(state.isOpen)
+                assertFalse(state.isTransitioning)
+                assertFalse(state.isVisible)
+                assertTrue(state.isIdle)
+                assertEquals(0f, state.progress.value, 0.001f)
+                assertEquals(PlayerScreenStyle.DEFAULT.ordinal, state.activeIndex)
+                assertEquals(PlayerScreenStyle.DEFAULT.ordinal.toFloat(), state.page.value, 0.001f)
+
+                // 3. Open -> immediately focus another style during opening -> stays open and finishes opening.
+                state.open(PlayerScreenStyle.DEFAULT)
+                stepFrames(2)
+                state.focus(PlayerScreenStyle.POSTER.ordinal)
+                state.syncExternalStyle(PlayerScreenStyle.TURNTABLE)
+                stepFrames(80)
+                assertTrue(state.isOpen)
+                assertTrue(state.isVisible)
+                assertFalse(state.isTransitioning)
+                assertEquals(1f, state.progress.value, 0.02f)
+                assertEquals(PlayerScreenStyle.POSTER.ordinal, state.focusedIndex)
+                assertEquals(PlayerScreenStyle.POSTER.ordinal.toFloat(), state.page.value, 0.02f)
+                assertEquals(PlayerScreenStyle.DEFAULT.ordinal, state.activeIndex)
+
+                // 4. Cancel during opening -> reopen immediately -> commit wins without stale overwrite.
+                state.cancel()
+                stepFrames(2)
+                state.open(PlayerScreenStyle.DEFAULT)
+                stepFrames(1)
+                state.cancel()
+                stepFrames(1)
+                state.open(PlayerScreenStyle.DEFAULT)
+                state.syncExternalStyle(PlayerScreenStyle.POSTER)
+                stepFrames(80)
+                assertTrue(state.isOpen)
+                assertTrue(state.isVisible)
+                assertFalse(state.isTransitioning)
+                assertEquals(1f, state.progress.value, 0.02f)
+                assertEquals(PlayerScreenStyle.DEFAULT.ordinal, state.activeIndex)
+
+                // 5. Commit -> immediately reopen while closing is still running -> newest open wins.
+                state.commit(PlayerScreenStyle.TURNTABLE) { state.syncExternalStyle(it) }
+                stepFrames(3)
+                assertFalse(state.isOpen)
+                assertTrue(state.isTransitioning)
+                state.open(PlayerScreenStyle.TURNTABLE)
+                state.syncExternalStyle(PlayerScreenStyle.POSTER)
+                stepFrames(80)
+                assertTrue(state.isOpen)
+                assertTrue(state.isVisible)
+                assertFalse(state.isTransitioning)
+                assertEquals(1f, state.progress.value, 0.02f)
+                assertEquals(PlayerScreenStyle.TURNTABLE.ordinal, state.activeIndex)
+
+                // Final cancel settles completely back to idle.
+                state.cancel()
+                stepFrames(120)
+                assertFalse(state.isOpen)
+                assertFalse(state.isTransitioning)
+                assertFalse(state.isVisible)
+                assertTrue(state.isIdle)
+                assertEquals(0f, state.progress.value, 0.001f)
+                assertEquals(PlayerScreenStyle.TURNTABLE.ordinal, state.activeIndex)
+                assertEquals(PlayerScreenStyle.TURNTABLE.ordinal.toFloat(), state.page.value, 0.001f)
             } finally {
                 scope.cancel()
             }

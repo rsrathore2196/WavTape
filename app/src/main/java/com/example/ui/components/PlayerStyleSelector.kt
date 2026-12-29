@@ -77,10 +77,11 @@ import com.example.data.local.PlayerScreenStyle
 import com.example.data.model.MusicTrack
 import com.example.playback.PlayerUiState
 import com.example.ui.util.localizedCatalogText
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
@@ -134,8 +135,7 @@ internal class PlayerStyleSelectorState(
         if (activeIndex == idx && abs(page.value - idx.toFloat()) <= 0.001f) return
         activeIndex = idx
         val myTransition = transitionId
-        val myPageToken = ++pageToken
-        pageJob?.cancel()
+        val myPageToken = beginPageJob()
         pageJob = scope.launch {
             try {
                 if (myTransition == transitionId && myPageToken == pageToken && !isOpen && !isTransitioning && !progress.isRunning) {
@@ -152,63 +152,51 @@ internal class PlayerStyleSelectorState(
         val idx = current.ordinal.coerceIn(0, entries.lastIndex)
         val wasClosing = isTransitioning || progress.value > 0.001f
         transitionJob?.cancel()
-        pageJob?.cancel()
         val token = ++transitionId
-        val myPageToken = ++pageToken
+        val myPageToken = beginPageJob()
         activeIndex = idx
         isOpen = true
         isTransitioning = true
-        transitionJob = scope.launch {
+        // Launch page alignment as a sibling on scope so user swipes/focus calls can cancel
+        // pageJob without ever cancelling the main opening progress transition.
+        pageJob = scope.launch {
             try {
-                val alignPage = launch {
-                    try {
-                        if (pageToken == myPageToken) {
-                            if (wasClosing) {
-                                page.animateTo(idx.toFloat(), SelectorSnapSpring)
-                            } else {
-                                page.snapTo(idx.toFloat())
-                            }
-                        }
-                    } catch (cancelled: CancellationException) {
-                        if (token != transitionId || pageToken != myPageToken) throw cancelled
-                    } finally {
-                        if (pageToken == myPageToken) pageJob = null
+                if (pageToken == myPageToken && token == transitionId) {
+                    if (wasClosing) {
+                        page.animateTo(idx.toFloat(), SelectorSnapSpring)
+                    } else {
+                        page.snapTo(idx.toFloat())
                     }
                 }
-                pageJob = alignPage
+            } finally {
+                if (pageToken == myPageToken) pageJob = null
+            }
+        }
+        transitionJob = scope.launch {
+            try {
                 progress.animateTo(1f, SelectorSpring)
-                alignPage.join()
             } finally {
                 if (token == transitionId) {
                     isTransitioning = false
                     transitionJob = null
-                    if (pageToken == myPageToken) pageJob = null
                 }
             }
         }
     }
 
-    fun snapPage(value: Float) {
+    suspend fun snapPage(value: Float) {
         if (!isOpen) return
         val clamped = value.coerceIn(-0.18f, entries.lastIndex + 0.18f)
-        pageJob?.cancel()
-        val myPageToken = ++pageToken
-        pageJob = scope.launch {
-            try {
-                if (pageToken == myPageToken && isOpen) {
-                    page.snapTo(clamped)
-                }
-            } finally {
-                if (pageToken == myPageToken) pageJob = null
-            }
+        val myPageToken = beginPageJob()
+        if (pageToken == myPageToken && isOpen) {
+            page.snapTo(clamped)
         }
     }
 
     fun focus(index: Int) {
         if (!isOpen) return
         val target = index.coerceIn(0, entries.lastIndex)
-        pageJob?.cancel()
-        val myPageToken = ++pageToken
+        val myPageToken = beginPageJob()
         pageJob = scope.launch {
             try {
                 page.animateTo(target.toFloat(), SelectorSnapSpring)
@@ -237,46 +225,49 @@ internal class PlayerStyleSelectorState(
 
     private fun closeTo(target: Int) {
         transitionJob?.cancel()
-        pageJob?.cancel()
         val token = ++transitionId
-        val myPageToken = ++pageToken
+        val myPageToken = beginPageJob()
         isOpen = false
         isTransitioning = true
+        // Keep page animation as a sibling job so an external page interruption cannot cancel
+        // the closing progress animation.
+        val pageAnimation = scope.launch {
+            try {
+                page.animateTo(target.toFloat(), SelectorSnapSpring)
+            } finally {
+                if (pageToken == myPageToken) pageJob = null
+            }
+        }
+        pageJob = pageAnimation
         transitionJob = scope.launch {
             try {
-                val pageAnimation = launch {
-                    try {
-                        page.animateTo(target.toFloat(), SelectorSnapSpring)
-                    } catch (cancelled: CancellationException) {
-                        if (token != transitionId) throw cancelled
-                    } finally {
-                        if (pageToken == myPageToken) pageJob = null
-                    }
+                progress.animateTo(0f, SelectorSpring)
+                // Sibling join() returns normally even if pageAnimation was cancelled externally.
+                pageAnimation.join()
+                if (token == transitionId && pageToken == myPageToken && abs(page.value - target.toFloat()) > 0.001f) {
+                    page.snapTo(target.toFloat())
                 }
-                pageJob = pageAnimation
-                try {
-                    progress.animateTo(0f, SelectorSpring)
-                } finally {
-                    if (token == transitionId && progress.value > 0f) {
+            } finally {
+                if (token == transitionId) {
+                    if (scope.coroutineContext[Job]?.isActive == true && progress.value > 0f) {
                         withContext(NonCancellable) {
                             if (token == transitionId && progress.value > 0f) {
                                 progress.snapTo(0f)
                             }
                         }
                     }
-                }
-                pageAnimation.join()
-                if (token == transitionId && !page.isRunning && abs(page.value - target.toFloat()) > 0.001f) {
-                    page.snapTo(target.toFloat())
-                }
-            } finally {
-                if (token == transitionId) {
                     isTransitioning = false
                     transitionJob = null
-                    if (pageToken == myPageToken) pageJob = null
                 }
             }
         }
+    }
+
+    private fun beginPageJob(): Long {
+        val nextToken = ++pageToken
+        pageJob?.cancel()
+        pageJob = null
+        return nextToken
     }
 }
 
@@ -570,103 +561,128 @@ internal fun PlayerStyleSelectorHost(
                     .testTag("player_style_selector_overlay")
                     .pointerInput(state, w, h, stepPx, targetScale) {
                         val slop = viewConfiguration.touchSlop
-                        awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = true)
-                            if (!state.isOpen) return@awaitEachGesture
-                            val startPos = down.position
-                            val dragStartPage = state.page.value.roundToInt().coerceIn(0, state.entries.lastIndex)
-                            var currentDragPage = state.page.value.coerceIn(0f, state.entries.lastIndex.toFloat())
-                            val minPage = (dragStartPage - 1).coerceAtLeast(0) - 0.18f
-                            val maxPage = (dragStartPage + 1).coerceAtMost(state.entries.lastIndex) + 0.18f
-                            var isDraggingHorizontal = false
-                            var movedPastSlop = false
-                            var cancelled = false
-                            val velocityTracker = VelocityTracker()
-                            velocityTracker.addPosition(down.uptimeMillis, down.position)
-
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                if (!state.isOpen || event.changes.size != 1) {
-                                    cancelled = true
-                                    break
-                                }
-                                val change = event.changes.firstOrNull { it.id == down.id }
-                                if (change == null) {
-                                    cancelled = true
-                                    break
-                                }
-                                if (!change.pressed) {
-                                    if (change.isConsumed) {
-                                        // Child button (Close / Apply) handled the press.
-                                        cancelled = true
-                                    } else if (isDraggingHorizontal) {
-                                        change.consume()
-                                        velocityTracker.addPosition(change.uptimeMillis, change.position)
-                                        val vx = velocityTracker.calculateVelocity().x
-                                        val totalDx = change.position.x - startPos.x
-                                        val target = when {
-                                            vx < -SELECTOR_VELOCITY_THRESHOLD_PX -> dragStartPage + 1
-                                            vx > SELECTOR_VELOCITY_THRESHOLD_PX -> dragStartPage - 1
-                                            totalDx < -stepPx * 0.35f -> dragStartPage + 1
-                                            totalDx > stepPx * 0.35f -> dragStartPage - 1
-                                            else -> currentDragPage.roundToInt()
-                                        }.coerceIn(0, state.entries.lastIndex)
-                                        if (target != state.focusedIndex) {
-                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        }
-                                        state.focus(target)
-                                    } else if (!movedPastSlop) {
-                                        val totalDist = (change.position - startPos).getDistance()
-                                        if (totalDist <= slop) {
-                                            change.consume()
-                                            handleSelectorTap(
-                                                offset = change.position,
-                                                w = w,
-                                                h = h,
-                                                cardW = cardW,
-                                                targetScale = targetScale,
-                                                state = state,
-                                                haptics = haptics,
-                                                onSelect = latestOnSelect
-                                            )
-                                        }
+                        coroutineScope {
+                            val dragPages = Channel<Float>(capacity = Channel.CONFLATED)
+                            var dragActive = false
+                            val dragJob = launch {
+                                for (targetPage in dragPages) {
+                                    if (dragActive) {
+                                        state.snapPage(targetPage)
                                     }
-                                    break
-                                }
-                                if (change.isConsumed) {
-                                    cancelled = true
-                                    break
-                                }
-
-                                val delta = change.positionChange()
-                                val totalDrag = change.position - startPos
-                                if (!isDraggingHorizontal) {
-                                    if (totalDrag.getDistance() > slop) {
-                                        movedPastSlop = true
-                                        if (abs(totalDrag.x) > abs(totalDrag.y)) {
-                                            isDraggingHorizontal = true
-                                            change.consume()
-                                            velocityTracker.addPosition(change.uptimeMillis, change.position)
-                                            val deltaPages = -totalDrag.x / stepPx.coerceAtLeast(1f)
-                                            currentDragPage = (currentDragPage + deltaPages).coerceIn(minPage, maxPage)
-                                            state.snapPage(currentDragPage)
-                                        } else {
-                                            // Vertical drag past slop: neither swipe nor tap.
-                                            cancelled = true
-                                            break
-                                        }
-                                    }
-                                } else {
-                                    change.consume()
-                                    velocityTracker.addPosition(change.uptimeMillis, change.position)
-                                    val deltaPages = -delta.x / stepPx.coerceAtLeast(1f)
-                                    currentDragPage = (currentDragPage + deltaPages).coerceIn(minPage, maxPage)
-                                    state.snapPage(currentDragPage)
                                 }
                             }
+                            try {
+                                awaitEachGesture {
+                                    val down = awaitFirstDown(requireUnconsumed = true)
+                                    if (!state.isOpen) return@awaitEachGesture
+                                    val startPos = down.position
+                                    val dragStartPage = state.page.value.roundToInt().coerceIn(0, state.entries.lastIndex)
+                                    var currentDragPage = state.page.value.coerceIn(0f, state.entries.lastIndex.toFloat())
+                                    val minPage = (dragStartPage - 1).coerceAtLeast(0) - 0.18f
+                                    val maxPage = (dragStartPage + 1).coerceAtMost(state.entries.lastIndex) + 0.18f
+                                    var isDraggingHorizontal = false
+                                    var movedPastSlop = false
+                                    var cancelled = false
+                                    val velocityTracker = VelocityTracker()
+                                    velocityTracker.addPosition(down.uptimeMillis, down.position)
 
-                            if (cancelled && isDraggingHorizontal && state.isOpen) {
-                                state.focus(dragStartPage)
+                                    try {
+                                        while (true) {
+                                            val event = awaitPointerEvent()
+                                            if (!state.isOpen || event.changes.size != 1) {
+                                                cancelled = true
+                                                break
+                                            }
+                                            val change = event.changes.firstOrNull { it.id == down.id }
+                                            if (change == null) {
+                                                cancelled = true
+                                                break
+                                            }
+                                            if (!change.pressed) {
+                                                if (change.isConsumed) {
+                                                    // Child button (Close / Apply) handled the press.
+                                                    cancelled = true
+                                                } else if (isDraggingHorizontal) {
+                                                    change.consume()
+                                                    dragActive = false
+                                                    dragPages.tryReceive()
+                                                    velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                                    val vx = velocityTracker.calculateVelocity().x
+                                                    val totalDx = change.position.x - startPos.x
+                                                    val target = when {
+                                                        vx < -SELECTOR_VELOCITY_THRESHOLD_PX -> dragStartPage + 1
+                                                        vx > SELECTOR_VELOCITY_THRESHOLD_PX -> dragStartPage - 1
+                                                        totalDx < -stepPx * 0.35f -> dragStartPage + 1
+                                                        totalDx > stepPx * 0.35f -> dragStartPage - 1
+                                                        else -> currentDragPage.roundToInt()
+                                                    }.coerceIn(0, state.entries.lastIndex)
+                                                    if (target != state.focusedIndex) {
+                                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    }
+                                                    state.focus(target)
+                                                } else if (!movedPastSlop) {
+                                                    val totalDist = (change.position - startPos).getDistance()
+                                                    if (totalDist <= slop) {
+                                                        change.consume()
+                                                        handleSelectorTap(
+                                                            offset = change.position,
+                                                            w = w,
+                                                            h = h,
+                                                            cardW = cardW,
+                                                            targetScale = targetScale,
+                                                            state = state,
+                                                            haptics = haptics,
+                                                            onSelect = latestOnSelect
+                                                        )
+                                                    }
+                                                }
+                                                break
+                                            }
+                                            if (change.isConsumed) {
+                                                cancelled = true
+                                                break
+                                            }
+
+                                            val delta = change.positionChange()
+                                            val totalDrag = change.position - startPos
+                                            if (!isDraggingHorizontal) {
+                                                if (totalDrag.getDistance() > slop) {
+                                                    movedPastSlop = true
+                                                    if (abs(totalDrag.x) > abs(totalDrag.y)) {
+                                                        isDraggingHorizontal = true
+                                                        dragActive = true
+                                                        change.consume()
+                                                        velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                                        val deltaPages = -totalDrag.x / stepPx.coerceAtLeast(1f)
+                                                        currentDragPage = (currentDragPage + deltaPages).coerceIn(minPage, maxPage)
+                                                        dragPages.trySend(currentDragPage)
+                                                    } else {
+                                                        // Vertical drag past slop: neither swipe nor tap.
+                                                        cancelled = true
+                                                        break
+                                                    }
+                                                }
+                                            } else {
+                                                change.consume()
+                                                velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                                val deltaPages = -delta.x / stepPx.coerceAtLeast(1f)
+                                                currentDragPage = (currentDragPage + deltaPages).coerceIn(minPage, maxPage)
+                                                dragPages.trySend(currentDragPage)
+                                            }
+                                        }
+                                    } finally {
+                                        dragActive = false
+                                        dragPages.tryReceive()
+                                    }
+
+                                    if (cancelled && isDraggingHorizontal && state.isOpen) {
+                                        state.focus(dragStartPage)
+                                    }
+                                }
+                            } finally {
+                                dragActive = false
+                                dragPages.close()
+                                dragJob.cancel()
                             }
                         }
                     }
