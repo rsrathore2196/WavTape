@@ -579,4 +579,222 @@ class JamAutoPauseRegressionTest {
             Dispatchers.resetMain()
         }
     }
+
+    private fun closedRoomSnapshot(seq: Int, track: JamTrackDescriptor?): JamWsInbound.RoomSnapshot {
+        val room = JamRoomSnapshot(
+            code = "AB7K9P",
+            status = JamRoomStatus.CLOSED,
+            mode = JamRoomMode.HOST_ONLY,
+            requireInvite = false,
+            inviteId = "AbCdEfGh12345678_-xy",
+            hostId = "p_host",
+            version = seq,
+            seq = seq,
+            createdAt = 1_000L,
+            updatedAt = 1_000L + seq,
+            expiresAt = 999_999L,
+            maxParticipants = 5,
+            participantCount = 2,
+            participants = listOf(
+                JamParticipant(id = "p_host", displayName = "Host", role = JamRole.HOST, joinedAt = 1_000L, lastSeenAt = 1_000L, connectionState = JamConnectionState.ONLINE),
+                JamParticipant(id = "p_guest", displayName = "Guest", role = JamRole.PARTICIPANT, joinedAt = 1_000L, lastSeenAt = 1_000L, connectionState = JamConnectionState.ONLINE)
+            ),
+            playback = JamPlaybackState(
+                status = JamPlaybackStatus.PLAYING,
+                track = track,
+                positionMs = 15_000L,
+                positionAnchorServerMs = 1_000L + seq,
+                scheduledStartServerMs = null,
+                playbackRate = 1f,
+                revision = seq,
+                updatedBy = "p_host",
+                lastCommandId = "cmd_$seq",
+                updatedAt = 1_000L + seq
+            ),
+            queue = JamQueueState(revision = 0, items = emptyList()),
+            serverTimeMs = 1_000L + seq
+        )
+        return JamWsInbound.RoomSnapshot(room = room, replay = null, serverTimeMs = 1_000L + seq)
+    }
+
+    private fun localTrack(id: String, title: String) = MusicTrack(
+        id = id,
+        title = title,
+        artist = "Local Artist",
+        album = "Local Album",
+        durationMs = 180_000L,
+        coverUrl = "",
+        audioUrl = "file:///$id.mp3",
+        source = "LOCAL"
+    )
+
+    @Test
+    fun hostOnlyParticipantInEmptyRoomCanSelectAndPlayLocalTrackWithoutJamCommand() = runBlocking {
+        mainDispatcher = StandardTestDispatcher()
+        Dispatchers.setMain(mainDispatcher)
+        val harness = buildHarness()
+        val ws = RecordingJamWs()
+        try {
+            val initialLocal = MediaItem.Builder()
+                .setMediaId("local-initial")
+                .setUri("file:///local-initial.mp3")
+                .build()
+            harness.controller.setMediaItem(initialLocal)
+            harness.controller.play()
+            awaitIdle { harness.native.currentMediaItem?.mediaId == "local-initial" && harness.native.playWhenReady }
+
+            val manager = createJamManager("participant", "host_only", ws, harness.playbackManager)
+            manager.joinRoomByCode("AB7K9P", "Guest")
+            awaitIdle { manager.uiState.value.inRoom }
+            ws.clear()
+
+            assertFalse(manager.ownsJamPlayback())
+            assertFalse(manager.shouldRouteLocalTrackSelectionToJam())
+            assertFalse(JamMediaSessionGate.isActive)
+
+            val replacement = localTrack("local-next", "My Local Song")
+            harness.playbackManager.playTrack(replacement)
+            awaitIdle { harness.playbackManager.uiState.value.currentTrack?.id == "local-next" }
+
+            assertTrue("No Jam track-change command may be emitted in empty room: ${ws.types()}", ws.types().isEmpty())
+            assertEquals(null, manager.uiState.value.statusNotice)
+            assertEquals("local-next", harness.playbackManager.uiState.value.currentTrack?.id)
+        } finally {
+            harness.close()
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun hostInEmptyRoomStartsSharedJamPlaybackOnTrackSelection() = runBlocking {
+        mainDispatcher = StandardTestDispatcher()
+        Dispatchers.setMain(mainDispatcher)
+        val harness = buildHarness()
+        val ws = RecordingJamWs()
+        try {
+            val manager = createJamManager("host", "host_only", ws, harness.playbackManager)
+            manager.createRoom("Host")
+            awaitIdle { manager.uiState.value.inRoom }
+            ws.clear()
+
+            assertFalse(manager.ownsJamPlayback())
+            assertTrue(manager.shouldRouteLocalTrackSelectionToJam())
+
+            val chosen = track("yt_hoststart1", "Host Start Song")
+            harness.playbackManager.playTrack(chosen)
+            awaitIdle { ws.types().contains("playback_change_track") }
+
+            assertEquals(listOf("playback_change_track"), ws.types())
+            assertEquals(null, harness.playbackManager.uiState.value.currentTrack)
+        } finally {
+            harness.close()
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun collaborativeParticipantInEmptyRoomStartsSharedJamPlaybackOnTrackSelection() = runBlocking {
+        mainDispatcher = StandardTestDispatcher()
+        Dispatchers.setMain(mainDispatcher)
+        val harness = buildHarness()
+        val ws = RecordingJamWs()
+        try {
+            val manager = createJamManager("participant", "collaborative", ws, harness.playbackManager)
+            manager.joinRoomByCode("AB7K9P", "Guest")
+            awaitIdle { manager.uiState.value.inRoom }
+            ws.clear()
+
+            assertFalse(manager.ownsJamPlayback())
+            assertTrue(manager.shouldRouteLocalTrackSelectionToJam())
+
+            val chosen = track("yt_collabstart", "Collab Start Song")
+            harness.playbackManager.playTrack(chosen)
+            awaitIdle { ws.types().contains("playback_change_track") }
+
+            assertEquals(listOf("playback_change_track"), ws.types())
+            assertEquals(null, harness.playbackManager.uiState.value.currentTrack)
+        } finally {
+            harness.close()
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun hostOnlyParticipantCannotBypassJamTrackSelectionDuringActivePlayback() = runBlocking {
+        mainDispatcher = StandardTestDispatcher()
+        Dispatchers.setMain(mainDispatcher)
+        val harness = buildHarness()
+        val ws = RecordingJamWs()
+        try {
+            val manager = createJamManager("participant", "host_only", ws, harness.playbackManager)
+            manager.joinRoomByCode("AB7K9P", "Guest")
+            awaitIdle { manager.uiState.value.inRoom }
+
+            val activeTrack = descriptor("t1", "Shared Active Song")
+            manager.handleInbound(playbackEvent(seq = 2, revision = 2, status = "playing", desc = activeTrack))
+            awaitIdle { harness.native.currentMediaItem?.mediaId == "t1" && harness.native.playWhenReady }
+            ws.clear()
+
+            assertTrue(manager.ownsJamPlayback())
+            assertTrue(manager.shouldRouteLocalTrackSelectionToJam())
+            assertTrue(JamMediaSessionGate.isActive)
+
+            harness.playbackManager.playTrack(track("other_track", "Unauthorized Choice"))
+            shadowOf(Looper.getMainLooper()).idle()
+
+            assertTrue("Unauthorized track change must emit 0 WS frames: ${ws.types()}", ws.types().isEmpty())
+            assertEquals("t1", harness.native.currentMediaItem?.mediaId)
+            assertTrue(manager.uiState.value.statusNotice?.contains("Host Only") == true)
+        } finally {
+            harness.close()
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun closedRoomSnapshotRestoresLocalControlForTransportAndTrackSelection() = runBlocking {
+        mainDispatcher = StandardTestDispatcher()
+        Dispatchers.setMain(mainDispatcher)
+        val harness = buildHarness()
+        val ws = RecordingJamWs()
+        try {
+            // Normal track selection outside Jam works directly.
+            val preJam = localTrack("local-pre", "Pre-Jam Song")
+            harness.playbackManager.playTrack(preJam)
+            awaitIdle { harness.playbackManager.uiState.value.currentTrack?.id == "local-pre" }
+
+            val manager = createJamManager("participant", "host_only", ws, harness.playbackManager)
+            manager.joinRoomByCode("AB7K9P", "Guest")
+            awaitIdle { manager.uiState.value.inRoom }
+
+            val jamTrack = descriptor("t1", "Active Jam Song")
+            manager.handleInbound(playbackEvent(seq = 2, revision = 2, status = "playing", desc = jamTrack))
+            awaitIdle { harness.native.currentMediaItem?.mediaId == "t1" && JamMediaSessionGate.isActive }
+            assertTrue(manager.ownsJamPlayback())
+            ws.clear()
+
+            // Closed snapshot that still includes the previously selected track must deactivate Jam.
+            manager.handleInbound(closedRoomSnapshot(seq = 3, track = jamTrack))
+            awaitIdle { !JamMediaSessionGate.isActive && !manager.ownsJamPlayback() }
+
+            assertFalse(manager.ownsJamPlayback())
+            assertFalse(manager.shouldRouteLocalTrackSelectionToJam())
+            assertFalse(JamMediaSessionGate.isActive)
+
+            // Post-close local transport and track selection operate locally with zero Jam commands.
+            harness.playbackManager.seekTo(5_000L)
+            harness.playbackManager.playPause()
+            harness.playbackManager.skipNext()
+            val postClose = localTrack("local-post", "Post-Close Local Song")
+            harness.playbackManager.playTrack(postClose)
+            awaitIdle { harness.playbackManager.uiState.value.currentTrack?.id == "local-post" }
+
+            assertTrue("No Jam commands may be emitted after room closure: ${ws.types()}", ws.types().isEmpty())
+            assertEquals("local-post", harness.playbackManager.uiState.value.currentTrack?.id)
+        } finally {
+            harness.close()
+            Dispatchers.resetMain()
+        }
+    }
 }
+

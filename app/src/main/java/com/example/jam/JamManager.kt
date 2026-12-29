@@ -204,7 +204,6 @@ class JamManager internal constructor(
                 store.saveSession(credentials!!)
                 lastAppliedSeq = snapshot.seq
                 clockSync.seedServerTime(snapshot.serverTimeMs)
-                playbackBridge.setLocalCommandListener(this@JamManager)
                 _uiState.update {
                     it.copy(
                         isLoading = false,
@@ -219,12 +218,14 @@ class JamManager internal constructor(
                     )
                 }
                 if (snapshot.status == JamRoomStatus.ACTIVE) {
+                    playbackBridge.setLocalCommandListener(this@JamManager)
                     syncMediaSessionGate()
                     connectWebSocket()
                     applyServerPlayback(snapshot.playback, forceTrackReload = true)
                 } else {
+                    credentials = null
                     playbackBridge.setLocalCommandListener(null)
-                    JamMediaSessionGate.clear()
+                    syncMediaSessionGate()
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -530,6 +531,7 @@ class JamManager internal constructor(
         lastAppliedPlayback = null
         wsClient.disconnect()
         if (clearStored) {
+            val shouldRestore = JamMediaSessionGate.isActive || JamMediaSessionGate.hasTakenOverPlayback
             credentials = null
             lastAppliedSeq = 0
             lastPreviousPressAtMs = 0L
@@ -538,7 +540,9 @@ class JamManager internal constructor(
             synchronized(roomTrackHistoryLock) { roomTrackHistory.clear() }
             JamMediaSessionGate.clear()
             playbackBridge.setLocalCommandListener(null)
-            playbackBridge.restoreOriginalSessionAfterJam()
+            if (shouldRestore) {
+                playbackBridge.restoreOriginalSessionAfterJam()
+            }
             scope.launch { sessionStore?.clearSession() }
         } else {
             syncMediaSessionGate()
@@ -926,10 +930,21 @@ class JamManager internal constructor(
 
     // ---- Local Playback Listener Hooks (Echo-Suppressed) ----
 
-    override fun ownsJamPlayback(): Boolean =
-        _uiState.value.inRoom &&
+    private fun isActiveJamRoom(state: JamUiState = _uiState.value): Boolean =
+        state.inRoom &&
             credentials != null &&
-            _uiState.value.room?.playback?.track != null
+            state.room?.status == JamRoomStatus.ACTIVE
+
+    private fun isActiveJamPlayback(state: JamUiState = _uiState.value): Boolean =
+        isActiveJamRoom(state) && state.room?.playback?.track != null
+
+    override fun ownsJamPlayback(): Boolean = isActiveJamPlayback()
+
+    override fun shouldRouteLocalTrackSelectionToJam(): Boolean {
+        val state = _uiState.value
+        if (!isActiveJamRoom(state)) return false
+        return isActiveJamPlayback(state) || state.canControlPlayback
+    }
 
     override fun onLocalPlayPause(willPlay: Boolean, positionMs: Long) {
         if (!ownsJamPlayback()) return
@@ -968,9 +983,10 @@ class JamManager internal constructor(
     }
 
     override fun onLocalTrackSelected(track: MusicTrack) {
-        if (!_uiState.value.inRoom) return
+        val state = _uiState.value
+        if (!isActiveJamRoom(state)) return
         if (rejectIfLocalOnlyTrack(track)) return
-        if (!_uiState.value.canControlPlayback) {
+        if (!state.canControlPlayback) {
             postNotice("Only the host or co-host can change tracks in Host Only mode.")
             return
         }
@@ -1127,10 +1143,7 @@ class JamManager internal constructor(
     private fun syncMediaSessionGate() {
         val state = _uiState.value
         val wasActive = JamMediaSessionGate.isActive
-        val active = state.inRoom && credentials != null &&
-            state.room?.let { room ->
-                room.status == JamRoomStatus.ACTIVE && room.playback.track != null
-            } == true
+        val active = isActiveJamPlayback(state)
         JamMediaSessionGate.updateState(
             active = active,
             canControl = state.canControlPlayback,
@@ -1195,6 +1208,10 @@ class JamManager internal constructor(
                 reconnectBaseMs = msg.reconnectBaseMs
                 reconnectMaxMs = msg.reconnectMaxMs
                 clockSync.seedServerTime(msg.serverTimeMs)
+                if (msg.room.status == JamRoomStatus.CLOSED) {
+                    applyRoomSnapshot(msg.room)
+                    return
+                }
                 val latestSeq = maxOf(lastAppliedSeq, msg.room.seq)
                 lastAppliedSeq = latestSeq
                 credentials = credentials?.copy(
@@ -1237,6 +1254,7 @@ class JamManager internal constructor(
             is JamWsInbound.RoomSnapshot -> {
                 clockSync.seedServerTime(msg.serverTimeMs)
                 applyRoomSnapshot(msg.room)
+                if (msg.room.status != JamRoomStatus.ACTIVE) return
                 msg.replay?.let { replay ->
                     if (!replay.gapDetected) replay.events.forEach { applyEvent(it, isReplay = true) }
                 }
@@ -1286,6 +1304,7 @@ class JamManager internal constructor(
                 val authoritativePlayback = msg.room?.playback ?: msg.playback
                 if (msg.room != null) {
                     applyRoomSnapshot(msg.room)
+                    if (msg.room.status != JamRoomStatus.ACTIVE) return
                 } else {
                     if (msg.playback != null) updateRoomPlayback(msg.playback)
                     if (msg.queue != null) updateRoomQueue(msg.queue)
@@ -1613,6 +1632,10 @@ class JamManager internal constructor(
     }
 
     private fun applyServerPlayback(playback: JamPlaybackState, forceTrackReload: Boolean) {
+        if (!isActiveJamRoom()) {
+            syncMediaSessionGate()
+            return
+        }
         val currentRevision = _uiState.value.room?.playback?.revision ?: -1
         if (playback.revision < currentRevision) return
 
@@ -1963,6 +1986,7 @@ class JamManager internal constructor(
                     return@launch
                 }
                 applyRoomSnapshot(snapshot)
+                if (snapshot.status != JamRoomStatus.ACTIVE) return@launch
                 _uiState.update { state ->
                     state.copy(
                         selfParticipant = self,
@@ -2122,12 +2146,26 @@ class JamManager internal constructor(
     // ---- State Helpers ----
 
     private fun applyRoomSnapshot(snapshot: JamRoomSnapshot) {
+        val selfId = credentials?.participantId
+        val self = selfId?.let { id -> snapshot.participants.firstOrNull { it.id == id } }
+        if (snapshot.status == JamRoomStatus.CLOSED) {
+            intentionallyDisconnected = true
+            teardownConnectionOnly(clearStored = true)
+            _uiState.update { state ->
+                state.copy(
+                    room = snapshot,
+                    selfParticipant = self ?: state.selfParticipant,
+                    isRoomClosed = true,
+                    roomClosedReason = state.roomClosedReason ?: "This Jam room has been closed.",
+                    socketState = JamSocketState.CLOSED
+                )
+            }
+            return
+        }
         if (snapshot.seq > lastAppliedSeq) {
             lastAppliedSeq = snapshot.seq
             scope.launch { sessionStore?.updateLastSeq(snapshot.seq) }
         }
-        val selfId = credentials?.participantId
-        val self = selfId?.let { id -> snapshot.participants.firstOrNull { it.id == id } }
         if (self != null && credentials != null && credentials?.role != self.role) {
             credentials = credentials?.copy(role = self.role, inviteId = snapshot.inviteId)
             credentials?.let { creds -> scope.launch { sessionStore?.saveSession(creds) } }

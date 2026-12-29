@@ -2113,7 +2113,7 @@ class PlaybackManager(
             }
             return
         }
-        val jamListener = jamCommandListener
+        val jamListener = jamCommandListener?.takeIf { it.shouldRouteLocalTrackSelectionToJam() }
         if (jamListener != null && !isApplyingJamCommand) {
             jamListener.onLocalTrackSelected(track)
             return

@@ -10,6 +10,8 @@ import com.example.playback.PlaybackMode
 interface JamLocalCommandListener {
     /** Whether Jam owns transport and natural-end handling for the currently selected track. */
     fun ownsJamPlayback(): Boolean = true
+    /** Whether selecting a new track should route through Jam instead of playing locally. */
+    fun shouldRouteLocalTrackSelectionToJam(): Boolean = ownsJamPlayback()
     fun onLocalPlayPause(willPlay: Boolean, positionMs: Long)
     fun onLocalSeek(positionMs: Long)
     fun onLocalSkipNext()

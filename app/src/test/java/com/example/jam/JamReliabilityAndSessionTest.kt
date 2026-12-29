@@ -929,6 +929,7 @@ class JamReliabilityAndSessionTest {
         var captureCount: Int = 0
         var loadCount: Int = 0
         var restoreCount: Int = 0
+        var restoreCallCount: Int = 0
         var setPlayingCount: Int = 0
         val events = mutableListOf<String>()
 
@@ -947,6 +948,7 @@ class JamReliabilityAndSessionTest {
         }
 
         override fun restoreOriginalSessionAfterJam() {
+            restoreCallCount++
             val snapshot = savedSnapshot
             savedSnapshot = null
             val wasTakenOver = tookOver
@@ -996,4 +998,167 @@ class JamReliabilityAndSessionTest {
         override fun isBuffering(): Boolean = false
         override fun currentPositionMs(): Long = currentPos
     }
+
+    @Test
+    fun ownershipMatchesMediaSessionGateAcrossActiveEmptyPausedAndClosedRoomStates() = runTest {
+        val api = JamApiClient(
+            baseUrl = "https://wavtape-jam-backend.vercel.app",
+            httpClient = fakeClient { req ->
+                when {
+                    req.method == "POST" && req.url.encodedPath == "/api/jam/rooms" ->
+                        201 to authPayload(role = "host", mode = "host_only", track = null)
+                    else -> 404 to "{}"
+                }
+            }
+        )
+        val ws = RecordingJamWs()
+        val bridge = SessionTrackingBridge(
+            initialQueue = listOf(onlineTrack("yt_orig_own", "Original Track")),
+            initialIndex = 0,
+            initialPositionMs = 21_000L
+        )
+        val resolver = object : JamTrackResolver {
+            override suspend fun resolve(descriptor: JamTrackDescriptor): JamTrackResolutionResult =
+                JamTrackResolutionResult.Resolved(onlineTrack(descriptor.trackId, descriptor.title))
+        }
+        val manager = JamManager(
+            apiClient = api,
+            wsClient = ws,
+            sessionStore = null,
+            trackResolver = resolver,
+            playbackBridge = bridge,
+            repository = null,
+            scope = backgroundScope,
+            clockSync = JamClockSync { 1_000L },
+            nowMs = { 1_000L }
+        )
+
+        manager.createRoom("Host", JamRoomMode.HOST_ONLY)
+        awaitUntil(testScheduler) { manager.uiState.value.inRoom }
+
+        // Empty room: both ownership and media-session gate are inactive.
+        assertFalse(manager.ownsJamPlayback())
+        assertFalse(JamMediaSessionGate.isActive)
+
+        // Active room with playing track: both become active.
+        val jamDesc = descriptorFor("yt_own_1", "Jam Track")
+        val playingPb = JSONObject()
+            .put("status", "playing")
+            .put("track", JamJson.encodeTrack(jamDesc))
+            .put("positionMs", 5_000L)
+            .put("positionAnchorServerMs", 2_000L)
+            .put("scheduledStartServerMs", JSONObject.NULL)
+            .put("playbackRate", 1.0)
+            .put("revision", 2)
+        manager.handleInbound(
+            JamWsInbound.Event(
+                JamEventEnvelope(seq = 2, version = 2, type = "playback_state", roomCode = "AB7K9P", serverTimeMs = 2_000L, payload = JSONObject().put("playback", playingPb))
+            )
+        )
+        awaitUntil(testScheduler) { bridge.loadCount == 1 }
+        assertTrue(manager.ownsJamPlayback())
+        assertTrue(JamMediaSessionGate.isActive)
+
+        // Paused Jam track: ownership and media-session gate MUST stay active.
+        val pausedPb = JSONObject(playingPb.toString())
+            .put("status", "paused")
+            .put("revision", 3)
+        manager.handleInbound(
+            JamWsInbound.Event(
+                JamEventEnvelope(seq = 3, version = 3, type = "playback_state", roomCode = "AB7K9P", serverTimeMs = 3_000L, payload = JSONObject().put("playback", pausedPb))
+            )
+        )
+        testScheduler.runCurrent()
+        assertEquals(JamPlaybackStatus.PAUSED, manager.uiState.value.room?.playback?.status)
+        assertTrue(manager.ownsJamPlayback())
+        assertTrue(JamMediaSessionGate.isActive)
+
+        // Closed snapshot that still contains the previously selected track: both deactivate and restore once.
+        val closedSnapshot = manager.uiState.value.room!!.copy(
+            status = JamRoomStatus.CLOSED,
+            seq = 4,
+            version = 4
+        )
+        val wsFramesBeforeClose = ws.sentFrames.size
+        manager.handleInbound(JamWsInbound.RoomSnapshot(closedSnapshot, replay = null, serverTimeMs = 4_000L))
+        testScheduler.runCurrent()
+
+        assertFalse(manager.ownsJamPlayback())
+        assertFalse(manager.shouldRouteLocalTrackSelectionToJam())
+        assertFalse(JamMediaSessionGate.isActive)
+        assertNull(bridge.listener)
+        assertEquals(1, bridge.restoreCount)
+        assertEquals(1, bridge.restoreCallCount)
+        assertEquals(wsFramesBeforeClose, ws.sentFrames.size)
+
+        // Repeated closed snapshots / terminal events must NOT trigger duplicate restoration.
+        manager.handleInbound(JamWsInbound.RoomSnapshot(closedSnapshot, replay = null, serverTimeMs = 5_000L))
+        manager.handleInbound(
+            JamWsInbound.Event(
+                JamEventEnvelope(seq = 6, version = 6, type = "room_closed", roomCode = "AB7K9P", serverTimeMs = 6_000L, payload = JSONObject())
+            )
+        )
+        manager.handleInbound(JamWsInbound.Closed(JamWebSocketClient.CLOSE_ROOM_CLOSED, "closed", false))
+        testScheduler.runCurrent()
+
+        assertFalse(manager.ownsJamPlayback())
+        assertFalse(JamMediaSessionGate.isActive)
+        assertEquals(1, bridge.restoreCount)
+        assertEquals(1, bridge.restoreCallCount)
+        assertEquals(wsFramesBeforeClose, ws.sentFrames.size)
+    }
+
+    @Test
+    fun closingIdleRoomSnapshotDoesNotRestoreLocalSession() = runTest {
+        val api = JamApiClient(
+            baseUrl = "https://wavtape-jam-backend.vercel.app",
+            httpClient = fakeClient { req ->
+                when {
+                    req.method == "POST" && req.url.encodedPath == "/api/jam/rooms" ->
+                        201 to authPayload(role = "host", mode = "host_only", track = null)
+                    else -> 404 to "{}"
+                }
+            }
+        )
+        val ws = RecordingJamWs()
+        val bridge = SessionTrackingBridge(
+            initialQueue = listOf(onlineTrack("yt_keep_idle", "Keep Playing")),
+            initialIndex = 0,
+            initialPositionMs = 33_000L
+        )
+        val resolver = object : JamTrackResolver {
+            override suspend fun resolve(descriptor: JamTrackDescriptor): JamTrackResolutionResult =
+                JamTrackResolutionResult.Resolved(onlineTrack(descriptor.trackId, descriptor.title))
+        }
+        val manager = JamManager(
+            apiClient = api,
+            wsClient = ws,
+            sessionStore = null,
+            trackResolver = resolver,
+            playbackBridge = bridge,
+            repository = null,
+            scope = backgroundScope,
+            clockSync = JamClockSync { 1_000L },
+            nowMs = { 1_000L }
+        )
+
+        manager.createRoom("Host", JamRoomMode.HOST_ONLY)
+        awaitUntil(testScheduler) { manager.uiState.value.inRoom }
+
+        val closedIdleSnapshot = manager.uiState.value.room!!.copy(
+            status = JamRoomStatus.CLOSED,
+            seq = 2,
+            version = 2
+        )
+        manager.handleInbound(JamWsInbound.RoomSnapshot(closedIdleSnapshot, replay = null, serverTimeMs = 2_000L))
+        testScheduler.runCurrent()
+
+        assertFalse(manager.ownsJamPlayback())
+        assertFalse(JamMediaSessionGate.isActive)
+        assertNull(bridge.listener)
+        assertEquals(0, bridge.restoreCount)
+        assertEquals(0, bridge.restoreCallCount)
+        assertEquals(33_000L, bridge.currentPos)
+    }
 }
+
