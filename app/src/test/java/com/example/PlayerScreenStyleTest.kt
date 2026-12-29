@@ -319,6 +319,173 @@ class PlayerScreenStyleTest {
             }
         }
     }
+
+    @Test
+    fun selectorDragConsumerSurvivesInterruptedSnapAndCleansUpOnDisposal() {
+        kotlinx.coroutines.runBlocking {
+            val clock = TestMonotonicFrameClock()
+            val dispatcher = kotlinx.coroutines.test.StandardTestDispatcher()
+            val scope = kotlinx.coroutines.CoroutineScope(
+                kotlinx.coroutines.SupervisorJob() + dispatcher + clock
+            )
+            try {
+                val state = com.example.ui.components.PlayerStyleSelectorState(
+                    initialStyle = PlayerScreenStyle.DEFAULT,
+                    scope = scope
+                )
+                fun stepFrames(count: Int, frameNanos: Long = 16_000_000L) {
+                    repeat(count) {
+                        dispatcher.scheduler.runCurrent()
+                        clock.advance(frameNanos)
+                        dispatcher.scheduler.runCurrent()
+                    }
+                }
+
+                state.open(PlayerScreenStyle.DEFAULT)
+                stepFrames(60)
+                assertTrue(state.isOpen)
+
+                // Track the exact snap calls and allow simulating an Animatable interruption on demand.
+                val appliedPages = mutableListOf<Float>()
+                var suspendNextSnap: kotlinx.coroutines.CompletableDeferred<Unit>? = null
+                var childSnapJob: kotlinx.coroutines.Job? = null
+                val consumer = com.example.ui.components.SelectorDragConsumer(
+                    state = state,
+                    onSnapPage = { target ->
+                        childSnapJob = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
+                        val gate = suspendNextSnap
+                        if (gate != null) {
+                            suspendNextSnap = null
+                            gate.await()
+                        }
+                        appliedPages.add(target)
+                        state.snapPage(target)
+                    }
+                )
+                val workerJob = scope.launch { consumer.run() }
+
+                try {
+                    // 1. Rapid conflated drag updates keep only the latest position (no backlog).
+                    consumer.beginDrag()
+                    consumer.send(0.2f)
+                    consumer.send(0.4f)
+                    consumer.send(0.6f)
+                    stepFrames(2)
+                    assertEquals(listOf(0.6f), appliedPages)
+                    assertEquals(0.6f, state.page.value, 0.001f)
+                    assertTrue(workerJob.isActive)
+
+                    // 2. Interrupt an in-progress snap with an Animatable focus() mutation (CancellationException).
+                    val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+                    suspendNextSnap = gate
+                    consumer.send(0.8f)
+                    dispatcher.scheduler.runCurrent()
+                    assertTrue(childSnapJob?.isActive == true)
+                    // Interrupt the suspended snap with a genuine cancellation just like MutatorMutex.
+                    childSnapJob?.cancel(kotlinx.coroutines.CancellationException("Animatable mutation interrupted"))
+                    state.focus(PlayerScreenStyle.TURNTABLE.ordinal)
+                    stepFrames(10)
+                    assertTrue("Drag consumer worker must stay alive after interrupted snap", workerJob.isActive)
+
+                    // 3. Perform another drag in the same selector session; updates must still flow.
+                    consumer.endDrag()
+                    consumer.beginDrag()
+                    consumer.send(1.35f)
+                    stepFrames(2)
+                    assertTrue(workerJob.isActive)
+                    assertEquals(1.35f, state.page.value, 0.001f)
+
+                    // 4. Send a stale drag update, release via endDrag(), then focus POSTER; stale update must not win.
+                    consumer.send(0.1f)
+                    consumer.endDrag()
+                    state.focus(PlayerScreenStyle.POSTER.ordinal)
+                    stepFrames(80)
+                    assertEquals(PlayerScreenStyle.POSTER.ordinal.toFloat(), state.page.value, 0.02f)
+                    assertEquals(PlayerScreenStyle.POSTER.ordinal, state.focusedIndex)
+                    assertTrue(workerJob.isActive)
+
+                    // 5. Rapidly alternate drag updates, focus interruptions, endDrag(), and release.
+                    repeat(4) { i ->
+                        consumer.beginDrag()
+                        consumer.send(0.25f + i * 0.25f)
+                        dispatcher.scheduler.runCurrent()
+                        state.focus(PlayerScreenStyle.TURNTABLE.ordinal)
+                        dispatcher.scheduler.runCurrent()
+                        consumer.endDrag()
+                        assertTrue(workerJob.isActive)
+                    }
+                    state.focus(PlayerScreenStyle.TURNTABLE.ordinal)
+                    stepFrames(80)
+                    assertEquals(PlayerScreenStyle.TURNTABLE.ordinal.toFloat(), state.page.value, 0.02f)
+                    assertTrue(workerJob.isActive)
+
+                    // 6. Disposal closes channel and cancels both worker and any active child snap.
+                    val cleanupGate = kotlinx.coroutines.CompletableDeferred<Unit>()
+                    suspendNextSnap = cleanupGate
+                    consumer.beginDrag()
+                    consumer.send(0.5f)
+                    dispatcher.scheduler.runCurrent()
+                    val pendingChild = childSnapJob
+                    assertTrue(pendingChild?.isActive == true)
+
+                    consumer.close()
+                    workerJob.cancel()
+                    dispatcher.scheduler.runCurrent()
+                    assertTrue(consumer.updates.isClosedForSend)
+                    assertTrue(pendingChild?.isCancelled == true)
+                    assertTrue(workerJob.isCompleted)
+                } finally {
+                    consumer.close()
+                    workerJob.cancel()
+                }
+            } finally {
+                scope.cancel()
+            }
+        }
+    }
+
+    @Test
+    fun selectorDragConsumerPropagatesNonCancellationException() {
+        kotlinx.coroutines.runBlocking {
+            val clock = TestMonotonicFrameClock()
+            val dispatcher = kotlinx.coroutines.test.StandardTestDispatcher()
+            val scope = kotlinx.coroutines.CoroutineScope(
+                kotlinx.coroutines.SupervisorJob() + dispatcher + clock
+            )
+            try {
+                val state = com.example.ui.components.PlayerStyleSelectorState(
+                    initialStyle = PlayerScreenStyle.DEFAULT,
+                    scope = scope
+                )
+                state.open(PlayerScreenStyle.DEFAULT)
+                dispatcher.scheduler.runCurrent()
+                clock.advance(16_000_000L)
+                dispatcher.scheduler.runCurrent()
+
+                var captured: Throwable? = null
+                val consumer = com.example.ui.components.SelectorDragConsumer(
+                    state = state,
+                    onSnapPage = { throw IllegalStateException("boom") }
+                )
+                val workerJob = scope.launch {
+                    try {
+                        consumer.run()
+                    } catch (e: IllegalStateException) {
+                        captured = e
+                    }
+                }
+                consumer.beginDrag()
+                consumer.send(0.5f)
+                dispatcher.scheduler.runCurrent()
+                dispatcher.scheduler.runCurrent()
+                assertTrue("Expected IllegalStateException to propagate, got $captured", captured is IllegalStateException)
+                consumer.close()
+                workerJob.cancel()
+            } finally {
+                scope.cancel()
+            }
+        }
+    }
 }
 
 private class TestMonotonicFrameClock : androidx.compose.runtime.MonotonicFrameClock {

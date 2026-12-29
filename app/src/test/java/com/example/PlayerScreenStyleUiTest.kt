@@ -1424,7 +1424,8 @@ class PlayerScreenStyleUiTest {
         compose.onNodeWithTag("player_style_selector_overlay", useUnmergedTree = true).assertDoesNotExist()
         compose.onNodeWithTag("player_style_card_turntable", useUnmergedTree = true).assertDoesNotExist()
 
-        // 8. Swipe while opening animation is still in flight -> opening completes and selector stays interactive.
+        // 8. Swipe while opening animation is still in flight, then perform repeated interrupted swipes
+        //    in the same session to verify the drag consumer stays alive before applying.
         compose.onNodeWithTag("expanded_player_test_root").performTouchInput {
             down(interiorArtwork)
             advanceEventTime(800L)
@@ -1434,6 +1435,10 @@ class PlayerScreenStyleUiTest {
         compose.onNodeWithTag("expanded_player_test_root").performTouchInput { up() }
         advanceFrames(50L)
         compose.onNodeWithTag("player_style_selector_overlay", useUnmergedTree = true).assertExists()
+        compose.onNodeWithTag("player_style_selector_overlay", useUnmergedTree = true).performTouchInput { swipeRight() }
+        advanceFrames(50L)
+        compose.onNodeWithTag("player_style_selector_overlay", useUnmergedTree = true).performTouchInput { swipeLeft() }
+        advanceFrames(50L)
         compose.onNodeWithTag("player_style_selector_overlay", useUnmergedTree = true).performTouchInput { swipeRight() }
         advanceFrames(800L)
         compose.onNodeWithTag("player_style_selector_overlay", useUnmergedTree = true).assertExists()

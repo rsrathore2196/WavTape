@@ -280,6 +280,72 @@ internal fun rememberPlayerStyleSelectorState(
 }
 
 /**
+ * Conflated drag-update worker for [PlayerStyleSelectorHost].
+ *
+ * Runs each page snap in an isolated child coroutine so an expected `Animatable`
+ * cancellation (from `focus()`, `commit()`, `cancel()`, or another mutation) cancels
+ * only that snap and never terminates the channel consumer for the active selector session.
+ * Genuine parent cancellation still propagates out of [coroutineScope] and cancels all work.
+ */
+internal class SelectorDragConsumer(
+    private val state: PlayerStyleSelectorState,
+    private val onSnapPage: suspend (Float) -> Unit = { page -> state.snapPage(page) }
+) {
+    val updates = Channel<Float>(capacity = Channel.CONFLATED)
+    private var active = false
+    private var generation = 0L
+    private var activeSnap: Job? = null
+
+    fun beginDrag() {
+        generation += 1
+        active = true
+    }
+
+    fun send(page: Float) {
+        if (active) updates.trySend(page)
+    }
+
+    fun endDrag() {
+        generation += 1
+        active = false
+        updates.tryReceive()
+        activeSnap?.cancel()
+        activeSnap = null
+    }
+
+    suspend fun run() = coroutineScope {
+        try {
+            for (targetPage in updates) {
+                if (!active || !state.isOpen) continue
+                val expectedGeneration = generation
+                activeSnap?.cancel()
+                val snapJob = launch {
+                    if (active && generation == expectedGeneration && state.isOpen) {
+                        onSnapPage(targetPage)
+                    }
+                }
+                activeSnap = snapJob
+                // join() completes normally when snapJob is cancelled by an Animatable mutation;
+                // cancellation of the owning pointerInput coroutine cancels run() directly.
+                snapJob.join()
+                if (activeSnap === snapJob) {
+                    activeSnap = null
+                }
+            }
+        } finally {
+            active = false
+            activeSnap?.cancel()
+            activeSnap = null
+        }
+    }
+
+    fun close() {
+        endDrag()
+        updates.close()
+    }
+}
+
+/**
  * Coordinates interactive seek surfaces (tonearm, vinyl platter, circular seek ring)
  * with the outer hold-to-change style gesture without consuming unmoved pointers,
  * so vertical swipe-down-to-minimize continues to pass through cleanly.
@@ -562,15 +628,8 @@ internal fun PlayerStyleSelectorHost(
                     .pointerInput(state, w, h, stepPx, targetScale) {
                         val slop = viewConfiguration.touchSlop
                         coroutineScope {
-                            val dragPages = Channel<Float>(capacity = Channel.CONFLATED)
-                            var dragActive = false
-                            val dragJob = launch {
-                                for (targetPage in dragPages) {
-                                    if (dragActive) {
-                                        state.snapPage(targetPage)
-                                    }
-                                }
-                            }
+                            val dragConsumer = SelectorDragConsumer(state)
+                            val dragJob = launch { dragConsumer.run() }
                             try {
                                 awaitEachGesture {
                                     val down = awaitFirstDown(requireUnconsumed = true)
@@ -604,8 +663,7 @@ internal fun PlayerStyleSelectorHost(
                                                     cancelled = true
                                                 } else if (isDraggingHorizontal) {
                                                     change.consume()
-                                                    dragActive = false
-                                                    dragPages.tryReceive()
+                                                    dragConsumer.endDrag()
                                                     velocityTracker.addPosition(change.uptimeMillis, change.position)
                                                     val vx = velocityTracker.calculateVelocity().x
                                                     val totalDx = change.position.x - startPos.x
@@ -650,12 +708,12 @@ internal fun PlayerStyleSelectorHost(
                                                     movedPastSlop = true
                                                     if (abs(totalDrag.x) > abs(totalDrag.y)) {
                                                         isDraggingHorizontal = true
-                                                        dragActive = true
+                                                        dragConsumer.beginDrag()
                                                         change.consume()
                                                         velocityTracker.addPosition(change.uptimeMillis, change.position)
                                                         val deltaPages = -totalDrag.x / stepPx.coerceAtLeast(1f)
                                                         currentDragPage = (currentDragPage + deltaPages).coerceIn(minPage, maxPage)
-                                                        dragPages.trySend(currentDragPage)
+                                                        dragConsumer.send(currentDragPage)
                                                     } else {
                                                         // Vertical drag past slop: neither swipe nor tap.
                                                         cancelled = true
@@ -667,12 +725,11 @@ internal fun PlayerStyleSelectorHost(
                                                 velocityTracker.addPosition(change.uptimeMillis, change.position)
                                                 val deltaPages = -delta.x / stepPx.coerceAtLeast(1f)
                                                 currentDragPage = (currentDragPage + deltaPages).coerceIn(minPage, maxPage)
-                                                dragPages.trySend(currentDragPage)
+                                                dragConsumer.send(currentDragPage)
                                             }
                                         }
                                     } finally {
-                                        dragActive = false
-                                        dragPages.tryReceive()
+                                        dragConsumer.endDrag()
                                     }
 
                                     if (cancelled && isDraggingHorizontal && state.isOpen) {
@@ -680,8 +737,7 @@ internal fun PlayerStyleSelectorHost(
                                     }
                                 }
                             } finally {
-                                dragActive = false
-                                dragPages.close()
+                                dragConsumer.close()
                                 dragJob.cancel()
                             }
                         }
