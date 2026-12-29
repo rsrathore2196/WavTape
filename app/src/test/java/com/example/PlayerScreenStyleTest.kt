@@ -17,6 +17,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -146,5 +148,127 @@ class PlayerScreenStyleTest {
 
         guard.release()
         assertFalse(guard.isBlocked)
+    }
+
+    @Test
+    fun selectorStateCommitCompletesDespiteImmediateSyncExternalStyleAndPageInterruption() {
+        kotlinx.coroutines.runBlocking {
+            val clock = TestMonotonicFrameClock()
+            val dispatcher = kotlinx.coroutines.test.StandardTestDispatcher()
+            val scope = kotlinx.coroutines.CoroutineScope(
+                kotlinx.coroutines.SupervisorJob() + dispatcher + clock
+            )
+            try {
+                val state = com.example.ui.components.PlayerStyleSelectorState(
+                    initialStyle = PlayerScreenStyle.DEFAULT,
+                    scope = scope
+                )
+                var committed: PlayerScreenStyle? = null
+
+                fun stepFrames(count: Int, frameNanos: Long = 16_000_000L) {
+                    repeat(count) {
+                        dispatcher.scheduler.runCurrent()
+                        clock.advance(frameNanos)
+                        dispatcher.scheduler.runCurrent()
+                    }
+                }
+
+                // Open selector and let progress reach 1f.
+                state.open(PlayerScreenStyle.DEFAULT)
+                stepFrames(80)
+                assertTrue(state.isOpen)
+                assertTrue(state.isVisible)
+                assertFalse(state.isIdle)
+                assertEquals(1f, state.progress.value, 0.02f)
+
+                // Move focus partway toward Turntable, then commit while immediately invoking
+                // syncExternalStyle (reproducing ExpandedPlayerScreen's preference observer race).
+                state.snapPage(0.6f)
+                stepFrames(1)
+                state.commit(PlayerScreenStyle.TURNTABLE) { chosen ->
+                    committed = chosen
+                    state.syncExternalStyle(chosen)
+                }
+                assertEquals(PlayerScreenStyle.TURNTABLE, committed)
+                assertFalse(state.isOpen)
+                assertTrue(state.isTransitioning)
+                assertTrue(state.isVisible)
+
+                // Invoke syncExternalStyle again mid-animation AND interrupt page directly.
+                stepFrames(2)
+                state.syncExternalStyle(PlayerScreenStyle.TURNTABLE)
+                val interrupt = scope.launch { state.page.snapTo(0.2f) }
+                stepFrames(1)
+                assertTrue(interrupt.isCompleted)
+                state.syncExternalStyle(PlayerScreenStyle.POSTER)
+
+                // Closing transition MUST still finish with progress = 0f and isVisible = false.
+                stepFrames(120)
+                assertFalse(state.isOpen)
+                assertFalse(state.isTransitioning)
+                assertFalse(state.isVisible)
+                assertTrue(state.isIdle)
+                assertEquals(0f, state.progress.value, 0.001f)
+                assertEquals(PlayerScreenStyle.TURNTABLE.ordinal, state.activeIndex)
+
+                // External sync while idle now succeeds cleanly.
+                state.syncExternalStyle(PlayerScreenStyle.POSTER)
+                stepFrames(2)
+                assertEquals(PlayerScreenStyle.POSTER.ordinal, state.activeIndex)
+                assertEquals(PlayerScreenStyle.POSTER.ordinal.toFloat(), state.page.value, 0.001f)
+
+                // Rapid open -> cancel -> syncExternalStyle -> open -> commit settles cleanly.
+                state.open(PlayerScreenStyle.POSTER)
+                stepFrames(5)
+                state.cancel()
+                state.syncExternalStyle(PlayerScreenStyle.DEFAULT)
+                stepFrames(2)
+                state.open(PlayerScreenStyle.POSTER)
+                stepFrames(3)
+                state.focus(PlayerScreenStyle.TURNTABLE.ordinal)
+                stepFrames(1)
+                state.commit(PlayerScreenStyle.TURNTABLE) { state.syncExternalStyle(it) }
+                stepFrames(120)
+                assertFalse(state.isOpen)
+                assertFalse(state.isTransitioning)
+                assertFalse(state.isVisible)
+                assertTrue(state.isIdle)
+                assertEquals(0f, state.progress.value, 0.001f)
+                assertEquals(PlayerScreenStyle.TURNTABLE.ordinal, state.activeIndex)
+            } finally {
+                scope.cancel()
+            }
+        }
+    }
+}
+
+private class TestMonotonicFrameClock : androidx.compose.runtime.MonotonicFrameClock {
+    private var timeNanos = 0L
+    private val waiters = mutableListOf<Pair<(Long) -> Unit, kotlinx.coroutines.CancellableContinuation<Unit>>>()
+
+    override suspend fun <R> withFrameNanos(onFrame: (frameTimeNanos: Long) -> R): R {
+        var result: R? = null
+        kotlinx.coroutines.suspendCancellableCoroutine<Unit> { cont ->
+            val entry = Pair<(Long) -> Unit, kotlinx.coroutines.CancellableContinuation<Unit>>(
+                { frameTime -> result = onFrame(frameTime) },
+                cont
+            )
+            waiters.add(entry)
+            cont.invokeOnCancellation { waiters.remove(entry) }
+        }
+        @Suppress("UNCHECKED_CAST")
+        return result as R
+    }
+
+    fun advance(deltaNanos: Long) {
+        timeNanos += deltaNanos
+        val pending = waiters.toList()
+        waiters.clear()
+        pending.forEach { (cb, cont) ->
+            if (cont.isActive) {
+                cb(timeNanos)
+                cont.resume(Unit) {}
+            }
+        }
     }
 }

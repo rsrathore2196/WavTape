@@ -9,8 +9,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -56,11 +54,14 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
@@ -76,8 +77,12 @@ import com.example.data.local.PlayerScreenStyle
 import com.example.data.model.MusicTrack
 import com.example.playback.PlayerUiState
 import com.example.ui.util.localizedCatalogText
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
@@ -98,50 +103,125 @@ internal class PlayerStyleSelectorState(
     val entries: List<PlayerScreenStyle> = PlayerScreenStyle.entries
     var isOpen by mutableStateOf(false)
         private set
-    var activeIndex by mutableIntStateOf(initialStyle.ordinal)
+    var activeIndex by mutableIntStateOf(initialStyle.ordinal.coerceIn(0, entries.lastIndex))
         private set
+    var isTransitioning by mutableStateOf(false)
+        private set
+
+    private var transitionJob: Job? = null
+    private var pageJob: Job? = null
+    private var transitionId: Long = 0L
+    private var pageToken: Long = 0L
+
     val progress = Animatable(0f)
-    val page = Animatable(initialStyle.ordinal.toFloat())
-    val isVisible: Boolean
-        get() = isOpen || progress.value > 0.001f
+    val page = Animatable(initialStyle.ordinal.coerceIn(0, entries.lastIndex).toFloat())
+
+    val isVisible: Boolean by derivedStateOf {
+        isOpen || isTransitioning || progress.value > 0.001f
+    }
+
+    val isIdle: Boolean by derivedStateOf {
+        !isOpen && !isTransitioning && !progress.isRunning && !page.isRunning && progress.value <= 0.001f
+    }
 
     val focusedIndex: Int by derivedStateOf {
         page.value.roundToInt().coerceIn(0, entries.lastIndex)
     }
 
     fun syncExternalStyle(style: PlayerScreenStyle) {
-        if (!isOpen && !progress.isRunning) {
-            activeIndex = style.ordinal
-            scope.launch { page.snapTo(style.ordinal.toFloat()) }
+        if (!isIdle || transitionJob?.isActive == true || pageJob?.isActive == true) return
+        val idx = style.ordinal.coerceIn(0, entries.lastIndex)
+        if (activeIndex == idx && abs(page.value - idx.toFloat()) <= 0.001f) return
+        activeIndex = idx
+        val myTransition = transitionId
+        val myPageToken = ++pageToken
+        pageJob?.cancel()
+        pageJob = scope.launch {
+            try {
+                if (myTransition == transitionId && myPageToken == pageToken && !isOpen && !isTransitioning && !progress.isRunning) {
+                    page.snapTo(idx.toFloat())
+                }
+            } finally {
+                if (pageToken == myPageToken) pageJob = null
+            }
         }
     }
 
     fun open(current: PlayerScreenStyle) {
         if (isOpen) return
         val idx = current.ordinal.coerceIn(0, entries.lastIndex)
+        val wasClosing = isTransitioning || progress.value > 0.001f
+        transitionJob?.cancel()
+        pageJob?.cancel()
+        val token = ++transitionId
+        val myPageToken = ++pageToken
         activeIndex = idx
         isOpen = true
-        scope.launch {
-            page.snapTo(idx.toFloat())
-            progress.animateTo(1f, SelectorSpring)
+        isTransitioning = true
+        transitionJob = scope.launch {
+            try {
+                val alignPage = launch {
+                    try {
+                        if (pageToken == myPageToken) {
+                            if (wasClosing) {
+                                page.animateTo(idx.toFloat(), SelectorSnapSpring)
+                            } else {
+                                page.snapTo(idx.toFloat())
+                            }
+                        }
+                    } catch (cancelled: CancellationException) {
+                        if (token != transitionId || pageToken != myPageToken) throw cancelled
+                    } finally {
+                        if (pageToken == myPageToken) pageJob = null
+                    }
+                }
+                pageJob = alignPage
+                progress.animateTo(1f, SelectorSpring)
+                alignPage.join()
+            } finally {
+                if (token == transitionId) {
+                    isTransitioning = false
+                    transitionJob = null
+                    if (pageToken == myPageToken) pageJob = null
+                }
+            }
+        }
+    }
+
+    fun snapPage(value: Float) {
+        if (!isOpen) return
+        val clamped = value.coerceIn(-0.18f, entries.lastIndex + 0.18f)
+        pageJob?.cancel()
+        val myPageToken = ++pageToken
+        pageJob = scope.launch {
+            try {
+                if (pageToken == myPageToken && isOpen) {
+                    page.snapTo(clamped)
+                }
+            } finally {
+                if (pageToken == myPageToken) pageJob = null
+            }
         }
     }
 
     fun focus(index: Int) {
+        if (!isOpen) return
         val target = index.coerceIn(0, entries.lastIndex)
-        scope.launch {
-            page.animateTo(target.toFloat(), SelectorSnapSpring)
+        pageJob?.cancel()
+        val myPageToken = ++pageToken
+        pageJob = scope.launch {
+            try {
+                page.animateTo(target.toFloat(), SelectorSnapSpring)
+            } finally {
+                if (pageToken == myPageToken) pageJob = null
+            }
         }
     }
 
     fun cancel() {
         if (!isOpen) return
-        isOpen = false
-        scope.launch {
-            val backToActive = launch { page.animateTo(activeIndex.toFloat(), SelectorSnapSpring) }
-            progress.animateTo(0f, SelectorSpring)
-            backToActive.join()
-        }
+        val target = activeIndex.coerceIn(0, entries.lastIndex)
+        closeTo(target)
     }
 
     fun commit(
@@ -150,12 +230,52 @@ internal class PlayerStyleSelectorState(
     ) {
         if (!isOpen) return
         val target = style.ordinal.coerceIn(0, entries.lastIndex)
-        isOpen = false
         activeIndex = target
+        closeTo(target)
         onCommit(style)
-        scope.launch {
-            page.animateTo(target.toFloat(), SelectorSnapSpring)
-            progress.animateTo(0f, SelectorSpring)
+    }
+
+    private fun closeTo(target: Int) {
+        transitionJob?.cancel()
+        pageJob?.cancel()
+        val token = ++transitionId
+        val myPageToken = ++pageToken
+        isOpen = false
+        isTransitioning = true
+        transitionJob = scope.launch {
+            try {
+                val pageAnimation = launch {
+                    try {
+                        page.animateTo(target.toFloat(), SelectorSnapSpring)
+                    } catch (cancelled: CancellationException) {
+                        if (token != transitionId) throw cancelled
+                    } finally {
+                        if (pageToken == myPageToken) pageJob = null
+                    }
+                }
+                pageJob = pageAnimation
+                try {
+                    progress.animateTo(0f, SelectorSpring)
+                } finally {
+                    if (token == transitionId && progress.value > 0f) {
+                        withContext(NonCancellable) {
+                            if (token == transitionId && progress.value > 0f) {
+                                progress.snapTo(0f)
+                            }
+                        }
+                    }
+                }
+                pageAnimation.join()
+                if (token == transitionId && !page.isRunning && abs(page.value - target.toFloat()) > 0.001f) {
+                    page.snapTo(target.toFloat())
+                }
+            } finally {
+                if (token == transitionId) {
+                    isTransitioning = false
+                    transitionJob = null
+                    if (pageToken == myPageToken) pageJob = null
+                }
+            }
         }
     }
 }
@@ -274,7 +394,6 @@ internal fun PlayerStyleSelectorHost(
     liveContent: @Composable () -> Unit
 ) {
     val haptics = LocalHapticFeedback.current
-    val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val latestOnSelect by rememberUpdatedState(onSelectStyle)
     val selectorVisible by remember(state) { derivedStateOf { state.isVisible } }
@@ -430,7 +549,7 @@ internal fun PlayerStyleSelectorHost(
                     }
                 }
                 .then(
-                    if (selectorVisible) {
+                    if (selectorVisible && progress > 0.0005f) {
                         val isFocused = state.focusedIndex == activeStyle.ordinal
                         Modifier.border(
                             if (isFocused) 2.2.dp else 1.dp,
@@ -443,70 +562,111 @@ internal fun PlayerStyleSelectorHost(
             liveContent()
         }
 
-        // Interactive overlay: intercepts swipes/taps over the cards while selector is open.
+        // Interactive overlay: coordinates horizontal swipes and taps in a single gesture stream.
         if (selectorVisible && state.isOpen) {
-            val velocityTracker = remember { VelocityTracker() }
-            var dragStartPage by remember { mutableIntStateOf(state.focusedIndex) }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .testTag("player_style_selector_overlay")
-                    .pointerInput(state, stepPx) {
-                        detectHorizontalDragGestures(
-                            onDragStart = {
-                                velocityTracker.resetTracking()
-                                dragStartPage = state.page.value.roundToInt().coerceIn(0, state.entries.lastIndex)
-                            },
-                            onHorizontalDrag = { change, dragAmount ->
-                                change.consume()
-                                velocityTracker.addPosition(change.uptimeMillis, change.position)
-                                val deltaPages = -dragAmount / stepPx.coerceAtLeast(1f)
-                                val minPage = (dragStartPage - 1).coerceAtLeast(0) - 0.18f
-                                val maxPage = (dragStartPage + 1).coerceAtMost(state.entries.lastIndex) + 0.18f
-                                val next = (state.page.value + deltaPages).coerceIn(minPage, maxPage)
-                                scope.launch { state.page.snapTo(next) }
-                            },
-                            onDragEnd = {
-                                val vx = velocityTracker.calculateVelocity().x
-                                val cur = state.page.value
-                                val target = when {
-                                    vx < -SELECTOR_VELOCITY_THRESHOLD_PX -> dragStartPage + 1
-                                    vx > SELECTOR_VELOCITY_THRESHOLD_PX -> dragStartPage - 1
-                                    else -> cur.roundToInt()
-                                }.coerceIn(0, state.entries.lastIndex)
-                                if (target != state.focusedIndex) {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                }
-                                state.focus(target)
-                            },
-                            onDragCancel = {
-                                state.focus(dragStartPage)
-                            }
-                        )
-                    }
                     .pointerInput(state, w, h, stepPx, targetScale) {
-                        detectTapGestures { offset ->
-                            val relX = offset.x - w / 2f
-                            val cardLeft = -cardW / 2f
-                            val cardRight = cardW / 2f
-                            val cardTop = h * SELECTOR_CARD_CENTER_Y - (h * targetScale) / 2f
-                            val cardBottom = h * SELECTOR_CARD_CENTER_Y + (h * targetScale) / 2f
-                            if (offset.y in cardTop..cardBottom) {
-                                val hitIndex = when {
-                                    relX in cardLeft..cardRight -> state.focusedIndex
-                                    relX < cardLeft -> (state.focusedIndex - 1).takeIf { it >= 0 }
-                                    relX > cardRight -> (state.focusedIndex + 1).takeIf { it <= state.entries.lastIndex }
-                                    else -> null
+                        val slop = viewConfiguration.touchSlop
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = true)
+                            if (!state.isOpen) return@awaitEachGesture
+                            val startPos = down.position
+                            val dragStartPage = state.page.value.roundToInt().coerceIn(0, state.entries.lastIndex)
+                            var currentDragPage = state.page.value.coerceIn(0f, state.entries.lastIndex.toFloat())
+                            val minPage = (dragStartPage - 1).coerceAtLeast(0) - 0.18f
+                            val maxPage = (dragStartPage + 1).coerceAtMost(state.entries.lastIndex) + 0.18f
+                            var isDraggingHorizontal = false
+                            var movedPastSlop = false
+                            var cancelled = false
+                            val velocityTracker = VelocityTracker()
+                            velocityTracker.addPosition(down.uptimeMillis, down.position)
+
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                if (!state.isOpen || event.changes.size != 1) {
+                                    cancelled = true
+                                    break
                                 }
-                                if (hitIndex != null) {
-                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    val chosen = state.entries[hitIndex]
-                                    state.commit(chosen, latestOnSelect)
+                                val change = event.changes.firstOrNull { it.id == down.id }
+                                if (change == null) {
+                                    cancelled = true
+                                    break
+                                }
+                                if (!change.pressed) {
+                                    if (change.isConsumed) {
+                                        // Child button (Close / Apply) handled the press.
+                                        cancelled = true
+                                    } else if (isDraggingHorizontal) {
+                                        change.consume()
+                                        velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                        val vx = velocityTracker.calculateVelocity().x
+                                        val totalDx = change.position.x - startPos.x
+                                        val target = when {
+                                            vx < -SELECTOR_VELOCITY_THRESHOLD_PX -> dragStartPage + 1
+                                            vx > SELECTOR_VELOCITY_THRESHOLD_PX -> dragStartPage - 1
+                                            totalDx < -stepPx * 0.35f -> dragStartPage + 1
+                                            totalDx > stepPx * 0.35f -> dragStartPage - 1
+                                            else -> currentDragPage.roundToInt()
+                                        }.coerceIn(0, state.entries.lastIndex)
+                                        if (target != state.focusedIndex) {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        }
+                                        state.focus(target)
+                                    } else if (!movedPastSlop) {
+                                        val totalDist = (change.position - startPos).getDistance()
+                                        if (totalDist <= slop) {
+                                            change.consume()
+                                            handleSelectorTap(
+                                                offset = change.position,
+                                                w = w,
+                                                h = h,
+                                                cardW = cardW,
+                                                targetScale = targetScale,
+                                                state = state,
+                                                haptics = haptics,
+                                                onSelect = latestOnSelect
+                                            )
+                                        }
+                                    }
+                                    break
+                                }
+                                if (change.isConsumed) {
+                                    cancelled = true
+                                    break
+                                }
+
+                                val delta = change.positionChange()
+                                val totalDrag = change.position - startPos
+                                if (!isDraggingHorizontal) {
+                                    if (totalDrag.getDistance() > slop) {
+                                        movedPastSlop = true
+                                        if (abs(totalDrag.x) > abs(totalDrag.y)) {
+                                            isDraggingHorizontal = true
+                                            change.consume()
+                                            velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                            val deltaPages = -totalDrag.x / stepPx.coerceAtLeast(1f)
+                                            currentDragPage = (currentDragPage + deltaPages).coerceIn(minPage, maxPage)
+                                            state.snapPage(currentDragPage)
+                                        } else {
+                                            // Vertical drag past slop: neither swipe nor tap.
+                                            cancelled = true
+                                            break
+                                        }
+                                    }
                                 } else {
-                                    state.cancel()
+                                    change.consume()
+                                    velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                    val deltaPages = -delta.x / stepPx.coerceAtLeast(1f)
+                                    currentDragPage = (currentDragPage + deltaPages).coerceIn(minPage, maxPage)
+                                    state.snapPage(currentDragPage)
                                 }
-                            } else {
-                                state.cancel()
+                            }
+
+                            if (cancelled && isDraggingHorizontal && state.isOpen) {
+                                state.focus(dragStartPage)
                             }
                         }
                     }
@@ -645,6 +805,39 @@ internal fun PlayerStyleSelectorHost(
                 }
             }
         }
+    }
+}
+
+private fun handleSelectorTap(
+    offset: Offset,
+    w: Float,
+    h: Float,
+    cardW: Float,
+    targetScale: Float,
+    state: PlayerStyleSelectorState,
+    haptics: HapticFeedback,
+    onSelect: (PlayerScreenStyle) -> Unit
+) {
+    val relX = offset.x - w / 2f
+    val cardLeft = -cardW / 2f
+    val cardRight = cardW / 2f
+    val cardTop = h * SELECTOR_CARD_CENTER_Y - (h * targetScale) / 2f
+    val cardBottom = h * SELECTOR_CARD_CENTER_Y + (h * targetScale) / 2f
+    if (offset.y in cardTop..cardBottom) {
+        val hitIndex = when {
+            relX in cardLeft..cardRight -> state.focusedIndex
+            relX < cardLeft -> (state.focusedIndex - 1).takeIf { it >= 0 }
+            relX > cardRight -> (state.focusedIndex + 1).takeIf { it <= state.entries.lastIndex }
+            else -> null
+        }
+        if (hitIndex != null) {
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            state.commit(state.entries[hitIndex], onSelect)
+        } else {
+            state.cancel()
+        }
+    } else {
+        state.cancel()
     }
 }
 

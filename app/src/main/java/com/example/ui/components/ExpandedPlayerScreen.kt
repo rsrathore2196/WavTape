@@ -465,7 +465,7 @@ fun ExpandedPlayerScreen(
     var resolvedCredits by remember(track.id) {
         mutableStateOf(com.example.data.repository.TrackMetadataResolver.initial(track))
     }
-    LaunchedEffect(track.id, track.artist, track.artistCredits, identityRevision, isScreenVisible, isFlipped, showAltCreditsDialog) {
+    LaunchedEffect(track.id, track.artist, track.artistCredits, identityRevision, isScreenVisible, isFlipped) {
         val expectedTrackId = track.id
         val freshInitial = com.example.data.repository.TrackMetadataResolver.initial(track)
         if (resolvedCredits.track.id != expectedTrackId || !resolvedCredits.isEnriched) {
@@ -505,8 +505,10 @@ fun ExpandedPlayerScreen(
     val activePlayerStyle = playerExperience.playerStyle
     val styleSelector = rememberPlayerStyleSelectorState(activePlayerStyle)
     var showAltLyricsOverlay by remember(track.id) { mutableStateOf(false) }
-    LaunchedEffect(activePlayerStyle) {
+    LaunchedEffect(activePlayerStyle, styleSelector.isIdle) {
         styleSelector.syncExternalStyle(activePlayerStyle)
+    }
+    LaunchedEffect(activePlayerStyle) {
         if (activePlayerStyle != com.example.data.local.PlayerScreenStyle.TURNTABLE) {
             showAltLyricsOverlay = false
         }

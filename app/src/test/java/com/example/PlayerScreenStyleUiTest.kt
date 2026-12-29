@@ -20,12 +20,15 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.unit.dp
@@ -622,6 +625,7 @@ class PlayerScreenStyleUiTest {
         )
         var openedAlbumByName: Pair<String, String?>? = null
         var openedGenre: String? = null
+        var openedArtist: com.example.data.repository.CatalogArtist? = null
 
         compose.mainClock.autoAdvance = false
         fun settle() {
@@ -652,6 +656,7 @@ class PlayerScreenStyleUiTest {
                         onToggleFavorite = {},
                         onOpenQueue = {},
                         onAddToPlaylist = {},
+                        onOpenArtist = { artist -> openedArtist = artist },
                         onOpenAlbumByName = { title, artist -> openedAlbumByName = title to artist },
                         onOpenGenre = { genre -> openedGenre = genre },
                         lyrics = sampleLyrics,
@@ -677,12 +682,41 @@ class PlayerScreenStyleUiTest {
         assertEquals("Analog Nights" to "Sample Artist", openedAlbumByName)
         compose.onNodeWithTag("alt_track_credits_dialog").assertDoesNotExist()
 
-        // Switch to Poster and verify Track Credits + genre navigation + close button.
+        // Turntable: reopen credits and verify verified artist navigation + dialog dismissal.
+        compose.onNodeWithTag("turntable_options_button").performClick()
+        settle()
+        compose.onNodeWithTag("player_option_credits").performClick()
+        settle()
+        compose.onNodeWithTag("credits_artists_value", useUnmergedTree = true).performTouchInput {
+            click(percentOffset(0.5f, 0.5f))
+        }
+        settle()
+        assertEquals("Sample Artist", openedArtist?.name)
+        assertEquals("UC1234567890123456789012", openedArtist?.id)
+        assertTrue(openedArtist?.verified == true)
+        compose.onNodeWithTag("alt_track_credits_dialog").assertDoesNotExist()
+
+        // Switch to Poster and verify Track Credits + artist + genre navigation + close button.
+        openedArtist = null
         compose.runOnIdle {
             style = PlayerScreenStyle.POSTER
             OtherSettingsPreferences.setPlayerScreenStyle(context, PlayerScreenStyle.POSTER)
         }
         settle()
+        compose.onNodeWithTag("poster_options_button").performClick()
+        settle()
+        compose.onNodeWithTag("player_option_credits").performClick()
+        settle()
+        compose.onNodeWithTag("alt_track_credits_dialog").assertIsDisplayed()
+        compose.onNodeWithTag("credits_artists_value", useUnmergedTree = true).performTouchInput {
+            click(percentOffset(0.5f, 0.5f))
+        }
+        settle()
+        assertEquals("Sample Artist", openedArtist?.name)
+        assertEquals("UC1234567890123456789012", openedArtist?.id)
+        assertTrue(openedArtist?.verified == true)
+        compose.onNodeWithTag("alt_track_credits_dialog").assertDoesNotExist()
+
         compose.onNodeWithTag("poster_options_button").performClick()
         settle()
         compose.onNodeWithTag("player_option_credits").performClick()
@@ -1053,5 +1087,332 @@ class PlayerScreenStyleUiTest {
             up()
         }
         assertEquals(1, holdTriggered)
+    }
+
+    @Test
+    fun turntableAndPosterSwipeDownToMinimizeAndSeekSeparation() {
+        var minimizedCount = 0
+        var seekCount = 0
+        var style by mutableStateOf(PlayerScreenStyle.TURNTABLE)
+        OtherSettingsPreferences.setPlayerScreenStyle(context, style)
+
+        compose.mainClock.autoAdvance = false
+        fun settle() {
+            repeat(3) {
+                compose.mainClock.advanceTimeBy(300L)
+                compose.waitForIdle()
+            }
+        }
+
+        compose.setContent {
+            MaterialTheme {
+                CompositionLocalProvider(
+                    LocalAppColors provides DarkAppColors,
+                    com.example.ui.components.LocalLiquidGlassProfile provides com.example.performance.LiquidGlassProfile.PERFORMANCE
+                ) {
+                    ExpandedPlayerScreen(
+                        uiState = PlayerUiState(currentTrack = sampleTrack, isPlaying = false),
+                        onMinimize = { minimizedCount++ },
+                        onPlayPause = {},
+                        onSeekTo = { seekCount++ },
+                        onSkipNext = {},
+                        onSkipPrevious = {},
+                        onToggleShuffle = {},
+                        onToggleRepeat = {},
+                        onToggleFavorite = {},
+                        onOpenQueue = {},
+                        onAddToPlaylist = {},
+                        lyrics = sampleLyrics,
+                        isScreenVisible = true
+                    )
+                }
+            }
+        }
+        settle()
+
+        // Turntable: vertical drag over vinyl disc must NOT trigger seek or open style selector.
+        val stageBounds = compose.onNodeWithTag("turntable_stage", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val stageW = stageBounds.width
+        val discCenter = Offset(
+            com.example.ui.components.TurntableGeometry.RECORD_CENTER_X * stageW,
+            com.example.ui.components.TurntableGeometry.RECORD_CENTER_Y * stageW
+        )
+        compose.onNodeWithTag("turntable_stage", useUnmergedTree = true).performTouchInput {
+            down(discCenter)
+            moveBy(Offset(0f, 180f))
+            advanceEventTime(160L)
+            up()
+        }
+        settle()
+        assertEquals(0, seekCount)
+        compose.onNodeWithTag("player_style_selector_overlay", useUnmergedTree = true).assertDoesNotExist()
+
+        // Turntable: downward swipe from valid non-interactive background invokes onMinimize.
+        minimizedCount = 0
+        compose.onNodeWithTag("turntable_stage", useUnmergedTree = true).performTouchInput {
+            down(Offset(24f, stageBounds.height + 24f))
+            moveBy(Offset(0f, 260f))
+            advanceEventTime(180L)
+            up()
+        }
+        settle()
+        assertTrue("Expected Turntable swipe-down to minimize, got $minimizedCount", minimizedCount >= 1)
+
+        // Turntable: deliberate horizontal drag on vinyl face seeks without minimizing.
+        minimizedCount = 0
+        seekCount = 0
+        compose.onNodeWithTag("turntable_stage", useUnmergedTree = true).performTouchInput {
+            down(discCenter)
+            moveBy(Offset(140f, 0f))
+            advanceEventTime(160L)
+            up()
+        }
+        settle()
+        assertEquals(1, seekCount)
+        assertEquals(0, minimizedCount)
+
+        // Switch to Poster.
+        compose.runOnIdle {
+            style = PlayerScreenStyle.POSTER
+            OtherSettingsPreferences.setPlayerScreenStyle(context, PlayerScreenStyle.POSTER)
+        }
+        settle()
+
+        val ringBounds = compose.onNodeWithTag("poster_seek_ring", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val posterUnit = ringBounds.width
+        val center = Offset(
+            com.example.ui.components.PosterRingGeometry.PORTRAIT_CENTER_X * posterUnit,
+            com.example.ui.components.PosterRingGeometry.PORTRAIT_CENTER_Y * posterUnit
+        )
+        val radius = com.example.ui.components.PosterRingGeometry.PORTRAIT_RADIUS * posterUnit
+        val (startDeg, sweepDeg) = com.example.ui.components.PosterRingGeometry.arcSpanDegrees(landscape = false)
+        val midRad = Math.toRadians((startDeg + sweepDeg * 0.45f).toDouble())
+        val onRim = Offset(
+            center.x + kotlin.math.cos(midRad).toFloat() * radius,
+            center.y + kotlin.math.sin(midRad).toFloat() * radius
+        )
+        val radialOut = Offset(
+            kotlin.math.cos(midRad).toFloat() * 140f,
+            kotlin.math.sin(midRad).toFloat() * 140f
+        )
+
+        // Poster: radial/vertical drag across seek ring must NOT seek or open selector.
+        minimizedCount = 0
+        seekCount = 0
+        compose.onNodeWithTag("poster_seek_ring", useUnmergedTree = true).performTouchInput {
+            down(onRim)
+            moveBy(radialOut)
+            advanceEventTime(160L)
+            up()
+        }
+        settle()
+        assertEquals(0, seekCount)
+        compose.onNodeWithTag("player_style_selector_overlay", useUnmergedTree = true).assertDoesNotExist()
+
+        // Poster: downward swipe in non-interactive interior artwork area invokes onMinimize.
+        minimizedCount = 0
+        seekCount = 0
+        compose.onNodeWithTag("poster_seek_ring", useUnmergedTree = true).performTouchInput {
+            down(Offset(posterUnit * 0.30f, posterUnit * 0.25f))
+            moveBy(Offset(0f, 300f))
+            advanceEventTime(180L)
+            up()
+        }
+        settle()
+        assertEquals(1, minimizedCount)
+        assertEquals(0, seekCount)
+
+        // Poster: tangent arc drag seeks without minimizing or opening selector.
+        minimizedCount = 0
+        seekCount = 0
+        val dragTargetRad = Math.toRadians((startDeg + sweepDeg * 0.65f).toDouble())
+        val onRimTarget = Offset(
+            center.x + kotlin.math.cos(dragTargetRad).toFloat() * radius,
+            center.y + kotlin.math.sin(dragTargetRad).toFloat() * radius
+        )
+        compose.onNodeWithTag("poster_seek_ring", useUnmergedTree = true).performTouchInput {
+            down(onRim)
+            moveTo(Offset((onRim.x + onRimTarget.x) / 2f, (onRim.y + onRimTarget.y) / 2f))
+            advanceEventTime(80L)
+            moveTo(onRimTarget)
+            advanceEventTime(80L)
+            up()
+        }
+        settle()
+        assertEquals(1, seekCount)
+        assertEquals(0, minimizedCount)
+        compose.onNodeWithTag("player_style_selector_overlay", useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun expandedPlayerSelectorPreferenceSyncSwipeTapApplyCloseAndBackLifecycle() {
+        OtherSettingsPreferences.setPlayerScreenStyle(context, PlayerScreenStyle.DEFAULT)
+        var backDispatcher: androidx.activity.OnBackPressedDispatcher? = null
+
+        compose.mainClock.autoAdvance = false
+        fun advanceFrames(totalMs: Long, stepMs: Long = 50L) {
+            var elapsed = 0L
+            while (elapsed < totalMs) {
+                compose.mainClock.advanceTimeBy(stepMs)
+                compose.waitForIdle()
+                elapsed += stepMs
+            }
+        }
+
+        compose.setContent {
+            backDispatcher = androidx.activity.compose.LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+            MaterialTheme {
+                CompositionLocalProvider(
+                    LocalAppColors provides DarkAppColors,
+                    com.example.ui.components.LocalLiquidGlassProfile provides com.example.performance.LiquidGlassProfile.PERFORMANCE
+                ) {
+                    ExpandedPlayerScreen(
+                        uiState = PlayerUiState(currentTrack = sampleTrack, isPlaying = false),
+                        onMinimize = {},
+                        onPlayPause = {},
+                        onSeekTo = {},
+                        onSkipNext = {},
+                        onSkipPrevious = {},
+                        onToggleShuffle = {},
+                        onToggleRepeat = {},
+                        onToggleFavorite = {},
+                        onOpenQueue = {},
+                        onAddToPlaylist = {},
+                        lyrics = sampleLyrics,
+                        isScreenVisible = true,
+                        modifier = Modifier.testTag("expanded_player_test_root")
+                    )
+                }
+            }
+        }
+        advanceFrames(400L)
+
+        // 1. Long-press eligible background area (outside minimize button and flip artwork card) to open selector.
+        compose.onNodeWithTag("player_style_selector_overlay", useUnmergedTree = true).assertDoesNotExist()
+        val minimizeBounds = compose.onNodeWithTag("player_minimize_button", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val artBounds = compose.onNodeWithTag("flip_album_art_card", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val rootBounds = compose.onNodeWithTag("expanded_player_test_root", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val openPoint = Offset(rootBounds.left + 8f, minimizeBounds.center.y)
+        compose.onNodeWithTag("expanded_player_test_root").performTouchInput {
+            down(openPoint)
+            advanceEventTime(800L)
+        }
+        advanceFrames(800L)
+        compose.onNodeWithTag("expanded_player_test_root").performTouchInput {
+            up()
+        }
+        advanceFrames(700L)
+        val overlayMatches = compose.onAllNodesWithTag("player_style_selector_overlay", useUnmergedTree = true).fetchSemanticsNodes()
+        assertTrue(
+            "Expected overlay after long-press at $openPoint (root=$rootBounds, min=$minimizeBounds, art=$artBounds, style=${OtherSettingsPreferences.playerExperienceSettings(context).playerStyle})",
+            overlayMatches.isNotEmpty()
+        )
+        val overlayNode = overlayMatches.first()
+        assertTrue("Expected overlay with non-empty bounds, got ${overlayNode.boundsInRoot}", overlayNode.boundsInRoot.width > 0f && overlayNode.boundsInRoot.height > 0f)
+        compose.onNodeWithText("WavTape (Default)").assertIsDisplayed()
+
+        // 2. Short horizontal swipe must NOT accidentally commit or close the selector.
+        compose.onNodeWithTag("player_style_selector_overlay", useUnmergedTree = true).performTouchInput {
+            down(center)
+            moveBy(Offset(-36f, 0f))
+            advanceEventTime(220L)
+            up()
+        }
+        advanceFrames(400L)
+        compose.onNodeWithTag("player_style_selector_overlay", useUnmergedTree = true).assertExists()
+        assertEquals(PlayerScreenStyle.DEFAULT, OtherSettingsPreferences.playerExperienceSettings(context).playerStyle)
+
+        // 3. Full swipe left focuses Turntable, then Apply commits and syncExternalStyle runs.
+        compose.onNodeWithTag("player_style_selector_overlay", useUnmergedTree = true).performTouchInput { swipeLeft() }
+        advanceFrames(600L)
+        compose.onNodeWithText("Turntable").assertIsDisplayed()
+        compose.onNodeWithTag("player_style_selector_apply").performClick()
+
+        // Wait for preference sync + full closing animation; must NOT freeze with preview cards visible.
+        advanceFrames(1200L)
+        assertEquals(PlayerScreenStyle.TURNTABLE, OtherSettingsPreferences.playerExperienceSettings(context).playerStyle)
+        compose.onNodeWithTag("player_style_selector_overlay", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithTag("player_style_card_default", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithTag("player_style_card_poster", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithTag("turntable_stage", useUnmergedTree = true).assertIsDisplayed()
+
+        // 4. Reopen immediately on Turntable, swipe left to Poster, and tap centered preview to commit.
+        val turntableStage = compose.onNodeWithTag("turntable_stage", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        compose.onNodeWithTag("expanded_player_test_root").performTouchInput {
+            down(Offset(24f, turntableStage.bottom + 24f))
+            advanceEventTime(800L)
+        }
+        advanceFrames(800L)
+        compose.onNodeWithTag("expanded_player_test_root").performTouchInput { up() }
+        advanceFrames(700L)
+        compose.onNodeWithTag("player_style_selector_overlay", useUnmergedTree = true).assertExists()
+        compose.onNodeWithTag("player_style_selector_overlay", useUnmergedTree = true).performTouchInput { swipeLeft() }
+        advanceFrames(600L)
+        compose.onNodeWithText("Poster").assertIsDisplayed()
+        compose.onNodeWithTag("player_style_selector_overlay", useUnmergedTree = true).performTouchInput {
+            click(center)
+        }
+        advanceFrames(1200L)
+        assertEquals(PlayerScreenStyle.POSTER, OtherSettingsPreferences.playerExperienceSettings(context).playerStyle)
+        compose.onNodeWithTag("player_style_selector_overlay", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithTag("player_style_card_default", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithTag("player_style_card_turntable", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithTag("poster_seek_ring", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag("poster_circular_artwork", useUnmergedTree = true).assertExists()
+
+        // 5. Reopen on Poster, swipe right, dismiss via Close button -> saved choice remains Poster.
+        val posterRing = compose.onNodeWithTag("poster_seek_ring", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val interiorArtwork = Offset(posterRing.width * 0.30f, posterRing.width * 0.25f)
+        compose.onNodeWithTag("expanded_player_test_root").performTouchInput {
+            down(interiorArtwork)
+            advanceEventTime(800L)
+        }
+        advanceFrames(800L)
+        compose.onNodeWithTag("expanded_player_test_root").performTouchInput { up() }
+        advanceFrames(700L)
+        compose.onNodeWithTag("player_style_selector_overlay", useUnmergedTree = true).assertExists()
+        compose.onNodeWithTag("player_style_selector_overlay", useUnmergedTree = true).performTouchInput { swipeRight() }
+        advanceFrames(500L)
+        compose.onNodeWithTag("player_style_selector_close").performClick()
+        advanceFrames(1200L)
+        assertEquals(PlayerScreenStyle.POSTER, OtherSettingsPreferences.playerExperienceSettings(context).playerStyle)
+        compose.onNodeWithTag("player_style_selector_overlay", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithTag("player_style_card_turntable", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithTag("poster_seek_ring", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag("poster_circular_artwork", useUnmergedTree = true).assertExists()
+
+        // 6. Reopen on Poster, press Android Back -> dismisses without changing saved Poster choice.
+        compose.onNodeWithTag("expanded_player_test_root").performTouchInput {
+            down(interiorArtwork)
+            advanceEventTime(800L)
+        }
+        advanceFrames(800L)
+        compose.onNodeWithTag("expanded_player_test_root").performTouchInput { up() }
+        advanceFrames(700L)
+        compose.onNodeWithTag("player_style_selector_overlay", useUnmergedTree = true).assertExists()
+        compose.runOnIdle { backDispatcher?.onBackPressed() }
+        advanceFrames(1200L)
+        assertEquals(PlayerScreenStyle.POSTER, OtherSettingsPreferences.playerExperienceSettings(context).playerStyle)
+        compose.onNodeWithTag("player_style_selector_overlay", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithTag("player_style_card_default", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithTag("poster_seek_ring", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag("poster_circular_artwork", useUnmergedTree = true).assertExists()
+
+        // 7. Reopen once more and tap outside card bounds -> dismisses cleanly without changing Poster.
+        compose.onNodeWithTag("expanded_player_test_root").performTouchInput {
+            down(interiorArtwork)
+            advanceEventTime(800L)
+        }
+        advanceFrames(800L)
+        compose.onNodeWithTag("expanded_player_test_root").performTouchInput { up() }
+        advanceFrames(700L)
+        compose.onNodeWithTag("player_style_selector_overlay", useUnmergedTree = true).assertExists()
+        compose.onNodeWithTag("player_style_selector_overlay", useUnmergedTree = true).performTouchInput {
+            click(Offset(24f, 90f))
+        }
+        advanceFrames(1200L)
+        assertEquals(PlayerScreenStyle.POSTER, OtherSettingsPreferences.playerExperienceSettings(context).playerStyle)
+        compose.onNodeWithTag("player_style_selector_overlay", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithTag("player_style_card_turntable", useUnmergedTree = true).assertDoesNotExist()
     }
 }
